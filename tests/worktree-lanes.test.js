@@ -478,6 +478,10 @@ test("deep untracked owner work stays dirty without overflowing lane scans", (t)
   const diagnosed = lanes.diagnose("project1", x.repo);
   assert.equal(diagnosed.status, "READ_ONLY_INVENTORY");
   assert.equal(diagnosed.lanes[0].dirty, true);
+  assert.equal(
+    diagnosed.lanes[0].cleanupEligibility,
+    "TRACKED_OR_UNTRACKED_WORK_PRESERVED",
+  );
   assert.throws(
     () => lanes.cleanup("project1", x.repo, "ownerDirty", x.head),
     /WORKTREE_HAS_UNSAVED_WORK/,
@@ -514,6 +518,7 @@ test("worktree doctor ignores registrations with an identical private directory 
       status: "INSPECTED",
       head: x.head,
       dirty: false,
+      cleanupEligibility: "PRISTINE_SNAPSHOT",
     },
   ]);
   assert.equal(fs.existsSync(local.path), true);
@@ -535,4 +540,32 @@ test("worktree doctor handles spaces in owner-configured registry paths", (t) =>
   assert.equal(report.lanes[0].laneId, "lane1");
   assert.equal(report.lanes[0].head, x.head);
   assert.equal(fs.existsSync(lane.path), true);
+});
+
+test("cleanup doctor reports ignored owner data without exposing or removing it", (t) => {
+  const x = fixture(t);
+  fs.writeFileSync(path.join(x.repo, ".gitignore"), "private-output/\n");
+  git(x.repo, "add", ".gitignore");
+  git(x.repo, "commit", "-qm", "ignored output fixture");
+  const head = git(x.repo, "rev-parse", "HEAD");
+  const lanes = new WorktreeLanes(x.state);
+  const lane = lanes.prepare("project1", x.repo, "ownerOutput", head);
+  const output = path.join(lane.path, "private-output");
+  fs.mkdirSync(output);
+  const file = path.join(output, "keep.txt");
+  fs.writeFileSync(file, "preserve\n");
+  const report = lanes.diagnose("project1", x.repo);
+  assert.equal(report.lanes[0].dirty, false);
+  assert.equal(
+    report.lanes[0].cleanupEligibility,
+    "IGNORED_OR_UNTRACKED_CONTENT_PRESERVED",
+  );
+  assert.equal(report.cleanupPerformed, false);
+  assert.equal(report.mayPrepare, false);
+  assert.equal(JSON.stringify(report).includes("private-output"), false);
+  assert.throws(
+    () => lanes.cleanup("project1", x.repo, "ownerOutput", head),
+    /WORKTREE_HAS_UNSAVED_WORK/,
+  );
+  assert.equal(fs.readFileSync(file, "utf8"), "preserve\n");
 });

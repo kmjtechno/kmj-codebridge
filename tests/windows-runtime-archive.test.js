@@ -7,9 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import {
   materializeWindowsRuntimeArchive,
+  verifyWindowsPostInstallSource,
   verifyWindowsStagedSource,
 } from "../src/windows-runtime-materialize.js";
 import { inspectWindowsRuntimeArchive } from "../src/windows-runtime-archive.js";
+import { checkWindowsSignedSourceSyntax } from "../src/windows-source-syntax.js";
 
 const revision = "a".repeat(40);
 const root = "kmj-codebridge-0.3.2-" + revision.slice(0, 12);
@@ -311,6 +313,84 @@ test("stage readback rejects linked source even with identical bytes", (t) => {
   fs.linkSync(original, link);
   assert.throws(
     () => verifyWindowsStagedSource(archive, manifest, stage),
+    /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/,
+  );
+});
+
+test("signed entrypoint syntax is parsed without executing source", () => {
+  const extra = [
+    "agent.js",
+    "windows-supervisor.js",
+    "supervisor-client.js",
+    "runtime-revision.js",
+  ].map((name) =>
+    member(root + "/src/" + name, "0", "throw new Error('never executed');"),
+  );
+  const valid = fixture(extra);
+  const receipt = checkWindowsSignedSourceSyntax(valid.archive, valid.manifest);
+  assert.equal(receipt.sourceSyntaxVerified, true);
+  assert.equal(receipt.checkedEntrypoints, 5);
+  assert.equal(receipt.runtimePreflightVerified, false);
+  const missing = fixture();
+  assert.throws(
+    () => checkWindowsSignedSourceSyntax(missing.archive, missing.manifest),
+    /WINDOWS_UPDATE_REQUIRED_SOURCE_MISSING/,
+  );
+  const malformed = fixture([
+    ...extra.slice(0, -1),
+    member(root + "/src/runtime-revision.js", "0", "export const broken = ;"),
+  ]);
+  assert.throws(
+    () => checkWindowsSignedSourceSyntax(malformed.archive, malformed.manifest),
+    /WINDOWS_UPDATE_SOURCE_SYNTAX_REJECTED/,
+  );
+});
+
+test("post-install source readback excludes only the exact derived dependency root", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-stage-test-"),
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const { archive, manifest } = fixture();
+  const { stage } = materializeWindowsRuntimeArchive(archive, manifest, parent);
+  const verify = () => verifyWindowsPostInstallSource(archive, manifest, stage);
+  assert.throws(verify, /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/);
+  fs.mkdirSync(path.join(stage, "node_modules"));
+  const receipt = verify();
+  assert.equal(receipt.postInstallSourceVerified, true);
+  assert.equal(receipt.dependencyContentVerified, false);
+  assert.equal(receipt.dependencyInventoryVerified, false);
+  assert.equal(receipt.runtimePreflightVerified, false);
+  assert.throws(
+    () => verifyWindowsStagedSource(archive, manifest, stage),
+    /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/,
+  );
+  fs.writeFileSync(path.join(stage, "package-lock.json"), "{}");
+  assert.throws(verify, /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/);
+});
+
+test("post-install source readback refuses linked dependency root and extra source", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-stage-test-"),
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const { archive, manifest } = fixture();
+  const { stage } = materializeWindowsRuntimeArchive(archive, manifest, parent);
+  const target = path.join(parent, "external");
+  fs.mkdirSync(target);
+  const modules = path.join(stage, "node_modules");
+  fs.symlinkSync(
+    target,
+    modules,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const verify = () => verifyWindowsPostInstallSource(archive, manifest, stage);
+  assert.throws(verify, /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/);
+  const clean = materializeWindowsRuntimeArchive(archive, manifest, parent);
+  fs.mkdirSync(path.join(clean.stage, "node_modules"));
+  fs.mkdirSync(path.join(clean.stage, "src", "node_modules"));
+  assert.throws(
+    () => verifyWindowsPostInstallSource(archive, manifest, clean.stage),
     /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/,
   );
 });
