@@ -186,6 +186,17 @@ export class GitHubCiWatchWorker {
           );
           const failedJob = matchesFailedJob(jobs, config.job, actual.head);
           if (!failedJob) continue;
+          // Network observation can outlive an update drain, revoked execute
+          // grant or a changed checkout. Re-admit immediately before writing
+          // the durable task; an old failure must not enqueue new work.
+          if (
+            !this.canStart() ||
+            !this.licenseProvider().features.includes("execute")
+          )
+            continue;
+          const current = this.identity(project.root);
+          if (current.head !== actual.head || current.branch !== actual.branch)
+            continue;
           const failedStage = classifyCiFailureStage(failedJob);
           // The journal is durable: task keys encode the exact SHA and
           // recipe so repeated polls and restarts cannot queue duplicates.
