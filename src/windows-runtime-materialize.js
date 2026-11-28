@@ -2,6 +2,110 @@ import fs from "node:fs";
 import path from "node:path";
 import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
 
+// Local only: caller holds the updater lock and independently verifies ACLs.
+// Re-read the complete tree before dependency installation. No symlink,
+// hardlink, unexpected file or case alias may stand in for signed source.
+// This is not native ACL verification, process health or activation.
+function assertNoReleaseMarker(inspected) {
+  // A release marker is written only by the later finalization step.
+  if (
+    inspected.entries.some(
+      (entry) =>
+        entry.name.toLowerCase().replace(/\/$/, "") ===
+        inspected.root.toLowerCase() + "/.codebridge-release.json",
+    )
+  )
+    throw new Error("WINDOWS_UPDATE_RESERVED_MARKER");
+}
+
+function verifyStageTree(inspected, stage) {
+  const reject = () => {
+    throw new Error("WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH");
+  };
+  const expected = new Map();
+  for (const entry of inspected.entries) {
+    if (entry.name === inspected.root + "/") continue;
+    const relative = entry.name
+      .slice(inspected.root.length + 1)
+      .replace(/\/$/, "");
+    for (let parent = path.posix.dirname(relative); parent !== ".";) {
+      if (!expected.has(parent)) expected.set(parent, null);
+      parent = path.posix.dirname(parent);
+    }
+    expected.set(relative, entry.directory ? null : entry.data);
+  }
+  const stack = [{ directory: stage, relative: "" }];
+  const rootStat = fs.lstatSync(stage);
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) reject();
+  let seen = 0;
+  while (stack.length) {
+    const { directory, relative } = stack.pop();
+    const handle = fs.opendirSync(directory);
+    try {
+      for (let item = handle.readSync(); item; item = handle.readSync()) {
+        const key = relative ? relative + "/" + item.name : item.name;
+        if (!expected.has(key) || ++seen > expected.size) reject();
+        const target = path.join(directory, item.name);
+        const stat = fs.lstatSync(target);
+        const bytes = expected.get(key);
+        if (stat.isSymbolicLink()) reject();
+        if (bytes === null) {
+          if (!stat.isDirectory()) reject();
+          stack.push({ directory: target, relative: key });
+        } else {
+          if (
+            !stat.isFile() ||
+            stat.nlink !== 1 ||
+            stat.size !== bytes.length ||
+            !fs.readFileSync(target).equals(bytes)
+          )
+            reject();
+        }
+      }
+    } finally {
+      handle.closeSync();
+    }
+  }
+  if (seen !== expected.size) reject();
+  return { sourceTreeVerified: true, objects: seen };
+}
+
+// Re-inspection is read-only and must run under the same trusted local
+// transaction lock, prior to npm or other writes into the candidate.
+export function verifyWindowsStagedSource(archive, verifiedManifest, stage) {
+  const inspected = inspectWindowsRuntimeArchive(archive, verifiedManifest);
+  assertNoReleaseMarker(inspected);
+  const candidateName = new RegExp(
+    "^candidate-" + inspected.revision + "-[A-Za-z0-9]{6}$",
+  );
+  if (
+    typeof stage !== "string" ||
+    !path.isAbsolute(stage) ||
+    path.resolve(stage) !== stage ||
+    !candidateName.test(path.basename(stage))
+  )
+    throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
+  for (let current = stage; ; current = path.dirname(current)) {
+    const stat = fs.lstatSync(current);
+    if (!stat.isDirectory() || stat.isSymbolicLink())
+      throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
+    if (path.dirname(current) === current) break;
+  }
+  const canonical = fs.realpathSync.native(stage);
+  const normalize = (value) =>
+    process.platform === "win32" ? value.toLowerCase() : value;
+  if (normalize(canonical) !== normalize(stage))
+    throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
+  return {
+    ...verifyStageTree(inspected, stage),
+    revision: inspected.revision,
+    sequence: inspected.sequence,
+    protectedStageVerified: false,
+    runtimePreflightVerified: false,
+    activationAttempted: false,
+  };
+}
+
 // Local updater primitive only. The caller must independently verify the
 // signed manifest and ACL of the private staging root, hold the updater lock,
 // and never expose this path to a gateway caller. No activation or npm here.
@@ -31,15 +135,7 @@ export function materializeWindowsRuntimeArchive(
   if (normalize(canonical) !== normalize(privateStageRoot))
     throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
 
-  // A release marker is written only by the later finalization step.
-  if (
-    inspected.entries.some(
-      (entry) =>
-        entry.name.toLowerCase().replace(/\/$/, "") ===
-        inspected.root.toLowerCase() + "/.codebridge-release.json",
-    )
-  )
-    throw new Error("WINDOWS_UPDATE_RESERVED_MARKER");
+  assertNoReleaseMarker(inspected);
 
   const stage = fs.mkdtempSync(
     path.join(privateStageRoot, "candidate-" + inspected.revision + "-"),
@@ -65,7 +161,9 @@ export function materializeWindowsRuntimeArchive(
       files++;
     }
   }
+  const readback = verifyStageTree(inspected, stage);
   return {
+    ...readback,
     stage,
     revision: inspected.revision,
     sequence: inspected.sequence,
