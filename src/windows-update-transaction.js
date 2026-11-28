@@ -69,6 +69,8 @@ export async function runWindowsUpdateTransaction(adapter) {
         plan.sequence > baseline.sequence &&
         typeof plan.archiveSha256 === "string" &&
         DIGEST.test(plan.archiveSha256) &&
+        typeof plan.manifestSha256 === "string" &&
+        DIGEST.test(plan.manifestSha256) &&
         Number.isSafeInteger(plan.archiveBytes) &&
         plan.archiveBytes > 0,
       "WINDOWS_UPDATE_CANDIDATE_UNVERIFIED",
@@ -77,6 +79,7 @@ export async function runWindowsUpdateTransaction(adapter) {
     requireEvidence(
       releaseMatches(stage, plan) &&
         stage.archiveSha256 === plan.archiveSha256 &&
+        stage.manifestSha256 === plan.manifestSha256 &&
         stage.archiveBytes === plan.archiveBytes &&
         stage.archiveVerified === true &&
         stage.runtimePreflightVerified === true &&
@@ -93,7 +96,11 @@ export async function runWindowsUpdateTransaction(adapter) {
     // a sequence automatically after activation has been attempted.
     const reserved = await adapter.reserveSequence(baseline, plan);
     requireEvidence(
-      releaseMatches(reserved, plan) && reserved.durable === true,
+      releaseMatches(reserved, plan) &&
+        reserved.manifestSha256 === plan.manifestSha256 &&
+        reserved.archiveSha256 === plan.archiveSha256 &&
+        reserved.archiveBytes === plan.archiveBytes &&
+        reserved.durable === true,
       "WINDOWS_UPDATE_RESERVATION_UNVERIFIED",
     );
     let result;

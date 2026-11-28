@@ -17,6 +17,7 @@ const plan = {
   revision: "b".repeat(40),
   runningRevision: baseline.revision,
   archiveSha256: "c".repeat(64),
+  manifestSha256: "d".repeat(64),
   archiveBytes: 2048,
 };
 
@@ -175,4 +176,52 @@ test("a rolled-back baseline cannot replay the reserved sequence", async () => {
     /WINDOWS_UPDATE_BASELINE_UNVERIFIED/,
   );
   assert.equal(calls.includes("inspectSignedFeed"), false);
+});
+
+test("missing signed manifest identity prevents staging", async () => {
+  const { adapter, calls } = fixture({
+    inspectSignedFeed: async () => ({ ...plan, manifestSha256: undefined }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_CANDIDATE_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("prepareVerifiedCandidate"), false);
+});
+
+test("different manifest at staging prevents draining or reservation", async () => {
+  const { adapter, calls } = fixture({
+    prepareVerifiedCandidate: async () => ({
+      ...plan,
+      manifestSha256: "e".repeat(64),
+      archiveVerified: true,
+      runtimePreflightVerified: true,
+      protectedStageVerified: true,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_STAGE_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("drainJobs"), false);
+  assert.equal(calls.includes("reserveSequence"), false);
+});
+
+test("reservation must attest the same signed manifest and archive", async () => {
+  for (const mismatch of [
+    { manifestSha256: undefined },
+    { manifestSha256: "e".repeat(64) },
+    { archiveSha256: "e".repeat(64) },
+    { archiveBytes: plan.archiveBytes + 1 },
+  ]) {
+    const { adapter, calls } = fixture({
+      reserveSequence: async () => ({ ...plan, ...mismatch, durable: true }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_RESERVATION_UNVERIFIED/,
+    );
+    assert.equal(calls.includes("activatePreparedCandidate"), false);
+    assert.equal(calls.includes("resumeJobs"), false);
+  }
 });
