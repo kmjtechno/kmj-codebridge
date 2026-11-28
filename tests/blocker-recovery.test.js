@@ -852,15 +852,19 @@ test("connection doctor accepts expanded catalogs but keeps a hard bound", async
     { ...scope, clientVisibleTools },
     ["read"],
   );
-  assert.deepEqual(result.clientModelToolsMissing, []);
-  assert.equal(result.autonomousCodingProven, false);
+  assert.deepEqual(result.blockerRecovery.clientModelToolsMissing, []);
+  assert.equal(result.blockerRecovery.autonomousCodingProven, false);
   const oversized = [...clientVisibleTools, "tool_extra"];
   assert.throws(
     () => inspectBlockers({ clientVisibleTools: oversized }),
     /INVALID_CLIENT_TOOL_OBSERVATION/,
   );
   await assert.rejects(
-    dispatch("connection_doctor", { ...scope, clientVisibleTools: oversized }, ["read"]),
+    dispatch(
+      "connection_doctor",
+      { ...scope, clientVisibleTools: oversized },
+      ["read"],
+    ),
     /256|too_big|ZodError/i,
   );
 });
