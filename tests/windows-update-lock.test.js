@@ -37,10 +37,7 @@ test("failed transaction retains lock and prevents automatic retry", async (t) =
     }),
     /staging failed/,
   );
-  assert.equal(
-    fs.existsSync(path.join(root, "update-transaction.lock")),
-    true,
-  );
+  assert.equal(fs.existsSync(path.join(root, "update-transaction.lock")), true);
   await assert.rejects(
     withWindowsUpdateLock(root, () => assert.fail("stale lock bypassed")),
     /WINDOWS_UPDATE_LOCK_BUSY_OR_STALE/,
