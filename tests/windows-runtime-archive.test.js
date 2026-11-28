@@ -68,11 +68,7 @@ function fixture(extra = [], globalRevision = revision, lock = lockIdentity) {
   const tar = Buffer.concat([
     member("pax_global_header", "g", pax("comment", globalRevision)),
     member(root + "/", "5"),
-    member(
-      root + "/package.json",
-      "0",
-      JSON.stringify(packageIdentity),
-    ),
+    member(root + "/package.json", "0", JSON.stringify(packageIdentity)),
     member(root + "/package-lock.json", "0", JSON.stringify(lock)),
     member(root + "/src/", "5"),
     member(root + "/src/cli.js", "0", "console.log('fixture');"),
