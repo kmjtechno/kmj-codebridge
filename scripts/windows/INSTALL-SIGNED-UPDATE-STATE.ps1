@@ -7,7 +7,8 @@
 param(
   [switch]$Apply,
   [string]$Confirm = '',
-  [switch]$CheckAclContract
+  [switch]$CheckAclContract,
+  [switch]$PrepareWorkspace
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -69,7 +70,7 @@ function Assert-PlainDirectoryChain([IO.DirectoryInfo]$Directory) {
 
 # In-memory Windows-native test only; no path, files or privilege changes.
 if ($CheckAclContract) {
-  if ($Apply -or $Confirm) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
+  if ($Apply -or $Confirm -or $PrepareWorkspace) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
   $candidate = New-ProtectedAcl
   Assert-ProtectedAcl $candidate
   $untrusted = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
@@ -126,6 +127,39 @@ if ($matches.Count -eq 1) {
   Assert-PlainDirectoryChain ([IO.DirectoryInfo]::new($root))
   Assert-ProtectedAcl (Get-Acl -LiteralPath $root)
   Write-Output 'WINDOWS_UPDATE_STATE_ROOT=CREATED_PROTECTED'
+}
+# Opt-in workspace setup: fixed children, protected at creation, no arbitrary path.
+# The root and children remain distinct from the installed agent runtime.
+if ($PrepareWorkspace) {
+  if (-not $Apply -and $matches.Count -eq 0) {
+    Write-Output 'WINDOWS_UPDATE_WORKSPACE=ROOT_SETUP_REQUIRED'
+  } else {
+    Assert-PlainDirectoryChain ([IO.DirectoryInfo]::new($root))
+    Assert-ProtectedAcl (Get-Acl -LiteralPath $root)
+    foreach ($childName in @('downloads', 'stages')) {
+      $child = [IO.Path]::Combine($root, $childName)
+      $existing = @(Get-ChildItem -LiteralPath $root -Force |
+        Where-Object { $_.Name -ieq $childName })
+      if ($existing.Count -gt 1) { throw 'WINDOWS_UPDATE_WORKSPACE_COLLISION' }
+      if ($existing.Count -eq 1) {
+        if (-not ($existing[0] -is [IO.DirectoryInfo])) {
+          throw 'WINDOWS_UPDATE_WORKSPACE_COLLISION'
+        }
+        Assert-PlainDirectoryChain $existing[0]
+        Assert-ProtectedAcl (Get-Acl -LiteralPath $child)
+        Write-Output "WINDOWS_UPDATE_WORKSPACE_$($childName.ToUpperInvariant())=EXISTING_PROTECTED"
+      } elseif (-not $Apply) {
+        Write-Output "WINDOWS_UPDATE_WORKSPACE_$($childName.ToUpperInvariant())=ABSENT"
+      } else {
+        $childAcl = New-ProtectedAcl
+        Assert-ProtectedAcl $childAcl
+        [void][IO.Directory]::CreateDirectory($child, $childAcl)
+        Assert-PlainDirectoryChain ([IO.DirectoryInfo]::new($child))
+        Assert-ProtectedAcl (Get-Acl -LiteralPath $child)
+        Write-Output "WINDOWS_UPDATE_WORKSPACE_$($childName.ToUpperInvariant())=CREATED_PROTECTED"
+      }
+    }
+  }
 }
 Write-Output 'WINDOWS_UPDATE_TASK=NOT_INSTALLED'
 Write-Output 'WINDOWS_UPDATE_RUNTIME=NOT_CHANGED'

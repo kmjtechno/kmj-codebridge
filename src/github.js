@@ -257,7 +257,7 @@ export const githubDefinitions = {
   github_update_pull_request: {
     title: "Update GitHub pull request",
     description:
-      'Change the title, body, base branch or open/closed state of an existing pull request in an allowed repository. At least one of those fields is required. When expectedHeadSha is supplied the pull request is re-read immediately before the change and the call is refused if it is not open or its head moved. state "closed" additionally requires confirmClose: true. It never merges, approves or converts draft state.',
+      'Change the title, body, base branch or open/closed state of an existing pull request in an allowed repository. At least one of those fields is required. When expectedHeadSha is supplied the pull request is re-read immediately before the change and the call is refused if it is not open or its head moved. state "closed" additionally requires confirmClose: true. updateBranch: true is a separate exact-head action to request GitHub native synchronization of an in-repository feature branch with main; acceptance is not completion or CI evidence. It never merges, approves or converts draft state.',
     input: {
       repository: repoName,
       number: issueNumber,
@@ -267,6 +267,7 @@ export const githubDefinitions = {
       state: z.enum(["open", "closed"]).optional(),
       expectedHeadSha: commitSha.optional(),
       confirmClose: z.literal(true).optional(),
+      updateBranch: z.literal(true).optional(),
     },
     access: "write",
   },
@@ -411,6 +412,8 @@ export function createGitHubBridge(config) {
       return "pull_merge";
     if (method === "PATCH" && /^pulls\/\d+$/.test(suffix))
       return "pull_request_update";
+    if (method === "PUT" && /^pulls\/\d+\/update-branch$/.test(suffix))
+      return "pull_request_branch_sync";
     return "unknown";
   };
   const recentNativeWrite = (repository) => {
@@ -677,6 +680,22 @@ export function createGitHubBridge(config) {
         // unrecognized receipt must never be returned as a successful write
         // or invalidate cached reads. The remote side may have acted, so a
         // caller must independently reconcile before retrying a mutation.
+        // This endpoint acknowledges an asynchronous request, not a completed
+        // native mutation. Invalidate cached observations but never create a
+        // confirmed-write receipt or clear a prior authorization failure.
+        if (method === "PUT" && /^pulls\/\d+\/update-branch$/.test(suffix)) {
+          if (
+            response.status !== 202 ||
+            !value ||
+            typeof value !== "object" ||
+            Array.isArray(value) ||
+            value.message !== "Updating pull request branch"
+          )
+            fail("GITHUB_WRITE_RECEIPT_UNVERIFIED");
+          cacheEpoch++;
+          clearCache();
+          return value;
+        }
         if (!confirmedWriteReceipt(method, repository, suffix, value, body))
           fail("GITHUB_WRITE_RECEIPT_UNVERIFIED");
         if (latestWriteAttempts.get(repository) === writeAttempt) {
@@ -1462,6 +1481,39 @@ export function createGitHubBridge(config) {
       const changes = {};
       for (const field of ["title", "body", "base", "state"])
         if (a[field] !== undefined) changes[field] = a[field];
+      if (a.updateBranch === true) {
+        if (Object.keys(changes).length || a.confirmClose !== undefined)
+          fail("GITHUB_BRANCH_SYNC_MODE_CONFLICT");
+        if (!a.expectedHeadSha) fail("GITHUB_BRANCH_SYNC_HEAD_REQUIRED");
+        const pull = await request("GET", a.repository, `pulls/${a.number}`);
+        if (pull.state !== "open") fail("GITHUB_PULL_REQUEST_NOT_OPEN");
+        if (pull.head?.sha !== a.expectedHeadSha) fail("GITHUB_HEAD_MOVED");
+        const headRef = pull.head?.ref;
+        const base = pull.base;
+        if (
+          pull.head?.repo?.full_name !== a.repository ||
+          base?.repo?.full_name !== a.repository ||
+          base?.repo?.default_branch !== "main" ||
+          base?.ref !== "main" ||
+          !branchName.safeParse(headRef).success ||
+          headRef === "main" ||
+          headRef.startsWith("release/") ||
+          headRef.startsWith("releases/")
+        )
+          fail("GITHUB_BRANCH_SYNC_SCOPE_DENIED");
+        await request("PUT", a.repository, `pulls/${a.number}/update-branch`, {
+          expected_head_sha: a.expectedHeadSha,
+        });
+        // GitHub schedules the branch update asynchronously. A 2xx response
+        // cannot prove a new head, a successful merge, approval or CI.
+        return {
+          number: a.number,
+          requestedHead: a.expectedHeadSha,
+          state: "BRANCH_SYNC_ACCEPTED_UNVERIFIED",
+          branchUpdated: false,
+          ciVerified: false,
+        };
+      }
       if (Object.keys(changes).length === 0)
         fail("GITHUB_PULL_REQUEST_NO_CHANGES");
       // Closing is a lifecycle action: it must be stated explicitly, never implied.
