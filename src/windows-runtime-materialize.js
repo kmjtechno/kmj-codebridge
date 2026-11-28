@@ -17,11 +17,7 @@ export function materializeWindowsRuntimeArchive(
     path.resolve(privateStageRoot) !== privateStageRoot
   )
     throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
-  for (
-    let current = privateStageRoot;
-    ;
-    current = path.dirname(current)
-  ) {
+  for (let current = privateStageRoot; ; current = path.dirname(current)) {
     const stat = fs.lstatSync(current);
     if (!stat.isDirectory() || stat.isSymbolicLink())
       throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
