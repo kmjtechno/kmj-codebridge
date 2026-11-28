@@ -44,15 +44,19 @@ test("Windows stage inspection refuses arbitrary paths", windowsOnly, () => {
   assert.doesNotMatch(result.stdout, /PASS_READ_ONLY/);
 });
 
-test("Windows stage inspection cannot be combined with setup", windowsOnly, () => {
-  const result = run([
-    "-InspectCandidate",
-    "candidate-" + "a".repeat(40) + "-Ab12Cd",
-    "-Apply",
-    "-Confirm",
-    "OWNER_APPROVES_PROTECTED_UPDATE_STATE",
-  ]);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /WINDOWS_UPDATE_STATE_MODE_CONFLICT/);
-  assert.doesNotMatch(result.stdout, /CREATED_PROTECTED|PASS_READ_ONLY/);
-});
+test(
+  "Windows stage inspection cannot be combined with setup",
+  windowsOnly,
+  () => {
+    const result = run([
+      "-InspectCandidate",
+      "candidate-" + "a".repeat(40) + "-Ab12Cd",
+      "-Apply",
+      "-Confirm",
+      "OWNER_APPROVES_PROTECTED_UPDATE_STATE",
+    ]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /WINDOWS_UPDATE_STATE_MODE_CONFLICT/);
+    assert.doesNotMatch(result.stdout, /CREATED_PROTECTED|PASS_READ_ONLY/);
+  },
+);
