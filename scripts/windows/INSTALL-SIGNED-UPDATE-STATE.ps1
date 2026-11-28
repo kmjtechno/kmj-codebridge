@@ -8,7 +8,8 @@ param(
   [switch]$Apply,
   [string]$Confirm = '',
   [switch]$CheckAclContract,
-  [switch]$PrepareWorkspace
+  [switch]$PrepareWorkspace,
+  [string]$InspectCandidate = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -68,11 +69,63 @@ function Assert-PlainDirectoryChain([IO.DirectoryInfo]$Directory) {
   }
 }
 
+# Inspect each object independently. ACL snapshot only, not content identity.
+function Assert-StageObjectAcl([Security.AccessControl.FileSystemSecurity]$Acl) {
+  if (-not $Acl.AreAccessRulesCanonical) { throw 'WINDOWS_UPDATE_STAGE_ACL_UNTRUSTED' }
+  $owner = $Acl.GetOwner([Security.Principal.SecurityIdentifier])
+  if ($null -eq $owner -or $owner.Value -notin $trustedSids) {
+    throw 'WINDOWS_UPDATE_STAGE_OWNER_UNTRUSTED'
+  }
+  $rules = @($Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+  if ($rules.Count -ne 2) { throw 'WINDOWS_UPDATE_STAGE_ACL_UNTRUSTED' }
+  $seen = @()
+  foreach ($rule in $rules) {
+    $sid = $rule.IdentityReference.Value
+    if ($sid -notin $trustedSids -or $sid -in $seen -or
+        $rule.AccessControlType -ne $allow -or $rule.FileSystemRights -ne $rights -or
+        ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) {
+      throw 'WINDOWS_UPDATE_STAGE_ACL_UNTRUSTED'
+    }
+    $seen += $sid
+  }
+}
+
+function Assert-StageTree([IO.DirectoryInfo]$Candidate) {
+  Assert-PlainDirectoryChain $Candidate
+  $pending = [Collections.Generic.Queue[IO.FileSystemInfo]]::new()
+  $pending.Enqueue($Candidate)
+  $count = 0
+  while ($pending.Count -gt 0) {
+    $item = $pending.Dequeue()
+    $item.Refresh()
+    $count += 1
+    if ($count -gt 10001 -or -not $item.Exists -or
+        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw 'WINDOWS_UPDATE_STAGE_TREE_UNTRUSTED'
+    }
+    Assert-StageObjectAcl (Get-Acl -LiteralPath $item.FullName)
+    if ($item -is [IO.DirectoryInfo]) {
+      $remaining = 10001 - $count - $pending.Count
+      foreach ($entry in @(Get-ChildItem -LiteralPath $item.FullName -Force |
+          Select-Object -First ($remaining + 1))) {
+        if ($pending.Count -ge (10001 - $count)) {
+          throw 'WINDOWS_UPDATE_STAGE_TREE_UNTRUSTED'
+        }
+        $pending.Enqueue($entry)
+      }
+    } elseif (-not ($item -is [IO.FileInfo])) {
+      throw 'WINDOWS_UPDATE_STAGE_TREE_UNTRUSTED'
+    }
+  }
+  return $count
+}
+
 # In-memory Windows-native test only; no path, files or privilege changes.
 if ($CheckAclContract) {
-  if ($Apply -or $Confirm -or $PrepareWorkspace) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
+  if ($Apply -or $Confirm -or $PrepareWorkspace -or $InspectCandidate) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
   $candidate = New-ProtectedAcl
   Assert-ProtectedAcl $candidate
+  Assert-StageObjectAcl $candidate
   $untrusted = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
   $candidate.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
     $untrusted, $rights, $inherit, $propagation, $allow
@@ -80,8 +133,18 @@ if ($CheckAclContract) {
   $rejected = $false
   try { Assert-ProtectedAcl $candidate } catch { $rejected = $true }
   if (-not $rejected) { throw 'WINDOWS_UPDATE_STATE_ACL_TEST_FAILED' }
+  $rejected = $false
+  try { Assert-StageObjectAcl $candidate } catch { $rejected = $true }
+  if (-not $rejected) { throw 'WINDOWS_UPDATE_STAGE_ACL_TEST_FAILED' }
   Write-Output 'WINDOWS_UPDATE_STATE_ACL_CONTRACT=PASS'
   return
+}
+
+if ($InspectCandidate) {
+  if ($Apply -or $Confirm -or $PrepareWorkspace) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
+  if ($InspectCandidate -cnotmatch '^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$') {
+    throw 'WINDOWS_UPDATE_STAGE_NAME_UNTRUSTED'
+  }
 }
 
 if ($Apply -and $Confirm -cne 'OWNER_APPROVES_PROTECTED_UPDATE_STATE') {
@@ -160,6 +223,19 @@ if ($PrepareWorkspace) {
       }
     }
   }
+}
+if ($InspectCandidate) {
+  if ($matches.Count -ne 1) { throw 'WINDOWS_UPDATE_STAGE_ROOT_ABSENT' }
+  $stages = [IO.DirectoryInfo]::new([IO.Path]::Combine($root, 'stages'))
+  Assert-PlainDirectoryChain $stages
+  Assert-ProtectedAcl (Get-Acl -LiteralPath $stages.FullName)
+  $candidatePath = [IO.Path]::Combine($stages.FullName, $InspectCandidate)
+  $candidateDir = [IO.DirectoryInfo]::new($candidatePath)
+  $count = Assert-StageTree $candidateDir
+  Write-Output 'WINDOWS_UPDATE_STAGE_ACL=PASS_READ_ONLY'
+  Write-Output ('WINDOWS_UPDATE_STAGE_OBJECTS=' + $count)
+  Write-Output 'WINDOWS_UPDATE_STAGE_CONTENT_IDENTITY=NOT_ATTESTED'
+  Write-Output 'WINDOWS_UPDATE_RUNTIME_PREFLIGHT=NOT_ATTEMPTED'
 }
 Write-Output 'WINDOWS_UPDATE_TASK=NOT_INSTALLED'
 Write-Output 'WINDOWS_UPDATE_RUNTIME=NOT_CHANGED'
