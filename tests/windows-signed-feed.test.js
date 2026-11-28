@@ -4,6 +4,7 @@ import { generateKeyPairSync } from "node:crypto";
 import {
   inspectWindowsSignedFeed,
   planVerifiedWindowsRelease,
+  stageWindowsSignedRuntime,
 } from "../src/windows-signed-feed.js";
 
 const current = "a".repeat(40);
@@ -108,6 +109,23 @@ test("non-owner key is rejected locally before any feed request", async () => {
       runningRevision: current,
       trustedPublicKeyPem: publicKey.export({ type: "spki", format: "pem" }),
     }),
+    /WINDOWS_UPDATE_OWNER_KEY_UNTRUSTED/,
+  );
+});
+
+test("staging rejects an untrusted owner key before any filesystem use", async () => {
+  const { publicKey } = generateKeyPairSync("ed25519");
+  await assert.rejects(
+    stageWindowsSignedRuntime(
+      {
+        accepted,
+        runningRevision: current,
+        trustedPublicKeyPem: publicKey.export({ type: "spki", format: "pem" }),
+      },
+      null,
+      null,
+      null,
+    ),
     /WINDOWS_UPDATE_OWNER_KEY_UNTRUSTED/,
   );
 });

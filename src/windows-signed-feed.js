@@ -7,6 +7,7 @@ import {
   verifyReleaseManifest,
 } from "./update.js";
 import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
+import { materializeWindowsRuntimeArchive } from "./windows-runtime-materialize.js";
 
 const FEED = "https://kmjtechno.com/codebridge/releases/stable";
 const OWNER_KEY_ID = "kmj-release-2026";
@@ -173,7 +174,7 @@ export function assertWindowsCandidateUnchanged(expected, actual) {
 // verified private ACL-protected directory; no remotely selected paths.
 // A fresh signature and exact identity check precede archive download.
 // This does not materialize a runtime, run npm or activate any process.
-export async function prepareWindowsSignedRuntime(options, expected, workDir) {
+async function withVerifiedWindowsArchive(options, expected, workDir, use) {
   const { manifest, plan } = await readVerifiedWindowsFeed(options);
   assertWindowsCandidateUnchanged(expected, plan);
   if (manifest.bytes > 64 * 1024 * 1024)
@@ -181,14 +182,44 @@ export async function prepareWindowsSignedRuntime(options, expected, workDir) {
   const downloaded = await downloadVerifiedReleaseArchive(manifest, workDir);
   try {
     const archive = fs.readFileSync(downloaded.path);
-    const inspected = inspectWindowsRuntimeArchive(archive, manifest);
-    return {
-      ...plan,
-      archiveVerified: true,
-      root: inspected.root,
-      entries: inspected.entries,
-    };
+    return use(archive, manifest, plan);
   } finally {
     fs.unlinkSync(downloaded.path);
   }
+}
+
+export async function prepareWindowsSignedRuntime(options, expected, workDir) {
+  return withVerifiedWindowsArchive(
+    options,
+    expected,
+    workDir,
+    (archive, manifest, plan) => {
+      const inspected = inspectWindowsRuntimeArchive(archive, manifest);
+      return {
+        ...plan,
+        archiveVerified: true,
+        root: inspected.root,
+        entries: inspected.entries,
+      };
+    },
+  );
+}
+
+// Local-only composition. Both roots must be independently ACL-admitted and
+// the caller must hold the updater lock. This is not a task or activation API.
+export async function stageWindowsSignedRuntime(
+  options,
+  expected,
+  workDir,
+  privateStageRoot,
+) {
+  return withVerifiedWindowsArchive(
+    options,
+    expected,
+    workDir,
+    (archive, manifest, plan) => ({
+      ...plan,
+      ...materializeWindowsRuntimeArchive(archive, manifest, privateStageRoot),
+    }),
+  );
 }
