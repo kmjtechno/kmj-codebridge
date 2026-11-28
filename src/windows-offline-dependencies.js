@@ -93,10 +93,7 @@ export function installWindowsOfflineDependencies(
   const config = path.join(scratch, "empty.npmrc");
   fs.writeFileSync(config, "", { flag: "wx" });
   const systemRoot = process.env.SystemRoot;
-  if (
-    typeof systemRoot !== "string" ||
-    !/^[A-Za-z]:\\[^\\]+$/.test(systemRoot)
-  )
+  if (typeof systemRoot !== "string" || !/^[A-Za-z]:\\[^\\]+$/.test(systemRoot))
     reject();
   plainChain(systemRoot);
   const result = spawnSync(
