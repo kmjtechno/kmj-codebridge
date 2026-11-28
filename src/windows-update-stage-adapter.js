@@ -5,6 +5,7 @@ import {
   stageWindowsSignedRuntime,
 } from "./windows-signed-feed.js";
 import { withWindowsUpdateLock } from "./windows-update-lock.js";
+import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
 
 function workspaceChild(root, name) {
   const child = path.join(root, name);
@@ -37,5 +38,65 @@ export async function prepareLockedWindowsStage(privateRoot, loadTrustedState) {
     const plan = await inspectWindowsSignedFeed(options);
     if (plan.state === "CURRENT_ACCEPTED_REVISION") return plan;
     return stageWindowsSignedRuntime(options, plan, downloads, stages);
+  });
+}
+
+// Bind the staging transaction to the existing protected journal and a
+// fresh independently observed running process. The native local caller
+// must admit ACLs before invoking this entrypoint. No caller-provided
+// sequence floor, task activation, journal mutation or recovery action.
+export async function prepareJournalBoundWindowsStage(
+  privateRoot,
+  loadTrustedContext,
+) {
+  if (typeof loadTrustedContext !== "function")
+    throw new Error("WINDOWS_UPDATE_TRUSTED_STATE_LOADER_REQUIRED");
+  return withWindowsUpdateLock(privateRoot, async () => {
+    const downloads = workspaceChild(privateRoot, "downloads");
+    const stages = workspaceChild(privateRoot, "stages");
+    const before = readWindowsUpdateJournalFile(privateRoot);
+    const row = before.row;
+    if (row.state !== "READY")
+      throw new Error("WINDOWS_UPDATE_JOURNAL_RECONCILIATION_REQUIRED");
+    const context = await loadTrustedContext();
+    const health = context?.health;
+    if (
+      health?.authenticated !== true ||
+      health.processIdentityVerified !== true ||
+      health.catalogVerified !== true ||
+      health.freshObservationVerified !== true ||
+      health.device !== row.device ||
+      health.project !== row.project ||
+      health.revision !== row.active.revision ||
+      health.sequence !== row.active.sequence
+    )
+      throw new Error("WINDOWS_UPDATE_JOURNAL_HEALTH_MISMATCH");
+    const unchanged = () => {
+      const observed = readWindowsUpdateJournalFile(privateRoot);
+      if (observed.sha256 !== before.sha256)
+        throw new Error("WINDOWS_UPDATE_JOURNAL_CHANGED");
+    };
+    unchanged();
+    const options = {
+      trustedPublicKeyPem: context.trustedPublicKeyPem,
+      accepted: row.active,
+      runningRevision: health.revision,
+    };
+    const plan = await inspectWindowsSignedFeed(options);
+    unchanged();
+    const staged =
+      plan.state === "CURRENT_ACCEPTED_REVISION"
+        ? plan
+        : await stageWindowsSignedRuntime(options, plan, downloads, stages);
+    unchanged();
+    return {
+      ...staged,
+      journalSnapshotSha256: before.sha256,
+      journalScopeMatched: true,
+      journalDurabilityVerified: false,
+      protectedStageVerified: false,
+      runtimePreflightVerified: false,
+      activationAttempted: false,
+    };
   });
 }
