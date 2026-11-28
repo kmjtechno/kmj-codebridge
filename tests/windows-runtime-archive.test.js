@@ -5,7 +5,10 @@ import { gzipSync } from "node:zlib";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { materializeWindowsRuntimeArchive } from "../src/windows-runtime-materialize.js";
+import {
+  materializeWindowsRuntimeArchive,
+  verifyWindowsStagedSource,
+} from "../src/windows-runtime-materialize.js";
 import { inspectWindowsRuntimeArchive } from "../src/windows-runtime-archive.js";
 
 const revision = "a".repeat(40);
@@ -165,6 +168,8 @@ test("materialization uses a fresh stage without creating a release marker", (t)
   assert.notEqual(first.stage, second.stage);
   assert.equal(first.files, 3);
   assert.equal(first.materializationVerified, true);
+  assert.equal(first.sourceTreeVerified, true);
+  assert.equal(first.objects, 4);
   assert.equal(first.protectedStageVerified, false);
   assert.equal(first.activationAttempted, false);
   assert.equal(
@@ -265,4 +270,47 @@ test("reject inconsistent or unpinned runtime dependencies", () => {
       /WINDOWS_UPDATE_ARCHIVE_REJECTED/,
     );
   }
+});
+
+test("stage readback rejects changed, missing and extra source files", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-stage-test-"),
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const { archive, manifest } = fixture();
+  const fresh = () =>
+    materializeWindowsRuntimeArchive(archive, manifest, parent).stage;
+  const clean = fresh();
+  const receipt = verifyWindowsStagedSource(archive, manifest, clean);
+  assert.equal(receipt.sourceTreeVerified, true);
+  assert.equal(receipt.protectedStageVerified, false);
+  assert.equal(receipt.runtimePreflightVerified, false);
+  const changed = fresh();
+  fs.writeFileSync(path.join(changed, "src", "cli.js"), "changed");
+  const missing = fresh();
+  fs.unlinkSync(path.join(missing, "src", "cli.js"));
+  const extra = fresh();
+  fs.writeFileSync(path.join(extra, "unexpected.js"), "extra");
+  for (const stage of [changed, missing, extra]) {
+    assert.throws(
+      () => verifyWindowsStagedSource(archive, manifest, stage),
+      /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/,
+    );
+  }
+});
+
+test("stage readback rejects linked source even with identical bytes", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-stage-test-"),
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const { archive, manifest } = fixture();
+  const { stage } = materializeWindowsRuntimeArchive(archive, manifest, parent);
+  const original = path.join(stage, "src", "cli.js");
+  const link = path.join(parent, "linked.js");
+  fs.linkSync(original, link);
+  assert.throws(
+    () => verifyWindowsStagedSource(archive, manifest, stage),
+    /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/,
+  );
 });
