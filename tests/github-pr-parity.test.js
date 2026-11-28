@@ -390,3 +390,122 @@ test("closing a pull request needs explicit confirmation and no network call is 
     /GITHUB_PULL_REQUEST_NO_CHANGES/,
   );
 });
+
+test("native branch sync is exact-head and never claims completion", async (t) => {
+  const repo = { full_name: repository, default_branch: "main" };
+  const calls = mockFetch(t, (c) =>
+    c.method === "GET"
+      ? json({
+          state: "open",
+          head: { sha: head, ref: "feat/test", repo },
+          base: { ref: "main", repo },
+        })
+      : json({ message: "Updating pull request branch" }, 202),
+  );
+  const dispatch = bridge(t);
+  const input = { repository, number: 7, updateBranch: true };
+  await assert.rejects(
+    dispatch("github_update_pull_request", input),
+    /GITHUB_BRANCH_SYNC_HEAD_REQUIRED/,
+  );
+  await assert.rejects(
+    dispatch("github_update_pull_request", {
+      ...input,
+      expectedHeadSha: head,
+      title: "T",
+    }),
+    /GITHUB_BRANCH_SYNC_MODE_CONFLICT/,
+  );
+  assert.equal(calls.length, 0);
+  await assert.rejects(
+    dispatch("github_update_pull_request", {
+      ...input,
+      expectedHeadSha: "b".repeat(40),
+    }),
+    /GITHUB_HEAD_MOVED/,
+  );
+  const result = await dispatch("github_update_pull_request", {
+    ...input,
+    expectedHeadSha: head,
+  });
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ["GET", "GET", "PUT"],
+  );
+  assert.match(calls.at(-1).url, /pulls\/7\/update-branch$/);
+  assert.deepEqual(calls.at(-1).body, { expected_head_sha: head });
+  assert.deepEqual(result, {
+    number: 7,
+    requestedHead: head,
+    state: "BRANCH_SYNC_ACCEPTED_UNVERIFIED",
+    branchUpdated: false,
+    ciVerified: false,
+  });
+});
+
+test("native branch sync refuses forks, protected targets and closed PRs", async (t) => {
+  const repo = { full_name: repository, default_branch: "main" };
+  const pull = {
+    state: "open",
+    head: { sha: head, ref: "feat/test", repo },
+    base: { ref: "main", repo },
+  };
+  let current = pull;
+  const calls = mockFetch(t, () => json(current));
+  const dispatch = bridge(t);
+  const input = {
+    repository,
+    number: 7,
+    updateBranch: true,
+    expectedHeadSha: head,
+  };
+  for (const candidate of [
+    { ...pull, head: { ...pull.head, repo: { full_name: "other/repo" } } },
+    { ...pull, head: { ...pull.head, ref: "main" } },
+    { ...pull, head: { ...pull.head, ref: "release/47" } },
+    { ...pull, base: { ...pull.base, ref: "other" } },
+  ]) {
+    current = candidate;
+    await assert.rejects(
+      dispatch("github_update_pull_request", input),
+      /GITHUB_BRANCH_SYNC_SCOPE_DENIED/,
+    );
+  }
+  current = { ...pull, state: "closed" };
+  await assert.rejects(
+    dispatch("github_update_pull_request", input),
+    /GITHUB_PULL_REQUEST_NOT_OPEN/,
+  );
+  assert.equal(calls.length, 5);
+  assert.ok(calls.every((c) => c.method === "GET"));
+});
+
+test("native branch sync rejects malformed asynchronous receipts", async (t) => {
+  const repo = { full_name: repository, default_branch: "main" };
+  let receipt = json({ message: "Updating pull request branch" });
+  mockFetch(t, (c) =>
+    c.method === "GET"
+      ? json({
+          state: "open",
+          head: { sha: head, ref: "feat/test", repo },
+          base: { ref: "main", repo },
+        })
+      : receipt,
+  );
+  const dispatch = bridge(t);
+  const input = {
+    repository,
+    number: 7,
+    updateBranch: true,
+    expectedHeadSha: head,
+  };
+  await assert.rejects(
+    dispatch("github_update_pull_request", input),
+    /GITHUB_WRITE_RECEIPT_UNVERIFIED/,
+  );
+  receipt = json({ message: "unknown" }, 202);
+  await assert.rejects(
+    dispatch("github_update_pull_request", input),
+    /GITHUB_WRITE_RECEIPT_UNVERIFIED/,
+  );
+});
