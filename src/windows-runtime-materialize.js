@@ -28,7 +28,7 @@ function verifyStageTree(inspected, stage) {
     const relative = entry.name
       .slice(inspected.root.length + 1)
       .replace(/\/$/, "");
-    for (let parent = path.posix.dirname(relative); parent !== "."; ) {
+    for (let parent = path.posix.dirname(relative); parent !== ".";) {
       if (!expected.has(parent)) expected.set(parent, null);
       parent = path.posix.dirname(parent);
     }
