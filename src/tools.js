@@ -2360,7 +2360,7 @@ export const definitions = {
       // Optional observations from the client are advisory, not host-verified.
       clientVisibleTools: z
         .array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/))
-        .max(120)
+        .max(256)
         .optional(),
       ciObservation: z
         .enum([

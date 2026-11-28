@@ -144,7 +144,7 @@ export function inspectBlockers({
   if (
     clientVisibleTools !== null &&
     (!Array.isArray(clientVisibleTools) ||
-      clientVisibleTools.length > 120 ||
+      clientVisibleTools.length > 256 ||
       !clientVisibleTools.every(
         (name) =>
           typeof name === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(name),

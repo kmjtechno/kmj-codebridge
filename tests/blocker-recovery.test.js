@@ -838,3 +838,31 @@ test("coding recovery respects the approved native-only route and still requires
   assert.equal(report.autonomousCodingProven, false);
   assert.equal(report.taskActuallyClaimed, false);
 });
+
+test("expanded tool catalogs retain a hard bound", async (t) => {
+  const { dispatch, scope } = fixture(t);
+  const clientVisibleTools = [
+    "local_model_status",
+    "local_model_generate",
+    "autopilot_local_draft",
+    ...Array.from({ length: 253 }, (_, i) => `tool_${i}`),
+  ];
+  const result = await dispatch(
+    "connection_doctor",
+    { ...scope, clientVisibleTools },
+    ["read"],
+  );
+  assert.deepEqual(result.blockerRecovery.clientModelToolsMissing, []);
+  assert.equal(result.blockerRecovery.autonomousCodingProven, false);
+  const oversized = [...clientVisibleTools, "tool_extra"];
+  assert.throws(
+    () => inspectBlockers({ clientVisibleTools: oversized }),
+    /INVALID_CLIENT_TOOL_OBSERVATION/,
+  );
+  await assert.rejects(
+    dispatch("connection_doctor", { ...scope, clientVisibleTools: oversized }, [
+      "read",
+    ]),
+    /256|too_big|ZodError/i,
+  );
+});
