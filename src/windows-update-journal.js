@@ -1,0 +1,98 @@
+import { z } from "zod";
+
+const sequence = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const revision = z.string().regex(/^[a-f0-9]{40}$/);
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const scope = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const release = z.object({ sequence, revision }).strict();
+const candidate = release
+  .extend({
+    archiveSha256: digest,
+    manifestSha256: digest,
+    archiveBytes: sequence.max(64 * 1024 * 1024),
+  })
+  .strict();
+const base = z.object({
+  schema: z.literal(1),
+  device: scope,
+  project: scope,
+  active: release,
+  highestAcceptedSequence: sequence,
+});
+const ready = base.extend({ state: z.literal("READY") }).strict();
+const pending = base
+  .extend({ state: z.literal("PENDING"), candidate })
+  .strict();
+const rolledBack = base
+  .extend({ state: z.literal("ROLLED_BACK"), candidate })
+  .strict();
+const journal = z.discriminatedUnion("state", [ready, pending, rolledBack]);
+
+function reject() {
+  throw new Error("WINDOWS_UPDATE_JOURNAL_INVALID");
+}
+
+// Pure local state contract. Parsing is not proof of the origin, ACL,
+// authenticity or durability of any file. A native storage adapter must
+// independently admit the protected root and commit/read back every record.
+export function parseWindowsUpdateJournal(value) {
+  const parsed = journal.safeParse(value);
+  if (!parsed.success) reject();
+  const row = parsed.data;
+  if (row.state === "READY") {
+    if (row.highestAcceptedSequence !== row.active.sequence) reject();
+  } else if (
+    row.highestAcceptedSequence !== row.candidate.sequence ||
+    row.candidate.sequence <= row.active.sequence ||
+    row.candidate.revision === row.active.revision
+  ) {
+    reject();
+  }
+  return row;
+}
+
+// Reservation consumes the sequence before process activation. A pending
+// or rolled-back journal cannot be silently reset or retried.
+export function reserveWindowsUpdateJournal(value, next) {
+  const row = parseWindowsUpdateJournal(value);
+  const parsed = candidate.safeParse(next);
+  if (
+    row.state !== "READY" ||
+    !parsed.success ||
+    parsed.data.sequence <= row.highestAcceptedSequence ||
+    parsed.data.revision === row.active.revision
+  )
+    reject();
+  return parseWindowsUpdateJournal({
+    ...row,
+    state: "PENDING",
+    candidate: parsed.data,
+    highestAcceptedSequence: parsed.data.sequence,
+  });
+}
+
+// The trusted local adapter must supply independent process/health evidence.
+// This function only checks exact identity and legal state transitions.
+export function finishWindowsUpdateJournal(value, outcome) {
+  const row = parseWindowsUpdateJournal(value);
+  if (row.state !== "PENDING") reject();
+  if (outcome?.state !== "ACTIVATED" && outcome?.state !== "ROLLED_BACK")
+    reject();
+  const target = outcome.state === "ACTIVATED" ? row.candidate : row.active;
+  if (
+    outcome.active?.sequence !== target.sequence ||
+    outcome.active?.revision !== target.revision ||
+    outcome.device !== row.device ||
+    outcome.project !== row.project
+  )
+    reject();
+  if (outcome.state === "ROLLED_BACK") {
+    return parseWindowsUpdateJournal({ ...row, state: "ROLLED_BACK" });
+  }
+  const { candidate: accepted, ...rest } = row;
+  return parseWindowsUpdateJournal({
+    ...rest,
+    state: "READY",
+    active: { sequence: accepted.sequence, revision: accepted.revision },
+  });
+}

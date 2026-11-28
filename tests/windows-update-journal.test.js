@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  finishWindowsUpdateJournal,
+  parseWindowsUpdateJournal,
+  reserveWindowsUpdateJournal,
+} from "../src/windows-update-journal.js";
+
+const baseline = {
+  schema: 1,
+  state: "READY",
+  device: "studio",
+  project: "calibration",
+  active: { sequence: 42, revision: "a".repeat(40) },
+  highestAcceptedSequence: 42,
+};
+const candidate = {
+  sequence: 43,
+  revision: "b".repeat(40),
+  archiveSha256: "c".repeat(64),
+  manifestSha256: "d".repeat(64),
+  archiveBytes: 2048,
+};
+const outcome = {
+  device: baseline.device,
+  project: baseline.project,
+  state: "ACTIVATED",
+  active: candidate,
+};
+
+test("journal reserves exact signed identity before changing active runtime", () => {
+  const pending = reserveWindowsUpdateJournal(baseline, candidate);
+  assert.equal(pending.state, "PENDING");
+  assert.equal(pending.highestAcceptedSequence, 43);
+  assert.deepEqual(pending.active, baseline.active);
+  assert.deepEqual(pending.candidate, candidate);
+  const result = finishWindowsUpdateJournal(pending, outcome);
+  assert.equal(result.state, "READY");
+  assert.deepEqual(result.active, {
+    sequence: 43,
+    revision: candidate.revision,
+  });
+  assert.equal(result.highestAcceptedSequence, 43);
+  assert.equal("candidate" in result, false);
+});
+
+test("rollback retains consumed sequence and signed candidate identity", () => {
+  const pending = reserveWindowsUpdateJournal(baseline, candidate);
+  const result = finishWindowsUpdateJournal(pending, {
+    ...outcome,
+    state: "ROLLED_BACK",
+    active: baseline.active,
+  });
+  assert.equal(result.state, "ROLLED_BACK");
+  assert.equal(result.highestAcceptedSequence, 43);
+  assert.deepEqual(result.active, baseline.active);
+  assert.deepEqual(result.candidate, candidate);
+  for (const value of [pending, result]) {
+    assert.throws(
+      () => reserveWindowsUpdateJournal(value, candidate),
+      /WINDOWS_UPDATE_JOURNAL_INVALID/,
+    );
+  }
+});
+
+test("journal rejects ambiguous state and invalid scope or watermark", () => {
+  for (const value of [
+    { ...baseline, highestAcceptedSequence: 43 },
+    { ...baseline, device: "../other" },
+    { ...baseline, state: "PENDING" },
+    { ...baseline, durable: true },
+    { ...baseline, schema: 2 },
+  ]) {
+    assert.throws(
+      () => parseWindowsUpdateJournal(value),
+      /WINDOWS_UPDATE_JOURNAL_INVALID/,
+    );
+  }
+  for (const next of [
+    { ...candidate, sequence: 42 },
+    { ...candidate, revision: baseline.active.revision },
+    { ...candidate, manifestSha256: "" },
+  ]) {
+    assert.throws(
+      () => reserveWindowsUpdateJournal(baseline, next),
+      /WINDOWS_UPDATE_JOURNAL_INVALID/,
+    );
+  }
+});
+
+test("completion refuses wrong runtime or project and duplicate outcomes", () => {
+  const pending = reserveWindowsUpdateJournal(baseline, candidate);
+  for (const value of [
+    { ...outcome, active: baseline.active },
+    { ...outcome, device: "other" },
+    { ...outcome, project: "other" },
+    { ...outcome, state: "ROLLED_BACK" },
+  ]) {
+    assert.throws(
+      () => finishWindowsUpdateJournal(pending, value),
+      /WINDOWS_UPDATE_JOURNAL_INVALID/,
+    );
+  }
+  assert.throws(
+    () => finishWindowsUpdateJournal(baseline, outcome),
+    /WINDOWS_UPDATE_JOURNAL_INVALID/,
+  );
+});

@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
+import path from "node:path";
 import {
   inspectWindowsSignedFeed,
   planVerifiedWindowsRelease,
   stageWindowsSignedRuntime,
+  verifyWindowsSignedStage,
 } from "../src/windows-signed-feed.js";
 
 const current = "a".repeat(40);
@@ -125,6 +127,38 @@ test("staging rejects an untrusted owner key before any filesystem use", async (
       null,
       null,
       null,
+    ),
+    /WINDOWS_UPDATE_OWNER_KEY_UNTRUSTED/,
+  );
+});
+
+test("signed stage readback refuses paths and mismatched candidates", async () => {
+  const root = path.resolve("private-stages");
+  for (const name of [
+    "../candidate-" + next + "-Ab12Cd",
+    "candidate-" + current + "-Ab12Cd",
+    "candidate-" + next + "-Ab12Cd/child",
+  ]) {
+    await assert.rejects(
+      verifyWindowsSignedStage(null, { revision: next }, null, root, name),
+      /WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED/,
+    );
+  }
+});
+
+test("signed stage readback authenticates before opening stage", async () => {
+  const { publicKey } = generateKeyPairSync("ed25519");
+  await assert.rejects(
+    verifyWindowsSignedStage(
+      {
+        accepted,
+        runningRevision: current,
+        trustedPublicKeyPem: publicKey.export({ type: "spki", format: "pem" }),
+      },
+      { revision: next },
+      null,
+      path.resolve("private-stages"),
+      "candidate-" + next + "-Ab12Cd",
     ),
     /WINDOWS_UPDATE_OWNER_KEY_UNTRUSTED/,
   );
