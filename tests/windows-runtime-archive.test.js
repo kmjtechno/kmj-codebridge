@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { materializeWindowsRuntimeArchive } from "../src/windows-runtime-materialize.js";
 import { inspectWindowsRuntimeArchive } from "../src/windows-runtime-archive.js";
 
 const revision = "a".repeat(40);
@@ -125,4 +129,83 @@ test("only local PAX path overrides are accepted; size override is refused", () 
     member("placeholder", "0", "x"),
   ]);
   assert.throws(() => inspectWindowsRuntimeArchive(bad.archive, bad.manifest));
+});
+
+test("materialization uses a fresh stage without creating a release marker", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-stage-test-"),
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const { archive, manifest } = fixture();
+  const first = materializeWindowsRuntimeArchive(archive, manifest, parent);
+  const second = materializeWindowsRuntimeArchive(archive, manifest, parent);
+  assert.notEqual(first.stage, second.stage);
+  assert.equal(first.files, 2);
+  assert.equal(first.materializationVerified, true);
+  assert.equal(first.protectedStageVerified, false);
+  assert.equal(first.activationAttempted, false);
+  assert.equal(
+    fs.readFileSync(path.join(first.stage, "src", "cli.js"), "utf8"),
+    "console.log('fixture');",
+  );
+  assert.equal(
+    fs.existsSync(path.join(first.stage, ".codebridge-release.json")),
+    false,
+  );
+});
+
+test("reject an invalid archive or reserved marker before writing a stage", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-stage-test-"),
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const { archive, manifest } = fixture();
+  assert.throws(() =>
+    materializeWindowsRuntimeArchive(
+      archive,
+      { ...manifest, sha256: "b".repeat(64) },
+      parent,
+    ),
+  );
+  const reserved = fixture([
+    member(root + "/.CODEBRIDGE-RELEASE.JSON", "0", "{}"),
+  ]);
+  assert.throws(
+    () =>
+      materializeWindowsRuntimeArchive(
+        reserved.archive,
+        reserved.manifest,
+        parent,
+      ),
+    /WINDOWS_UPDATE_RESERVED_MARKER/,
+  );
+  assert.deepEqual(fs.readdirSync(parent), []);
+});
+
+test("reject a missing or linked staging root", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-stage-test-"),
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const { archive, manifest } = fixture();
+  assert.throws(() =>
+    materializeWindowsRuntimeArchive(
+      archive,
+      manifest,
+      path.join(parent, "missing"),
+    ),
+  );
+  const target = path.join(parent, "target");
+  const alias = path.join(parent, "alias");
+  fs.mkdirSync(target);
+  fs.symlinkSync(
+    target,
+    alias,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  assert.throws(
+    () => materializeWindowsRuntimeArchive(archive, manifest, alias),
+    /WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED/,
+  );
+  assert.deepEqual(fs.readdirSync(target), []);
 });
