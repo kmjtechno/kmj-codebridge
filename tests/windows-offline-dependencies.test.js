@@ -37,7 +37,8 @@ test("invalid candidate is rejected before filesystem or npm execution", () => {
 
 test("offline npm rejects an aliased user and global configuration path", () => {
   assert.throws(
-    () => windowsOfflineNpmArguments("npm-cli.js", "cache", "config", "./config"),
+    () =>
+      windowsOfflineNpmArguments("npm-cli.js", "cache", "config", "./config"),
     /WINDOWS_UPDATE_DEPENDENCY_INSTALL_UNVERIFIED/,
   );
 });
