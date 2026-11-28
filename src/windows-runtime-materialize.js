@@ -18,7 +18,7 @@ function assertNoReleaseMarker(inspected) {
     throw new Error("WINDOWS_UPDATE_RESERVED_MARKER");
 }
 
-function verifyStageTree(inspected, stage) {
+function verifyStageTree(inspected, stage, afterInstall = false) {
   const reject = () => {
     throw new Error("WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH");
   };
@@ -34,6 +34,14 @@ function verifyStageTree(inspected, stage) {
     }
     expected.set(relative, entry.directory ? null : entry.data);
   }
+  if (
+    afterInstall &&
+    [...expected.keys()].some(
+      (key) => key.split("/")[0].toLowerCase() === "node_modules",
+    )
+  )
+    reject();
+  let dependencyRootSeen = false;
   const stack = [{ directory: stage, relative: "" }];
   const rootStat = fs.lstatSync(stage);
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) reject();
@@ -44,6 +52,13 @@ function verifyStageTree(inspected, stage) {
     try {
       for (let item = handle.readSync(); item; item = handle.readSync()) {
         const key = relative ? relative + "/" + item.name : item.name;
+        if (afterInstall && key === "node_modules") {
+          const stat = fs.lstatSync(path.join(stage, key));
+          if (dependencyRootSeen || !stat.isDirectory() || stat.isSymbolicLink())
+            reject();
+          dependencyRootSeen = true;
+          continue;
+        }
         if (!expected.has(key) || ++seen > expected.size) reject();
         const target = path.join(directory, item.name);
         const stat = fs.lstatSync(target);
@@ -66,13 +81,13 @@ function verifyStageTree(inspected, stage) {
       handle.closeSync();
     }
   }
-  if (seen !== expected.size) reject();
+  if (seen !== expected.size || (afterInstall && !dependencyRootSeen)) reject();
   return { sourceTreeVerified: true, objects: seen };
 }
 
 // Re-inspection is read-only and must run under the same trusted local
 // transaction lock, prior to npm or other writes into the candidate.
-export function verifyWindowsStagedSource(archive, verifiedManifest, stage) {
+function verifyExistingStage(archive, verifiedManifest, stage, afterInstall) {
   const inspected = inspectWindowsRuntimeArchive(archive, verifiedManifest);
   assertNoReleaseMarker(inspected);
   const candidateName = new RegExp(
@@ -82,6 +97,7 @@ export function verifyWindowsStagedSource(archive, verifiedManifest, stage) {
     typeof stage !== "string" ||
     !path.isAbsolute(stage) ||
     path.resolve(stage) !== stage ||
+    path.basename(stage).length !== 57 ||
     !candidateName.test(path.basename(stage))
   )
     throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
@@ -97,12 +113,32 @@ export function verifyWindowsStagedSource(archive, verifiedManifest, stage) {
   if (normalize(canonical) !== normalize(stage))
     throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
   return {
-    ...verifyStageTree(inspected, stage),
+    ...verifyStageTree(inspected, stage, afterInstall),
     revision: inspected.revision,
     sequence: inspected.sequence,
     protectedStageVerified: false,
     runtimePreflightVerified: false,
     activationAttempted: false,
+  };
+}
+
+export function verifyWindowsStagedSource(archive, verifiedManifest, stage) {
+  return verifyExistingStage(archive, verifiedManifest, stage, false);
+}
+
+// The sole permitted derived root is the exact top-level node_modules
+// directory. Its inventory and content need separate verification under
+// the native protected lock. Never grant runtime or activation credit here.
+export function verifyWindowsPostInstallSource(
+  archive,
+  verifiedManifest,
+  stage,
+) {
+  return {
+    ...verifyExistingStage(archive, verifiedManifest, stage, true),
+    postInstallSourceVerified: true,
+    dependencyContentVerified: false,
+    dependencyInventoryVerified: false,
   };
 }
 
