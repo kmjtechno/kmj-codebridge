@@ -6,6 +6,18 @@ import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
 // Re-read the complete tree before dependency installation. No symlink,
 // hardlink, unexpected file or case alias may stand in for signed source.
 // This is not native ACL verification, process health or activation.
+function assertNoReleaseMarker(inspected) {
+  // A release marker is written only by the later finalization step.
+  if (
+    inspected.entries.some(
+      (entry) =>
+        entry.name.toLowerCase().replace(/\/$/, "") ===
+        inspected.root.toLowerCase() + "/.codebridge-release.json",
+    )
+  )
+    throw new Error("WINDOWS_UPDATE_RESERVED_MARKER");
+}
+
 function verifyStageTree(inspected, stage) {
   const reject = () => {
     throw new Error("WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH");
@@ -15,7 +27,7 @@ function verifyStageTree(inspected, stage) {
     if (entry.name === inspected.root + "/") continue;
     const relative = entry.name
       .slice(inspected.root.length + 1)
-      .replace(/\\/$/, "");
+      .replace(/\/$/, "");
     for (let parent = path.posix.dirname(relative); parent !== "."; ) {
       if (!expected.has(parent)) expected.set(parent, null);
       parent = path.posix.dirname(parent);
@@ -62,13 +74,15 @@ function verifyStageTree(inspected, stage) {
 // transaction lock, prior to npm or other writes into the candidate.
 export function verifyWindowsStagedSource(archive, verifiedManifest, stage) {
   const inspected = inspectWindowsRuntimeArchive(archive, verifiedManifest);
+  assertNoReleaseMarker(inspected);
+  const candidateName = new RegExp(
+    "^candidate-" + inspected.revision + "-[A-Za-z0-9]{6}$",
+  );
   if (
     typeof stage !== "string" ||
     !path.isAbsolute(stage) ||
     path.resolve(stage) !== stage ||
-    !new RegExp(
-      "^candidate-" + inspected.revision + "-[A-Za-z0-9]{6}$",
-    ).test(path.basename(stage))
+    !candidateName.test(path.basename(stage))
   )
     throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
   for (let current = stage; ; current = path.dirname(current)) {
@@ -121,15 +135,7 @@ export function materializeWindowsRuntimeArchive(
   if (normalize(canonical) !== normalize(privateStageRoot))
     throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
 
-  // A release marker is written only by the later finalization step.
-  if (
-    inspected.entries.some(
-      (entry) =>
-        entry.name.toLowerCase().replace(/\/$/, "") ===
-        inspected.root.toLowerCase() + "/.codebridge-release.json",
-    )
-  )
-    throw new Error("WINDOWS_UPDATE_RESERVED_MARKER");
+  assertNoReleaseMarker(inspected);
 
   const stage = fs.mkdtempSync(
     path.join(privateStageRoot, "candidate-" + inspected.revision + "-"),
