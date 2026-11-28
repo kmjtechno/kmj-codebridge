@@ -24,7 +24,13 @@ function plainChain(directory) {
 
 // Fixed invocation contract. No registry fallback, package scripts, bin
 // links, network access, shell or inherited npm/user configuration.
-export function windowsOfflineNpmArguments(cli, cache, config) {
+export function windowsOfflineNpmArguments(cli, cache, userConfig, globalConfig) {
+  const normalize = (value) =>
+    process.platform === "win32" ? value.toLowerCase() : value;
+  if (
+    normalize(path.resolve(userConfig)) === normalize(path.resolve(globalConfig))
+  )
+    reject();
   return [
     cli,
     "ci",
@@ -36,8 +42,8 @@ export function windowsOfflineNpmArguments(cli, cache, config) {
     "--no-fund",
     "--registry=https://registry.npmjs.org/",
     "--cache=" + cache,
-    "--userconfig=" + config,
-    "--globalconfig=" + config,
+    "--userconfig=" + userConfig,
+    "--globalconfig=" + globalConfig,
   ];
 }
 
@@ -72,8 +78,10 @@ export function installWindowsOfflineDependencies(
     plainChain(directory);
   const inspected = inspectWindowsRuntimeArchive(archive, verifiedManifest);
   if (
-    inspected.entries.some((entry) =>
-      entry.name.toLowerCase().split("/").includes(".npmrc"),
+    inspected.entries.some(
+      (entry) =>
+        entry.name.toLowerCase().split("/").includes(".npmrc") ||
+        entry.name.toLowerCase().split("/")[1] === "node_modules",
     )
   )
     reject();
@@ -90,15 +98,17 @@ export function installWindowsOfflineDependencies(
   // A new private scratch directory, never a caller-provided config or
   // user profile. Preserve failure evidence; no recursive cleanup here.
   const scratch = fs.mkdtempSync(path.join(downloads, "npm-preflight-"));
-  const config = path.join(scratch, "empty.npmrc");
-  fs.writeFileSync(config, "", { flag: "wx" });
+  const userConfig = path.join(scratch, "user.npmrc");
+  const globalConfig = path.join(scratch, "global.npmrc");
+  fs.writeFileSync(userConfig, "", { flag: "wx" });
+  fs.writeFileSync(globalConfig, "", { flag: "wx" });
   const systemRoot = process.env.SystemRoot;
   if (typeof systemRoot !== "string" || !/^[A-Za-z]:\\[^\\]+$/.test(systemRoot))
     reject();
   plainChain(systemRoot);
   const result = spawnSync(
     node,
-    windowsOfflineNpmArguments(cli, cache, config),
+    windowsOfflineNpmArguments(cli, cache, userConfig, globalConfig),
     {
       cwd: stage,
       timeout: 120000,
