@@ -39,15 +39,37 @@ function pax(key, value) {
   return String(length) + row;
 }
 
-function fixture(extra = [], globalRevision = revision) {
+const packageIdentity = {
+  name: "@kmjtechno/codebridge",
+  version: "0.3.2",
+  type: "module",
+  codebridgeAgentUpdateProtocol: 1,
+  dependencies: { fixture: "1.0.0" },
+};
+const lockIdentity = {
+  name: packageIdentity.name,
+  version: packageIdentity.version,
+  lockfileVersion: 3,
+  packages: {
+    "": {
+      name: packageIdentity.name,
+      version: packageIdentity.version,
+      dependencies: packageIdentity.dependencies,
+    },
+    "node_modules/fixture": {
+      version: "1.0.0",
+      resolved: "https://registry.npmjs.org/fixture/-/fixture-1.0.0.tgz",
+      integrity: "sha512-" + "A".repeat(86) + "==",
+    },
+  },
+};
+
+function fixture(extra = [], globalRevision = revision, lock = lockIdentity) {
   const tar = Buffer.concat([
     member("pax_global_header", "g", pax("comment", globalRevision)),
     member(root + "/", "5"),
-    member(
-      root + "/package.json",
-      "0",
-      JSON.stringify({ name: "@kmjtechno/codebridge", version: "0.3.2" }),
-    ),
+    member(root + "/package.json", "0", JSON.stringify(packageIdentity)),
+    member(root + "/package-lock.json", "0", JSON.stringify(lock)),
     member(root + "/src/", "5"),
     member(root + "/src/cli.js", "0", "console.log('fixture');"),
     ...extra,
@@ -81,7 +103,8 @@ test("verified regular files and directories are admitted without extraction", (
   const result = inspectWindowsRuntimeArchive(archive, manifest);
   assert.equal(result.archiveVerified, true);
   assert.equal(result.activationAttempted, false);
-  assert.equal(result.entries.length, 4);
+  assert.equal(result.entries.length, 5);
+  assert.equal(result.sourceDependencyContractVerified, true);
   assert.equal(result.revision, revision);
 });
 
@@ -140,7 +163,7 @@ test("materialization uses a fresh stage without creating a release marker", (t)
   const first = materializeWindowsRuntimeArchive(archive, manifest, parent);
   const second = materializeWindowsRuntimeArchive(archive, manifest, parent);
   assert.notEqual(first.stage, second.stage);
-  assert.equal(first.files, 2);
+  assert.equal(first.files, 3);
   assert.equal(first.materializationVerified, true);
   assert.equal(first.protectedStageVerified, false);
   assert.equal(first.activationAttempted, false);
@@ -208,4 +231,38 @@ test("reject a missing or linked staging root", (t) => {
     /WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED/,
   );
   assert.deepEqual(fs.readdirSync(target), []);
+});
+
+test("reject inconsistent or unpinned runtime dependencies", () => {
+  for (const patch of [
+    { lockfileVersion: 2 },
+    { packages: { "": lockIdentity.packages[""] } },
+    {
+      packages: {
+        ...lockIdentity.packages,
+        "node_modules/fixture": {
+          ...lockIdentity.packages["node_modules/fixture"],
+          resolved: "https://example.com/fixture.tgz",
+        },
+      },
+    },
+    {
+      packages: {
+        ...lockIdentity.packages,
+        "node_modules/fixture": {
+          ...lockIdentity.packages["node_modules/fixture"],
+          integrity: "sha1-invalid",
+        },
+      },
+    },
+  ]) {
+    const { archive, manifest } = fixture([], revision, {
+      ...lockIdentity,
+      ...patch,
+    });
+    assert.throws(
+      () => inspectWindowsRuntimeArchive(archive, manifest),
+      /WINDOWS_UPDATE_ARCHIVE_REJECTED/,
+    );
+  }
 });

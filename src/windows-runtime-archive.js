@@ -65,6 +65,72 @@ function pax(payload) {
   return result;
 }
 
+// Validate the source dependency contract before any extraction. This is not
+// npm installation, native process preflight, or proof of runtime health.
+function verifyDependencyContract(pkg, lock) {
+  if (
+    !pkg ||
+    !lock ||
+    lock.lockfileVersion !== 3 ||
+    lock.name !== pkg.name ||
+    lock.version !== pkg.version ||
+    pkg.type !== "module" ||
+    pkg.codebridgeAgentUpdateProtocol !== 1 ||
+    !lock.packages ||
+    typeof lock.packages !== "object" ||
+    Array.isArray(lock.packages)
+  )
+    invalid();
+  const root = lock.packages[""];
+  if (root?.name !== pkg.name || root?.version !== pkg.version) invalid();
+  for (const field of ["dependencies", "devDependencies"]) {
+    const declared = pkg[field] ?? {};
+    const pinned = root[field] ?? {};
+    const keys = Object.keys(declared);
+    if (
+      typeof declared !== "object" ||
+      Array.isArray(declared) ||
+      typeof pinned !== "object" ||
+      Array.isArray(pinned) ||
+      keys.length !== Object.keys(pinned).length ||
+      keys.some(
+        (key) =>
+          typeof declared[key] !== "string" ||
+          declared[key] !== pinned[key] ||
+          !lock.packages["node_modules/" + key],
+      )
+    )
+      invalid();
+  }
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (name === "") continue;
+    if (
+      !name.startsWith("node_modules/") ||
+      !entry ||
+      entry.link ||
+      entry.hasInstallScript ||
+      typeof entry.resolved !== "string" ||
+      !/^sha512-[A-Za-z0-9+/]{86}==$/.test(entry.integrity ?? "")
+    )
+      invalid();
+    let url;
+    try {
+      url = new URL(entry.resolved);
+    } catch {
+      invalid();
+    }
+    if (
+      url.origin !== "https://registry.npmjs.org" ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !url.pathname.endsWith(".tgz")
+    )
+      invalid();
+  }
+}
+
 // Parse the exact verified git-archive payload without invoking tar.exe, shell
 // commands, or filesystem extraction. A protected Windows installer can later
 // materialize these regular files under an independently verified private ACL.
@@ -149,11 +215,24 @@ export function inspectWindowsRuntimeArchive(archive, manifest) {
   );
   const pkg = entries.find((entry) => entry.name === root + "/package.json");
   const cli = entries.find((entry) => entry.name === root + "/src/cli.js");
-  if (!pkg || pkg.directory || !cli || cli.directory || !cli.data.length)
+  const lock = entries.find(
+    (entry) => entry.name === root + "/package-lock.json",
+  );
+  if (
+    !pkg ||
+    pkg.directory ||
+    !cli ||
+    cli.directory ||
+    !cli.data.length ||
+    !lock ||
+    lock.directory
+  )
     invalid();
   let identity;
+  let dependencies;
   try {
     identity = JSON.parse(pkg.data.toString("utf8"));
+    dependencies = JSON.parse(lock.data.toString("utf8"));
   } catch {
     invalid();
   }
@@ -162,11 +241,13 @@ export function inspectWindowsRuntimeArchive(archive, manifest) {
     identity?.version !== verified.version
   )
     invalid();
+  verifyDependencyContract(identity, dependencies);
   return {
     root,
     revision: verified.revision,
     sequence: verified.sequence,
     archiveVerified: true,
+    sourceDependencyContractVerified: true,
     activationAttempted: false,
     entries,
   };
