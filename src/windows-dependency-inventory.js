@@ -13,8 +13,7 @@ function plainDirectory(file) {
 
 function readPackage(file) {
   const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 * 1024)
-    reject();
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 * 1024) reject();
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
@@ -55,13 +54,11 @@ export function verifyWindowsInstalledDependencyInventory(
     for (let index = 0; index < parts.length;) {
       if (parts[index++] !== "node_modules") reject();
       const first = parts[index++];
-      if (!first || !/^@?[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(first))
-        reject();
+      if (!first || !/^@?[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(first)) reject();
       packageName = first;
       if (first.startsWith("@")) {
         const name = parts[index++];
-        if (!name || !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(name))
-          reject();
+        if (!name || !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(name)) reject();
         packageName += "/" + name;
       }
     }
