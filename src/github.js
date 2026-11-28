@@ -680,6 +680,22 @@ export function createGitHubBridge(config) {
         // unrecognized receipt must never be returned as a successful write
         // or invalidate cached reads. The remote side may have acted, so a
         // caller must independently reconcile before retrying a mutation.
+        // This endpoint acknowledges an asynchronous request, not a completed
+        // native mutation. Invalidate cached observations but never create a
+        // confirmed-write receipt or clear a prior authorization failure.
+        if (method === "PUT" && /^pulls\/\d+\/update-branch$/.test(suffix)) {
+          if (
+            response.status !== 202 ||
+            !value ||
+            typeof value !== "object" ||
+            Array.isArray(value) ||
+            value.message !== "Updating pull request branch"
+          )
+            fail("GITHUB_WRITE_RECEIPT_UNVERIFIED");
+          cacheEpoch++;
+          clearCache();
+          return value;
+        }
         if (!confirmedWriteReceipt(method, repository, suffix, value, body))
           fail("GITHUB_WRITE_RECEIPT_UNVERIFIED");
         if (latestWriteAttempts.get(repository) === writeAttempt) {
