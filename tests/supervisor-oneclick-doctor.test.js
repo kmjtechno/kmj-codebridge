@@ -9,6 +9,11 @@ const elite = "scripts/production/owner_oneclick_elite_dev_supervisor.py";
 test("Windows one-click doctor is read-only, bounded and checks HMAC before hardware", () => {
   const source = fs.readFileSync(windows, "utf8");
   assert.match(source, /PIPE_RESPONSE_OVERSIZED/);
+  assert.match(source, /GetNamedPipeServerProcessId/);
+  assert.match(source, /PIPE_SERVER_EXECUTABLE_MISMATCH/);
+  assert.match(source, /PIPE_SERVER_COMMAND_MISMATCH/);
+  assert.match(source, /PIPE_SERVER_OWNER_MISMATCH/);
+  assert.match(source, /P520_AGENT_PROCESS_IDENTITY=NOT_ATTESTED/);
   assert.match(source, /PIPE_RESPONSE_TIMEOUT/);
   assert.match(source, /TASK_ARGUMENTS_MISMATCH/);
   assert.match(source, /TOKEN_ACL_UNSAFE_PRINCIPAL/);
@@ -65,5 +70,26 @@ test(
       assert.match(result.stdout, /ONECLICK_BLOCKER=ONECLICK_ARGUMENTS_DENIED/);
       assert.match(result.stdout, /ONECLICK_SETUP=BLOCKED_NO_LIVE_CREDIT/);
     }
+  },
+);
+
+test(
+  "native pipe API reports the real server PID on Windows",
+  { skip: process.platform !== "win32" },
+  () => {
+    const result = spawnSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        windows,
+        "-CheckNativePipeContract",
+      ],
+      { timeout: 30000, encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /P520_NATIVE_PIPE_PID_CONTRACT=PASS/);
+    assert.doesNotMatch(result.stdout, /P520_SETUP=/);
   },
 );
