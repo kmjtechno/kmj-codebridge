@@ -54,7 +54,11 @@ function verifyStageTree(inspected, stage, afterInstall = false) {
         const key = relative ? relative + "/" + item.name : item.name;
         if (afterInstall && key === "node_modules") {
           const stat = fs.lstatSync(path.join(stage, key));
-          if (dependencyRootSeen || !stat.isDirectory() || stat.isSymbolicLink())
+          if (
+            dependencyRootSeen ||
+            !stat.isDirectory() ||
+            stat.isSymbolicLink()
+          )
             reject();
           dependencyRootSeen = true;
           continue;
