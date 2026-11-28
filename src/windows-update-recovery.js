@@ -1,9 +1,7 @@
 import { parseWindowsUpdateJournal } from "./windows-update-journal.js";
 
 function sameRelease(left, right) {
-  return (
-    left?.revision === right.revision && left?.sequence === right.sequence
-  );
+  return left?.revision === right.revision && left?.sequence === right.sequence;
 }
 
 // This local recovery classifier never clears a sticky lock, advances a
