@@ -479,3 +479,33 @@ test("native branch sync refuses forks, protected targets and closed PRs", async
   assert.equal(calls.length, 5);
   assert.ok(calls.every((c) => c.method === "GET"));
 });
+
+test("native branch sync rejects malformed asynchronous receipts", async (t) => {
+  const repo = { full_name: repository, default_branch: "main" };
+  let receipt = json({ message: "Updating pull request branch" });
+  mockFetch(t, (c) =>
+    c.method === "GET"
+      ? json({
+          state: "open",
+          head: { sha: head, ref: "feat/test", repo },
+          base: { ref: "main", repo },
+        })
+      : receipt,
+  );
+  const dispatch = bridge(t);
+  const input = {
+    repository,
+    number: 7,
+    updateBranch: true,
+    expectedHeadSha: head,
+  };
+  await assert.rejects(
+    dispatch("github_update_pull_request", input),
+    /GITHUB_WRITE_RECEIPT_UNVERIFIED/,
+  );
+  receipt = json({ message: "unknown" }, 202);
+  await assert.rejects(
+    dispatch("github_update_pull_request", input),
+    /GITHUB_WRITE_RECEIPT_UNVERIFIED/,
+  );
+});
