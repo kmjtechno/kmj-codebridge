@@ -1,5 +1,6 @@
 import { createHash, createPublicKey } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import {
   downloadPinnedHttpsBytes,
   downloadVerifiedReleaseArchive,
@@ -7,7 +8,10 @@ import {
   verifyReleaseManifest,
 } from "./update.js";
 import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
-import { materializeWindowsRuntimeArchive } from "./windows-runtime-materialize.js";
+import {
+  materializeWindowsRuntimeArchive,
+  verifyWindowsStagedSource,
+} from "./windows-runtime-materialize.js";
 
 const FEED = "https://kmjtechno.com/codebridge/releases/stable";
 const OWNER_KEY_ID = "kmj-release-2026";
@@ -220,6 +224,40 @@ export async function stageWindowsSignedRuntime(
     (archive, manifest, plan) => ({
       ...plan,
       ...materializeWindowsRuntimeArchive(archive, manifest, privateStageRoot),
+    }),
+  );
+}
+
+// Local trusted updater only. Derive the existing stage from a generated
+// candidate name, never accept an arbitrary path or remote stage identifier.
+// Caller holds the updater lock and independently admits both private roots.
+export async function verifyWindowsSignedStage(
+  options,
+  expected,
+  workDir,
+  privateStageRoot,
+  candidateName,
+) {
+  if (
+    typeof candidateName !== "string" ||
+    !/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/.test(candidateName) ||
+    typeof expected?.revision !== "string" ||
+    !SHA.test(expected.revision) ||
+    !candidateName.startsWith("candidate-" + expected.revision + "-") ||
+    typeof privateStageRoot !== "string" ||
+    !path.isAbsolute(privateStageRoot) ||
+    path.resolve(privateStageRoot) !== privateStageRoot
+  )
+    blocked("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
+  const stage = path.join(privateStageRoot, candidateName);
+  return withVerifiedWindowsArchive(
+    options,
+    expected,
+    workDir,
+    (archive, manifest, plan) => ({
+      ...plan,
+      ...verifyWindowsStagedSource(archive, manifest, stage),
+      archiveVerified: true,
     }),
   );
 }
