@@ -8,6 +8,7 @@ import {
   verifyReleaseManifest,
 } from "./update.js";
 import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
+import { checkWindowsSignedSourceSyntax } from "./windows-source-syntax.js";
 import {
   materializeWindowsRuntimeArchive,
   verifyWindowsStagedSource,
@@ -223,6 +224,7 @@ export async function stageWindowsSignedRuntime(
     workDir,
     (archive, manifest, plan) => ({
       ...plan,
+      ...checkWindowsSignedSourceSyntax(archive, manifest),
       ...materializeWindowsRuntimeArchive(archive, manifest, privateStageRoot),
     }),
   );
@@ -256,6 +258,7 @@ export async function verifyWindowsSignedStage(
     workDir,
     (archive, manifest, plan) => ({
       ...plan,
+      ...checkWindowsSignedSourceSyntax(archive, manifest),
       ...verifyWindowsStagedSource(archive, manifest, stage),
       archiveVerified: true,
     }),

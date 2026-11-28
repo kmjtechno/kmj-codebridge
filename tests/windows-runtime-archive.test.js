@@ -10,6 +10,7 @@ import {
   verifyWindowsStagedSource,
 } from "../src/windows-runtime-materialize.js";
 import { inspectWindowsRuntimeArchive } from "../src/windows-runtime-archive.js";
+import { checkWindowsSignedSourceSyntax } from "../src/windows-source-syntax.js";
 
 const revision = "a".repeat(40);
 const root = "kmj-codebridge-0.3.2-" + revision.slice(0, 12);
@@ -312,5 +313,34 @@ test("stage readback rejects linked source even with identical bytes", (t) => {
   assert.throws(
     () => verifyWindowsStagedSource(archive, manifest, stage),
     /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/,
+  );
+});
+
+test("signed entrypoint syntax is parsed without executing source", () => {
+  const extra = [
+    "agent.js",
+    "windows-supervisor.js",
+    "supervisor-client.js",
+    "runtime-revision.js",
+  ].map((name) =>
+    member(root + "/src/" + name, "0", "throw new Error('never executed');"),
+  );
+  const valid = fixture(extra);
+  const receipt = checkWindowsSignedSourceSyntax(valid.archive, valid.manifest);
+  assert.equal(receipt.sourceSyntaxVerified, true);
+  assert.equal(receipt.checkedEntrypoints, 5);
+  assert.equal(receipt.runtimePreflightVerified, false);
+  const missing = fixture();
+  assert.throws(
+    () => checkWindowsSignedSourceSyntax(missing.archive, missing.manifest),
+    /WINDOWS_UPDATE_REQUIRED_SOURCE_MISSING/,
+  );
+  const malformed = fixture([
+    ...extra.slice(0, -1),
+    member(root + "/src/runtime-revision.js", "0", "export const broken = ;"),
+  ]);
+  assert.throws(
+    () => checkWindowsSignedSourceSyntax(malformed.archive, malformed.manifest),
+    /WINDOWS_UPDATE_SOURCE_SYNTAX_REJECTED/,
   );
 });
