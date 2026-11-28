@@ -95,6 +95,37 @@ function verifyLane(root, candidate) {
   )
     fail("WORKTREE_SOURCE_MISMATCH");
 }
+// This observation is shared by diagnosis and the actual cleanup guard.
+// No path names or contents are returned. A clean git status alone is
+// insufficient because ordinary worktree removal also deletes ignored files.
+function cleanupEligibility(target, dirty) {
+  if (dirty) return "TRACKED_OR_UNTRACKED_WORK_PRESERVED";
+  if (
+    git(target, ["ls-tree", "HEAD", "--", BUILD_DIR]) !== "" ||
+    git(target, ["ls-files", "--", BUILD_DIR]) !== ""
+  )
+    return "TRACKED_BUILD_CONTENT_PRESERVED";
+  if (
+    git(target, [
+      "status",
+      "--porcelain",
+      "--untracked-files=normal",
+      "--ignored=matching",
+      "--",
+      ".",
+      `:(exclude)${BUILD_DIR}`,
+    ]) !== ""
+  )
+    return "IGNORED_OR_UNTRACKED_CONTENT_PRESERVED";
+  const build = path.join(target, BUILD_DIR);
+  if (exists(build)) {
+    const stat = fs.lstatSync(build);
+    if (!stat.isDirectory() || stat.isSymbolicLink())
+      return "BUILD_PATH_UNSAFE";
+  }
+  return "PRISTINE_SNAPSHOT";
+}
+
 export class WorktreeLanes {
   // Optional owner-configured short base (agent.json laneBaseDir) keeps lane
   // paths under the Windows MAX_PATH limit for generators such as Visual
@@ -301,7 +332,19 @@ export class WorktreeLanes {
           head,
         };
       }
-      return { laneId: name, status: "INSPECTED", head, dirty };
+      let cleanup;
+      try {
+        cleanup = cleanupEligibility(target, dirty);
+      } catch {
+        cleanup = "CLEANUP_ADMISSION_UNAVAILABLE";
+      }
+      return {
+        laneId: name,
+        status: "INSPECTED",
+        head,
+        dirty,
+        cleanupEligibility: cleanup,
+      };
     });
     return result(
       lanes.some((entry) => entry.status !== "INSPECTED")
@@ -398,20 +441,9 @@ export class WorktreeLanes {
     // They may contain owner work, so verify them before removing anything.
     // The dedicated build directory is the only existing exception, and
     // it must not contain tracked paths in either HEAD or the index.
-    if (
-      git(target, ["ls-tree", "HEAD", "--", BUILD_DIR]) !== "" ||
-      git(target, ["ls-files", "--", BUILD_DIR]) !== "" ||
-      git(target, [
-        "status",
-        "--porcelain",
-        "--untracked-files=normal",
-        "--ignored=matching",
-        "--",
-        ".",
-        `:(exclude)${BUILD_DIR}`,
-      ]) !== ""
-    )
-      fail("WORKTREE_HAS_UNSAVED_WORK");
+    const eligibility = cleanupEligibility(target, current.dirty);
+    if (eligibility === "BUILD_PATH_UNSAFE") fail("WORKTREE_PATH_UNSAFE");
+    if (eligibility !== "PRISTINE_SNAPSHOT") fail("WORKTREE_HAS_UNSAVED_WORK");
     // Only the generated build directory may remain; remove it as a real
     // directory (never through a link) so plain `worktree remove` can succeed.
     const build = path.join(target, BUILD_DIR);
