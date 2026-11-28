@@ -839,7 +839,7 @@ test("coding recovery respects the approved native-only route and still requires
   assert.equal(report.taskActuallyClaimed, false);
 });
 
-test("connection doctor accepts expanded catalogs but keeps a hard bound", async (t) => {
+test("expanded tool catalogs retain a hard bound", async (t) => {
   const { dispatch, scope } = fixture(t);
   const clientVisibleTools = [
     "local_model_status",
