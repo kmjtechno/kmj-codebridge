@@ -344,3 +344,31 @@ test("watch worker disabled entirely creates no timers", async () => {
   assert.deepEqual(noOp.enabledProjects, []);
   await noOp.close();
 });
+
+test("CI observation cannot enqueue after head, grant or admission changes", async (t) => {
+  for (const change of [
+    (worker) => {
+      worker.identity = () => ({ branch: "main", head: "b".repeat(40) });
+    },
+    (worker) => {
+      worker.identity = () => ({ branch: "feature", head: HEAD });
+    },
+    (worker) => {
+      worker.licenseProvider = () => ({ features: ["read"] });
+    },
+    (worker) => {
+      worker.canStart = () => false;
+    },
+  ]) {
+    const f = fixture(t);
+    const fetchBefore = f.worker.fetchImpl;
+    f.worker.fetchImpl = async (...args) => {
+      const response = await fetchBefore(...args);
+      if (String(args[0]).includes("/actions/runs/101/jobs?")) change(f.worker);
+      return response;
+    };
+    await f.worker.tick();
+    assert.equal(f.calls.length, 2);
+    assert.equal(f.journal.state.tasks.length, 0);
+  }
+});
