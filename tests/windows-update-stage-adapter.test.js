@@ -4,7 +4,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { generateKeyPairSync } from "node:crypto";
-import { prepareLockedWindowsStage } from "../src/windows-update-stage-adapter.js";
+import {
+  prepareJournalBoundWindowsStage,
+  prepareLockedWindowsStage,
+} from "../src/windows-update-stage-adapter.js";
+import {
+  parseWindowsUpdateJournal,
+  reserveWindowsUpdateJournal,
+} from "../src/windows-update-journal.js";
 
 function fixture(t) {
   const root = fs.mkdtempSync(
@@ -48,4 +55,94 @@ test("trusted-state loading occurs under lock and wrong signer fails closed", as
   assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
   assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
   assert.ok(fs.existsSync(path.join(root, "update-transaction.lock")));
+});
+
+const baseline = parseWindowsUpdateJournal({
+  schema: 1,
+  state: "READY",
+  device: "studio",
+  project: "calibration",
+  active: { sequence: 47, revision: "a".repeat(40) },
+  highestAcceptedSequence: 47,
+});
+const health = {
+  ...baseline.active,
+  device: baseline.device,
+  project: baseline.project,
+  authenticated: true,
+  processIdentityVerified: true,
+  catalogVerified: true,
+  freshObservationVerified: true,
+};
+
+function journalFixture(t) {
+  const root = fixture(t);
+  fs.mkdirSync(path.join(root, "downloads"));
+  fs.mkdirSync(path.join(root, "stages"));
+  const file = path.join(root, "update-journal.jsonl");
+  fs.writeFileSync(file, JSON.stringify(baseline) + "\n", { flag: "wx" });
+  return { root, file };
+}
+
+test("journal-bound staging refuses pending state before loading context", async (t) => {
+  const { root, file } = journalFixture(t);
+  const pending = reserveWindowsUpdateJournal(baseline, {
+    sequence: 48,
+    revision: "b".repeat(40),
+    archiveSha256: "c".repeat(64),
+    manifestSha256: "d".repeat(64),
+    archiveBytes: 1024,
+  });
+  fs.appendFileSync(file, JSON.stringify(pending) + "\n");
+  await assert.rejects(
+    prepareJournalBoundWindowsStage(root, () => {
+      assert.fail("pending journal cannot load context");
+    }),
+    /WINDOWS_UPDATE_JOURNAL_RECONCILIATION_REQUIRED/,
+  );
+  assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
+  assert.ok(fs.existsSync(path.join(root, "update-transaction.lock")));
+});
+
+test("journal-bound staging rejects mismatched running identity before feed", async (t) => {
+  const { root } = journalFixture(t);
+  await assert.rejects(
+    prepareJournalBoundWindowsStage(root, () => ({
+      health: { ...health, project: "other" },
+    })),
+    /WINDOWS_UPDATE_JOURNAL_HEALTH_MISMATCH/,
+  );
+  assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
+});
+
+test("journal-bound staging detects changed snapshot before contacting feed", async (t) => {
+  const { root, file } = journalFixture(t);
+  await assert.rejects(
+    prepareJournalBoundWindowsStage(root, () => {
+      const changed = parseWindowsUpdateJournal({
+        ...baseline,
+        active: { ...baseline.active, sequence: 48 },
+        highestAcceptedSequence: 48,
+      });
+      fs.writeFileSync(file, JSON.stringify(changed) + "\n");
+      return { health };
+    }),
+    /WINDOWS_UPDATE_JOURNAL_CHANGED/,
+  );
+  assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
+});
+
+test("journal-bound stage still requires the pinned owner signer", async (t) => {
+  const { root, file } = journalFixture(t);
+  const before = fs.readFileSync(file);
+  const { publicKey } = generateKeyPairSync("ed25519");
+  await assert.rejects(
+    prepareJournalBoundWindowsStage(root, () => ({
+      health,
+      trustedPublicKeyPem: publicKey.export({ type: "spki", format: "pem" }),
+    })),
+    /WINDOWS_UPDATE_OWNER_KEY_UNTRUSTED/,
+  );
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
 });
