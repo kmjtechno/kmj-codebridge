@@ -104,11 +104,7 @@ function setup(t) {
   );
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
   const { archive, manifest } = fixture();
-  const { stage } = materializeWindowsRuntimeArchive(
-    archive,
-    manifest,
-    parent,
-  );
+  const { stage } = materializeWindowsRuntimeArchive(archive, manifest, parent);
   const modules = path.join(stage, "node_modules");
   const pkg = path.join(modules, "fixture");
   fs.mkdirSync(pkg, { recursive: true });
