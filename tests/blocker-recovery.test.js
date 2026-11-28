@@ -860,11 +860,9 @@ test("expanded tool catalogs retain a hard bound", async (t) => {
     /INVALID_CLIENT_TOOL_OBSERVATION/,
   );
   await assert.rejects(
-    dispatch(
-      "connection_doctor",
-      { ...scope, clientVisibleTools: oversized },
-      ["read"],
-    ),
+    dispatch("connection_doctor", { ...scope, clientVisibleTools: oversized }, [
+      "read",
+    ]),
     /256|too_big|ZodError/i,
   );
 });
