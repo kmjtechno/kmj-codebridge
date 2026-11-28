@@ -60,3 +60,29 @@ test(
     assert.doesNotMatch(result.stdout, /CREATED_PROTECTED|PASS_READ_ONLY/);
   },
 );
+
+test(
+  "Windows journal inspection cannot be combined with setup",
+  windowsOnly,
+  () => {
+    const result = run(["-InspectJournal", "-Apply"]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /WINDOWS_UPDATE_STATE_MODE_CONFLICT/);
+    assert.doesNotMatch(result.stdout, /CREATED_PROTECTED|PASS_READ_ONLY/);
+  },
+);
+
+test(
+  "Windows journal inspection cannot be combined with stage inspection",
+  windowsOnly,
+  () => {
+    const result = run([
+      "-InspectJournal",
+      "-InspectCandidate",
+      "candidate-" + "a".repeat(40) + "-Ab12Cd",
+    ]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /WINDOWS_UPDATE_STATE_MODE_CONFLICT/);
+    assert.doesNotMatch(result.stdout, /PASS_READ_ONLY/);
+  },
+);
