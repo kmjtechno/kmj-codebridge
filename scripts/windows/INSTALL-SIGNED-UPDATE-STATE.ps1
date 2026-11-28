@@ -9,7 +9,8 @@ param(
   [string]$Confirm = '',
   [switch]$CheckAclContract,
   [switch]$PrepareWorkspace,
-  [string]$InspectCandidate = ''
+  [string]$InspectCandidate = '',
+  [switch]$InspectJournal
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -122,7 +123,7 @@ function Assert-StageTree([IO.DirectoryInfo]$Candidate) {
 
 # In-memory Windows-native test only; no path, files or privilege changes.
 if ($CheckAclContract) {
-  if ($Apply -or $Confirm -or $PrepareWorkspace -or $InspectCandidate) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
+  if ($Apply -or $Confirm -or $PrepareWorkspace -or $InspectCandidate -or $InspectJournal) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
   $candidate = New-ProtectedAcl
   Assert-ProtectedAcl $candidate
   Assert-StageObjectAcl $candidate
@@ -141,10 +142,14 @@ if ($CheckAclContract) {
 }
 
 if ($InspectCandidate) {
-  if ($Apply -or $Confirm -or $PrepareWorkspace) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
+  if ($Apply -or $Confirm -or $PrepareWorkspace -or $InspectJournal) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
   if ($InspectCandidate -cnotmatch '^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$') {
     throw 'WINDOWS_UPDATE_STAGE_NAME_UNTRUSTED'
   }
+}
+
+if ($InspectJournal -and ($Apply -or $Confirm -or $PrepareWorkspace -or $InspectCandidate)) {
+  throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT'
 }
 
 if ($Apply -and $Confirm -cne 'OWNER_APPROVES_PROTECTED_UPDATE_STATE') {
@@ -236,6 +241,27 @@ if ($InspectCandidate) {
   Write-Output ('WINDOWS_UPDATE_STAGE_OBJECTS=' + $count)
   Write-Output 'WINDOWS_UPDATE_STAGE_CONTENT_IDENTITY=NOT_ATTESTED'
   Write-Output 'WINDOWS_UPDATE_RUNTIME_PREFLIGHT=NOT_ATTEMPTED'
+}
+# Existing, fixed-name journal only. Do not create a baseline from a
+# configured installation marker or claim native crash durability here.
+if ($InspectJournal) {
+  if ($matches.Count -ne 1) { throw 'WINDOWS_UPDATE_JOURNAL_ROOT_ABSENT' }
+  $journalName = 'update-journal.jsonl'
+  $journalEntries = @(Get-ChildItem -LiteralPath $root -Force |
+    Where-Object { $_.Name -ieq $journalName } | Select-Object -First 2)
+  if ($journalEntries.Count -ne 1) { throw 'WINDOWS_UPDATE_JOURNAL_MISSING_OR_COLLISION' }
+  $journal = $journalEntries[0]
+  $journal.Refresh()
+  if (-not ($journal -is [IO.FileInfo]) -or -not $journal.Exists -or
+      $journal.Name -cne $journalName -or
+      ($journal.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      $journal.Length -lt 1 -or $journal.Length -gt 1048576) {
+    throw 'WINDOWS_UPDATE_JOURNAL_FILE_UNTRUSTED'
+  }
+  Assert-StageObjectAcl (Get-Acl -LiteralPath $journal.FullName)
+  Write-Output 'WINDOWS_UPDATE_JOURNAL_ACL=PASS_READ_ONLY'
+  Write-Output 'WINDOWS_UPDATE_JOURNAL_CONTENT=NOT_ATTESTED'
+  Write-Output 'WINDOWS_UPDATE_JOURNAL_DURABILITY=NOT_ATTESTED'
 }
 Write-Output 'WINDOWS_UPDATE_TASK=NOT_INSTALLED'
 Write-Output 'WINDOWS_UPDATE_RUNTIME=NOT_CHANGED'
