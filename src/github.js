@@ -1485,12 +1485,9 @@ export function createGitHubBridge(config) {
           headRef.startsWith("releases/")
         )
           fail("GITHUB_BRANCH_SYNC_SCOPE_DENIED");
-        await request(
-          "PUT",
-          a.repository,
-          `pulls/${a.number}/update-branch`,
-          { expected_head_sha: a.expectedHeadSha },
-        );
+        await request("PUT", a.repository, `pulls/${a.number}/update-branch`, {
+          expected_head_sha: a.expectedHeadSha,
+        });
         // GitHub schedules the branch update asynchronously. A 2xx response
         // cannot prove a new head, a successful merge, approval or CI.
         return {
