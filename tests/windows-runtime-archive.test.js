@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   materializeWindowsRuntimeArchive,
+  verifyWindowsPostInstallSource,
   verifyWindowsStagedSource,
 } from "../src/windows-runtime-materialize.js";
 import { inspectWindowsRuntimeArchive } from "../src/windows-runtime-archive.js";
@@ -342,5 +343,54 @@ test("signed entrypoint syntax is parsed without executing source", () => {
   assert.throws(
     () => checkWindowsSignedSourceSyntax(malformed.archive, malformed.manifest),
     /WINDOWS_UPDATE_SOURCE_SYNTAX_REJECTED/,
+  );
+});
+
+test("post-install source readback excludes only the exact derived dependency root", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-stage-test-"),
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const { archive, manifest } = fixture();
+  const { stage } = materializeWindowsRuntimeArchive(archive, manifest, parent);
+  const verify = () => verifyWindowsPostInstallSource(archive, manifest, stage);
+  assert.throws(verify, /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/);
+  fs.mkdirSync(path.join(stage, "node_modules"));
+  const receipt = verify();
+  assert.equal(receipt.postInstallSourceVerified, true);
+  assert.equal(receipt.dependencyContentVerified, false);
+  assert.equal(receipt.dependencyInventoryVerified, false);
+  assert.equal(receipt.runtimePreflightVerified, false);
+  assert.throws(
+    () => verifyWindowsStagedSource(archive, manifest, stage),
+    /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/,
+  );
+  fs.writeFileSync(path.join(stage, "package-lock.json"), "{}");
+  assert.throws(verify, /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/);
+});
+
+test("post-install source readback refuses linked dependency root and extra source", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-stage-test-"),
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const { archive, manifest } = fixture();
+  const { stage } = materializeWindowsRuntimeArchive(archive, manifest, parent);
+  const target = path.join(parent, "external");
+  fs.mkdirSync(target);
+  const modules = path.join(stage, "node_modules");
+  fs.symlinkSync(
+    target,
+    modules,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const verify = () => verifyWindowsPostInstallSource(archive, manifest, stage);
+  assert.throws(verify, /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/);
+  const clean = materializeWindowsRuntimeArchive(archive, manifest, parent);
+  fs.mkdirSync(path.join(clean.stage, "node_modules"));
+  fs.mkdirSync(path.join(clean.stage, "src", "node_modules"));
+  assert.throws(
+    () => verifyWindowsPostInstallSource(archive, manifest, clean.stage),
+    /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/,
   );
 });
