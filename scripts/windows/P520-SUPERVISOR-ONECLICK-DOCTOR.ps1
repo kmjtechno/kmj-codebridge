@@ -1,7 +1,7 @@
 # P520 read-only native Supervisor task + authenticated hardware check.
 # No task start/stop, new listener, credential output or configuration mutation.
 [CmdletBinding()]
-param()
+param([switch]$CheckNativePipeContract)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $taskName = 'KMJ-CodeBridge-Supervisor-P520'
@@ -12,6 +12,65 @@ $configFile = Join-Path $root 'supervisor.json'
 
 function Need([bool]$Condition, [string]$Code) {
   if (-not $Condition) { throw $Code }
+}
+
+# The HMAC authenticates the request to the server. Independently bind
+# the connected endpoint to the native server PID before sending anything.
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class KmjP520PipeIdentity {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetNamedPipeServerProcessId(
+        SafePipeHandle pipe, out uint processId);
+}
+'@
+
+function Get-PipeServerPid($Pipe) {
+  [uint32]$serverPid = 0
+  Need ([KmjP520PipeIdentity]::GetNamedPipeServerProcessId(
+    $Pipe.SafePipeHandle, [ref]$serverPid)) 'PIPE_SERVER_PID_UNAVAILABLE'
+  Need ($serverPid -gt 4) 'PIPE_SERVER_PID_INVALID'
+  return $serverPid
+}
+
+function Get-ExpectedPipeServer($Pipe, [string]$Executable, [string]$Arguments, [string]$PrincipalSid) {
+  $serverPid = Get-PipeServerPid $Pipe
+  $processes = @(Get-CimInstance Win32_Process -Filter "ProcessId = $serverPid" -OperationTimeoutSec 5)
+  Need ($processes.Count -eq 1) 'PIPE_SERVER_PROCESS_AMBIGUOUS'
+  $process = $processes[0]
+  Need ([string]$process.ExecutablePath -ieq $Executable) 'PIPE_SERVER_EXECUTABLE_MISMATCH'
+  $command = [string]$process.CommandLine
+  $quoted = '"' + $Executable + '" ' + $Arguments
+  $unquoted = $Executable + ' ' + $Arguments
+  Need ($command -ceq $quoted -or
+    ($Executable -notmatch '\s' -and $command -ceq $unquoted)) 'PIPE_SERVER_COMMAND_MISMATCH'
+  $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid -OperationTimeoutSec 5
+  Need ($owner.ReturnValue -eq 0 -and [string]$owner.Sid -ceq $PrincipalSid) 'PIPE_SERVER_OWNER_MISMATCH'
+  Need ($null -ne $process.CreationDate) 'PIPE_SERVER_CREATION_UNKNOWN'
+  return ([string]$serverPid + ':' + ([datetime]$process.CreationDate).ToUniversalTime().Ticks)
+}
+
+# Isolated native API regression: a randomly named pipe in this process,
+# no production task, token, config, release or endpoint is accessed.
+if ($CheckNativePipeContract) {
+  $fixtureName = 'kmj-pipe-contract-' + [Guid]::NewGuid().ToString('N')
+  $server = $null
+  $client = $null
+  try {
+    $server = [IO.Pipes.NamedPipeServerStream]::new($fixtureName, [IO.Pipes.PipeDirection]::InOut, 1, [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::Asynchronous)
+    $waiting = $server.WaitForConnectionAsync()
+    $client = [IO.Pipes.NamedPipeClientStream]::new('.', $fixtureName, [IO.Pipes.PipeDirection]::InOut)
+    $client.Connect(4000)
+    Need ($waiting.Wait(4000)) 'PIPE_CONTRACT_CONNECT_TIMEOUT'
+    Need ((Get-PipeServerPid $client) -eq $PID) 'PIPE_CONTRACT_PID_MISMATCH'
+    Write-Output 'P520_NATIVE_PIPE_PID_CONTRACT=PASS'
+    return
+  } finally {
+    if ($null -ne $client) { $client.Dispose() }
+    if ($null -ne $server) { $server.Dispose() }
+  }
 }
 
 function Read-BoundedLine($Reader) {
@@ -30,7 +89,7 @@ function Read-BoundedLine($Reader) {
   throw 'PIPE_RESPONSE_OVERSIZED'
 }
 
-function Invoke-Probe([string]$Token, [bool]$Authenticated, [string]$Request) {
+function Invoke-Probe([string]$Token, [bool]$Authenticated, [string]$Request, [string]$Executable, [string]$Arguments, [string]$PrincipalSid) {
   $pipe = $null
   $reader = $null
   $writer = $null
@@ -38,6 +97,7 @@ function Invoke-Probe([string]$Token, [bool]$Authenticated, [string]$Request) {
   try {
     $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $pipeName, [IO.Pipes.PipeDirection]::InOut)
     $pipe.Connect(4000)
+    $before = Get-ExpectedPipeServer $pipe $Executable $Arguments $PrincipalSid
     $utf8 = [Text.UTF8Encoding]::new($false)
     $reader = [IO.StreamReader]::new($pipe, $utf8)
     $writer = [IO.StreamWriter]::new($pipe, $utf8)
@@ -52,7 +112,10 @@ function Invoke-Probe([string]$Token, [bool]$Authenticated, [string]$Request) {
       $mac = [BitConverter]::ToString($hmac.ComputeHash($utf8.GetBytes($challenge.nonce + [char]10 + $Request))).Replace('-', '').ToLowerInvariant()
     }
     $writer.WriteLine('{"request":' + $Request + ',"mac":"' + $mac + '"}')
-    return (Read-BoundedLine $reader | ConvertFrom-Json)
+    $response = Read-BoundedLine $reader | ConvertFrom-Json
+    $after = Get-ExpectedPipeServer $pipe $Executable $Arguments $PrincipalSid
+    Need ($before -ceq $after) 'PIPE_SERVER_PROCESS_CHANGED'
+    return @{ response = $response; identity = $before }
   } finally {
     if ($null -ne $pipe) { $pipe.Dispose() }
     if ($null -ne $reader) { $reader.Dispose() }
@@ -82,7 +145,13 @@ try {
   $expectedArgs = '"' + (Join-Path $installDir 'src\cli.js') + '" windows-supervisor "' + $configFile + '"'
   Need ([string]$action.Arguments -ceq $expectedArgs) 'TASK_ARGUMENTS_MISMATCH'
   Need ([string]$action.WorkingDirectory -ieq $installDir) 'TASK_WORKING_DIRECTORY_MISMATCH'
-  Need ((Split-Path -Leaf ([string]$action.Execute)) -ieq 'node.exe') 'TASK_EXECUTABLE_MISMATCH'
+  $executable = [string]$action.Execute
+  Need ($executable -match '^[A-Za-z]:\\[^\\]+(?:\\[^\\]+)*$' -and
+    [IO.Path]::GetFullPath($executable) -ceq $executable -and
+    (Split-Path -Leaf $executable) -ieq 'node.exe') 'TASK_EXECUTABLE_MISMATCH'
+  $node = Get-Item -LiteralPath $executable -Force
+  Need ($node -is [IO.FileInfo] -and
+    ($node.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) 'TASK_EXECUTABLE_UNTRUSTED'
   $acl = Get-Acl -LiteralPath $tokenFile
   Need ($acl.AreAccessRulesProtected) 'TOKEN_ACL_NOT_PROTECTED'
   $principalId = [string]$task.Principal.UserId
@@ -101,14 +170,18 @@ try {
   $token = [IO.File]::ReadAllText($tokenFile).Trim()
   Need ($token.Length -ge 32) 'TOKEN_SIZE_INVALID'
   $statusRequest = '{"op":"status","service":"agent"}'
-  $negative = Invoke-Probe $token $false $statusRequest
-  Need ($negative.ok -eq $false -and $negative.error -ceq 'SUPERVISOR_UNAUTHENTICATED') 'NEGATIVE_HMAC_CHECK_FAILED'
-  $status = Invoke-Probe $token $true $statusRequest
-  Need ($status.ok -eq $true -and $status.result.supervisor -ceq 'windows-native') 'AUTHENTICATED_STATUS_FAILED'
+  $negative = Invoke-Probe $token $false $statusRequest $executable $expectedArgs $principalSid
+  Need ($negative.response.ok -eq $false -and $negative.response.error -ceq 'SUPERVISOR_UNAUTHENTICATED') 'NEGATIVE_HMAC_CHECK_FAILED'
+  $status = Invoke-Probe $token $true $statusRequest $executable $expectedArgs $principalSid
+  Need ($status.response.ok -eq $true -and $status.response.result.supervisor -ceq 'windows-native') 'AUTHENTICATED_STATUS_FAILED'
+  Need ($negative.identity -ceq $status.identity) 'PIPE_SERVER_PROCESS_CHANGED'
   Write-Output 'P520_HMAC_STATUS=PASS'
-  $device = Invoke-Probe $token $true '{"op":"device_status"}'
-  Need ($device.ok -eq $true -and [int]$device.result.cpuCount -gt 0) 'HARDWARE_STATUS_FAILED'
-  Write-Output ('P520_CPU_COUNT=' + [int]$device.result.cpuCount)
+  $device = Invoke-Probe $token $true '{"op":"device_status"}' $executable $expectedArgs $principalSid
+  Need ($device.identity -ceq $status.identity) 'PIPE_SERVER_PROCESS_CHANGED'
+  Need ($device.response.ok -eq $true -and [int]$device.response.result.cpuCount -gt 0) 'HARDWARE_STATUS_FAILED'
+  Write-Output 'P520_PIPE_SERVER_PROCESS=CORRELATED_LOCAL_ONLY'
+  Write-Output 'P520_AGENT_PROCESS_IDENTITY=NOT_ATTESTED'
+  Write-Output ('P520_CPU_COUNT=' + [int]$device.response.result.cpuCount)
   Write-Output 'P520_HARDWARE_RPC=PASS_LOCAL_ONLY'
   Write-Output 'P520_SETUP=REMOTE_AGENT_READBACK_REQUIRED'
 } catch {
