@@ -85,3 +85,29 @@ test("Studio exact QA distinguishes legacy and measured offline coverage", () =>
     /STUDIO_QA_TEST_INVENTORY_REJECTED/,
   );
 });
+
+test("required Studio tests cannot be disabled or configured to skip", () => {
+  const core = ["desktop-smoke", "independent-engine", "media-control"];
+  const inventory = (property) => ({
+    tests: core.map((name) => ({
+      name,
+      properties: name === "media-control" ? [property] : [],
+    })),
+  });
+  for (const property of [
+    { name: "DISABLED", value: true },
+    { name: "SKIP_RETURN_CODE", value: 1 },
+    { name: "SKIP_REGULAR_EXPRESSION", value: ["SKIP"] },
+    { name: "DISABLED", value: "false" },
+    null,
+  ]) {
+    assert.throws(
+      () => classifyStudioTestInventory(inventory(property)),
+      /STUDIO_QA_TEST_INVENTORY_REJECTED/,
+    );
+  }
+  assert.equal(
+    classifyStudioTestInventory(inventory({ name: "DISABLED", value: false })),
+    "NOT_REGISTERED",
+  );
+});
