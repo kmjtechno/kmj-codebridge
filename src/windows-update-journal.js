@@ -78,8 +78,7 @@ export function finishWindowsUpdateJournal(value, outcome) {
   if (row.state !== "PENDING") reject();
   if (outcome?.state !== "ACTIVATED" && outcome?.state !== "ROLLED_BACK")
     reject();
-  const target =
-    outcome.state === "ACTIVATED" ? row.candidate : row.active;
+  const target = outcome.state === "ACTIVATED" ? row.candidate : row.active;
   if (
     outcome.active?.sequence !== target.sequence ||
     outcome.active?.revision !== target.revision ||
