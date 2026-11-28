@@ -24,11 +24,17 @@ function plainChain(directory) {
 
 // Fixed invocation contract. No registry fallback, package scripts, bin
 // links, network access, shell or inherited npm/user configuration.
-export function windowsOfflineNpmArguments(cli, cache, userConfig, globalConfig) {
+export function windowsOfflineNpmArguments(
+  cli,
+  cache,
+  userConfig,
+  globalConfig,
+) {
   const normalize = (value) =>
     process.platform === "win32" ? value.toLowerCase() : value;
   if (
-    normalize(path.resolve(userConfig)) === normalize(path.resolve(globalConfig))
+    normalize(path.resolve(userConfig)) ===
+    normalize(path.resolve(globalConfig))
   )
     reject();
   return [
