@@ -1,0 +1,147 @@
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
+import { verifyWindowsStagedSource } from "./windows-runtime-materialize.js";
+
+function reject() {
+  throw new Error("WINDOWS_UPDATE_DEPENDENCY_INSTALL_UNVERIFIED");
+}
+
+function plainChain(directory) {
+  if (!path.isAbsolute(directory) || path.resolve(directory) !== directory)
+    reject();
+  for (let current = directory; ; current = path.dirname(current)) {
+    const stat = fs.lstatSync(current);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) reject();
+    if (path.dirname(current) === current) break;
+  }
+  const normalize = (value) =>
+    process.platform === "win32" ? value.toLowerCase() : value;
+  if (normalize(fs.realpathSync.native(directory)) !== normalize(directory))
+    reject();
+}
+
+// Fixed invocation contract. No registry fallback, package scripts, bin
+// links, network access, shell or inherited npm/user configuration.
+export function windowsOfflineNpmArguments(
+  cli,
+  cache,
+  userConfig,
+  globalConfig,
+) {
+  const normalize = (value) =>
+    process.platform === "win32" ? value.toLowerCase() : value;
+  if (
+    normalize(path.resolve(userConfig)) ===
+    normalize(path.resolve(globalConfig))
+  )
+    reject();
+  return [
+    cli,
+    "ci",
+    "--offline",
+    "--omit=dev",
+    "--ignore-scripts",
+    "--bin-links=false",
+    "--no-audit",
+    "--no-fund",
+    "--registry=https://registry.npmjs.org/",
+    "--cache=" + cache,
+    "--userconfig=" + userConfig,
+    "--globalconfig=" + globalConfig,
+  ];
+}
+
+// Local native updater only. The caller must independently hold the
+// exclusive lock and verify ACLs of the machine root, fixed cache, Node
+// executable and its npm distribution. Never expose this as a gateway tool.
+// Cache provisioning is a separate trusted operation. Missing cache entries
+// fail offline rather than contacting a registry or installing scripts.
+export function installWindowsOfflineDependencies(
+  archive,
+  verifiedManifest,
+  privateRoot,
+  candidateName,
+) {
+  if (
+    process.platform !== "win32" ||
+    process.versions.node.split(".")[0] !== "24"
+  )
+    reject();
+  if (
+    typeof candidateName !== "string" ||
+    candidateName.length !== 57 ||
+    !/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/.test(candidateName)
+  )
+    reject();
+  plainChain(privateRoot);
+  const stages = path.join(privateRoot, "stages");
+  const cache = path.join(privateRoot, "npm-cache");
+  const downloads = path.join(privateRoot, "downloads");
+  const stage = path.join(stages, candidateName);
+  for (const directory of [stages, cache, downloads, stage])
+    plainChain(directory);
+  const inspected = inspectWindowsRuntimeArchive(archive, verifiedManifest);
+  if (
+    inspected.entries.some(
+      (entry) =>
+        entry.name.toLowerCase().split("/").includes(".npmrc") ||
+        entry.name.toLowerCase().split("/")[1] === "node_modules",
+    )
+  )
+    reject();
+  verifyWindowsStagedSource(archive, verifiedManifest, stage);
+
+  const node = process.execPath;
+  const nodeDir = path.dirname(node);
+  const cli = path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js");
+  plainChain(path.dirname(cli));
+  for (const file of [node, cli]) {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) reject();
+  }
+  // A new private scratch directory, never a caller-provided config or
+  // user profile. Preserve failure evidence; no recursive cleanup here.
+  const scratch = fs.mkdtempSync(path.join(downloads, "npm-preflight-"));
+  const userConfig = path.join(scratch, "user.npmrc");
+  const globalConfig = path.join(scratch, "global.npmrc");
+  fs.writeFileSync(userConfig, "", { flag: "wx" });
+  fs.writeFileSync(globalConfig, "", { flag: "wx" });
+  const systemRoot = process.env.SystemRoot;
+  if (typeof systemRoot !== "string" || !/^[A-Za-z]:\\[^\\]+$/.test(systemRoot))
+    reject();
+  plainChain(systemRoot);
+  const result = spawnSync(
+    node,
+    windowsOfflineNpmArguments(cli, cache, userConfig, globalConfig),
+    {
+      cwd: stage,
+      timeout: 120000,
+      maxBuffer: 1024 * 1024,
+      shell: false,
+      windowsHide: true,
+      env: {
+        SystemRoot: systemRoot,
+        PATH: nodeDir,
+        HOME: scratch,
+        USERPROFILE: scratch,
+        TEMP: scratch,
+        TMP: scratch,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  if (result.error || result.status !== 0 || result.signal) reject();
+  plainChain(path.join(stage, "node_modules"));
+  return {
+    revision: inspected.revision,
+    sequence: inspected.sequence,
+    offlineNpmExitVerified: true,
+    dependencyInventoryVerified: false,
+    dependencyContentVerified: false,
+    postInstallSourceVerified: false,
+    runtimePreflightVerified: false,
+    activationAttempted: false,
+  };
+}
