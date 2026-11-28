@@ -19,6 +19,22 @@ export function classifyStudioTestInventory(inventory) {
     CORE_TESTS.some((name) => !names.includes(name))
   )
     reject();
+  // CTest can exit zero even when a required test is disabled or skipped.
+  for (const test of inventory.tests) {
+    const properties = test.properties ?? [];
+    if (!Array.isArray(properties)) reject();
+    if (
+      properties.some(
+        (property) =>
+          !property ||
+          typeof property.name !== "string" ||
+          (property.name === "DISABLED" && property.value !== false) ||
+          property.name === "SKIP_RETURN_CODE" ||
+          property.name === "SKIP_REGULAR_EXPRESSION",
+      )
+    )
+      reject();
+  }
   const measured = MEASURED_TESTS.filter((name) => names.includes(name));
   if (measured.length !== 0 && measured.length !== MEASURED_TESTS.length)
     reject();
