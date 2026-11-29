@@ -89,9 +89,14 @@ test(
       assert.equal(createHash("sha512").update(bytes).digest("hex"), digest);
       const target = path.join(cache, relative);
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      if (!fs.existsSync(target)) fs.writeFileSync(target, bytes, { flag: "wx" });
+      if (!fs.existsSync(target))
+        fs.writeFileSync(target, bytes, { flag: "wx" });
     }
-    const { stage } = materializeWindowsRuntimeArchive(archive, manifest, stages);
+    const { stage } = materializeWindowsRuntimeArchive(
+      archive,
+      manifest,
+      stages,
+    );
     const receipt = installWindowsOfflineDependencies(
       archive,
       manifest,
