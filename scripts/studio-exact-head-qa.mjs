@@ -5,7 +5,14 @@ import { pathToFileURL } from "node:url";
 
 const CORE_TESTS = ["desktop-smoke", "independent-engine", "media-control"];
 const MEASURED_TESTS = ["measured-fisheye", "measured-surface"];
-const OFFLINE_TESTS = [...CORE_TESTS, ...MEASURED_TESTS];
+const RELEASE_TESTS = [
+  "camera-login-store",
+  "measured-surface-replay",
+  "recovery-storage",
+  "shared-surface-solver",
+  "shipping-camera-vault",
+];
+const OFFLINE_TESTS = [...CORE_TESTS, ...MEASURED_TESTS, ...RELEASE_TESTS];
 
 export function classifyStudioTestInventory(inventory) {
   const reject = () => {
@@ -38,6 +45,14 @@ export function classifyStudioTestInventory(inventory) {
   const measured = MEASURED_TESTS.filter((name) => names.includes(name));
   if (measured.length !== 0 && measured.length !== MEASURED_TESTS.length)
     reject();
+  const release = RELEASE_TESTS.filter((name) => names.includes(name));
+  if (
+    release.length !== 0 &&
+    (release.length !== RELEASE_TESTS.length ||
+      measured.length !== MEASURED_TESTS.length)
+  )
+    reject();
+  if (release.length === RELEASE_TESTS.length) return "FULL_RELEASE_INVENTORY";
   return measured.length === 0 ? "NOT_REGISTERED" : "REGISTERED";
 }
 
@@ -129,7 +144,7 @@ function main() {
     if (stage.name === "ctest") {
       const inventory = spawnSync(
         ctest,
-        [...stage.args, "--show-only=json-v1"],
+        [...stage.args.slice(0, -2), "--show-only=json-v1"],
         {
           cwd,
           env,
@@ -144,7 +159,11 @@ function main() {
       const coverage = classifyStudioTestInventory(
         JSON.parse(inventory.stdout),
       );
-      console.log("STUDIO_EXACT_QA_MEASURED=" + coverage);
+      console.log(
+        "STUDIO_EXACT_QA_MEASURED=" +
+          (coverage === "FULL_RELEASE_INVENTORY" ? "REGISTERED" : coverage),
+      );
+      console.log("STUDIO_EXACT_QA_INVENTORY=" + coverage);
     }
     const result = spawnSync(stage.command, stage.args, {
       cwd,
@@ -161,6 +180,7 @@ function main() {
     console.log("STUDIO_EXACT_QA_STAGE_PASS=" + stage.name);
   }
   console.log("STUDIO_EXACT_QA=PASS");
+  console.log("CALIBRATION_RELEASE_APPROVED=NO");
 }
 
 if (
