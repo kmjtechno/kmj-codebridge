@@ -254,7 +254,11 @@ export async function stageWindowsSignedOfflineRuntime(
     downloads,
     (archive, manifest, plan) => {
       const syntax = checkWindowsSignedSourceSyntax(archive, manifest);
-      const staged = materializeWindowsRuntimeArchive(archive, manifest, stages);
+      const staged = materializeWindowsRuntimeArchive(
+        archive,
+        manifest,
+        stages,
+      );
       const dependencies = installWindowsOfflineDependencies(
         archive,
         manifest,
