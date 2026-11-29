@@ -63,6 +63,7 @@ import { codingRouteApproved } from "./autopilot-coding-worker.js";
 import {
   inspectBlockers,
   isTrustedWindowsSupervisorStatus,
+  safeSupervisorRpcFailure,
   BLOCKER_CODES,
   remediationTaskForBlocker,
 } from "./blocker-recovery.js";
@@ -2532,6 +2533,7 @@ export function createDispatcher(
               });
       let doctorSupervisorVerified = false;
       let doctorWindowsSupervisorStatus = null;
+      let doctorSupervisorRpcFailure = null;
       if (
         [
           "SOCKET_PRESENT_UNVERIFIED",
@@ -2558,9 +2560,12 @@ export function createDispatcher(
               "WINDOWS_PIPE_CONFIGURED_UNVERIFIED"
           )
             doctorWindowsSupervisorStatus = status;
-        } catch {
-          // No warning payload, secrets, or false-positive health claims.
+          if (!doctorSupervisorVerified)
+            doctorSupervisorRpcFailure = "SUPERVISOR_RESPONSE_UNVERIFIED";
+        } catch (error) {
+          // Fixed code only. No raw exception, token or path reaches the chat.
           doctorSupervisorVerified = false;
+          doctorSupervisorRpcFailure = safeSupervisorRpcFailure(error);
         }
       }
       return {
@@ -2606,6 +2611,7 @@ export function createDispatcher(
                 ),
                 supervisorObservation: doctorSocketObservation,
                 supervisorHealthVerified: doctorSupervisorVerified,
+                supervisorRpcFailure: doctorSupervisorRpcFailure,
                 windowsSupervisorStatus: doctorWindowsSupervisorStatus,
                 workerConfiguration: {
                   gate: p.autopilotGateWorker?.enabled === true,
