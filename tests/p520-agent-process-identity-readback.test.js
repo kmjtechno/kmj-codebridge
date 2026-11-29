@@ -30,6 +30,7 @@ test("P520 agent identity probe is strictly read-only and emits no sensitive pro
     "AGENT_CONFIG_ACL_UNPROTECTED",
     "AGENT_RUNTIME_REVISION_INVALID",
     "AGENT_PROCESS_IDENTITY_NOT_UNIQUE",
+    "AGENT_ENROLLMENT_PROCESS_AMBIGUOUS",
     "AGENT_REPARSE_POINT",
   ]) {
     assert.ok(source.includes(required), required);
