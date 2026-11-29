@@ -88,7 +88,6 @@ test(
     });
     assert.equal(output, "STAGED_PRIVATE_ONLY");
     assert.equal(fs.existsSync(f.lock), false);
-
   },
 );
 
@@ -108,7 +107,6 @@ test(
     );
     assert.equal(executed, false);
     assert.equal(fs.readFileSync(f.lock, "utf8"), "owner-v2");
-
   },
 );
 
@@ -132,7 +130,6 @@ test(
       /V3_SHARED_SIGNER_FENCE_REQUIRED/,
     );
     assert.ok(fs.existsSync(f.lock));
-
   },
 );
 
@@ -160,6 +157,5 @@ test(
       /V3_SHARED_SIGNER_FENCE_REQUIRED/,
     );
     assert.equal(fs.existsSync(f.lock), false);
-
   },
 );
