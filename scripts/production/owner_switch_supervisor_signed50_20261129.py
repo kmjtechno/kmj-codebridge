@@ -10,13 +10,13 @@ import hashlib
 import io
 import json
 import os
-import socket
-import tarfile
 import pathlib
 import re
+import socket
 import stat
 import subprocess
 import sys
+import tarfile
 import time
 
 UNIT = "kmj-codebridge-supervisor.service"
@@ -104,7 +104,7 @@ def require_root_parent(path):
              "OWNER_PARENT_UNTRUSTED")
 
 
-def root_file(path, max_size=16384):
+def root_file(path, max_size=16384, allow_empty=False):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError:
@@ -112,7 +112,8 @@ def root_file(path, max_size=16384):
     try:
         st = os.fstat(fd)
         need(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and st.st_nlink == 1
-             and 1 <= st.st_size <= max_size and (st.st_mode & 0o022) == 0,
+             and (0 if allow_empty else 1) <= st.st_size <= max_size
+             and (st.st_mode & 0o022) == 0,
              "UNTRUSTED_OWNER_FILE")
         with os.fdopen(os.dup(fd), "rb") as reader:
             data = reader.read(max_size + 1)
@@ -179,7 +180,7 @@ if(k.asymmetricKeyType!=='ed25519'||fp!==x.pin||s.length!==64||
             seen.add(str(rel))
             require_root_parent(NEW_DIR / str(rel))
             with tar.extractfile(member) as source:
-                need(root_file(NEW_DIR / str(rel), 16*1024*1024) == source.read(),
+                need(root_file(NEW_DIR / str(rel), 16*1024*1024, allow_empty=True) == source.read(),
                      "SIGNED50_INSTALLED_SOURCE_DRIFT")
     need(set(NEW_MODULES) | {"package.json","package-lock.json"} <= seen,
          "SIGNED50_REQUIRED_SOURCE_MISSING")
@@ -295,14 +296,14 @@ def apply():
         daemon_reload()
         need(effective_argv() == expected_argv(NEW_DIR),
              "SIGNED50_SUPERVISOR_NOT_EFFECTIVE")
-    except Blocked as reason:
+    except BaseException as reason:
         removed = remove_only_ours()
         try:
             daemon_reload()
             restored = effective_argv() == expected_argv(OLD_DIR)
-        except Blocked:
+        except (Blocked, OSError):
             restored = False
-        print("SIGNED50_SUPERVISOR=BLOCKED:" + str(reason))
+        print("SIGNED50_SUPERVISOR=BLOCKED:" + (str(reason) if isinstance(reason, Blocked) else "INTERRUPTED_OR_SYSTEM_ERROR"))
         print("SUPERVISOR_AUTO_ROLLBACK="
               + ("PASS" if removed and restored else "FAILED_OWNER_REVIEW_REQUIRED"))
         raise
@@ -316,6 +317,7 @@ def apply():
 def rollback():
     validate_unit()
     need(os.path.lexists(NEW_CONF), "SIGNED50_SUPERVISOR_OVERRIDE_ABSENT")
+    need(effective_argv() == expected_argv(NEW_DIR), "SUPERVISOR_NOT_ON_SEQ50")
     need(root_file(NEW_CONF) == content(NEW_DIR), "SIGNED50_SUPERVISOR_OVERRIDE_DRIFT")
     need(root_file(OLD_CONF) == content(OLD_DIR), "SEQ27_SUPERVISOR_OVERRIDE_DRIFT")
     os.unlink(NEW_CONF)
