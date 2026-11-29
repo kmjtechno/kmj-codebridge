@@ -111,7 +111,9 @@ test("Supervisor accepts only fixed confirmation and main-platform profile", asy
   assert.equal(ack.response.productionActivation, false);
   assert.deepEqual(started, []);
   ack.afterSend();
-  assert.deepEqual(started, ["kmj-main-platform-public-receipt-refresh.service"]);
+  assert.deepEqual(started, [
+    "kmj-main-platform-public-receipt-refresh.service",
+  ]);
   const dev = createSupervisorHandler({
     ...adapters(),
     profile: "codebridge-dev-elite",
