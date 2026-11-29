@@ -51,7 +51,11 @@ test("guard rejects unsafe config owner, mode, hardlinks and aliases", () => {
   ];
   for (const change of modifications) {
     assert.throws(
-      () => assertProtectedGatewayWritePath(target, mockPolicy({ [target]: change })),
+      () =>
+        assertProtectedGatewayWritePath(
+          target,
+          mockPolicy({ [target]: change }),
+        ),
       /REPO_REPAIR_CONFIG_OWNER_UNTRUSTED/,
     );
   }
@@ -83,8 +87,7 @@ test("guard rejects untrusted parents at every depth", () => {
     }
   }
   const policy = mockPolicy();
-  policy.realpath = (name) =>
-    name === "/etc" ? "/tmp/redirect" : name;
+  policy.realpath = (name) => (name === "/etc" ? "/tmp/redirect" : name);
   assert.throws(
     () => assertProtectedGatewayWritePath(target, policy),
     /REPO_REPAIR_PARENT_UNTRUSTED/,
