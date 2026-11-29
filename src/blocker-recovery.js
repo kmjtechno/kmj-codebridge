@@ -113,6 +113,29 @@ function issue(code, evidence, source = "CODEBRIDGE_RUNTIME") {
  * @param {object} input
  * @returns {object} bounded advice, not an executing autopilot controller
  */
+// Only report fixed categories from a trusted read-only Supervisor RPC.
+// Never expose raw exception messages, token data, process args or paths.
+const SUPERVISOR_RPC_FAILURES = Object.freeze([
+  "SUPERVISOR_UNAVAILABLE",
+  "SUPERVISOR_TIMEOUT",
+  "SUPERVISOR_UNAUTHENTICATED",
+  "SUPERVISOR_INVALID_RESPONSE",
+  "SUPERVISOR_RESPONSE_TOO_LARGE",
+  "SUPERVISOR_REQUEST_FAILED",
+  "SUPERVISOR_RESPONSE_UNVERIFIED",
+  "SUPERVISOR_PROBE_FAILED",
+]);
+
+export function safeSupervisorRpcFailure(error) {
+  try {
+    return SUPERVISOR_RPC_FAILURES.includes(error?.code)
+      ? error.code
+      : "SUPERVISOR_PROBE_FAILED";
+  } catch {
+    return "SUPERVISOR_PROBE_FAILED";
+  }
+}
+
 // A named-pipe reply proves authenticated supervisor transport reachability,
 // not the identity/version of the connected agent process or restart safety.
 export function isTrustedWindowsSupervisorStatus(status) {
@@ -137,6 +160,7 @@ export function inspectBlockers({
   supervisorConfigured = null,
   supervisorObservation = null,
   supervisorHealthVerified = false,
+  supervisorRpcFailure = null,
   windowsSupervisorStatus = null,
   ciObservation = "unknown",
   checkoutState = "unknown",
@@ -188,6 +212,13 @@ export function inspectBlockers({
         ].includes(supervisorObservation?.state)))
   )
     throw new TypeError("INVALID_SUPERVISOR_LIVE_EVIDENCE");
+  if (
+    supervisorRpcFailure !== null &&
+    (!SUPERVISOR_RPC_FAILURES.includes(supervisorRpcFailure) ||
+      supervisorHealthVerified ||
+      supervisorConfigured !== true)
+  )
+    throw new TypeError("INVALID_SUPERVISOR_RPC_FAILURE");
   const socketStates = [
     "UNSUPPORTED_OS",
     "WINDOWS_PIPE_NOT_CONFIGURED",
@@ -252,7 +283,10 @@ export function inspectBlockers({
     !supervisorHealthVerified
   )
     blockers.push(
-      issue("WINDOWS_SUPERVISOR_HEALTH_NOT_VERIFIED", { socketState }),
+      issue("WINDOWS_SUPERVISOR_HEALTH_NOT_VERIFIED", {
+        socketState,
+        ...(supervisorRpcFailure ? { rpcFailure: supervisorRpcFailure } : {}),
+      }),
     );
   else if (socketState === "UNSUPPORTED_OS")
     blockers.push(issue("SUPERVISOR_UNSUPPORTED_PLATFORM", { socketState }));
@@ -358,6 +392,7 @@ export function inspectBlockers({
       connectionVerified: supervisorHealthVerified,
       status: supervisorHealthVerified ? "LIVE_STATUS_VERIFIED" : socketStatus,
       filesystemObservation: socketState,
+      rpcFailure: supervisorHealthVerified ? null : supervisorRpcFailure,
       note: supervisorHealthVerified
         ? "A trusted read-only supervisor status RPC succeeded. Windows named-pipe reachability does not prove the connected agent process revision, restart rights, or autonomous coding."
         : "A configured socket or Windows pipe alone does not prove authenticated Supervisor connectivity or service health.",
