@@ -16,6 +16,8 @@ test("P520 agent identity probe is strictly read-only and emits no sensitive pro
   assert.match(source, /P520_SIGNED_RUNTIME=NOT_ATTESTED/);
   assert.match(source, /P520_RESTART_AUTHORIZATION=NOT_GRANTED/);
   assert.match(source, /P520_AUTOMATIC_UPDATE=NOT_ACTIVATED/);
+  assert.match(source, /Ordinary \$taskExe \$false 268435456/);
+  assert.match(source, /Ordinary \$entry \$false 4194304/);
   for (const required of [
     "Get-ScheduledTask",
     "Get-CimInstance Win32_Process",
