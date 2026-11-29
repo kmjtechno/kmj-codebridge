@@ -1,6 +1,7 @@
 import { gatewaySchema } from "./config.js";
 
-export const PRIVATE_CALIBRATION_STUDIO_REPOSITORY = "kmjtechno/KMJ-Calibration-Studio";
+export const PRIVATE_CALIBRATION_STUDIO_REPOSITORY =
+  "kmjtechno/KMJ-Calibration-Studio";
 
 /**
  * Prepare one explicitly named Calibration Studio repository addition, preserving all unrelated protected
@@ -19,7 +20,9 @@ export function planCalibrationStudioAllowlist(raw) {
       "https://api.github.com/"
   )
     throw new Error("REPO_REPAIR_PRIVATE_MODE_REQUIRED");
-  const allowed = gh.repositories.includes(PRIVATE_CALIBRATION_STUDIO_REPOSITORY);
+  const allowed = gh.repositories.includes(
+    PRIVATE_CALIBRATION_STUDIO_REPOSITORY,
+  );
   if (gh.repositories.length >= 100 && !allowed)
     throw new Error("REPO_REPAIR_ALLOWLIST_FULL");
   const next = {
@@ -45,7 +48,10 @@ export function planCalibrationStudioAllowlist(raw) {
  * repository's metadata and main ref. No fallback to anonymous/public mode.
  * Dependency-injected fetch permits zero-network negative regression tests.
  */
-export async function verifyCalibrationStudioPrivateRepoGrant(token, request = fetch) {
+export async function verifyCalibrationStudioPrivateRepoGrant(
+  token,
+  request = fetch,
+) {
   if (typeof token !== "string" || token.length < 20)
     throw new Error("REPO_REPAIR_TOKEN_MISSING");
   const headers = {
@@ -56,7 +62,9 @@ export async function verifyCalibrationStudioPrivateRepoGrant(token, request = f
   };
   const fetchSafe = async (path) => {
     const result = await request(
-      "https://api.github.com/repos/" + PRIVATE_CALIBRATION_STUDIO_REPOSITORY + path,
+      "https://api.github.com/repos/" +
+        PRIVATE_CALIBRATION_STUDIO_REPOSITORY +
+        path,
       {
         method: "GET",
         headers,
