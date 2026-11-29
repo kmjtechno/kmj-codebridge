@@ -189,6 +189,7 @@ function fixture(
     device = "kmj-elite-main-platform",
     project = "kmj-main-platform",
     writable = true,
+    wireResult,
   } = {},
 ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-mail-health-"));
@@ -201,12 +202,12 @@ function fixture(
   const provider = {
     request: async (request) => {
       calls.push(request);
-      return {
-        response: {
-          ...aggregateEliteMailHealth(base(el(2)), NOW),
-          secret: "PRIVATE-SECRET",
-          queueStates: { deferred: 1, "victim@example.test": 99 },
-        },
+      // Match supervisorRequest: socket server serializes handler.response
+      // as body.result; the transport resolves body.result directly.
+      return wireResult ?? {
+        ...aggregateEliteMailHealth(base(el(2)), NOW),
+        secret: "PRIVATE-SECRET",
+        queueStates: { deferred: 1, "victim@example.test": 99 },
       };
     },
   };
@@ -262,6 +263,29 @@ test("MCP response is allowlisted a second time; only Elite writable project aut
         },
         ["read"],
       ),
+    );
+  }
+});
+
+test("MCP rejects nested and wrong-scope wire receipts", async (t) => {
+  const valid = aggregateEliteMailHealth(base(), NOW);
+  for (const wireResult of [
+    { response: valid },
+    { ...valid, schema: "WRONG_SCHEMA" },
+    { ...valid, scope: "other-project" },
+    { ...valid, mode: "WRITE" },
+  ]) {
+    const f = fixture(t, { wireResult });
+    await assert.rejects(
+      f.dispatcher(
+        "supervisor_main_platform_mail_health",
+        {
+          device: "kmj-elite-main-platform",
+          project: "kmj-main-platform",
+        },
+        ["read"],
+      ),
+      /SUPERVISOR_RECEIPT_INVALID/,
     );
   }
 });
