@@ -196,6 +196,8 @@ export async function runWindowsUpdateTransaction(adapter) {
     const finalHealth = await adapter.readHealth();
     requireEvidence(
       healthy(finalHealth, result.active, baseline) &&
+        finalHealth.admissionOpen === true &&
+        finalHealth.admissionClosed === false &&
         (result.state === "ROLLED_BACK" ||
           (finalHealth.signedArtifactIdentityVerified === true &&
             finalHealth.archiveSha256 === plan.archiveSha256 &&
