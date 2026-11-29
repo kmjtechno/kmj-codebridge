@@ -10,6 +10,7 @@ import { observeSupervisorSocket } from "../src/supervisor-socket-observation.js
 import {
   inspectBlockers,
   isTrustedWindowsSupervisorStatus,
+  safeSupervisorRpcFailure,
   remediationTaskForBlocker,
 } from "../src/blocker-recovery.js";
 
@@ -865,4 +866,54 @@ test("expanded tool catalogs retain a hard bound", async (t) => {
     ]),
     /256|too_big|ZodError/i,
   );
+});
+
+test("trusted supervisor failures expose only categorical status", () => {
+  for (const code of [
+    "SUPERVISOR_UNAVAILABLE",
+    "SUPERVISOR_TIMEOUT",
+    "SUPERVISOR_UNAUTHENTICATED",
+    "SUPERVISOR_INVALID_RESPONSE",
+    "SUPERVISOR_RESPONSE_TOO_LARGE",
+  ])
+    assert.equal(safeSupervisorRpcFailure({ code }), code);
+  for (const unexpected of [
+    null,
+    new Error("private token path"),
+    { code: "SUPERVISOR_INTERNAL_secret", message: "sensitive args" },
+    { get code() { throw new Error("sensitive"); } },
+  ])
+    assert.equal(
+      safeSupervisorRpcFailure(unexpected),
+      "SUPERVISOR_PROBE_FAILED",
+    );
+});
+
+test("Windows connection doctor preserves unverified state with safe RPC reason", () => {
+  const input = {
+    supervisorConfigured: true,
+    supervisorObservation: {
+      state: "WINDOWS_PIPE_CONFIGURED_UNVERIFIED",
+      authenticated: false,
+      noServiceMutation: true,
+    },
+    supervisorRpcFailure: "SUPERVISOR_UNAUTHENTICATED",
+  };
+  const result = inspectBlockers(input);
+  assert.equal(result.supervisor.connectionVerified, false);
+  assert.equal(result.supervisor.rpcFailure, "SUPERVISOR_UNAUTHENTICATED");
+  const found = result.blockers.find(
+    (x) => x.code === "WINDOWS_SUPERVISOR_HEALTH_NOT_VERIFIED",
+  );
+  assert.equal(found.evidence.rpcFailure, "SUPERVISOR_UNAUTHENTICATED");
+  assert.equal(result.productionOrBillingModified, false);
+  for (const wrong of [
+    { ...input, supervisorRpcFailure: "PRIVATE_TOKEN_FILE" },
+    { ...input, supervisorConfigured: false },
+    { ...input, supervisorHealthVerified: true },
+  ])
+    assert.throws(
+      () => inspectBlockers(wrong),
+      /INVALID_SUPERVISOR_RPC_FAILURE/,
+    );
 });
