@@ -75,7 +75,11 @@ test("candidate recovery requires exact signed artifact and closed admission", (
       { ...health, ...patch },
       "PENDING_CANDIDATE_IDENTITY_UNVERIFIED",
     );
-  for (const patch of [{ admissionClosed: false }, { activeJobs: 1 }])
+  for (const patch of [
+    { admissionClosed: false },
+    { admissionOpen: true },
+    { activeJobs: 1 },
+  ])
     assertObservation(
       pending,
       { ...health, ...patch },
