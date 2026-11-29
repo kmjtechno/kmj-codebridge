@@ -8,6 +8,7 @@ import {
   planCalibrationStudioAllowlist,
   verifyCalibrationStudioPrivateRepoGrant,
 } from "../src/calibration-studio-private-repo-allowlist-patch.js";
+import { assertProtectedGatewayWritePath } from "../src/protected-gateway-write-path.js";
 
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 function stop(code) {
@@ -60,6 +61,7 @@ async function main() {
   }
   if (process.getuid?.() !== 0)
     throw new Error("REPO_REPAIR_APPLY_REQUIRES_ROOT");
+  assertProtectedGatewayWritePath(configPath);
   const nextData = Buffer.from(
     JSON.stringify(plan.config, null, 2) + "\n",
     "utf8",
