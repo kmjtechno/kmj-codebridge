@@ -55,11 +55,17 @@ export function inspectDevelopmentReadiness({
   if (!writable || !writeGranted)
     add("PROJECT_WRITE_NOT_GRANTED", "Review the exact project write grant.");
   if (!executeGranted)
-    add("PROJECT_EXECUTE_NOT_GRANTED", "Review the exact project execute grant.");
+    add(
+      "PROJECT_EXECUTE_NOT_GRANTED",
+      "Review the exact project execute grant.",
+    );
   if (!runtime)
     add("RUNTIME_REVISION_UNKNOWN", "Verify the running runtime identity.");
   if (!supervisorVerified)
-    add("SUPERVISOR_NOT_VERIFIED", "Verify the existing supervisor enrollment.");
+    add(
+      "SUPERVISOR_NOT_VERIFIED",
+      "Verify the existing supervisor enrollment.",
+    );
   if (windows && windowsSupervisor?.activeProcessRuntime?.verified !== true)
     add(
       "WINDOWS_PROCESS_IDENTITY_UNVERIFIED",
@@ -113,7 +119,10 @@ export function inspectDevelopmentReadiness({
   if (effectiveSlots === null || configuredSlots === null)
     add("CAPACITY_UNVERIFIED", "Read the scoped execution capacity.");
   else if (effectiveSlots === 0)
-    add("EXECUTION_CAPACITY_BLOCKED", "Resolve the reported resource constraint.");
+    add(
+      "EXECUTION_CAPACITY_BLOCKED",
+      "Resolve the reported resource constraint.",
+    );
   else if (configuredSlots === 1)
     add(
       "PARALLEL_ENTITLEMENT_LIMIT",
