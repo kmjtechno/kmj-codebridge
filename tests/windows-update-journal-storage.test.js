@@ -104,3 +104,65 @@ test("a hardlinked journal is rejected before access", (t) => {
   fs.linkSync(file, path.join(root, "alias"));
   assert.throws(() => readWindowsUpdateJournalFile(root));
 });
+
+test("reservation leaves capacity for either terminal outcome", (t) => {
+  const { root, file } = fixture(t);
+  const limit = 1024 * 1024;
+  let boundary;
+  // Vary canonical scope length to find a genuine near-capacity journal:
+  // the reservation itself fits, but its larger rollback outcome does not.
+  for (let width = 1; width <= 64 && !boundary; width++) {
+    let row = parseWindowsUpdateJournal({
+      ...baseline,
+      device: "d".repeat(width),
+    });
+    const lines = [JSON.stringify(row) + "\n"];
+    let bytes = Buffer.byteLength(lines[0]);
+    for (;;) {
+      const next = {
+        ...candidate,
+        sequence: row.active.sequence + 1,
+        revision: (row.active.sequence + 1).toString(16).padStart(40, "0"),
+      };
+      const pending = reserveWindowsUpdateJournal(row, next);
+      const activated = finishWindowsUpdateJournal(pending, {
+        state: "ACTIVATED",
+        active: next,
+        device: row.device,
+        project: row.project,
+      });
+      const rolledBack = finishWindowsUpdateJournal(pending, {
+        state: "ROLLED_BACK",
+        active: row.active,
+        device: row.device,
+        project: row.project,
+      });
+      const reservationLine = JSON.stringify(pending) + "\n";
+      const activationLine = JSON.stringify(activated) + "\n";
+      const rollbackLine = JSON.stringify(rolledBack) + "\n";
+      const reservationBytes = Buffer.byteLength(reservationLine);
+      const activationBytes = Buffer.byteLength(activationLine);
+      const rollbackBytes = Buffer.byteLength(rollbackLine);
+      if (
+        bytes + reservationBytes + activationBytes <= limit &&
+        bytes + reservationBytes + rollbackBytes > limit
+      ) {
+        boundary = { lines, pending };
+        break;
+      }
+      if (bytes + reservationBytes + activationBytes > limit) break;
+      lines.push(reservationLine, activationLine);
+      bytes += reservationBytes + activationBytes;
+      row = activated;
+    }
+  }
+  assert.ok(boundary, "fixture must isolate rollback capacity");
+  const original = Buffer.from(boundary.lines.join(""));
+  fs.writeFileSync(file, original);
+  const before = readWindowsUpdateJournalFile(root);
+  assert.throws(
+    () => appendWindowsUpdateJournalFile(root, before.sha256, boundary.pending),
+    /WINDOWS_UPDATE_JOURNAL_STORAGE_UNTRUSTED/,
+  );
+  assert.deepEqual(fs.readFileSync(file), original);
+});
