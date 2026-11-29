@@ -2257,7 +2257,9 @@ export function createSupervisorHandler({
     }
     if (request.op === "main_platform_recovery_receipt_refresh_status") {
       exactKeys(request, ["op"]);
-      return { response: attestRecoveryReceiptRefresh({ run, lstat, readFile }) };
+      return {
+        response: attestRecoveryReceiptRefresh({ run, lstat, readFile }),
+      };
     }
     if (request.op === "main_platform_recovery_receipt_refresh") {
       exactKeys(request, ["op", "confirmation"]);
