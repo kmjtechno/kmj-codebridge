@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { posix as path } from "node:path";
+import { STAGE_GATEWAY_CONFIG } from "./stage-gateway-config.js";
 
 // This guard protects Linux gateway paths, even in cross-platform tests.
 
@@ -20,12 +21,14 @@ export function assertProtectedGatewayWritePath(
   )
     reject("REPO_REPAIR_CONFIG_PATH_UNSAFE");
   const file = lstat(configPath);
+  const stage = configPath === STAGE_GATEWAY_CONFIG;
+  const groupReadable = stage && (file.mode & 0o777) === 0o640;
   if (
     !file.isFile() ||
     file.isSymbolicLink() ||
     file.uid !== 0 ||
     file.nlink !== 1 ||
-    (file.mode & 0o077) !== 0 ||
+    (!groupReadable && (file.mode & 0o077) !== 0) ||
     realpath(configPath) !== configPath
   )
     reject("REPO_REPAIR_CONFIG_OWNER_UNTRUSTED");
@@ -39,6 +42,16 @@ export function assertProtectedGatewayWritePath(
       realpath(parent) !== parent
     )
       reject("REPO_REPAIR_PARENT_UNTRUSTED");
+    if (
+      stage &&
+      parent === path.dirname(STAGE_GATEWAY_CONFIG) &&
+      ((stat.mode & 0o027) !== 0 ||
+        (groupReadable &&
+          (!Number.isSafeInteger(file.gid) ||
+            file.gid < 0 ||
+            file.gid !== stat.gid)))
+    )
+      reject("REPO_REPAIR_STAGE_GROUP_UNTRUSTED");
     if (parent === path.dirname(parent)) break;
   }
   return true;
