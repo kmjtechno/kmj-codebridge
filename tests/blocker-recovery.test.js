@@ -881,7 +881,11 @@ test("trusted supervisor failures expose only categorical status", () => {
     null,
     new Error("private token path"),
     { code: "SUPERVISOR_INTERNAL_secret", message: "sensitive args" },
-    { get code() { throw new Error("sensitive"); } },
+    {
+      get code() {
+        throw new Error("sensitive");
+      },
+    },
   ])
     assert.equal(
       safeSupervisorRpcFailure(unexpected),
