@@ -7,11 +7,16 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 
-const helper = new URL("../scripts/repair-private-calibration-studio-repo.mjs", import.meta.url);
+const helper = new URL(
+  "../scripts/repair-private-calibration-studio-repo.mjs",
+  import.meta.url,
+);
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 
 function configFixture(t) {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "kmj-studio-repo-"));
+  const root = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-studio-repo-"),
+  );
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const target = path.join(root, "gateway.json");
   const config = {
@@ -39,7 +44,10 @@ function run(...args) {
     windowsHide: true,
     timeout: 10000,
     shell: false,
-    env: { PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "" },
+    env: {
+      PATH: process.env.PATH ?? "",
+      SystemRoot: process.env.SystemRoot ?? "",
+    },
   });
 }
 
@@ -71,7 +79,10 @@ test(
     const output = run("--apply", target, hash(initial));
     assert.equal(output.status, 3);
     assert.match(output.stderr, /REPO_REPAIR_TOKEN_MISSING/);
-    assert.doesNotMatch(output.stdout + output.stderr, /PRIVATE KEY|Bearer|ghp_/);
+    assert.doesNotMatch(
+      output.stdout + output.stderr,
+      /PRIVATE KEY|Bearer|ghp_/,
+    );
     assert.deepEqual(fs.readFileSync(target), initial);
     assert.deepEqual(fs.readdirSync(root), ["gateway.json"]);
   },
