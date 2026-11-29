@@ -90,6 +90,9 @@ export function stagePrivateArtifactBundle(root, admission, candidate) {
   // A failed/uncertain transaction deliberately retains its lock and partial
   // private files. Never overwrite or silently retry after a failure.
   writeExclusive(lock, Buffer.from(name + "\n"));
+  // Persist the lock's directory entry before creating any bundle files.
+  // A power loss must not lose the fence while retaining a partial bundle.
+  syncDirectory(root);
   try {
     if (fs.readdirSync(root).some((entry) => entry !== "publication.lock"))
       reject();
@@ -98,6 +101,32 @@ export function stagePrivateArtifactBundle(root, admission, candidate) {
     writeExclusive(path.join(temp, "release-manifest.sig"), signature);
     writeExclusive(path.join(temp, "runtime.tar.gz"), archive);
     syncDirectory(temp);
+    // Verify all three private files against the exact staged bytes before
+    // publishing the bundle name. Never treat a write alone as readback.
+    for (const [file, bytes] of [
+      ["release-manifest.json", manifest],
+      ["release-manifest.sig", signature],
+      ["runtime.tar.gz", archive],
+    ]) {
+      const fd = fs.openSync(
+        path.join(temp, file),
+        fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
+      );
+      try {
+        const info = fs.fstatSync(fd);
+        if (
+          !info.isFile() ||
+          info.uid !== process.getuid() ||
+          info.nlink !== 1 ||
+          (info.mode & 0o077) !== 0 ||
+          info.size !== bytes.length ||
+          digest(fs.readFileSync(fd)) !== digest(bytes)
+        )
+          reject();
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
     // Directory is exclusive to the local account and this one transaction.
     // No public origin is modified. Existing bundles are never overwritten.
     if (fs.existsSync(destination)) reject();
@@ -126,7 +155,26 @@ export function stagePrivateArtifactBundle(root, admission, candidate) {
 // spool path, policy, protected main and exclusive cross-version sequence lock.
 export function stageVerifiedEliteArtifact(root, evidence) {
   if (process.platform !== "linux" || process.getuid() === 0) reject();
-  const admission = assessEliteArtifactPublication(evidence);
+  const candidate = evidence?.candidate;
+  if (
+    !Buffer.isBuffer(candidate?.manifest) ||
+    candidate.manifest.length > 4096 ||
+    !Buffer.isBuffer(candidate?.archive) ||
+    candidate.archive.length > 300000000 ||
+    typeof candidate?.signature !== "string"
+  )
+    reject();
+  // Signer admission and spool use the same private byte snapshot, including
+  // the signature string, not a second read of the original evidence object.
+  const snapshot = {
+    manifest: Buffer.from(candidate.manifest),
+    archive: Buffer.from(candidate.archive),
+    signature: candidate.signature,
+  };
+  const admission = assessEliteArtifactPublication({
+    ...evidence,
+    candidate: snapshot,
+  });
   if (!admission.ready) reject();
-  return stagePrivateArtifactBundle(root, admission, evidence.candidate);
+  return stagePrivateArtifactBundle(root, admission, snapshot);
 }

@@ -101,3 +101,31 @@ test(
     assert.deepEqual(fs.readdirSync(f.root), ["linked"]);
   },
 );
+
+test(
+  "spool checks durable readback before returning a staged bundle",
+  linuxOnly,
+  (t) => {
+    const f = fixture(t);
+    const original = fs.readFileSync;
+    let changed = false;
+    t.mock.method(fs, "readFileSync", (file, ...args) => {
+      const raw = original(file, ...args);
+      if (
+        typeof file === "number" &&
+        Buffer.isBuffer(raw) &&
+        raw.length === 87
+      ) {
+        changed = true;
+        return Buffer.alloc(raw.length, 9);
+      }
+      return raw;
+    });
+    assert.throws(f.stage, /V3_PRIVATE_SPOOL_REVIEW_REQUIRED/);
+    assert.equal(changed, true);
+    assert.ok(fs.existsSync(path.join(f.root, "publication.lock")));
+    assert.ok(
+      !fs.existsSync(path.join(f.root, "seq-52-" + f.admission.revision)),
+    );
+  },
+);
