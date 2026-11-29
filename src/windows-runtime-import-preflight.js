@@ -61,28 +61,24 @@ export function verifyWindowsInstalledRuntimeImports(
   )
     reject();
   const scratch = fs.mkdtempSync(path.join(scratchRoot, "imports-"));
-  const result = spawnSync(
-    process.execPath,
-    ["--input-type=module", "-"],
-    {
-      cwd: stage,
-      input: PROBE,
-      encoding: "utf8",
-      timeout: 20000,
-      maxBuffer: 64 * 1024,
-      windowsHide: true,
-      shell: false,
-      env: {
-        SystemRoot: "C:\\Windows",
-        PATH: path.dirname(process.execPath),
-        HOME: scratch,
-        USERPROFILE: scratch,
-        TEMP: scratch,
-        TMP: scratch,
-      },
-      stdio: ["pipe", "pipe", "pipe"],
+  const result = spawnSync(process.execPath, ["--input-type=module", "-"], {
+    cwd: stage,
+    input: PROBE,
+    encoding: "utf8",
+    timeout: 20000,
+    maxBuffer: 64 * 1024,
+    windowsHide: true,
+    shell: false,
+    env: {
+      SystemRoot: "C:\\Windows",
+      PATH: path.dirname(process.execPath),
+      HOME: scratch,
+      USERPROFILE: scratch,
+      TEMP: scratch,
+      TMP: scratch,
     },
-  );
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   if (
     result.error ||
     result.status !== 0 ||
