@@ -72,6 +72,19 @@ test("production V3 uses fixed V2 owner signer lock, not caller-supplied lock", 
 });
 
 test(
+  "missing private signer directory fails with bounded reason only",
+  linuxNonroot,
+  (t) => {
+    const f = fixture(t);
+    fs.rmSync(f.dir, { recursive: true });
+    assert.throws(
+      () => f.run(() => true),
+      (err) => err.message === "V3_SHARED_SIGNER_FENCE_REQUIRED",
+    );
+  },
+);
+
+test(
   "V2 and V3 share an exclusive durable lock during transaction",
   linuxNonroot,
   (t) => {
