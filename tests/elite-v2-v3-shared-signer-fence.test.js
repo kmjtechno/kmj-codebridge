@@ -71,75 +71,95 @@ test("production V3 uses fixed V2 owner signer lock, not caller-supplied lock", 
   assert.match(code, /return withOwnerSignerFence\(\(\) => \{/);
 });
 
-test("V2 and V3 share an exclusive durable lock during transaction", linuxNonroot, (t) => {
-  const f = fixture(t);
-  const output = f.run(() => {
-    const s = fs.lstatSync(f.lock);
-    assert.ok(s.isFile());
-    assert.equal(s.mode & 0o077, 0);
+test(
+  "V2 and V3 share an exclusive durable lock during transaction",
+  linuxNonroot,
+  (t) => {
+    const f = fixture(t);
+    const output = f.run(() => {
+      const s = fs.lstatSync(f.lock);
+      assert.ok(s.isFile());
+      assert.equal(s.mode & 0o077, 0);
+      assert.throws(
+        () => f.run(() => "nested cannot execute"),
+        /V3_SHARED_SIGNER_FENCE_REQUIRED/,
+      );
+      return "STAGED_PRIVATE_ONLY";
+    });
+    assert.equal(output, "STAGED_PRIVATE_ONLY");
+    assert.equal(fs.existsSync(f.lock), false);
+
+  },
+);
+
+test(
+  "an existing V2 lock is never overwritten, deleted or bypassed",
+  linuxNonroot,
+  (t) => {
+    const f = fixture(t);
+    fs.writeFileSync(f.lock, "owner-v2", { mode: 0o600 });
+    let executed = false;
     assert.throws(
-      () => f.run(() => "nested cannot execute"),
+      () =>
+        f.run(() => {
+          executed = true;
+        }),
       /V3_SHARED_SIGNER_FENCE_REQUIRED/,
     );
-    return "STAGED_PRIVATE_ONLY";
-  });
-  assert.equal(output, "STAGED_PRIVATE_ONLY");
-  assert.equal(fs.existsSync(f.lock), false);
-});
+    assert.equal(executed, false);
+    assert.equal(fs.readFileSync(f.lock, "utf8"), "owner-v2");
 
-test("an existing V2 lock is never overwritten, deleted or bypassed", linuxNonroot, (t) => {
-  const f = fixture(t);
-  fs.writeFileSync(f.lock, "owner-v2", { mode: 0o600 });
-  let executed = false;
-  assert.throws(
-    () =>
-      f.run(() => {
-        executed = true;
-      }),
-    /V3_SHARED_SIGNER_FENCE_REQUIRED/,
-  );
-  assert.equal(executed, false);
-  assert.equal(fs.readFileSync(f.lock, "utf8"), "owner-v2");
-});
+  },
+);
 
-test("V3 failure and asynchronous operation leave a sticky owner lock", linuxNonroot, (t) => {
-  const f = fixture(t);
-  assert.throws(
-    () =>
-      f.run(() => {
-        throw Error("PRIVATE_FAILURE_SHOULD_NOT_LEAK");
-      }),
-    (e) => e.message === "V3_SHARED_SIGNER_FENCE_REQUIRED",
-  );
-  assert.ok(fs.existsSync(f.lock));
-  assert.throws(() => f.run(() => true), /V3_SHARED_SIGNER_FENCE_REQUIRED/);
-  fs.unlinkSync(f.lock);
-  assert.throws(
-    () => f.run(() => Promise.resolve("unsafe")),
-    /V3_SHARED_SIGNER_FENCE_REQUIRED/,
-  );
-  assert.ok(fs.existsSync(f.lock));
-});
+test(
+  "V3 failure and asynchronous operation leave a sticky owner lock",
+  linuxNonroot,
+  (t) => {
+    const f = fixture(t);
+    assert.throws(
+      () =>
+        f.run(() => {
+          throw Error("PRIVATE_FAILURE_SHOULD_NOT_LEAK");
+        }),
+      (e) => e.message === "V3_SHARED_SIGNER_FENCE_REQUIRED",
+    );
+    assert.ok(fs.existsSync(f.lock));
+    assert.throws(() => f.run(() => true), /V3_SHARED_SIGNER_FENCE_REQUIRED/);
+    fs.unlinkSync(f.lock);
+    assert.throws(
+      () => f.run(() => Promise.resolve("unsafe")),
+      /V3_SHARED_SIGNER_FENCE_REQUIRED/,
+    );
+    assert.ok(fs.existsSync(f.lock));
 
-test("unsafe directory permissions and symlinks deny before any file mutation", linuxNonroot, (t) => {
-  const f = fixture(t);
-  fs.chmodSync(f.dir, 0o755);
-  assert.throws(() => f.run(() => 1), /V3_SHARED_SIGNER_FENCE_REQUIRED/);
-  assert.equal(fs.existsSync(f.lock), false);
-  fs.chmodSync(f.dir, 0o700);
-  const alias = f.dir + "-symlink";
-  fs.symlinkSync(f.dir, alias);
-  t.after(() => fs.unlinkSync(alias));
-  assert.throws(
-    () =>
-      withPrivateSignerFence({
-        filesystem: fs,
-        directory: alias,
-        parentDirs: [],
-        ownerUid: process.getuid(),
-        operation: () => 1,
-      }),
-    /V3_SHARED_SIGNER_FENCE_REQUIRED/,
-  );
-  assert.equal(fs.existsSync(f.lock), false);
-});
+  },
+);
+
+test(
+  "unsafe directory permissions and symlinks deny before any file mutation",
+  linuxNonroot,
+  (t) => {
+    const f = fixture(t);
+    fs.chmodSync(f.dir, 0o755);
+    assert.throws(() => f.run(() => 1), /V3_SHARED_SIGNER_FENCE_REQUIRED/);
+    assert.equal(fs.existsSync(f.lock), false);
+    fs.chmodSync(f.dir, 0o700);
+    const alias = f.dir + "-symlink";
+    fs.symlinkSync(f.dir, alias);
+    t.after(() => fs.unlinkSync(alias));
+    assert.throws(
+      () =>
+        withPrivateSignerFence({
+          filesystem: fs,
+          directory: alias,
+          parentDirs: [],
+          ownerUid: process.getuid(),
+          operation: () => 1,
+        }),
+      /V3_SHARED_SIGNER_FENCE_REQUIRED/,
+    );
+    assert.equal(fs.existsSync(f.lock), false);
+
+  },
+);
