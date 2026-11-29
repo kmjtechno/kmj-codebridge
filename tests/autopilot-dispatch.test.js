@@ -391,3 +391,39 @@ test("mission tools compile persisted DAG and map evidence", async (t) => {
   );
   assert.equal(complete.state, "succeeded");
 });
+
+test("exact task claim preserves dependency, project and lease fencing", async (t) => {
+  const dispatch = setup(t);
+  const enqueue = (key, priority, dependsOn = []) =>
+    dispatch(
+      "autopilot_enqueue",
+      { ...scope, key, objective: key, priority, dependsOn },
+      permissions,
+    );
+  const older = await enqueue("older-priority", 100);
+  const selected = await enqueue("selected", 100);
+  const dependent = await enqueue("dependent", 100, [selected.id]);
+  const claim = (task) =>
+    dispatch("autopilot_claim", { ...scope, task }, permissions);
+
+  assert.equal(await claim(dependent.id), null);
+  assert.equal(await claim("00000000-0000-4000-8000-000000000000"), null);
+  const actual = await claim(selected.id);
+  assert.equal(actual.id, selected.id);
+  assert.ok(actual.leaseToken);
+  assert.equal(await claim(selected.id), null);
+  const next = await dispatch("autopilot_claim", scope, permissions);
+  assert.equal(next.id, older.id);
+  await dispatch(
+    "autopilot_complete",
+    {
+      ...scope,
+      task: selected.id,
+      state: "succeeded",
+      result: "verified",
+      leaseToken: actual.leaseToken,
+    },
+    permissions,
+  );
+  assert.equal((await claim(dependent.id)).id, dependent.id);
+});
