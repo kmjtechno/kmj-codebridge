@@ -120,11 +120,7 @@ function setup(t, extra = []) {
   const { archive, manifest } = fixture([], revision, lock);
   const stages = path.join(parent, "stages");
   fs.mkdirSync(stages);
-  const { stage } = materializeWindowsRuntimeArchive(
-    archive,
-    manifest,
-    stages,
-  );
+  const { stage } = materializeWindowsRuntimeArchive(archive, manifest, stages);
   const pkg = path.join(stage, "node_modules", "fixture");
   fs.mkdirSync(pkg, { recursive: true });
   fs.writeFileSync(path.join(pkg, "package.json"), metadata);
