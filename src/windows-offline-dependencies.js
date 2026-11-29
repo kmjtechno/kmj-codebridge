@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
-import { verifyWindowsStagedSource } from "./windows-runtime-materialize.js";
+import {
+  verifyWindowsPostInstallSource,
+  verifyWindowsStagedSource,
+} from "./windows-runtime-materialize.js";
+import { verifyWindowsInstalledDependencyInventory } from "./windows-dependency-inventory.js";
 
 function reject() {
   throw new Error("WINDOWS_UPDATE_DEPENDENCY_INSTALL_UNVERIFIED");
@@ -51,6 +55,33 @@ export function windowsOfflineNpmArguments(
     "--userconfig=" + userConfig,
     "--globalconfig=" + globalConfig,
   ];
+}
+
+// Read-only joint gate, called after npm exits, under the same local lock.
+// Identity inventory is not proof of dependency contents or native ACLs.
+export function verifyWindowsOfflineDependencyReadback(
+  archive,
+  verifiedManifest,
+  stage,
+) {
+  const source = verifyWindowsPostInstallSource(
+    archive,
+    verifiedManifest,
+    stage,
+  );
+  const inventory = verifyWindowsInstalledDependencyInventory(
+    archive,
+    verifiedManifest,
+    stage,
+  );
+  return {
+    ...source,
+    ...inventory,
+    protectedStageVerified: false,
+    dependencyContentVerified: false,
+    runtimePreflightVerified: false,
+    activationAttempted: false,
+  };
 }
 
 // Local native updater only. The caller must independently hold the
@@ -135,13 +166,7 @@ export function installWindowsOfflineDependencies(
   if (result.error || result.status !== 0 || result.signal) reject();
   plainChain(path.join(stage, "node_modules"));
   return {
-    revision: inspected.revision,
-    sequence: inspected.sequence,
+    ...verifyWindowsOfflineDependencyReadback(archive, verifiedManifest, stage),
     offlineNpmExitVerified: true,
-    dependencyInventoryVerified: false,
-    dependencyContentVerified: false,
-    postInstallSourceVerified: false,
-    runtimePreflightVerified: false,
-    activationAttempted: false,
   };
 }

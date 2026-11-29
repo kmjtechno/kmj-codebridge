@@ -143,7 +143,7 @@ if ($CheckAclContract) {
 
 if ($InspectCandidate) {
   if ($Apply -or $Confirm -or $PrepareWorkspace -or $InspectJournal) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
-  if ($InspectCandidate -cnotmatch '^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$') {
+  if ($InspectCandidate -cnotmatch '\Acandidate-[a-f0-9]{40}-[A-Za-z0-9]{6}\z') {
     throw 'WINDOWS_UPDATE_STAGE_NAME_UNTRUSTED'
   }
 }
@@ -204,13 +204,13 @@ if ($PrepareWorkspace) {
   } else {
     Assert-PlainDirectoryChain ([IO.DirectoryInfo]::new($root))
     Assert-ProtectedAcl (Get-Acl -LiteralPath $root)
-    foreach ($childName in @('downloads', 'stages')) {
+    foreach ($childName in @('downloads', 'stages', 'npm-cache')) {
       $child = [IO.Path]::Combine($root, $childName)
       $existing = @(Get-ChildItem -LiteralPath $root -Force |
         Where-Object { $_.Name -ieq $childName })
       if ($existing.Count -gt 1) { throw 'WINDOWS_UPDATE_WORKSPACE_COLLISION' }
       if ($existing.Count -eq 1) {
-        if (-not ($existing[0] -is [IO.DirectoryInfo])) {
+        if (-not ($existing[0] -is [IO.DirectoryInfo]) -or $existing[0].Name -cne $childName) {
           throw 'WINDOWS_UPDATE_WORKSPACE_COLLISION'
         }
         Assert-PlainDirectoryChain $existing[0]
@@ -262,6 +262,9 @@ if ($InspectJournal) {
   Write-Output 'WINDOWS_UPDATE_JOURNAL_ACL=PASS_READ_ONLY'
   Write-Output 'WINDOWS_UPDATE_JOURNAL_CONTENT=NOT_ATTESTED'
   Write-Output 'WINDOWS_UPDATE_JOURNAL_DURABILITY=NOT_ATTESTED'
+}
+if ($PrepareWorkspace) {
+  Write-Output 'WINDOWS_UPDATE_NPM_CACHE_CONTENT=NOT_ATTESTED'
 }
 Write-Output 'WINDOWS_UPDATE_TASK=NOT_INSTALLED'
 Write-Output 'WINDOWS_UPDATE_RUNTIME=NOT_CHANGED'

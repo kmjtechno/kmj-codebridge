@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(
@@ -84,5 +85,32 @@ test(
     assert.equal(result.status, 1);
     assert.match(result.stderr, /WINDOWS_UPDATE_STATE_MODE_CONFLICT/);
     assert.doesNotMatch(result.stdout, /PASS_READ_ONLY/);
+  },
+);
+
+test("workspace provisions fixed protected offline npm cache root", () => {
+  const source = readFileSync(script, "utf8");
+  assert.ok(
+    source.includes(
+      "foreach ($childName in @('downloads', 'stages', 'npm-cache'))",
+    ),
+  );
+  assert.ok(
+    source.includes("[IO.Directory]::CreateDirectory($child, $childAcl)"),
+  );
+  assert.ok(source.includes("WINDOWS_UPDATE_NPM_CACHE_CONTENT=NOT_ATTESTED"));
+});
+
+test(
+  "Windows workspace creation still requires owner confirmation",
+  windowsOnly,
+  () => {
+    const result = run(["-PrepareWorkspace", "-Apply"]);
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /WINDOWS_UPDATE_STATE_OWNER_CONFIRMATION_REQUIRED/,
+    );
+    assert.doesNotMatch(result.stdout, /CREATED_PROTECTED/);
   },
 );

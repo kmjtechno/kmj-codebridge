@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   inspectWindowsSignedFeed,
+  stageWindowsSignedOfflineRuntime,
   stageWindowsSignedRuntime,
 } from "./windows-signed-feed.js";
 import { withWindowsUpdateLock } from "./windows-update-lock.js";
@@ -49,11 +50,29 @@ export async function prepareJournalBoundWindowsStage(
   privateRoot,
   loadTrustedContext,
 ) {
+  return prepareJournalBoundStage(privateRoot, loadTrustedContext, false);
+}
+
+// Separate opt-in local entrypoint. Keep the existing source-only path
+// unchanged. Never accept this mode from a remote gateway request.
+export async function prepareJournalBoundWindowsOfflineStage(
+  privateRoot,
+  loadTrustedContext,
+) {
+  return prepareJournalBoundStage(privateRoot, loadTrustedContext, true);
+}
+
+async function prepareJournalBoundStage(
+  privateRoot,
+  loadTrustedContext,
+  offline,
+) {
   if (typeof loadTrustedContext !== "function")
     throw new Error("WINDOWS_UPDATE_TRUSTED_STATE_LOADER_REQUIRED");
   return withWindowsUpdateLock(privateRoot, async () => {
     const downloads = workspaceChild(privateRoot, "downloads");
     const stages = workspaceChild(privateRoot, "stages");
+    if (offline) workspaceChild(privateRoot, "npm-cache");
     const before = readWindowsUpdateJournalFile(privateRoot);
     const row = before.row;
     if (row.state !== "READY")
@@ -84,10 +103,12 @@ export async function prepareJournalBoundWindowsStage(
     };
     const plan = await inspectWindowsSignedFeed(options);
     unchanged();
-    const staged =
-      plan.state === "CURRENT_ACCEPTED_REVISION"
-        ? plan
+    let staged = plan;
+    if (plan.state !== "CURRENT_ACCEPTED_REVISION") {
+      staged = offline
+        ? await stageWindowsSignedOfflineRuntime(options, plan, privateRoot)
         : await stageWindowsSignedRuntime(options, plan, downloads, stages);
+    }
     unchanged();
     return {
       ...staged,

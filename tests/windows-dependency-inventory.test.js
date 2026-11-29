@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { materializeWindowsRuntimeArchive } from "../src/windows-runtime-materialize.js";
 import { verifyWindowsInstalledDependencyInventory } from "../src/windows-dependency-inventory.js";
+import { verifyWindowsOfflineDependencyReadback } from "../src/windows-offline-dependencies.js";
 
 const revision = "a".repeat(40);
 const root = "kmj-codebridge-0.3.2-" + revision.slice(0, 12);
@@ -117,6 +118,9 @@ function setup(t) {
     modules,
     pkg,
     metadata,
+    stage,
+    verifyCombined: () =>
+      verifyWindowsOfflineDependencyReadback(archive, manifest, stage),
     verify: () =>
       verifyWindowsInstalledDependencyInventory(archive, manifest, stage),
   };
@@ -150,4 +154,26 @@ test("dependency inventory rejects linked package metadata", (t) => {
   const { verify, metadata, pkg } = setup(t);
   fs.linkSync(metadata, path.join(pkg, "alias.json"));
   assert.throws(verify, /WINDOWS_UPDATE_DEPENDENCY_TREE_UNVERIFIED/);
+});
+
+test("combined offline readback requires signed source and exact dependency identity", (t) => {
+  const { verifyCombined, stage, metadata } = setup(t);
+  const receipt = verifyCombined();
+  assert.equal(receipt.postInstallSourceVerified, true);
+  assert.equal(receipt.dependencyInventoryVerified, true);
+  assert.equal(receipt.dependencyContentVerified, false);
+  assert.equal(receipt.protectedStageVerified, false);
+  assert.equal(receipt.runtimePreflightVerified, false);
+  assert.equal(receipt.activationAttempted, false);
+  fs.writeFileSync(
+    metadata,
+    JSON.stringify({ name: "fixture", version: "2.0.0" }),
+  );
+  assert.throws(verifyCombined, /WINDOWS_UPDATE_DEPENDENCY_TREE_UNVERIFIED/);
+  fs.writeFileSync(
+    metadata,
+    JSON.stringify({ name: "fixture", version: "1.0.0" }),
+  );
+  fs.writeFileSync(path.join(stage, "src", "cli.js"), "changed");
+  assert.throws(verifyCombined, /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/);
 });
