@@ -167,3 +167,59 @@ test("dedicated Supervisor sockets require one matching project, no cross-tenant
     /ELITE_CLOUDOS_SUPERVISOR_PROJECT_MISMATCH/,
   );
 });
+
+test("Elite dev reads only shared signed updater unit status", async () => {
+  const calls = [];
+  const h = createSupervisorHandler({
+    profile: "codebridge-dev-elite",
+    run: (binary, args) => {
+      calls.push(args);
+      assert.equal(binary, "/usr/bin/systemctl");
+      assert.equal(args[0], "show");
+      assert.ok(
+        [
+          "kmj-codebridge-stable-update.timer",
+          "kmj-codebridge-stable-update.service",
+        ].includes(args[1]),
+      );
+      return (
+        "LoadState=loaded\nActiveState=active\nSubState=waiting\n" +
+        "UnitFileState=enabled\nResult=success\nExecMainStatus=0\n"
+      );
+    },
+    readFile: () => assert.fail("NO_PRIVATE_READ"),
+    readLog: () => assert.fail("NO_LOG_READ"),
+    restart: () => assert.fail("NO_RESTART"),
+  });
+  const result = (await h({ op: "update_status" })).response;
+  assert.equal(result.scope, "ELITE_DEV_SHARED_SIGNED_UPDATER_READ_ONLY");
+  assert.equal(result.signed.available, true);
+  assert.equal(result.signed.checksEnabled, true);
+  assert.equal(result.developmentAgentTargetVerified, false);
+  assert.equal(result.updateExecutionAllowed, false);
+  assert.deepEqual(Object.keys(result).sort(), [
+    "developmentAgentTargetVerified",
+    "scope",
+    "signed",
+    "updateExecutionAllowed",
+  ]);
+  assert.ok(calls.length >= 2);
+  for (const request of [
+    { op: "update_check" },
+    { op: "release_history" },
+    { op: "update_status", service: "gateway" },
+  ]) {
+    await assert.rejects(
+      h(request),
+      /(?:SUPERVISOR_OPERATION_NOT_ALLOWED|INVALID_SUPERVISOR_REQUEST)/,
+    );
+  }
+  const cloud = createSupervisorHandler({
+    profile: "cloudos-elite",
+    run: () => assert.fail("NO_CROSS_PROFILE_READ"),
+  });
+  await assert.rejects(
+    cloud({ op: "update_status" }),
+    /SUPERVISOR_OPERATION_NOT_ALLOWED/,
+  );
+});

@@ -31,6 +31,9 @@ test("online Studio reports missing activation instead of full readiness", () =>
   assert.ok(codes.includes("PINNED_POWERSHELL_TASKS_NOT_CONFIGURED"));
   assert.ok(codes.includes("PARALLEL_ENTITLEMENT_LIMIT"));
   assert.ok(codes.includes("CODING_WORKER_NOT_RUNNING"));
+  assert.ok(codes.includes("GATE_WORKER_NOT_RUNNING"));
+  assert.ok(codes.includes("REPAIR_WORKER_NOT_RUNNING"));
+  assert.ok(codes.includes("CI_WATCH_WORKER_NOT_RUNNING"));
   assert.equal(
     report.requiredProfiles.find((item) => item.command === "studio_pwsh7")
       .configured,
@@ -61,7 +64,12 @@ test("configured profiles and running worker never imply live acceptance", () =>
     capacity: ok({ configuredMaxConcurrent: 4, effectiveMaxConcurrent: 4 }),
     workers: ok({
       processAvailable: true,
-      workers: { coding: { loopStarted: true } },
+      workers: {
+        gate: { loopStarted: true },
+        repair: { loopStarted: true },
+        githubCiWatch: { loopStarted: true },
+        coding: { loopStarted: true },
+      },
     }),
   });
   assert.equal(report.status, "LIVE_PROOFS_REQUIRED");

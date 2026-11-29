@@ -151,6 +151,18 @@ export function inspectDevelopmentReadiness({
   const ciWatch =
     worker?.processAvailable === true &&
     worker?.workers?.githubCiWatch?.loopStarted === true;
+  if (!gate)
+    add("GATE_WORKER_NOT_RUNNING", "Review the approved quality gate worker.");
+  if (!repair)
+    add(
+      "REPAIR_WORKER_NOT_RUNNING",
+      "Enroll the exact isolated repair recipe and prove a verified patch.",
+    );
+  if (!ciWatch)
+    add(
+      "CI_WATCH_WORKER_NOT_RUNNING",
+      "Enroll the exact repository and branch with a scoped read credential.",
+    );
   const browserAvailable = browserState?.fidelity?.available === true;
   if (!browserAvailable)
     add("BROWSER_QA_UNVERIFIED", "Check the installed scoped QA browser.");

@@ -1721,9 +1721,52 @@ export function createSupervisorHandler({
     if (
       (profile === ELITE_CLOUDOS_SUPERVISOR_PROFILE ||
         profile === ELITE_DEV_SUPERVISOR_PROFILE) &&
-      !ELITE_CLOUDOS_READONLY_OPERATIONS.has(request.op)
+      !ELITE_CLOUDOS_READONLY_OPERATIONS.has(request.op) &&
+      !(
+        profile === ELITE_DEV_SUPERVISOR_PROFILE &&
+        request.op === "update_status"
+      )
     )
       fail("SUPERVISOR_OPERATION_NOT_ALLOWED");
+
+    // The dedicated Elite development socket may observe only the common
+    // signed updater's fixed unit states. It cannot start it or read any
+    // Main Platform config, private CI evidence, paths or journal.
+    if (
+      profile === ELITE_DEV_SUPERVISOR_PROFILE &&
+      request.op === "update_status"
+    ) {
+      exactKeys(request, ["op"]);
+      const timer = fixedUnitStatus(
+        run,
+        SIGNED_UPDATE_TIMER,
+        ["ActiveState", "SubState", "UnitFileState"],
+        { triState: true },
+      );
+      const service = fixedUnitStatus(
+        run,
+        UPDATE_CHECK_SERVICE,
+        ["ActiveState", "SubState", "Result", "ExecMainStatus"],
+        { triState: true },
+      );
+      return {
+        response: {
+          scope: "ELITE_DEV_SHARED_SIGNED_UPDATER_READ_ONLY",
+          signed: {
+            available: timer.installed === true && service.installed === true,
+            timer,
+            service,
+            checksRunning:
+              timer.installed === true && timer.activeState === "active",
+            checksEnabled:
+              timer.installed === true &&
+              ["enabled", "enabled-runtime"].includes(timer.unitFileState),
+          },
+          developmentAgentTargetVerified: false,
+          updateExecutionAllowed: false,
+        },
+      };
+    }
 
     if (request.op === "status") {
       exactKeys(request, ["op", "service"]);
