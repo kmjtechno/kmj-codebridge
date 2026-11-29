@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { assessEliteArtifactPublication } from "./elite-artifact-publication-v3.mjs";
+import { withOwnerSignerFence } from "./elite-v2-v3-shared-signer-fence.mjs";
 
 const SHA = /^[a-f0-9]{40}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -164,17 +165,20 @@ export function stageVerifiedEliteArtifact(root, evidence) {
     typeof candidate?.signature !== "string"
   )
     reject();
-  // Signer admission and spool use the same private byte snapshot, including
-  // the signature string, not a second read of the original evidence object.
-  const snapshot = {
-    manifest: Buffer.from(candidate.manifest),
-    archive: Buffer.from(candidate.archive),
-    signature: candidate.signature,
-  };
-  const admission = assessEliteArtifactPublication({
-    ...evidence,
-    candidate: snapshot,
+  // V2 and V3 must use the SAME owner-account single-flight lock. Source
+  // evidence obtained before this lock is not by itself publication authority;
+  // the installed adapter still needs a fresh under-lock signed-history read.
+  return withOwnerSignerFence(() => {
+    const snapshot = {
+      manifest: Buffer.from(candidate.manifest),
+      archive: Buffer.from(candidate.archive),
+      signature: candidate.signature,
+    };
+    const admission = assessEliteArtifactPublication({
+      ...evidence,
+      candidate: snapshot,
+    });
+    if (!admission.ready) reject();
+    return stagePrivateArtifactBundle(root, admission, snapshot);
   });
-  if (!admission.ready) reject();
-  return stagePrivateArtifactBundle(root, admission, snapshot);
 }
