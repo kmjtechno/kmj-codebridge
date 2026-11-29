@@ -8,7 +8,7 @@ export const V2_V3_SIGNER_ACCOUNT = "kmjsigner";
 export const V2_V3_SIGNER_HOME = "/home/kmjsigner";
 export const V2_V3_SIGNER_DIR =
   "/home/kmjsigner/.local/state/kmj-codebridge/auto-sign";
-export const V2_V3_SIGNER_LOCK = path.join(
+export const V2_V3_SIGNER_LOCK = path.posix.join(
   V2_V3_SIGNER_DIR,
   "single-flight.lock",
 );
