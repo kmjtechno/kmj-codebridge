@@ -6,8 +6,7 @@ import { assessReleaseChecks } from "../release-ci-gate.mjs";
 
 const REPO = "kmjtechno/kmj-codebridge";
 const KEY_ID = "kmj-release-2026";
-const PIN =
-  "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
+const PIN = "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
 const ORIGIN = "https://kmjtechno.com/codebridge/releases/stable";
 const SHA = /^[a-f0-9]{40}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -93,18 +92,9 @@ function readSignedManifest(raw, signature, key) {
 // Input is trusted acquisition evidence, NOT a remote MCP request contract.
 // The acquisition adapter must prove source ancestry itself and must never
 // accept caller-supplied GitHub responses or policy files.
-export function evaluateArtifactPublication(
-  evidence,
-  { now, expectedSpki },
-) {
+export function evaluateArtifactPublication(evidence, { now, expectedSpki }) {
   try {
-    const {
-      policy,
-      snapshot,
-      previous,
-      candidate,
-      publicKey,
-    } = evidence;
+    const { policy, snapshot, previous, candidate, publicKey } = evidence;
     if (
       !exactFields(policy, [
         "schema",
@@ -132,7 +122,9 @@ export function evaluateArtifactPublication(
       !Array.isArray(policy.reviewers) ||
       policy.reviewers.length < 1 ||
       policy.reviewers.length > 20 ||
-      !policy.reviewers.every((login) => typeof login === "string" && LOGIN.test(login)) ||
+      !policy.reviewers.every(
+        (login) => typeof login === "string" && LOGIN.test(login),
+      ) ||
       new Set(policy.reviewers.map((login) => login.toLowerCase())).size !==
         policy.reviewers.length
     )
@@ -209,7 +201,9 @@ export function evaluateArtifactPublication(
     );
     if (
       approved.length < count ||
-      [...latest.values()].some((row) => row.review.state === "CHANGES_REQUESTED")
+      [...latest.values()].some(
+        (row) => row.review.state === "CHANGES_REQUESTED",
+      )
     )
       return denied("V3_INDEPENDENT_REVIEW_REQUIRED");
     if (!assessReleaseChecks(snapshot.checks, snapshot.mainSha).ready)
@@ -221,8 +215,16 @@ export function evaluateArtifactPublication(
       digest(key.export({ format: "der", type: "spki" })) !== expectedSpki
     )
       return denied("V3_OWNER_KEY_UNTRUSTED");
-    const baseline = readSignedManifest(previous.manifest, previous.signature, key);
-    const release = readSignedManifest(candidate.manifest, candidate.signature, key);
+    const baseline = readSignedManifest(
+      previous.manifest,
+      previous.signature,
+      key,
+    );
+    const release = readSignedManifest(
+      candidate.manifest,
+      candidate.signature,
+      key,
+    );
     if (
       baseline.revision !== snapshot.previousRevision ||
       release.revision !== snapshot.mainSha ||
