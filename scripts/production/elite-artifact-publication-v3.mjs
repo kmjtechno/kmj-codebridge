@@ -23,6 +23,50 @@ const exactFields = (value, fields) =>
   !Array.isArray(value) &&
   Object.keys(value).sort().join("|") === [...fields].sort().join("|");
 
+// GitHub may add a required check after our static release gate was shipped.
+// A complete exact-SHA list must also contain each live protection context.
+// Never silently accept an empty, malformed or unsupported app binding.
+function protectedChecksPass(protection, response, expectedSha) {
+  const contexts = protection?.contexts;
+  const checks = protection?.checks;
+  if (
+    !Array.isArray(contexts) ||
+    !Array.isArray(checks) ||
+    contexts.length > 100 ||
+    checks.length > 100 ||
+    contexts.length + checks.length === 0
+  )
+    return false;
+  const validContext = (name) =>
+    typeof name === "string" && name.length > 0 && name.length <= 256;
+  if (
+    !contexts.every(validContext) ||
+    !checks.every(
+      (check) =>
+        validContext(check?.context) &&
+        (check.app_id === -1 ||
+          check.app_id === null ||
+          (Number.isSafeInteger(check.app_id) && check.app_id > 0)),
+    )
+  )
+    return false;
+  const runs = response.check_runs;
+  const success = (context, appId = null) =>
+    runs.some(
+      (run) =>
+        run.name === context &&
+        run.head_sha === expectedSha &&
+        run.app?.slug === "github-actions" &&
+        run.status === "completed" &&
+        run.conclusion === "success" &&
+        (appId === null || appId === -1 || run.app.id === appId),
+    );
+  return (
+    contexts.every((context) => success(context)) &&
+    checks.every((check) => success(check.context, check.app_id))
+  );
+}
+
 function readSignedManifest(raw, signature, key) {
   if (
     !Buffer.isBuffer(raw) ||
@@ -208,6 +252,14 @@ export function evaluateArtifactPublication(evidence, { now, expectedSpki }) {
       return denied("V3_INDEPENDENT_REVIEW_REQUIRED");
     if (!assessReleaseChecks(snapshot.checks, snapshot.mainSha).ready)
       return denied("V3_EXACT_MAIN_CI_REQUIRED");
+    if (
+      !protectedChecksPass(
+        p.required_status_checks,
+        snapshot.checks,
+        snapshot.mainSha,
+      )
+    )
+      return denied("V3_PROTECTED_CHECKS_UNVERIFIED");
 
     const key = createPublicKey(publicKey);
     if (
