@@ -57,7 +57,9 @@ function fixture(t, overrides = {}) {
     capacity: () => ({
       blocked: Boolean(overrides.pressure),
       constrained: false,
-      activeJobs: 0,
+      activeJobs: overrides.activeJobs ?? 0,
+      queuedJobs: overrides.queuedJobs ?? 0,
+      effectiveMaxConcurrent: overrides.effectiveMaxConcurrent ?? 1,
     }),
     run: (args) => {
       const id = "job-" + (starts.length + 1);
@@ -95,7 +97,7 @@ function fixture(t, overrides = {}) {
     runner,
     licenseProvider: () => ({
       features: overrides.noExecute ? ["read", "write"] : ["execute"],
-      limits: { concurrent_jobs: 1 },
+      limits: { concurrent_jobs: overrides.limit ?? 1 },
     }),
   });
   const enqueue = (key = `auto-repair:format:${head}`) =>
@@ -480,4 +482,25 @@ test("maintenance allows verification of an existing repair while stopping new c
     f.journal.get(task.id, "repo").lastReason,
     "VERIFIED_PATCH_AWAITING_REVIEW",
   );
+});
+
+test("repair uses only genuinely free signed parallel slots", (t) => {
+  for (const [options, expected] of [
+    [{ limit: 2, effectiveMaxConcurrent: 2, activeJobs: 1 }, 1],
+    [{ limit: 1, effectiveMaxConcurrent: 2, activeJobs: 1 }, 0],
+    [{ limit: 3, effectiveMaxConcurrent: 1, activeJobs: 1 }, 0],
+    [{ limit: 2, effectiveMaxConcurrent: 2, activeJobs: 1, queuedJobs: 1 }, 0],
+    [{ limit: 2, effectiveMaxConcurrent: 2, pressure: true }, 0],
+    [{ limit: 2, effectiveMaxConcurrent: 0 }, 0],
+  ]) {
+    const f = fixture(t, options);
+    f.enqueue();
+    f.worker.tick();
+    assert.equal(f.starts.length, expected);
+    if (expected) {
+      assert.notEqual(f.starts[0].cwd, f.root);
+      f.worker.tick();
+      assert.equal(f.starts.length, 1);
+    }
+  }
 });
