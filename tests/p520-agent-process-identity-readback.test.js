@@ -37,7 +37,10 @@ test("P520 agent identity probe is strictly read-only and emits no sensitive pro
     /\b(?:Start|Stop|Set|Register|Unregister|Disable|Enable)-ScheduledTask\b|\b(?:Start|Stop)-Process\b|\b(?:Remove|Move|Copy|New|Set)-Item\b|\bInvoke-Expression\b|\bStart-Job\b/i,
   );
   assert.doesNotMatch(source, /Write-(?:Output|Host)\s+\$\w+/);
-  assert.doesNotMatch(source, /\b(?:Invoke-WebRequest|Invoke-RestMethod|curl|wget|ssh|scp|gh)\b/i);
+  assert.doesNotMatch(
+    source,
+    /\b(?:Invoke-WebRequest|Invoke-RestMethod|curl|wget|ssh|scp|gh)\b/i,
+  );
 });
 
 test(
@@ -58,6 +61,10 @@ test(
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
       { encoding: "utf8", timeout: 20000, windowsHide: true },
     );
-    assert.equal(parsed.status, 0, "PowerShell AST parser rejected identity probe");
+    assert.equal(
+      parsed.status,
+      0,
+      "PowerShell AST parser rejected identity probe",
+    );
   },
 );
