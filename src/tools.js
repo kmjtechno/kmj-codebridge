@@ -4494,6 +4494,7 @@ export function createDispatcher(
         commands: [
           ...Object.entries(p.commands ?? {}).map(([id, profile]) => ({
             id,
+            invocationTool: "ide_run_project_task",
             category: profile.category,
             description: profile.description,
             risk: commandRisk(profile.category),
@@ -4510,6 +4511,7 @@ export function createDispatcher(
             ? [
                 {
                   id: "browser_public_qa",
+                  invocationTool: "run_project_command",
                   category: "build",
                   description:
                     "Start fixed-origin anonymous Chrome QA via the existing run_project_command tool. Nine private screenshots and SHA-256 receipts; no arbitrary URL, login, shell, or sandbox bypass.",
@@ -4519,6 +4521,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_ui_deps",
+                  invocationTool: "run_project_command",
                   category: "build",
                   description:
                     "Explicitly install SHA-pinned frontend dependencies into the private Main Platform CI worktree. Uses committed apps/platform/package-lock.json, ignores npm lifecycle scripts and never modifies the shared checkout.",
@@ -4528,6 +4531,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_php_deps",
+                  invocationTool: "run_project_command",
                   category: "build",
                   description:
                     "Explicit, SHA-pinned PHP Composer install (ci), Wayfinder route generation (routes) or the Laravel test suite (test) in the same private Main Platform CI worktree. Fixed argv; tests use a fixed in-memory SQLite testing env. No Composer plugins/scripts, no production env/DB or shared checkout.",
@@ -4547,6 +4551,7 @@ export function createDispatcher(
             ? [
                 {
                   id: "main_platform_offsite_status",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Read fixed KMJ-elite backup and health service/timer status via the approved root supervisor; no file contents, SSH access, transfer, restore, or release approval.",
@@ -4556,6 +4561,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_local_backup_evidence",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Read fixed root-only local daily PGDMP and age cipher/sidecar freshness via Supervisor, no shell/argv or production changes; never proves remote restore or health unit success.",
@@ -4565,6 +4571,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_backup_inventory",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Fixed read-only daily/vault inventory, orphan classification, retention PREVIEW and health unit status. No delete, backup, shell, secrets, restore proof or owner approval.",
@@ -4574,6 +4581,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_health_unit_receipt",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Read only the exact health-check systemd unit invocation result and journal success marker; never prints log lines, runs a service or claims the timer triggered.",
@@ -4583,6 +4591,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_offsite_diagnostic",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Explicitly run the fixed, root-owned SHA-pinned READ-ONLY exit-255 journal classifier via Supervisor. Requires the exact confirmation variant and execute permission; only fixed failure classes returned. No raw journal, SSH, keys, backup, restore or release approval.",
@@ -4592,6 +4601,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_writer_identity_inspect",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Exact root-owned SHA-pinned read-only production FPM listener and writer identity diagnostic via trusted Supervisor. Requires execute grant and literal owner confirmation; no arbitrary path, shell, PID, port, release, permissions or broker start.",
@@ -4608,6 +4618,7 @@ export function createDispatcher(
             ? [
                 {
                   id: "cloudos_host_storage_audit",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Read fixed Google VPS disk and CloudOS service sizes without sudo, file changes, arbitrary shell, or production release credit.",
@@ -4617,6 +4628,7 @@ export function createDispatcher(
                 },
                 {
                   id: "cloudos_n2_guest_readiness",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Fixed N2/KVM/guest tools inspection without sudo, arbitrary commands, VM starts or release credit.",
@@ -4634,6 +4646,7 @@ export function createDispatcher(
             ? [
                 {
                   id: "cloudos_origin_https_audit",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Check exact CloudOS loopback API and trusted SNI HTTPS on KMJ-elite without Nginx, TLS or production changes.",
@@ -4650,6 +4663,7 @@ export function createDispatcher(
             ? [
                 {
                   id: "cloudos_release_qa",
+                  invocationTool: "run_project_command",
                   category: "build",
                   description:
                     "Run CloudOS Python regression tests only in a detached, immutable-HEAD Git worktree; never the dirty shared checkout. This is NOT production release-gate credit.",

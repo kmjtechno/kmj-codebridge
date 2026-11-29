@@ -127,6 +127,21 @@ test("direct MCP read-only tool and existing-client command use identical fixed 
   );
   assert.deepEqual(command?.variants, ["overview"]);
   assert.equal(command?.approvalRequired, false);
+  assert.equal(command?.invocationTool, "run_project_command");
+  await assert.rejects(
+    f.dispatcher(
+      "ide_run_project_task",
+      {
+        device: DEVICE,
+        project: PROJECT,
+        command: "main_platform_local_backup_evidence",
+        variant: "overview",
+        requestKey: "seq26-ide-denied",
+      },
+      ["read", "execute"],
+    ),
+    /IDE_COMMAND_NOT_CONFIGURED/,
+  );
   const oldClient = await f.dispatcher(
     "run_project_command",
     {
