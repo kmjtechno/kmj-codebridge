@@ -119,6 +119,7 @@ test("activation requires drain, durable reservation and exact health", async ()
     "readHealth",
     "recordOutcome",
     "resumeJobs",
+    "readHealth",
   ]);
 });
 
@@ -569,4 +570,59 @@ test("uncorrelated recovery gate cannot authorize restart of known-good runtime"
   assert.equal(calls.includes("restoreKnownGood"), false);
   assert.equal(calls.includes("recordOutcome"), false);
   assert.equal(calls.includes("resumeJobs"), false);
+});
+
+test("post-resume observation must attest the actual running release", async () => {
+  let observed = 0;
+  const { adapter, calls } = fixture({
+    readHealth: async () => {
+      const phase = ++observed;
+      const release = phase >= 3 ? plan : baseline;
+      return {
+        ...release,
+        device: baseline.device,
+        project: baseline.project,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionClosed: phase >= 2 && phase <= 3,
+        activeJobs: 0,
+        signedArtifactIdentityVerified: true,
+        ...(phase === 4 ? { revision: baseline.revision } : {}),
+      };
+    },
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("resumeJobs"), true);
+});
+
+test("post-resume artifact mismatch cannot be reported as activated", async () => {
+  let observed = 0;
+  const { adapter } = fixture({
+    readHealth: async () => {
+      const phase = ++observed;
+      const release = phase >= 3 ? plan : baseline;
+      return {
+        ...release,
+        device: baseline.device,
+        project: baseline.project,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionClosed: phase >= 2 && phase <= 3,
+        activeJobs: 0,
+        signedArtifactIdentityVerified: true,
+        archiveSha256: phase === 4 ? "e".repeat(64) : plan.archiveSha256,
+      };
+    },
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED/,
+  );
 });
