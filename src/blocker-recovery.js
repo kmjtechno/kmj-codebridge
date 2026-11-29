@@ -128,8 +128,11 @@ const SUPERVISOR_RPC_FAILURES = Object.freeze([
 
 export function safeSupervisorRpcFailure(error) {
   try {
-    return SUPERVISOR_RPC_FAILURES.includes(error?.code)
-      ? error.code
+    // Read the optional property exactly once: a hostile accessor can
+    // change its result between validation and output.
+    const code = error?.code;
+    return SUPERVISOR_RPC_FAILURES.includes(code)
+      ? code
       : "SUPERVISOR_PROBE_FAILED";
   } catch {
     return "SUPERVISOR_PROBE_FAILED";
