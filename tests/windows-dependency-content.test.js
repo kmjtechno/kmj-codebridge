@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { materializeWindowsRuntimeArchive } from "../src/windows-runtime-materialize.js";
 import { verifyWindowsInstalledDependencyContent } from "../src/windows-dependency-content.js";
+import { verifyWindowsOfflineDependencyContentReadback } from "../src/windows-offline-dependencies.js";
 
 const revision = "a".repeat(40);
 const root = "kmj-codebridge-0.3.2-" + revision.slice(0, 12);
@@ -143,6 +144,14 @@ function setup(t, extra = []) {
     entry,
     pkg,
     cached,
+    stage,
+    verifyCombined: () =>
+      verifyWindowsOfflineDependencyContentReadback(
+        archive,
+        manifest,
+        parent,
+        path.basename(stage),
+      ),
     verify: () =>
       verifyWindowsInstalledDependencyContent(
         archive,
@@ -185,4 +194,22 @@ test("dependency content rejects archive traversal and aliases", (t) => {
     const { verify } = setup(t, [member(name, "0", "unsafe")]);
     assert.throws(verify, /WINDOWS_UPDATE_DEPENDENCY_CONTENT_UNVERIFIED/);
   }
+});
+
+test("combined content readback requires both signed source and locked packages", (t) => {
+  const { verifyCombined, stage, entry } = setup(t);
+  const receipt = verifyCombined();
+  assert.equal(receipt.postInstallSourceVerified, true);
+  assert.equal(receipt.dependencyContentVerified, true);
+  assert.equal(receipt.runtimePreflightVerified, false);
+  assert.equal(receipt.protectedStageVerified, false);
+  assert.equal(receipt.activationAttempted, false);
+  fs.writeFileSync(entry, "changed");
+  assert.throws(
+    verifyCombined,
+    /WINDOWS_UPDATE_DEPENDENCY_CONTENT_UNVERIFIED/,
+  );
+  fs.writeFileSync(entry, "export const ready = true;");
+  fs.writeFileSync(path.join(stage, "src", "cli.js"), "changed");
+  assert.throws(verifyCombined, /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/);
 });
