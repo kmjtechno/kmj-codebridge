@@ -59,9 +59,13 @@ export async function acquireEliteArtifactEvidence({
   }
   try {
     const main = await get("git/ref/heads/main");
-    requireEvidence(main.ref === "refs/heads/main" && main.object?.sha === expectedSha);
+    requireEvidence(
+      main.ref === "refs/heads/main" && main.object?.sha === expectedSha,
+    );
     const protection = await get("branches/main/protection");
-    const associated = await get("commits/" + expectedSha + "/pulls?per_page=100");
+    const associated = await get(
+      "commits/" + expectedSha + "/pulls?per_page=100",
+    );
     requireEvidence(Array.isArray(associated) && associated.length <= 100);
     const matched = associated.filter(
       (p) =>
@@ -84,18 +88,25 @@ export async function acquireEliteArtifactEvidence({
     );
     const reviews = await get("pulls/" + number + "/reviews?per_page=100");
     requireEvidence(Array.isArray(reviews) && reviews.length <= 100);
-    const checks = await get("commits/" + expectedSha + "/check-runs?per_page=100&filter=all");
+    const checks = await get(
+      "commits/" + expectedSha + "/check-runs?per_page=100&filter=all",
+    );
     requireEvidence(assessReleaseChecks(checks, expectedSha).ready);
-    const ancestry = await get("compare/" + previousRevision + "..." + expectedSha + "?per_page=1");
+    const ancestry = await get(
+      "compare/" + previousRevision + "..." + expectedSha + "?per_page=100",
+    );
     requireEvidence(
       ancestry.status === "ahead" &&
         ancestry.merge_base_commit?.sha === previousRevision &&
         ancestry.behind_by === 0 &&
         Number.isSafeInteger(ancestry.ahead_by) &&
-        ancestry.ahead_by > 0,
+        ancestry.ahead_by > 0 &&
+        ancestry.ahead_by <= 100,
     );
     const after = await get("git/ref/heads/main");
-    requireEvidence(after.ref === "refs/heads/main" && after.object?.sha === expectedSha);
+    requireEvidence(
+      after.ref === "refs/heads/main" && after.object?.sha === expectedSha,
+    );
     return {
       repository: REPO,
       mainSha: expectedSha,
