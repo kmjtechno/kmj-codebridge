@@ -545,3 +545,28 @@ test("rollback health with reopened admission cannot finalize the journal", asyn
   assert.equal(calls.includes("recordOutcome"), false);
   assert.equal(calls.includes("resumeJobs"), false);
 });
+
+test("uncorrelated recovery gate cannot authorize restart of known-good runtime", async () => {
+  let healthReads = 0;
+  const { adapter, calls } = fixture({
+    activatePreparedCandidate: async () => {
+      throw new Error("fixture activation failure");
+    },
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: ++healthReads !== 3,
+      catalogVerified: true,
+      freshObservationVerified: true,
+      admissionClosed: true,
+      activeJobs: 0,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
+  );
+  assert.equal(calls.includes("restoreKnownGood"), false);
+  assert.equal(calls.includes("recordOutcome"), false);
+  assert.equal(calls.includes("resumeJobs"), false);
+});
