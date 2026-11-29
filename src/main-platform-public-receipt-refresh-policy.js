@@ -4,7 +4,8 @@ export const PUBLIC_REFRESH_UNIT =
   "kmj-main-platform-public-receipt-refresh.service";
 export const PUBLIC_REFRESH_UNIT_PATH =
   "/etc/systemd/system/" + PUBLIC_REFRESH_UNIT;
-export const PUBLIC_REFRESH_DIR = "/opt/kmj-main-platform-public-receipt-refresh";
+export const PUBLIC_REFRESH_DIR =
+  "/opt/kmj-main-platform-public-receipt-refresh";
 export const PUBLIC_REFRESH_HELPER =
   PUBLIC_REFRESH_DIR + "/elite_public_receipt_refresh.py";
 export const PUBLIC_REFRESH_SHA256 =
@@ -56,7 +57,7 @@ export function attestPublicReceiptRefresh({ run, lstat, readFile }) {
         !s.isDirectory() ||
         s.isSymbolicLink() ||
         s.uid !== 0 ||
-        (s.mode & 0o7022)
+        s.mode & 0o7022
       )
         return blocked("ROOT_DIRECTORY_UNTRUSTED");
     }
@@ -67,7 +68,7 @@ export function attestPublicReceiptRefresh({ run, lstat, readFile }) {
         s.isSymbolicLink() ||
         s.uid !== 0 ||
         s.nlink !== 1 ||
-        (s.mode & 0o7022) ||
+        s.mode & 0o7022 ||
         s.size <= 0 ||
         s.size > 32768
       )
