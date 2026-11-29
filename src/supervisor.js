@@ -2225,7 +2225,9 @@ export function createSupervisorHandler({
 
     if (request.op === "main_platform_receipt_readback") {
       exactKeys(request, ["op"]);
-      return { response: runReceiptReadback({ run, lstat, readFile, readdir }) };
+      return {
+        response: runReceiptReadback({ run, lstat, readFile, readdir }),
+      };
     }
     if (request.op === "main_platform_production_status") {
       exactKeys(request, ["op"]);
