@@ -204,11 +204,13 @@ function fixture(
       calls.push(request);
       // Match supervisorRequest: socket server serializes handler.response
       // as body.result; the transport resolves body.result directly.
-      return wireResult ?? {
-        ...aggregateEliteMailHealth(base(el(2)), NOW),
-        secret: "PRIVATE-SECRET",
-        queueStates: { deferred: 1, "victim@example.test": 99 },
-      };
+      return (
+        wireResult ?? {
+          ...aggregateEliteMailHealth(base(el(2)), NOW),
+          secret: "PRIVATE-SECRET",
+          queueStates: { deferred: 1, "victim@example.test": 99 },
+        }
+      );
     },
   };
   const dispatcher = createDispatcher(
