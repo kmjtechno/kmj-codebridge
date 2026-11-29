@@ -34,6 +34,8 @@ function admissionHeld(receipt, scope) {
   return (
     scopeMatches(receipt, scope) &&
     receipt.authenticated === true &&
+    receipt.processIdentityVerified === true &&
+    receipt.catalogVerified === true &&
     receipt.freshObservationVerified === true &&
     receipt.admissionClosed === true &&
     receipt.activeJobs === 0
