@@ -75,7 +75,15 @@ try {
   # Observe only local native process metadata; command line never leaves memory.
   $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -OperationTimeoutSec 5 -ErrorAction Stop)
   Need ($processes.Count -le 256) 'AGENT_PROCESS_INVENTORY_UNBOUNDED'
-  $matching = @($processes | Where-Object {
+  # A second process using the same enrollment, even with extra flags or
+  # another Node executable, makes the observation ambiguous.
+  $nearby = @($processes | Where-Object {
+    $_.CommandLine -and
+    ([string]$_.CommandLine).IndexOf($deviceConfig, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+    ([string]$_.CommandLine).IndexOf($entry, [StringComparison]::OrdinalIgnoreCase) -ge 0
+  })
+  Need ($nearby.Count -eq 1) 'AGENT_ENROLLMENT_PROCESS_AMBIGUOUS'
+  $matching = @($nearby | Where-Object {
     ([string]$_.ExecutablePath -ieq $taskExe) -and
     (([string]$_.CommandLine -ceq $quoted) -or
      (($taskExe -notmatch '\s') -and ([string]$_.CommandLine -ceq $unquoted)))
