@@ -101,7 +101,9 @@ test("V3 refuses main drift, mismatched source, ambiguous PR, CI red and ancestr
 test("V3 rejects pagination, missing authorization and malformed responses", async () => {
   for (const reply of [
     new Response("private upstream error", { status: 403 }),
-    Response.json([], { headers: { link: '<https://example.invalid>; rel="next"' } }),
+    Response.json([], {
+      headers: { link: '<https://example.invalid>; rel="next"' },
+    }),
     Response.json({}),
   ]) {
     const f = fixture();
