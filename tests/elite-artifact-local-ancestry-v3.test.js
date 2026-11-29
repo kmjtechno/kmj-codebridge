@@ -48,26 +48,26 @@ function fixture(overrides = {}) {
       assert.equal(args.includes("--no-optional-locks"), true);
       const command = args.slice(idx + 1).join(" ");
       calls.push(command);
-      if (!Object.hasOwn(responses, command)) throw Error("unexpected Git argv");
+      if (!Object.hasOwn(responses, command))
+        throw Error("unexpected Git argv");
       return responses[command];
     },
     ...overrides,
   };
-  return { calls, responses, adapters, inspect: () => attestEliteLocalGitAncestry(adapters) };
+  return {
+    calls,
+    responses,
+    adapters,
+    inspect: () => attestEliteLocalGitAncestry(adapters),
+  };
 }
 
 test("V3 proves exact local predecessor, branch and no drift with fixed argv", () => {
   const f = fixture();
   assert.equal(f.inspect(), true);
   assert.equal(f.calls.length, 8);
-  assert.equal(
-    f.calls.filter((c) => c.includes("refs/heads/main")).length,
-    2,
-  );
-  assert.equal(
-    f.calls.filter((c) => c.startsWith("merge-base")).length,
-    2,
-  );
+  assert.equal(f.calls.filter((c) => c.includes("refs/heads/main")).length, 2);
+  assert.equal(f.calls.filter((c) => c.startsWith("merge-base")).length, 2);
 });
 
 test("V3 denies source drift, invalid git graph, nonbare and deep ancestry", () => {
