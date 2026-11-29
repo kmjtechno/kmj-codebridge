@@ -34,11 +34,16 @@ function fixture(overrides = {}) {
       authenticated: true,
       processIdentityVerified: true,
       catalogVerified: true,
+      freshObservationVerified: true,
+      signedArtifactIdentityVerified: true,
     }),
     inspectSignedFeed: async () => plan,
     prepareVerifiedCandidate: async () => ({
       ...plan,
       archiveVerified: true,
+      postInstallSourceVerified: true,
+      dependencyInventoryVerified: true,
+      dependencyContentVerified: true,
       runtimePreflightVerified: true,
       protectedStageVerified: true,
     }),
@@ -81,6 +86,7 @@ test("activation requires drain, durable reservation and exact health", async ()
     "inspectSignedFeed",
     "prepareVerifiedCandidate",
     "drainJobs",
+    "readHealth",
     "reserveSequence",
     "activatePreparedCandidate",
     "readHealth",
@@ -195,6 +201,9 @@ test("different manifest at staging prevents draining or reservation", async () 
       ...plan,
       manifestSha256: "e".repeat(64),
       archiveVerified: true,
+      postInstallSourceVerified: true,
+      dependencyInventoryVerified: true,
+      dependencyContentVerified: true,
       runtimePreflightVerified: true,
       protectedStageVerified: true,
     }),
@@ -224,4 +233,108 @@ test("reservation must attest the same signed manifest and archive", async () =>
     assert.equal(calls.includes("activatePreparedCandidate"), false);
     assert.equal(calls.includes("resumeJobs"), false);
   }
+});
+
+test("stale baseline observation never admits a signed feed", async () => {
+  const { adapter, calls } = fixture({
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: false,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_BASELINE_HEALTH_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("inspectSignedFeed"), false);
+});
+
+test("missing content proof never drains or reserves an update", async () => {
+  const { adapter, calls } = fixture({
+    prepareVerifiedCandidate: async () => ({
+      ...plan,
+      archiveVerified: true,
+      postInstallSourceVerified: true,
+      dependencyInventoryVerified: true,
+      dependencyContentVerified: false,
+      runtimePreflightVerified: true,
+      protectedStageVerified: true,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_STAGE_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("drainJobs"), false);
+});
+
+test("health must still be fresh after draining and before reservation", async () => {
+  let reads = 0;
+  const { adapter, calls } = fixture({
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: ++reads === 1,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("reserveSequence"), false);
+  assert.equal(calls.includes("resumeJobs"), false);
+});
+
+test("candidate health must attest the exact signed artifact before success", async () => {
+  let active = baseline;
+  const { adapter, calls } = fixture({
+    readHealth: async () => ({
+      ...active,
+      device: baseline.device,
+      project: baseline.project,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: true,
+      signedArtifactIdentityVerified: true,
+      archiveSha256: "e".repeat(64),
+    }),
+    activatePreparedCandidate: async () => {
+      active = plan;
+    },
+    restoreKnownGood: async () => {
+      active = baseline;
+    },
+  });
+  const result = await runWindowsUpdateTransaction(adapter);
+  assert.equal(result.state, "ROLLED_BACK");
+  assert.equal(result.highestAcceptedSequence, plan.sequence);
+  assert.equal(calls.includes("restoreKnownGood"), true);
+});
+
+test("stale rollback health preserves pending reservation and closed gate", async () => {
+  let reads = 0;
+  const { adapter, calls } = fixture({
+    activatePreparedCandidate: async () => {
+      throw new Error("fixture failure");
+    },
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: ++reads <= 2,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
+  );
+  assert.equal(calls.includes("recordOutcome"), false);
+  assert.equal(calls.includes("resumeJobs"), false);
 });
