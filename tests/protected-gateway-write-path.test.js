@@ -93,3 +93,41 @@ test("guard rejects untrusted parents at every depth", () => {
     /REPO_REPAIR_PARENT_UNTRUSTED/,
   );
 });
+
+test("stage gateway admits only the existing protected group-read layout", () => {
+  const stage = "/etc/kmj-codebridge-stage/gateway.json";
+  const parent = "/etc/kmj-codebridge-stage";
+  const config = { type: "file", uid: 0, gid: 42, nlink: 1, mode: 0o100640 };
+  const directory = { type: "directory", uid: 0, gid: 42, mode: 0o40750 };
+  const policy = (file = {}, dir = {}) =>
+    mockPolicy({
+      [stage]: { ...config, ...file },
+      [parent]: { ...directory, ...dir },
+    });
+  assert.equal(assertProtectedGatewayWritePath(stage, policy()), true);
+  for (const change of [
+    { mode: 0o100644 },
+    { mode: 0o100660 },
+    { mode: 0o100740 },
+    { mode: 0o104640 },
+    { uid: 1000 },
+    { nlink: 2 },
+  ]) {
+    assert.throws(
+      () => assertProtectedGatewayWritePath(stage, policy(change)),
+      /REPO_REPAIR_CONFIG_OWNER_UNTRUSTED/,
+    );
+  }
+  assert.throws(
+    () => assertProtectedGatewayWritePath(stage, policy({ gid: 43 })),
+    /REPO_REPAIR_STAGE_GROUP_UNTRUSTED/,
+  );
+  assert.throws(
+    () => assertProtectedGatewayWritePath(stage, policy({}, { mode: 0o40755 })),
+    /REPO_REPAIR_STAGE_GROUP_UNTRUSTED/,
+  );
+  assert.throws(
+    () => assertProtectedGatewayWritePath(stage, policy({}, { mode: 0o40770 })),
+    /REPO_REPAIR_PARENT_UNTRUSTED/,
+  );
+});
