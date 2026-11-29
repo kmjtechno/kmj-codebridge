@@ -26,6 +26,7 @@ import {
 import { mainPlatformLocalBackupEvidence } from "./main-platform-local-backup-evidence.js";
 import { mainPlatformBackupInventory } from "./main-platform-backup-inventory.js";
 import { aggregateEliteMailHealth } from "./main-platform-mail-health.js";
+import { runReceiptReadback } from "./main-platform-receipt-readback-policy.js";
 
 const SERVICES = {
   agent: "kmj-codebridge-agent.service",
@@ -2222,6 +2223,10 @@ export function createSupervisorHandler({
       }
     }
 
+    if (request.op === "main_platform_receipt_readback") {
+      exactKeys(request, ["op"]);
+      return { response: runReceiptReadback({ run, lstat, readFile, readdir }) };
+    }
     if (request.op === "main_platform_production_status") {
       exactKeys(request, ["op"]);
       return { response: productionReleaseState() };
