@@ -9,6 +9,7 @@ import {
 } from "./update.js";
 import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
 import { checkWindowsSignedSourceSyntax } from "./windows-source-syntax.js";
+import { installWindowsOfflineDependencies } from "./windows-offline-dependencies.js";
 import {
   materializeWindowsRuntimeArchive,
   verifyWindowsStagedSource,
@@ -227,6 +228,50 @@ export async function stageWindowsSignedRuntime(
       ...checkWindowsSignedSourceSyntax(archive, manifest),
       ...materializeWindowsRuntimeArchive(archive, manifest, privateStageRoot),
     }),
+  );
+}
+
+// Local native updater composition only. The caller must already hold the
+// transaction lock and independently admit the protected workspace, Node/npm
+// distribution and cache. No activation, watermark or ACL evidence is granted.
+export async function stageWindowsSignedOfflineRuntime(
+  options,
+  expected,
+  privateRoot,
+) {
+  if (
+    process.platform !== "win32" ||
+    typeof privateRoot !== "string" ||
+    !path.isAbsolute(privateRoot) ||
+    path.resolve(privateRoot) !== privateRoot
+  )
+    blocked("WINDOWS_UPDATE_OFFLINE_STAGE_UNAVAILABLE");
+  const downloads = path.join(privateRoot, "downloads");
+  const stages = path.join(privateRoot, "stages");
+  return withVerifiedWindowsArchive(
+    options,
+    expected,
+    downloads,
+    (archive, manifest, plan) => {
+      const syntax = checkWindowsSignedSourceSyntax(archive, manifest);
+      const staged = materializeWindowsRuntimeArchive(archive, manifest, stages);
+      const dependencies = installWindowsOfflineDependencies(
+        archive,
+        manifest,
+        privateRoot,
+        path.basename(staged.stage),
+      );
+      return {
+        ...plan,
+        ...syntax,
+        ...staged,
+        ...dependencies,
+        protectedStageVerified: false,
+        dependencyContentVerified: false,
+        runtimePreflightVerified: false,
+        activationAttempted: false,
+      };
+    },
   );
 }
 
