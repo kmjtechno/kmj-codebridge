@@ -191,6 +191,18 @@ export async function runWindowsUpdateTransaction(adapter) {
         releaseMatches(resumed, result.active),
       "WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED",
     );
+    // A resume acknowledgement alone does not attest the running release.
+    // Re-observe the authenticated process after opening the execution gate.
+    const finalHealth = await adapter.readHealth();
+    requireEvidence(
+      healthy(finalHealth, result.active, baseline) &&
+        (result.state === "ROLLED_BACK" ||
+          (finalHealth.signedArtifactIdentityVerified === true &&
+            finalHealth.archiveSha256 === plan.archiveSha256 &&
+            finalHealth.manifestSha256 === plan.manifestSha256 &&
+            finalHealth.archiveBytes === plan.archiveBytes)),
+      "WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED",
+    );
     return {
       state: result.state,
       sequence: result.active.sequence,
