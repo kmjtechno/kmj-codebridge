@@ -7,6 +7,7 @@ import {
   verifyWindowsStagedSource,
 } from "./windows-runtime-materialize.js";
 import { verifyWindowsInstalledDependencyInventory } from "./windows-dependency-inventory.js";
+import { verifyWindowsInstalledDependencyContent } from "./windows-dependency-content.js";
 
 function reject() {
   throw new Error("WINDOWS_UPDATE_DEPENDENCY_INSTALL_UNVERIFIED");
@@ -79,6 +80,35 @@ export function verifyWindowsOfflineDependencyReadback(
     ...inventory,
     protectedStageVerified: false,
     dependencyContentVerified: false,
+    runtimePreflightVerified: false,
+    activationAttempted: false,
+  };
+}
+
+// Stronger readback for the installed candidate. Both signed source and
+// locked dependency contents must match; neither is native process evidence.
+export function verifyWindowsOfflineDependencyContentReadback(
+  archive,
+  verifiedManifest,
+  privateRoot,
+  candidateName,
+) {
+  const content = verifyWindowsInstalledDependencyContent(
+    archive,
+    verifiedManifest,
+    privateRoot,
+    candidateName,
+  );
+  const stage = path.join(privateRoot, "stages", candidateName);
+  const source = verifyWindowsPostInstallSource(
+    archive,
+    verifiedManifest,
+    stage,
+  );
+  return {
+    ...source,
+    ...content,
+    protectedStageVerified: false,
     runtimePreflightVerified: false,
     activationAttempted: false,
   };
@@ -166,7 +196,12 @@ export function installWindowsOfflineDependencies(
   if (result.error || result.status !== 0 || result.signal) reject();
   plainChain(path.join(stage, "node_modules"));
   return {
-    ...verifyWindowsOfflineDependencyReadback(archive, verifiedManifest, stage),
+    ...verifyWindowsOfflineDependencyContentReadback(
+      archive,
+      verifiedManifest,
+      privateRoot,
+      candidateName,
+    ),
     offlineNpmExitVerified: true,
   };
 }
