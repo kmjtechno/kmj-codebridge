@@ -89,6 +89,12 @@ test("one IDE call launches approved Calibration Pro in detached head and return
     requestKey: "ide-test-full",
     waitMs: 10000,
   };
+  const catalog = await x.dispatch("list_project_commands", x.scope, ["read"]);
+  assert.equal(
+    catalog.commands.find((row) => row.id === "calibration_v4_qa")
+      ?.invocationTool,
+    "ide_run_project_task",
+  );
   const receipt = await x.dispatch("ide_run_project_task", args, x.grants);
   assert.equal(receipt.executionSucceeded, true);
   assert.deepEqual(
