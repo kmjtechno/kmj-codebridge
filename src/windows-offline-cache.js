@@ -88,7 +88,13 @@ export function verifyWindowsOfflineCache(
         reject();
       const data = Buffer.alloc(Number(before.size));
       for (let offset = 0; offset < data.length;) {
-        const count = fs.readSync(fd, data, offset, data.length - offset, offset);
+        const count = fs.readSync(
+          fd,
+          data,
+          offset,
+          data.length - offset,
+          offset,
+        );
         if (count <= 0) reject();
         offset += count;
       }
