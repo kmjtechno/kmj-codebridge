@@ -28,6 +28,7 @@ export function assertProtectedGatewayWritePath(
     file.isSymbolicLink() ||
     file.uid !== 0 ||
     file.nlink !== 1 ||
+    (stage && ![0o600, 0o640].includes(file.mode & 0o7777)) ||
     (!groupReadable && (file.mode & 0o077) !== 0) ||
     realpath(configPath) !== configPath
   )
