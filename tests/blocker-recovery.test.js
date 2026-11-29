@@ -893,6 +893,18 @@ test("trusted supervisor failures expose only categorical status", () => {
     );
 });
 
+test("supervisor RPC error category cannot change after admission", () => {
+  let reads = 0;
+  const result = safeSupervisorRpcFailure({
+    get code() {
+      reads += 1;
+      return reads === 1 ? "SUPERVISOR_TIMEOUT" : "PRIVATE_CREDENTIAL_TEXT";
+    },
+  });
+  assert.equal(result, "SUPERVISOR_TIMEOUT");
+  assert.equal(reads, 1);
+});
+
 test("Windows connection doctor preserves unverified state with safe RPC reason", () => {
   const input = {
     supervisorConfigured: true,
