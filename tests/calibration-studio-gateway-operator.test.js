@@ -44,17 +44,15 @@ function run(...args) {
     windowsHide: true,
     timeout: 10000,
     shell: false,
-    env: {
-      PATH: process.env.PATH ?? "",
-      SystemRoot: process.env.SystemRoot ?? "",
-    },
+    env: { ...process.env, KMJ_GITHUB_APP_TOKEN: "" },
   });
 }
 
 test("Studio gateway helper never accepts caller-selected relative config", () => {
   const output = run("--apply", "gateway.json", "0".repeat(64));
   assert.notEqual(output.status, 0);
-  assert.match(output.stderr, /USAGE:/);
+  // The protected operator helper intentionally redacts usage and paths.
+  assert.match(output.stderr, /REPO_REPAIR_ABORTED/);
   assert.doesNotMatch(output.stderr, /Bearer|ghp_|github_pat_/);
 });
 
