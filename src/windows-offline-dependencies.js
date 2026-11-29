@@ -64,7 +64,11 @@ export function verifyWindowsOfflineDependencyReadback(
   verifiedManifest,
   stage,
 ) {
-  const source = verifyWindowsPostInstallSource(archive, verifiedManifest, stage);
+  const source = verifyWindowsPostInstallSource(
+    archive,
+    verifiedManifest,
+    stage,
+  );
   const inventory = verifyWindowsInstalledDependencyInventory(
     archive,
     verifiedManifest,
