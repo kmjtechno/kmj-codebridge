@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { packageRuntime } from "../scripts/package-runtime.js";
 import { materializeWindowsRuntimeArchive } from "../src/windows-runtime-materialize.js";
 import { installWindowsOfflineDependencies } from "../src/windows-offline-dependencies.js";
+import { verifyWindowsInstalledRuntimeImports } from "../src/windows-runtime-import-preflight.js";
 
 const windowsCI = {
   skip: process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true",
@@ -111,5 +112,24 @@ test(
     assert.equal(receipt.runtimePreflightVerified, false);
     assert.equal(receipt.protectedStageVerified, false);
     assert.equal(receipt.activationAttempted, false);
+    const imports = verifyWindowsInstalledRuntimeImports(
+      archive,
+      manifest,
+      parent,
+      path.basename(stage),
+    );
+    assert.equal(imports.runtimeImportsVerified, true);
+    assert.equal(imports.runtimePreflightVerified, false);
+    assert.equal(imports.protectedStageVerified, false);
+    assert.equal(imports.activationAttempted, false);
+    fs.appendFileSync(path.join(stage, "src", "agent.js"), "\n// tampered\n");
+    assert.throws(() =>
+      verifyWindowsInstalledRuntimeImports(
+        archive,
+        manifest,
+        parent,
+        path.basename(stage),
+      ),
+    );
   },
 );
