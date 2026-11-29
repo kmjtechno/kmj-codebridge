@@ -38,7 +38,10 @@ function field(bytes) {
 }
 
 function octal(bytes) {
-  const value = bytes.toString("latin1").replace(/[\0 ]+$/, "").trimStart();
+  const value = bytes
+    .toString("latin1")
+    .replace(/[\0 ]+$/, "")
+    .trimStart();
   if (!/^[0-7]+$/.test(value)) reject();
   const number = Number.parseInt(value, 8);
   if (!Number.isSafeInteger(number)) reject();
@@ -171,7 +174,7 @@ function verifyTree(directory, entries, allowNested) {
     const current = stack.pop();
     const handle = fs.opendirSync(current.directory);
     try {
-      for (let entry; (entry = handle.readSync()) !== null; ) {
+      for (let entry; (entry = handle.readSync()) !== null;) {
         const relative = current.relative
           ? current.relative + "/" + entry.name
           : entry.name;
