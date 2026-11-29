@@ -106,6 +106,7 @@ test(
     assert.equal(receipt.offlineNpmExitVerified, true);
     assert.equal(receipt.postInstallSourceVerified, true);
     assert.equal(receipt.dependencyInventoryVerified, true);
+    assert.equal(receipt.dependencyContentVerified, true);
     assert.equal(receipt.dependencies, production.length);
     assert.equal(receipt.runtimePreflightVerified, false);
     assert.equal(receipt.protectedStageVerified, false);
