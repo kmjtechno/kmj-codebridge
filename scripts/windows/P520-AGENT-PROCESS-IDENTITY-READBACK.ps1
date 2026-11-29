@@ -18,13 +18,13 @@ function FixedPath([string]$s) {
   Need ([IO.Path]::GetFullPath($s) -ieq $s) 'AGENT_PATH_NOT_CANONICAL'
   return $s
 }
-function Ordinary([string]$s, [bool]$directory) {
+function Ordinary([string]$s, [bool]$directory, [int64]$maxBytes = 65536) {
   $item = Get-Item -LiteralPath $s -Force -ErrorAction Stop
   Need (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) 'AGENT_REPARSE_POINT'
   if ($directory) {
     Need ($item -is [IO.DirectoryInfo]) 'AGENT_DIRECTORY_INVALID'
   } else {
-    Need ($item -is [IO.FileInfo] -and $item.Length -gt 0 -and $item.Length -le 65536) 'AGENT_FILE_INVALID'
+    Need ($item -is [IO.FileInfo] -and $item.Length -gt 0 -and $item.Length -le $maxBytes) 'AGENT_FILE_INVALID'
   }
 }
 function SidOf([string]$principal) {
@@ -57,14 +57,14 @@ try {
   Ordinary $deviceConfig $false
   Ordinary (Join-Path $runtime 'src') $true
   $entry = Join-Path $runtime 'src\cli.js'
-  Ordinary $entry $false
+  Ordinary $entry $false 4194304
   $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
   Need (@($task).Count -eq 1) 'AGENT_TASK_AMBIGUOUS'
   Need ([string]$task.State -ceq 'Running') 'AGENT_TASK_NOT_RUNNING'
   $actions = @($task.Actions)
   Need ($actions.Count -eq 1) 'AGENT_TASK_ACTION_AMBIGUOUS'
   $taskExe = FixedPath ([string]$actions[0].Execute)
-  Ordinary $taskExe $false
+  Ordinary $taskExe $false 268435456
   Need ((Split-Path -Leaf $taskExe) -ieq 'node.exe') 'AGENT_TASK_NOT_NODE'
   $expectedArgs = '"' + $entry + '" agent "' + $deviceConfig + '"'
   Need ([string]$actions[0].Arguments -ceq $expectedArgs) 'AGENT_TASK_ACTION_MISMATCH'
