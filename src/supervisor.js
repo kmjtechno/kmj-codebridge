@@ -27,6 +27,11 @@ import { mainPlatformLocalBackupEvidence } from "./main-platform-local-backup-ev
 import { mainPlatformBackupInventory } from "./main-platform-backup-inventory.js";
 import { aggregateEliteMailHealth } from "./main-platform-mail-health.js";
 import { runReceiptReadback } from "./main-platform-receipt-readback-policy.js";
+import {
+  attestPublicReceiptRefresh,
+  PUBLIC_REFRESH_CONFIRMATION,
+  PUBLIC_REFRESH_UNIT,
+} from "./main-platform-public-receipt-refresh-policy.js";
 
 const SERVICES = {
   agent: "kmj-codebridge-agent.service",
@@ -2223,6 +2228,28 @@ export function createSupervisorHandler({
       }
     }
 
+    if (request.op === "main_platform_public_receipt_refresh_status") {
+      exactKeys(request, ["op"]);
+      return { response: attestPublicReceiptRefresh({ run, lstat, readFile }) };
+    }
+    if (request.op === "main_platform_public_receipt_refresh") {
+      exactKeys(request, ["op", "confirmation"]);
+      if (request.confirmation !== PUBLIC_REFRESH_CONFIRMATION)
+        fail("INVALID_SUPERVISOR_REQUEST");
+      if (!attestPublicReceiptRefresh({ run, lstat, readFile }).ready)
+        fail("SUPERVISOR_PUBLIC_RECEIPT_REFRESH_NOT_READY");
+      return {
+        response: {
+          accepted: true,
+          receiptRefreshVerified: false,
+          productionActivation: false,
+        },
+        afterSend: () => {
+          if (attestPublicReceiptRefresh({ run, lstat, readFile }).ready)
+            start(PUBLIC_REFRESH_UNIT);
+        },
+      };
+    }
     if (request.op === "main_platform_receipt_readback") {
       exactKeys(request, ["op"]);
       return {
