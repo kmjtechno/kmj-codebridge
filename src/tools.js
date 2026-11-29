@@ -25,6 +25,7 @@ import {
   FAILURE_CLASSES,
 } from "./offsite-diagnostic-policy.js";
 import { WRITER_IDENTITY_INSPECT_CONFIRMATION } from "./main-platform-writer-identity-policy.js";
+import { validateReceiptReadback } from "./main-platform-receipt-readback-policy.js";
 import { redact } from "./jobs.js";
 import { VERSION } from "./version.js";
 import { runtimeRevision } from "./runtime-revision.js";
@@ -2109,6 +2110,13 @@ export const definitions = {
     input: scoped,
     access: "read",
   },
+  supervisor_main_platform_receipt_readback: {
+    title: "Read exact protected Elite release receipt freshness",
+    description:
+      "Read fixed root-owned candidate receipt freshness and observed staging HTTPS identity. Returns only bounded categorical evidence, never an approval, raw receipt, activation or caller-selected command.",
+    input: scoped,
+    access: "read",
+  },
   supervisor_main_platform_mail_health: {
     title: "Inspect redacted Elite Postfix mail health",
     description:
@@ -3990,6 +3998,18 @@ export function createDispatcher(
       return await supervisor.request({
         op: "main_platform_backup_inventory",
       });
+    }
+    if (name === "supervisor_main_platform_receipt_readback") {
+      if (
+        a.project !== "kmj-main-platform" ||
+        config.id !== "kmj-elite-main-platform" ||
+        !p.writable
+      )
+        fail("ACCESS_DENIED");
+      const result = await supervisor.request({
+        op: "main_platform_receipt_readback",
+      });
+      return { response: validateReceiptReadback(result) };
     }
     if (name === "supervisor_main_platform_mail_health") {
       if (

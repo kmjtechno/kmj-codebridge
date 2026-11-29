@@ -11,6 +11,7 @@ import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
 import { checkWindowsSignedSourceSyntax } from "./windows-source-syntax.js";
 import { installWindowsOfflineDependencies } from "./windows-offline-dependencies.js";
 import { verifyWindowsOfflineCache } from "./windows-offline-cache.js";
+import { verifyWindowsInstalledRuntimeImports } from "./windows-runtime-import-preflight.js";
 import {
   materializeWindowsRuntimeArchive,
   verifyWindowsStagedSource,
@@ -267,12 +268,19 @@ export async function stageWindowsSignedOfflineRuntime(
         privateRoot,
         path.basename(staged.stage),
       );
+      const imports = verifyWindowsInstalledRuntimeImports(
+        archive,
+        manifest,
+        privateRoot,
+        path.basename(staged.stage),
+      );
       return {
         ...plan,
         ...syntax,
         ...cache,
         ...staged,
         ...dependencies,
+        ...imports,
         protectedStageVerified: false,
         runtimePreflightVerified: false,
         activationAttempted: false,
