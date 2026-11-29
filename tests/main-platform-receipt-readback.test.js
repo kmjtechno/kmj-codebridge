@@ -67,6 +67,26 @@ test("receipt readback preserves six categorical observations, not authorization
   }
 });
 
+test("bundled receipt source uses an HTTPS observation bounded below Supervisor deadline", () => {
+  const installer = fs.readFileSync(
+    "scripts/production/owner_install_receipt_readback.py",
+    "utf8",
+  );
+  const match = /PAYLOAD = json\\.loads\\(r'''([^\\n]+)'''\\)/.exec(installer);
+  assert.ok(match);
+  const payload = JSON.parse(match[1]);
+  const diagnostic = Buffer.from(
+    payload["elite_release_receipt_readback.py"].base64,
+    "base64",
+  ).toString("utf8");
+  assert.match(diagnostic, /def fast_stage_probe\\(\\):/);
+  assert.match(diagnostic, /"--connect-timeout", "1"/);
+  assert.match(diagnostic, /"--max-time", "1"/);
+  assert.match(diagnostic, /timeout=1\\.25/);
+  assert.match(diagnostic, /fetch=fast_stage_probe/);
+  assert.match(diagnostic, /"activationAuthorized": False/);
+});
+
 test("missing or untrusted helper closure cannot start a privileged process", () => {
   let executions = 0;
   assert.throws(
