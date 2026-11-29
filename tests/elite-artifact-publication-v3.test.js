@@ -98,7 +98,8 @@ function fixture() {
   return {
     evidence,
     sign,
-    assess: () => evaluateArtifactPublication(evidence, { now: NOW, expectedSpki }),
+    assess: () =>
+      evaluateArtifactPublication(evidence, { now: NOW, expectedSpki }),
   };
 }
 
