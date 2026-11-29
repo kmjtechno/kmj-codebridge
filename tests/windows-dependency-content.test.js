@@ -205,10 +205,7 @@ test("combined content readback requires both signed source and locked packages"
   assert.equal(receipt.protectedStageVerified, false);
   assert.equal(receipt.activationAttempted, false);
   fs.writeFileSync(entry, "changed");
-  assert.throws(
-    verifyCombined,
-    /WINDOWS_UPDATE_DEPENDENCY_CONTENT_UNVERIFIED/,
-  );
+  assert.throws(verifyCombined, /WINDOWS_UPDATE_DEPENDENCY_CONTENT_UNVERIFIED/);
   fs.writeFileSync(entry, "export const ready = true;");
   fs.writeFileSync(path.join(stage, "src", "cli.js"), "changed");
   assert.throws(verifyCombined, /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/);
