@@ -47,8 +47,19 @@ function fixture(overrides = {}) {
       runtimePreflightVerified: true,
       protectedStageVerified: true,
     }),
-    drainJobs: async () => ({ admissionClosed: true, activeJobs: 0 }),
-    reserveSequence: async () => ({ ...plan, durable: true }),
+    drainJobs: async () => ({
+      ...active,
+      device: baseline.device,
+      project: baseline.project,
+      admissionClosed: true,
+      activeJobs: 0,
+    }),
+    reserveSequence: async () => ({
+      ...plan,
+      device: baseline.device,
+      project: baseline.project,
+      durable: true,
+    }),
     activatePreparedCandidate: async () => {
       active = plan;
     },
@@ -57,11 +68,21 @@ function fixture(overrides = {}) {
     },
     recordOutcome: async (candidate, outcome) => ({
       ...outcome.active,
+      device: baseline.device,
+      project: baseline.project,
+      manifestSha256: candidate.manifestSha256,
+      archiveSha256: candidate.archiveSha256,
+      archiveBytes: candidate.archiveBytes,
       state: outcome.state,
       durable: true,
       highestAcceptedSequence: candidate.sequence,
     }),
-    resumeJobs: async () => ({ admissionOpen: true }),
+    resumeJobs: async () => ({
+      ...active,
+      device: baseline.device,
+      project: baseline.project,
+      admissionOpen: true,
+    }),
     ...overrides,
   };
   for (const key of Object.keys(adapter)) {
@@ -224,7 +245,13 @@ test("reservation must attest the same signed manifest and archive", async () =>
     { archiveBytes: plan.archiveBytes + 1 },
   ]) {
     const { adapter, calls } = fixture({
-      reserveSequence: async () => ({ ...plan, ...mismatch, durable: true }),
+      reserveSequence: async () => ({
+        ...plan,
+        device: baseline.device,
+        project: baseline.project,
+        ...mismatch,
+        durable: true,
+      }),
     });
     await assert.rejects(
       runWindowsUpdateTransaction(adapter),
@@ -337,4 +364,92 @@ test("stale rollback health preserves pending reservation and closed gate", asyn
   );
   assert.equal(calls.includes("recordOutcome"), false);
   assert.equal(calls.includes("resumeJobs"), false);
+});
+
+test("cross-project or stale drain receipts cannot reserve a sequence", async () => {
+  for (const mismatch of [
+    { device: "other" },
+    { project: "other" },
+    { revision: plan.revision },
+    { sequence: plan.sequence },
+  ]) {
+    const { adapter, calls } = fixture({
+      drainJobs: async () => ({
+        ...baseline,
+        admissionClosed: true,
+        activeJobs: 0,
+        ...mismatch,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_JOBS_NOT_DRAINED/,
+    );
+    assert.equal(calls.includes("reserveSequence"), false);
+  }
+});
+
+test("cross-scope reservation never authorizes activation", async () => {
+  const { adapter, calls } = fixture({
+    reserveSequence: async () => ({
+      ...plan,
+      device: baseline.device,
+      project: "other",
+      durable: true,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RESERVATION_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("activatePreparedCandidate"), false);
+});
+
+test("outcome must bind both scope and the consumed artifact", async () => {
+  for (const mismatch of [
+    { device: "other" },
+    { project: "other" },
+    { manifestSha256: "e".repeat(64) },
+    { archiveSha256: "e".repeat(64) },
+    { archiveBytes: 1 },
+  ]) {
+    const { adapter, calls } = fixture({
+      recordOutcome: async () => ({
+        ...plan,
+        device: baseline.device,
+        project: baseline.project,
+        state: "ACTIVATED",
+        durable: true,
+        highestAcceptedSequence: plan.sequence,
+        ...mismatch,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_OUTCOME_UNVERIFIED/,
+    );
+    assert.equal(calls.includes("resumeJobs"), false);
+  }
+});
+
+test("stale or cross-scope resume evidence cannot report successful activation", async () => {
+  for (const mismatch of [
+    { project: "other" },
+    { sequence: baseline.sequence },
+    { revision: baseline.revision },
+  ]) {
+    const { adapter } = fixture({
+      resumeJobs: async () => ({
+        ...plan,
+        device: baseline.device,
+        project: baseline.project,
+        admissionOpen: true,
+        ...mismatch,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED/,
+    );
+  }
 });
