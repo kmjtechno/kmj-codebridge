@@ -3956,8 +3956,14 @@ export function createDispatcher(
       });
       // Trust is verified at this boundary too. Never reflect unknown
       // privileged provider fields even if the Supervisor is misconfigured.
-      const raw = result?.response;
-      if (raw?.schema !== "KMJ_ELITE_MAIL_HEALTH_V1")
+      // supervisorRequest returns the socket wire body's result, not the
+      // internal handler envelope { response, afterSend }.
+      const raw = result;
+      if (
+        raw?.schema !== "KMJ_ELITE_MAIL_HEALTH_V1" ||
+        raw?.mode !== "READ_ONLY" ||
+        raw?.scope !== "kmj-main-platform"
+      )
         fail("SUPERVISOR_RECEIPT_INVALID");
       const validCount = (n, maximum = 100000) =>
         Number.isSafeInteger(n) && n >= 0 && n <= maximum ? n : null;
