@@ -2,6 +2,7 @@
 // subprocess, arbitrary URL, repository, branch, or privileged mutation.
 import { readJsonLimited } from "../../src/http.js";
 import { assessReleaseChecks } from "../release-ci-gate.mjs";
+import { attestEliteLocalGitAncestry } from "./elite-artifact-local-ancestry-v3.mjs";
 
 const REPO = "kmjtechno/kmj-codebridge";
 const API = "https://api.github.com/repos/" + REPO + "/";
@@ -19,6 +20,7 @@ export async function acquireEliteArtifactEvidence({
   token,
   request = globalThis.fetch,
   now = Date.now,
+  localAncestry = attestEliteLocalGitAncestry,
 }) {
   requireEvidence(
     validSha(expectedSha) &&
@@ -102,6 +104,11 @@ export async function acquireEliteArtifactEvidence({
         Number.isSafeInteger(ancestry.ahead_by) &&
         ancestry.ahead_by > 0 &&
         ancestry.ahead_by <= 100,
+    );
+    // An upstream Git compare is insufficient on its own: the dedicated
+    // nonroot signer must independently attest its private bare Git objects.
+    requireEvidence(
+      (await localAncestry({ expectedSha, previousRevision })) === true,
     );
     const after = await get("git/ref/heads/main");
     requireEvidence(
