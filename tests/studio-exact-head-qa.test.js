@@ -135,7 +135,10 @@ test("current release suite is all-or-nothing; legacy QA is not release coverage
       /STUDIO_QA_TEST_INVENTORY_REJECTED/,
     );
   }
-  for (const names of [[...core, ...release], [...full, "hardware-scan"]]) {
+  for (const names of [
+    [...core, ...release],
+    [...full, "hardware-scan"],
+  ]) {
     assert.throws(
       () => classifyStudioTestInventory(inventory(names)),
       /STUDIO_QA_TEST_INVENTORY_REJECTED/,
