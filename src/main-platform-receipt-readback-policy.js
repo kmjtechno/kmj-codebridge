@@ -6,7 +6,7 @@ import { fail } from "./errors.js";
 export const RECEIPT_ROOT = "/opt/kmj-main-platform-receipt-readback";
 export const RECEIPT_PINS = Object.freeze({
   "elite_release_receipt_readback.py":
-    "81eef94482032b8108a00bd4eebe2dc8137c1314c7038b188c5ecae6c3c4004d",
+    "5ae3e0f778264fc98570aaed880bec9d7805e45c916fae94f5a4f6832dc14efb",
   "elite_collect_staging_origin_receipt.py":
     "ae4f0639e5c74c4115ce120052d11238a2a0f97e62512c5e62e7c21e566d9080",
   "main_platform_autopublish_gate.py":
