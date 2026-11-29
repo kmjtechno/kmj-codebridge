@@ -30,6 +30,16 @@ function healthy(receipt, release, scope) {
   );
 }
 
+function admissionHeld(receipt, scope) {
+  return (
+    scopeMatches(receipt, scope) &&
+    receipt.authenticated === true &&
+    receipt.freshObservationVerified === true &&
+    receipt.admissionClosed === true &&
+    receipt.activeJobs === 0
+  );
+}
+
 export async function runWindowsUpdateTransaction(adapter) {
   return adapter.withExclusiveLock(async () => {
     const baseline = await adapter.readProtectedBaseline();
@@ -106,7 +116,8 @@ export async function runWindowsUpdateTransaction(adapter) {
     // a sequence automatically after activation has been attempted.
     const drainedHealth = await adapter.readHealth();
     requireEvidence(
-      healthy(drainedHealth, baseline, baseline),
+      healthy(drainedHealth, baseline, baseline) &&
+        admissionHeld(drainedHealth, baseline),
       "WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED",
     );
     const reserved = await adapter.reserveSequence(baseline, plan);
@@ -131,13 +142,25 @@ export async function runWindowsUpdateTransaction(adapter) {
           after.archiveBytes === plan.archiveBytes,
         "WINDOWS_UPDATE_CANDIDATE_HEALTH_UNVERIFIED",
       );
+      requireEvidence(
+        admissionHeld(after, baseline),
+        "WINDOWS_UPDATE_CANDIDATE_ADMISSION_UNVERIFIED",
+      );
       result = { state: "ACTIVATED", active: plan };
     } catch {
       try {
+        // Never restart a runtime on an ambiguous or reopened job gate.
+        // Independently re-observe admission even if activation threw.
+        const recoveryGate = await adapter.readHealth();
+        requireEvidence(
+          admissionHeld(recoveryGate, baseline),
+          "WINDOWS_UPDATE_ROLLBACK_ADMISSION_UNVERIFIED",
+        );
         await adapter.restoreKnownGood(baseline);
         const restored = await adapter.readHealth();
         requireEvidence(
-          healthy(restored, baseline, baseline),
+          healthy(restored, baseline, baseline) &&
+            admissionHeld(restored, baseline),
           "WINDOWS_UPDATE_ROLLBACK_HEALTH_UNVERIFIED",
         );
         result = { state: "ROLLED_BACK", active: baseline };
