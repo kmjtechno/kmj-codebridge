@@ -123,9 +123,9 @@ def coordinate(deps):
     guard()
     # Fail before expensive recovery work when staged origin is not exact.
     deps.stage_check(sha, prev)
+    # Do not report readiness with a leftover disposable DB/config even when receipts are fresh.
+    require(not deps.workspace_exists(sha), "EXISTING_REHEARSAL_REQUIRES_REVIEW")
     if not all(deps.fresh(kind, sha, prev) for kind in KINDS[2:]):
-        # An existing workspace is not safe to automatically remove or reuse.
-        require(not deps.workspace_exists(sha), "EXISTING_REHEARSAL_REQUIRES_REVIEW")
         deps.backup(sha, prev)
         guard()
         deps.prepare(sha, prev)
@@ -138,6 +138,7 @@ def coordinate(deps):
     # Refresh public evidence last, after the potentially long rehearsal.
     deps.public_refresh(sha, prev)
     guard()
+    require(not deps.workspace_exists(sha), "REHEARSAL_CLEANUP_NOT_VERIFIED")
     require(all(deps.fresh(kind, sha, prev) for kind in KINDS), "RECEIPTS_NOT_ALL_FRESH")
     deps.approval_inspect(sha, prev)
     guard()
