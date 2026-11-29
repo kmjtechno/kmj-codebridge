@@ -37,6 +37,32 @@ test("Windows one-click doctor is read-only, bounded and checks HMAC before hard
   );
 });
 
+test("permanent Supervisor configuration proof is opt-in, read-only, and not reboot evidence", () => {
+  const source = fs.readFileSync(windows, "utf8");
+  for (const marker of [
+    "CheckPermanentLifecycle",
+    "MSFT_TaskBootTrigger",
+    "SUPERVISOR_BOOT_TRIGGER_NOT_VERIFIED",
+    "SUPERVISOR_MULTI_INSTANCE_POLICY_UNVERIFIED",
+    "SUPERVISOR_RESTART_COUNT_UNVERIFIED",
+    "SUPERVISOR_RESTART_BACKOFF_UNVERIFIED",
+    "P520_SUPERVISOR_BOOT_TRIGGER=PASS_CONFIG_ONLY",
+    "P520_SUPERVISOR_SINGLE_INSTANCE=PASS_CONFIG_ONLY",
+    "P520_SUPERVISOR_CRASH_BACKOFF=PASS_CONFIG_ONLY",
+    "P520_REBOOT_RECOVERY=NOT_TESTED",
+    "P520_CRASH_RECOVERY=NOT_TESTED",
+    "P520_FRAMEWORK_UPDATE_SURVIVAL=NOT_TESTED",
+  ]) assert.ok(source.includes(marker), marker);
+  assert.ok(
+    source.indexOf("P520_SUPERVISOR_BOOT_TRIGGER=PASS_CONFIG_ONLY") >
+      source.indexOf("HARDWARE_STATUS_FAILED"),
+  );
+  assert.doesNotMatch(
+    source,
+    /(?:Start|Stop|Register|Unregister|Enable|Disable)-ScheduledTask/,
+  );
+});
+
 test(
   "Windows one-click doctor parses under actual Windows PowerShell",
   { skip: process.platform !== "win32" },
