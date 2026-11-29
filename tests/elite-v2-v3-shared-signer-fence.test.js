@@ -124,6 +124,25 @@ test(
 );
 
 test(
+  "V3 never unlinks another transaction's replacement lock inode",
+  linuxNonroot,
+  (t) => {
+    const f = fixture(t);
+    assert.throws(
+      () =>
+        f.run(() => {
+          fs.renameSync(f.lock, f.lock + ".held-by-v3");
+          fs.writeFileSync(f.lock, "owner-v2-new", { mode: 0o600 });
+          return "unsafe";
+        }),
+      /V3_SHARED_SIGNER_FENCE_REQUIRED/,
+    );
+    assert.equal(fs.readFileSync(f.lock, "utf8"), "owner-v2-new");
+    assert.ok(fs.existsSync(f.lock + ".held-by-v3"));
+  },
+);
+
+test(
   "V3 failure and asynchronous operation leave a sticky owner lock",
   linuxNonroot,
   (t) => {
