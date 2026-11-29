@@ -9,6 +9,7 @@ import path from "node:path";
 import { materializeWindowsRuntimeArchive } from "../src/windows-runtime-materialize.js";
 import { verifyWindowsInstalledDependencyContent } from "../src/windows-dependency-content.js";
 import { verifyWindowsOfflineDependencyContentReadback } from "../src/windows-offline-dependencies.js";
+import { verifyWindowsOfflineCache } from "../src/windows-offline-cache.js";
 
 const revision = "a".repeat(40);
 const root = "kmj-codebridge-0.3.2-" + revision.slice(0, 12);
@@ -151,6 +152,7 @@ function setup(t, extra = []) {
     pkg,
     cached,
     stage,
+    verifyCache: () => verifyWindowsOfflineCache(archive, manifest, parent),
     verifyCombined: () =>
       verifyWindowsOfflineDependencyContentReadback(
         archive,
@@ -321,3 +323,29 @@ test(
     assert.equal(receipt.activationAttempted, false);
   },
 );
+
+test("offline cache admission verifies locked tarballs independently of installation", (t) => {
+  const { verifyCache, cached, entry } = setup(t);
+  const receipt = verifyCache();
+  assert.equal(receipt.cacheTarballsVerified, true);
+  assert.equal(receipt.cacheTarballs, 1);
+  assert.equal(receipt.productionDependencies, 1);
+  assert.equal(receipt.protectedCacheVerified, false);
+  assert.equal(receipt.dependencyContentVerified, false);
+  assert.equal(receipt.activationAttempted, false);
+  fs.writeFileSync(entry, "changed");
+  assert.equal(verifyCache().cacheTarballsVerified, true);
+  const bytes = fs.readFileSync(cached);
+  bytes[bytes.length - 1] ^= 1;
+  fs.writeFileSync(cached, bytes);
+  assert.throws(verifyCache, /WINDOWS_UPDATE_CACHE_UNVERIFIED/);
+});
+
+test("offline cache admission rejects missing and linked tarballs", (t) => {
+  const { verifyCache, cached } = setup(t);
+  fs.linkSync(cached, cached + ".alias");
+  assert.throws(verifyCache, /WINDOWS_UPDATE_CACHE_UNVERIFIED/);
+  fs.unlinkSync(cached + ".alias");
+  fs.unlinkSync(cached);
+  assert.throws(verifyCache);
+});
