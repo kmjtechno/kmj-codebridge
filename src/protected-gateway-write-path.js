@@ -1,5 +1,7 @@
 import fs from "node:fs";
-import path from "node:path";
+import { posix as path } from "node:path";
+
+// This guard protects Linux gateway paths, even in cross-platform tests.
 
 // The caller must already have root privileges and a verified private grant.
 // Protect the entire pathname hierarchy against untrusted parent replacement.
