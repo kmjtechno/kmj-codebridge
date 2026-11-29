@@ -13,7 +13,8 @@ function Need([bool]$ok, [string]$why) {
 }
 function FixedPath([string]$s) {
   Need ($s -cmatch '^[A-Za-z]:\\' -and $s.Length -le 260) 'AGENT_PATH_INVALID'
-  Need ($s -cnotmatch '[<>:"|?*]' -and $s -notmatch '(?i)\\\.\\') 'AGENT_PATH_UNSAFE'
+  Need ($s.Substring(2) -cnotmatch '[<>:"|?*]') 'AGENT_PATH_UNSAFE'
+  Need (!(($s.Substring(3) -split '\\') | Where-Object { $_ -ceq '..' -or $_ -ceq '.' })) 'AGENT_PATH_TRAVERSAL'
   Need ([IO.Path]::GetFullPath($s) -ieq $s) 'AGENT_PATH_NOT_CANONICAL'
   return $s
 }
