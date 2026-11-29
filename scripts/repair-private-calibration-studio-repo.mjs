@@ -8,6 +8,8 @@ import {
   planCalibrationStudioAllowlist,
   verifyCalibrationStudioPrivateRepoGrant,
 } from "../src/calibration-studio-private-repo-allowlist-patch.js";
+import { assertProtectedGatewayWritePath } from "../src/protected-gateway-write-path.js";
+import { STAGE_GATEWAY_CONFIG } from "../src/stage-gateway-config.js";
 
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 function stop(code) {
@@ -28,11 +30,13 @@ async function main() {
       "USAGE: node scripts/repair-private-calibration-studio-repo.mjs --check ABSOLUTE_CONFIG | --apply ABSOLUTE_CONFIG EXPECTED_CONFIG_SHA256",
     );
   if (process.platform !== "linux") throw new Error("REPO_REPAIR_LINUX_ONLY");
+  const stage = configPath === STAGE_GATEWAY_CONFIG;
+  if (stage) assertProtectedGatewayWritePath(configPath);
   const stat = fs.lstatSync(configPath);
   if (
     !stat.isFile() ||
     stat.isSymbolicLink() ||
-    (stat.mode & 0o077) !== 0 ||
+    (!stage && (stat.mode & 0o077) !== 0) ||
     fs.realpathSync(configPath) !== configPath
   )
     throw new Error("REPO_REPAIR_CONFIG_PATH_UNSAFE");
@@ -60,6 +64,17 @@ async function main() {
   }
   if (process.getuid?.() !== 0)
     throw new Error("REPO_REPAIR_APPLY_REQUIRES_ROOT");
+  assertProtectedGatewayWritePath(configPath);
+  const verified = fs.lstatSync(configPath);
+  if (
+    verified.dev !== stat.dev ||
+    verified.ino !== stat.ino ||
+    verified.uid !== stat.uid ||
+    verified.gid !== stat.gid ||
+    verified.mode !== stat.mode ||
+    hash(fs.readFileSync(configPath)) !== originalHash
+  )
+    throw new Error("REPO_REPAIR_RACE_CONFLICT");
   const nextData = Buffer.from(
     JSON.stringify(plan.config, null, 2) + "\n",
     "utf8",
@@ -93,12 +108,16 @@ async function main() {
     } finally {
       fs.closeSync(fd);
     }
+    assertProtectedGatewayWritePath(configPath);
     const currentStat = fs.lstatSync(configPath);
     if (
       !currentStat.isFile() ||
       currentStat.isSymbolicLink() ||
       currentStat.ino !== stat.ino ||
       currentStat.dev !== stat.dev ||
+      currentStat.uid !== stat.uid ||
+      currentStat.gid !== stat.gid ||
+      currentStat.mode !== stat.mode ||
       hash(fs.readFileSync(configPath)) !== originalHash
     )
       throw new Error("REPO_REPAIR_RACE_CONFLICT");
