@@ -32,6 +32,11 @@ import {
   PUBLIC_REFRESH_CONFIRMATION,
   PUBLIC_REFRESH_UNIT,
 } from "./main-platform-public-receipt-refresh-policy.js";
+import {
+  attestRecoveryReceiptRefresh,
+  RECOVERY_REFRESH_CONFIRMATION,
+  RECOVERY_REFRESH_UNIT,
+} from "./main-platform-recovery-refresh-policy.js";
 
 const SERVICES = {
   agent: "kmj-codebridge-agent.service",
@@ -2247,6 +2252,29 @@ export function createSupervisorHandler({
         afterSend: () => {
           if (attestPublicReceiptRefresh({ run, lstat, readFile }).ready)
             start(PUBLIC_REFRESH_UNIT);
+        },
+      };
+    }
+    if (request.op === "main_platform_recovery_receipt_refresh_status") {
+      exactKeys(request, ["op"]);
+      return { response: attestRecoveryReceiptRefresh({ run, lstat, readFile }) };
+    }
+    if (request.op === "main_platform_recovery_receipt_refresh") {
+      exactKeys(request, ["op", "confirmation"]);
+      if (request.confirmation !== RECOVERY_REFRESH_CONFIRMATION)
+        fail("INVALID_SUPERVISOR_REQUEST");
+      if (!attestRecoveryReceiptRefresh({ run, lstat, readFile }).ready)
+        fail("SUPERVISOR_RECOVERY_RECEIPT_REFRESH_NOT_READY");
+      return {
+        response: {
+          accepted: true,
+          receiptRefreshVerified: false,
+          approvalMutation: false,
+          productionActivation: false,
+        },
+        afterSend: () => {
+          if (attestRecoveryReceiptRefresh({ run, lstat, readFile }).ready)
+            start(RECOVERY_REFRESH_UNIT);
         },
       };
     }
