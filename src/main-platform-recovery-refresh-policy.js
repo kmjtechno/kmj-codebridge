@@ -4,8 +4,7 @@ export const RECOVERY_REFRESH_UNIT =
   "kmj-main-platform-recovery-refresh.service";
 export const RECOVERY_REFRESH_UNIT_PATH =
   "/etc/systemd/system/" + RECOVERY_REFRESH_UNIT;
-export const RECOVERY_REFRESH_DIR =
-  "/opt/kmj-main-platform-recovery-refresh";
+export const RECOVERY_REFRESH_DIR = "/opt/kmj-main-platform-recovery-refresh";
 export const RECOVERY_REFRESH_HELPER =
   RECOVERY_REFRESH_DIR + "/elite_recovery_receipt_refresh.py";
 export const RECOVERY_REFRESH_SHA256 =
@@ -159,6 +158,7 @@ export function attestRecoveryReceiptRefresh({ run, lstat, readFile }) {
         state.Result === "success" &&
         state.ExecMainStatus === "0",
       receiptRefreshVerified: false,
+      approvalMutation: false,
       productionActivation: false,
     };
   } catch {
