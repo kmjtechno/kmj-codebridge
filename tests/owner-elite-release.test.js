@@ -246,3 +246,42 @@ test("a non-root run is refused before anything is read or written", () => {
   assert.match(r.stdout, /ELITE_RELEASE=BLOCKED/);
   assert.match(r.stdout, /REASON=WRONG_ROOT_OR_HOST/);
 });
+
+test("retention is explicit and preserves active and predecessor overrides", () => {
+  const res = py(`
+revs = ["a"*40, "b"*40, "c"*40, "d"*40]
+names = ["zz-kmj-signed47.conf", "zzz-kmj-signed48.conf",
+         "zzzz-kmj-signed49.conf", "zzzzz-kmj-signed50.conf"]
+records = {n: m.override_content("/opt/kmj-codebridge-stable/releases/0.3.2-" + r[:12], r,
+                                 m.NODE, "/etc/kmj-codebridge-stage/gateway.json")
+           for n,r in zip(names,revs)}
+out(lambda: m.retention_plan(records, names + ["other.conf"], 50, revs[-1]))
+`);
+  assert.deepEqual(res.ok, ["zz-kmj-signed47.conf", "zzz-kmj-signed48.conf"]);
+  const args = py(
+    `out(lambda: m.parse_args([${JSON.stringify(REV)}, "--manifest-sha256", ${JSON.stringify(HASH)}, "--step", "retention"]))`,
+  );
+  assert.equal(args.ok.step, "retention");
+  assert.equal(args.ok.apply, false);
+});
+
+test("retention rejects missing predecessor, unloaded or ambiguous overrides", () => {
+  const fixture = `
+a = "a"*40
+b = "b"*40
+n1 = "zz-kmj-signed49.conf"
+n2 = "zzz-kmj-signed50.conf"
+records = {
+ n1: m.override_content("/opt/kmj-codebridge-stable/releases/0.3.2-"+a[:12], a, m.NODE, "/etc/kmj-codebridge-stage/gateway.json"),
+ n2: m.override_content("/opt/kmj-codebridge-stable/releases/0.3.2-"+b[:12], b, m.NODE, "/etc/kmj-codebridge-stage/gateway.json")
+}
+`;
+  for (const expression of [
+    "m.retention_plan({n2: records[n2]}, [n2], 50, b)",
+    "m.retention_plan(records, [n2], 50, b)",
+    "m.retention_plan(records, [n1,n2], 50, a)",
+    "m.retention_plan({**records, 'zzzz-kmj-signed50.conf': records[n2]}, [n1,n2,'zzzz-kmj-signed50.conf'], 50, b)",
+  ]) {
+    assert.ok(py(fixture + `out(lambda: ${expression})`).blocked);
+  }
+});
