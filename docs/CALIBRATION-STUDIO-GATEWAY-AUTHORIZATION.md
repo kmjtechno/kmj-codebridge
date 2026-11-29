@@ -24,8 +24,12 @@ gateway configuration.
    `node scripts/repair-private-calibration-studio-repo.mjs --apply
 /ABSOLUTE/PROTECTED/gateway.json <EXACT_CONFIG_SHA256>` with that check
    receipt. Apply requires root, refuses changed config, preserves existing
-   allowlist/OAuth and 0600 mode/ownership, writes an exclusive backup and
-   installs only the exact repo entry. No service restart is performed.
+   allowlist/OAuth and protected mode/ownership, writes an exclusive backup,
+   and installs only the exact repo entry. No service restart is performed.
+   The fixed stage gateway path `/etc/kmj-codebridge-stage/gateway.json` may
+   retain mode `0640` only with a root-owned protected parent and matching
+   group ID. Verify active service identity and runtime group membership
+   separately. All other group-readable paths remain denied.
 4. Separately apply the existing protected, signed gateway cutover and
    rollback policy. Check current active runtime and zero in-flight jobs before
    changing service state.
