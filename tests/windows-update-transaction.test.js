@@ -34,16 +34,32 @@ function fixture(overrides = {}) {
       authenticated: true,
       processIdentityVerified: true,
       catalogVerified: true,
+      freshObservationVerified: true,
+      signedArtifactIdentityVerified: true,
     }),
     inspectSignedFeed: async () => plan,
     prepareVerifiedCandidate: async () => ({
       ...plan,
       archiveVerified: true,
+      postInstallSourceVerified: true,
+      dependencyInventoryVerified: true,
+      dependencyContentVerified: true,
       runtimePreflightVerified: true,
       protectedStageVerified: true,
     }),
-    drainJobs: async () => ({ admissionClosed: true, activeJobs: 0 }),
-    reserveSequence: async () => ({ ...plan, durable: true }),
+    drainJobs: async () => ({
+      ...active,
+      device: baseline.device,
+      project: baseline.project,
+      admissionClosed: true,
+      activeJobs: 0,
+    }),
+    reserveSequence: async () => ({
+      ...plan,
+      device: baseline.device,
+      project: baseline.project,
+      durable: true,
+    }),
     activatePreparedCandidate: async () => {
       active = plan;
     },
@@ -52,11 +68,21 @@ function fixture(overrides = {}) {
     },
     recordOutcome: async (candidate, outcome) => ({
       ...outcome.active,
+      device: baseline.device,
+      project: baseline.project,
+      manifestSha256: candidate.manifestSha256,
+      archiveSha256: candidate.archiveSha256,
+      archiveBytes: candidate.archiveBytes,
       state: outcome.state,
       durable: true,
       highestAcceptedSequence: candidate.sequence,
     }),
-    resumeJobs: async () => ({ admissionOpen: true }),
+    resumeJobs: async () => ({
+      ...active,
+      device: baseline.device,
+      project: baseline.project,
+      admissionOpen: true,
+    }),
     ...overrides,
   };
   for (const key of Object.keys(adapter)) {
@@ -81,6 +107,7 @@ test("activation requires drain, durable reservation and exact health", async ()
     "inspectSignedFeed",
     "prepareVerifiedCandidate",
     "drainJobs",
+    "readHealth",
     "reserveSequence",
     "activatePreparedCandidate",
     "readHealth",
@@ -195,6 +222,9 @@ test("different manifest at staging prevents draining or reservation", async () 
       ...plan,
       manifestSha256: "e".repeat(64),
       archiveVerified: true,
+      postInstallSourceVerified: true,
+      dependencyInventoryVerified: true,
+      dependencyContentVerified: true,
       runtimePreflightVerified: true,
       protectedStageVerified: true,
     }),
@@ -215,7 +245,13 @@ test("reservation must attest the same signed manifest and archive", async () =>
     { archiveBytes: plan.archiveBytes + 1 },
   ]) {
     const { adapter, calls } = fixture({
-      reserveSequence: async () => ({ ...plan, ...mismatch, durable: true }),
+      reserveSequence: async () => ({
+        ...plan,
+        device: baseline.device,
+        project: baseline.project,
+        ...mismatch,
+        durable: true,
+      }),
     });
     await assert.rejects(
       runWindowsUpdateTransaction(adapter),
@@ -223,5 +259,197 @@ test("reservation must attest the same signed manifest and archive", async () =>
     );
     assert.equal(calls.includes("activatePreparedCandidate"), false);
     assert.equal(calls.includes("resumeJobs"), false);
+  }
+});
+
+test("stale baseline observation never admits a signed feed", async () => {
+  const { adapter, calls } = fixture({
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: false,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_BASELINE_HEALTH_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("inspectSignedFeed"), false);
+});
+
+test("missing content proof never drains or reserves an update", async () => {
+  const { adapter, calls } = fixture({
+    prepareVerifiedCandidate: async () => ({
+      ...plan,
+      archiveVerified: true,
+      postInstallSourceVerified: true,
+      dependencyInventoryVerified: true,
+      dependencyContentVerified: false,
+      runtimePreflightVerified: true,
+      protectedStageVerified: true,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_STAGE_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("drainJobs"), false);
+});
+
+test("health must still be fresh after draining and before reservation", async () => {
+  let reads = 0;
+  const { adapter, calls } = fixture({
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: ++reads === 1,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("reserveSequence"), false);
+  assert.equal(calls.includes("resumeJobs"), false);
+});
+
+test("candidate health must attest the exact signed artifact before success", async () => {
+  let active = baseline;
+  const { adapter, calls } = fixture({
+    readHealth: async () => ({
+      ...active,
+      device: baseline.device,
+      project: baseline.project,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: true,
+      signedArtifactIdentityVerified: true,
+      archiveSha256: "e".repeat(64),
+    }),
+    activatePreparedCandidate: async () => {
+      active = plan;
+    },
+    restoreKnownGood: async () => {
+      active = baseline;
+    },
+  });
+  const result = await runWindowsUpdateTransaction(adapter);
+  assert.equal(result.state, "ROLLED_BACK");
+  assert.equal(result.highestAcceptedSequence, plan.sequence);
+  assert.equal(calls.includes("restoreKnownGood"), true);
+});
+
+test("stale rollback health preserves pending reservation and closed gate", async () => {
+  let reads = 0;
+  const { adapter, calls } = fixture({
+    activatePreparedCandidate: async () => {
+      throw new Error("fixture failure");
+    },
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: ++reads <= 2,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
+  );
+  assert.equal(calls.includes("recordOutcome"), false);
+  assert.equal(calls.includes("resumeJobs"), false);
+});
+
+test("cross-project or stale drain receipts cannot reserve a sequence", async () => {
+  for (const mismatch of [
+    { device: "other" },
+    { project: "other" },
+    { revision: plan.revision },
+    { sequence: plan.sequence },
+  ]) {
+    const { adapter, calls } = fixture({
+      drainJobs: async () => ({
+        ...baseline,
+        admissionClosed: true,
+        activeJobs: 0,
+        ...mismatch,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_JOBS_NOT_DRAINED/,
+    );
+    assert.equal(calls.includes("reserveSequence"), false);
+  }
+});
+
+test("cross-scope reservation never authorizes activation", async () => {
+  const { adapter, calls } = fixture({
+    reserveSequence: async () => ({
+      ...plan,
+      device: baseline.device,
+      project: "other",
+      durable: true,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RESERVATION_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("activatePreparedCandidate"), false);
+});
+
+test("outcome must bind both scope and the consumed artifact", async () => {
+  for (const mismatch of [
+    { device: "other" },
+    { project: "other" },
+    { manifestSha256: "e".repeat(64) },
+    { archiveSha256: "e".repeat(64) },
+    { archiveBytes: 1 },
+  ]) {
+    const { adapter, calls } = fixture({
+      recordOutcome: async () => ({
+        ...plan,
+        device: baseline.device,
+        project: baseline.project,
+        state: "ACTIVATED",
+        durable: true,
+        highestAcceptedSequence: plan.sequence,
+        ...mismatch,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_OUTCOME_UNVERIFIED/,
+    );
+    assert.equal(calls.includes("resumeJobs"), false);
+  }
+});
+
+test("stale or cross-scope resume evidence cannot report successful activation", async () => {
+  for (const mismatch of [
+    { project: "other" },
+    { sequence: baseline.sequence },
+    { revision: baseline.revision },
+  ]) {
+    const { adapter } = fixture({
+      resumeJobs: async () => ({
+        ...plan,
+        device: baseline.device,
+        project: baseline.project,
+        admissionOpen: true,
+        ...mismatch,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED/,
+    );
   }
 });

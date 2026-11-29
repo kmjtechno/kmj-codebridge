@@ -15,14 +15,18 @@ function releaseMatches(receipt, release) {
   );
 }
 
+function scopeMatches(receipt, scope) {
+  return receipt?.device === scope.device && receipt?.project === scope.project;
+}
+
 function healthy(receipt, release, scope) {
   return (
     releaseMatches(receipt, release) &&
     receipt.authenticated === true &&
     receipt.processIdentityVerified === true &&
     receipt.catalogVerified === true &&
-    receipt.device === scope.device &&
-    receipt.project === scope.project
+    receipt.freshObservationVerified === true &&
+    scopeMatches(receipt, scope)
   );
 }
 
@@ -82,6 +86,9 @@ export async function runWindowsUpdateTransaction(adapter) {
         stage.manifestSha256 === plan.manifestSha256 &&
         stage.archiveBytes === plan.archiveBytes &&
         stage.archiveVerified === true &&
+        stage.postInstallSourceVerified === true &&
+        stage.dependencyInventoryVerified === true &&
+        stage.dependencyContentVerified === true &&
         stage.runtimePreflightVerified === true &&
         stage.protectedStageVerified === true,
       "WINDOWS_UPDATE_STAGE_UNVERIFIED",
@@ -89,14 +96,23 @@ export async function runWindowsUpdateTransaction(adapter) {
     // Drain and hold the execution gate before reserving the watermark.
     const drained = await adapter.drainJobs();
     requireEvidence(
-      drained?.admissionClosed === true && drained.activeJobs === 0,
+      drained?.admissionClosed === true &&
+        drained.activeJobs === 0 &&
+        scopeMatches(drained, baseline) &&
+        releaseMatches(drained, baseline),
       "WINDOWS_UPDATE_JOBS_NOT_DRAINED",
     );
     // An ambiguous reservation/commit must leave the gate closed. Never retry
     // a sequence automatically after activation has been attempted.
+    const drainedHealth = await adapter.readHealth();
+    requireEvidence(
+      healthy(drainedHealth, baseline, baseline),
+      "WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED",
+    );
     const reserved = await adapter.reserveSequence(baseline, plan);
     requireEvidence(
       releaseMatches(reserved, plan) &&
+        scopeMatches(reserved, baseline) &&
         reserved.manifestSha256 === plan.manifestSha256 &&
         reserved.archiveSha256 === plan.archiveSha256 &&
         reserved.archiveBytes === plan.archiveBytes &&
@@ -108,7 +124,11 @@ export async function runWindowsUpdateTransaction(adapter) {
       await adapter.activatePreparedCandidate(plan);
       const after = await adapter.readHealth();
       requireEvidence(
-        healthy(after, plan, baseline),
+        healthy(after, plan, baseline) &&
+          after.signedArtifactIdentityVerified === true &&
+          after.archiveSha256 === plan.archiveSha256 &&
+          after.manifestSha256 === plan.manifestSha256 &&
+          after.archiveBytes === plan.archiveBytes,
         "WINDOWS_UPDATE_CANDIDATE_HEALTH_UNVERIFIED",
       );
       result = { state: "ACTIVATED", active: plan };
@@ -130,6 +150,10 @@ export async function runWindowsUpdateTransaction(adapter) {
     const recorded = await adapter.recordOutcome(plan, result);
     requireEvidence(
       releaseMatches(recorded, result.active) &&
+        scopeMatches(recorded, baseline) &&
+        recorded.manifestSha256 === plan.manifestSha256 &&
+        recorded.archiveSha256 === plan.archiveSha256 &&
+        recorded.archiveBytes === plan.archiveBytes &&
         recorded.durable === true &&
         recorded.highestAcceptedSequence === plan.sequence &&
         recorded.state === result.state,
@@ -137,7 +161,9 @@ export async function runWindowsUpdateTransaction(adapter) {
     );
     const resumed = await adapter.resumeJobs();
     requireEvidence(
-      resumed?.admissionOpen === true,
+      resumed?.admissionOpen === true &&
+        scopeMatches(resumed, baseline) &&
+        releaseMatches(resumed, result.active),
       "WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED",
     );
     return {
