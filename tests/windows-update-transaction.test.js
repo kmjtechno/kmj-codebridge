@@ -38,6 +38,7 @@ function fixture(overrides = {}) {
       freshObservationVerified: true,
       signedArtifactIdentityVerified: true,
       admissionClosed,
+      admissionOpen: !admissionClosed,
       activeJobs: 0,
     }),
     inspectSignedFeed: async () => plan,
@@ -83,12 +84,15 @@ function fixture(overrides = {}) {
       durable: true,
       highestAcceptedSequence: candidate.sequence,
     }),
-    resumeJobs: async () => ({
-      ...active,
-      device: baseline.device,
-      project: baseline.project,
-      admissionOpen: true,
-    }),
+    resumeJobs: async () => {
+      admissionClosed = false;
+      return {
+        ...active,
+        device: baseline.device,
+        project: baseline.project,
+        admissionOpen: true,
+      };
+    },
     ...overrides,
   };
   for (const key of Object.keys(adapter)) {
@@ -326,20 +330,25 @@ test("health must still be fresh after draining and before reservation", async (
 
 test("candidate health must attest the exact signed artifact before success", async () => {
   let active = baseline;
+  let reads = 0;
   const { adapter, calls } = fixture({
-    readHealth: async () => ({
-      ...active,
-      device: baseline.device,
-      project: baseline.project,
-      authenticated: true,
-      processIdentityVerified: true,
-      catalogVerified: true,
-      freshObservationVerified: true,
-      signedArtifactIdentityVerified: true,
-      archiveSha256: "e".repeat(64),
-      admissionClosed: true,
-      activeJobs: 0,
-    }),
+    readHealth: async () => {
+      const phase = ++reads;
+      return {
+        ...active,
+        device: baseline.device,
+        project: baseline.project,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        signedArtifactIdentityVerified: true,
+        archiveSha256: "e".repeat(64),
+        admissionClosed: phase >= 2 && phase <= 4,
+        admissionOpen: phase === 1 || phase >= 5,
+        activeJobs: 0,
+      };
+    },
     activatePreparedCandidate: async () => {
       active = plan;
     },
@@ -587,6 +596,7 @@ test("post-resume observation must attest the actual running release", async () 
         catalogVerified: true,
         freshObservationVerified: true,
         admissionClosed: phase >= 2 && phase <= 3,
+        admissionOpen: phase === 1 || phase >= 4,
         activeJobs: 0,
         signedArtifactIdentityVerified: true,
         ...(phase === 4 ? { revision: baseline.revision } : {}),
@@ -615,6 +625,7 @@ test("post-resume artifact mismatch cannot be reported as activated", async () =
         catalogVerified: true,
         freshObservationVerified: true,
         admissionClosed: phase >= 2 && phase <= 3,
+        admissionOpen: phase === 1 || phase >= 4,
         activeJobs: 0,
         signedArtifactIdentityVerified: true,
         archiveSha256: phase === 4 ? "e".repeat(64) : plan.archiveSha256,
@@ -625,4 +636,31 @@ test("post-resume artifact mismatch cannot be reported as activated", async () =
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED/,
   );
+});
+
+test("post-resume observation must confirm the execution gate reopened", async () => {
+  const { adapter, calls } = fixture({
+    readHealth: async () => {
+      const phase = calls.filter((name) => name === "readHealth").length;
+      const release = phase >= 3 ? plan : baseline;
+      return {
+        ...release,
+        device: baseline.device,
+        project: baseline.project,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        signedArtifactIdentityVerified: true,
+        admissionClosed: phase >= 2,
+        admissionOpen: false,
+        activeJobs: 0,
+      };
+    },
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("resumeJobs"), true);
 });
