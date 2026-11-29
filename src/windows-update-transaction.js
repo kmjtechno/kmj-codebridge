@@ -15,6 +15,10 @@ function releaseMatches(receipt, release) {
   );
 }
 
+function scopeMatches(receipt, scope) {
+  return receipt?.device === scope.device && receipt?.project === scope.project;
+}
+
 function healthy(receipt, release, scope) {
   return (
     releaseMatches(receipt, release) &&
@@ -22,8 +26,7 @@ function healthy(receipt, release, scope) {
     receipt.processIdentityVerified === true &&
     receipt.catalogVerified === true &&
     receipt.freshObservationVerified === true &&
-    receipt.device === scope.device &&
-    receipt.project === scope.project
+    scopeMatches(receipt, scope)
   );
 }
 
@@ -93,7 +96,10 @@ export async function runWindowsUpdateTransaction(adapter) {
     // Drain and hold the execution gate before reserving the watermark.
     const drained = await adapter.drainJobs();
     requireEvidence(
-      drained?.admissionClosed === true && drained.activeJobs === 0,
+      drained?.admissionClosed === true &&
+        drained.activeJobs === 0 &&
+        scopeMatches(drained, baseline) &&
+        releaseMatches(drained, baseline),
       "WINDOWS_UPDATE_JOBS_NOT_DRAINED",
     );
     // An ambiguous reservation/commit must leave the gate closed. Never retry
@@ -106,6 +112,7 @@ export async function runWindowsUpdateTransaction(adapter) {
     const reserved = await adapter.reserveSequence(baseline, plan);
     requireEvidence(
       releaseMatches(reserved, plan) &&
+        scopeMatches(reserved, baseline) &&
         reserved.manifestSha256 === plan.manifestSha256 &&
         reserved.archiveSha256 === plan.archiveSha256 &&
         reserved.archiveBytes === plan.archiveBytes &&
@@ -143,6 +150,10 @@ export async function runWindowsUpdateTransaction(adapter) {
     const recorded = await adapter.recordOutcome(plan, result);
     requireEvidence(
       releaseMatches(recorded, result.active) &&
+        scopeMatches(recorded, baseline) &&
+        recorded.manifestSha256 === plan.manifestSha256 &&
+        recorded.archiveSha256 === plan.archiveSha256 &&
+        recorded.archiveBytes === plan.archiveBytes &&
         recorded.durable === true &&
         recorded.highestAcceptedSequence === plan.sequence &&
         recorded.state === result.state,
@@ -150,7 +161,9 @@ export async function runWindowsUpdateTransaction(adapter) {
     );
     const resumed = await adapter.resumeJobs();
     requireEvidence(
-      resumed?.admissionOpen === true,
+      resumed?.admissionOpen === true &&
+        scopeMatches(resumed, baseline) &&
+        releaseMatches(resumed, result.active),
       "WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED",
     );
     return {
