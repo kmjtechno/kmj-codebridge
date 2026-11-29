@@ -38,6 +38,7 @@ function admissionHeld(receipt, scope) {
     receipt.catalogVerified === true &&
     receipt.freshObservationVerified === true &&
     receipt.admissionClosed === true &&
+    receipt.admissionOpen !== true &&
     receipt.activeJobs === 0
   );
 }
@@ -155,7 +156,9 @@ export async function runWindowsUpdateTransaction(adapter) {
         // Independently re-observe admission even if activation threw.
         const recoveryGate = await adapter.readHealth();
         requireEvidence(
-          admissionHeld(recoveryGate, baseline),
+          admissionHeld(recoveryGate, baseline) &&
+            (releaseMatches(recoveryGate, baseline) ||
+              releaseMatches(recoveryGate, plan)),
           "WINDOWS_UPDATE_ROLLBACK_ADMISSION_UNVERIFIED",
         );
         await adapter.restoreKnownGood(baseline);
