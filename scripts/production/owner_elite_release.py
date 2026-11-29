@@ -5,7 +5,7 @@ One command replaces the per-sequence publish, feed and gateway scripts:
 
     python3 -I owner_elite_release.py <40-hex revision> \
         --manifest-sha256 <64-hex from your own Get-FileHash> \
-        [--step publish|feed|cutover|all] [--apply --confirm-no-active-jobs]
+        [--step publish|feed|cutover|retention|all] [--apply --confirm-no-active-jobs]
 
 Dry-run is the default and writes nothing. Nothing is pinned per release:
 every value (sequence, version, archive, hashes) is read from the owner-signed
@@ -20,8 +20,9 @@ Steps (each idempotent, stops at the first failure):
            the gateway with a new root-owned override and rolls back on any
            failure. The new catalog must be a superset of the live catalog.
 
-Never touches keys, the updater, the agent, Nginx, source repositories or an
-existing override. No arbitrary paths, URLs or shell from arguments.
+The separate retention step archives only superseded exact signed overrides;
+it never restarts the gateway. Cutover itself never touches an existing override.
+Never touches keys, the updater, the agent, Nginx or source repositories. No arbitrary paths, URLs or shell from arguments.
 """
 import base64
 import hashlib
@@ -94,7 +95,7 @@ def parse_args(argv):
     out = {"rev": rev, "manifest_sha256": argv[2], "step": "all", "apply": False}
     rest = list(argv[3:])
     if rest[:1] == ["--step"]:
-        need(len(rest) >= 2 and rest[1] in ("publish", "feed", "cutover", "all"),
+        need(len(rest) >= 2 and rest[1] in ("publish", "feed", "cutover", "retention", "all"),
              "INVALID_STEP")
         out["step"] = rest[1]
         rest = rest[2:]
@@ -645,6 +646,190 @@ def step_cutover(args, tmp):
             print("GATEWAY_OWNER_LOCK=RETAINED_AFTER_FAILED_ROLLBACK")
 
 
+# ------------------------------------------------- signed override retention
+def retention_plan(records, loaded_names, active_sequence, active_revision):
+    """Pure planner: records are exact-template bytes from trusted files."""
+    need(type(records) is dict and len(records) <= 100,
+         "RETENTION_RECORDS_UNBOUNDED")
+    ordered = []
+    for name, raw in records.items():
+        match = CONF_RE.fullmatch(name)
+        need(match is not None and name in loaded_names,
+             "RETENTION_SIGNED_OVERRIDE_NOT_LOADED")
+        directory, revision, config = parse_override(raw.decode("utf-8"))
+        ordered.append((int(match.group(2)), name, revision, config))
+    ordered.sort()
+    need(len(ordered) >= 2, "RETENTION_PREVIOUS_OVERRIDE_REQUIRED")
+    need(len({row[0] for row in ordered}) == len(ordered)
+         and [row[1] for row in ordered] == sorted(row[1] for row in ordered),
+         "RETENTION_OVERRIDE_ORDER_AMBIGUOUS")
+    active = ordered[-1]
+    need(active[0] == active_sequence and active[2] == active_revision,
+         "RETENTION_ACTIVE_OVERRIDE_MISMATCH")
+    need(all(row[3] == active[3] for row in ordered),
+         "RETENTION_CONFIG_SCOPE_MISMATCH")
+    return [row[1] for row in ordered[:-2]]
+
+
+def sync_directory(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def retention_manifest(archive, manifest):
+    # A crash leaves an exclusive lock plus a durable PLANNED manifest;
+    # recovery is an owner operation, never an automatic lock removal.
+    target = archive / "manifest.json"
+    pending = archive / ".manifest-next"
+    fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                 os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb", closefd=False) as out:
+            out.write((json.dumps(manifest, sort_keys=True) + "\n").encode())
+            out.flush()
+            os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(pending, target)
+    sync_directory(archive)
+
+
+def retention_snapshot(revision, release):
+    need(show("LoadState") == "loaded" and show("FragmentPath") == str(UNIT_PATH)
+         and show("ActiveState") == "active" and show("NeedDaemonReload") == "no"
+         and show("User") == "kmjcode", "RETENTION_GATEWAY_NOT_READY")
+    pid = int(show("MainPID"))
+    target = release["runtime_dir"]
+    need(pid > 1 and show("WorkingDirectory") == str(target)
+         and pathlib.Path(f"/proc/{pid}/cwd").resolve() == target
+         and f"{target}/src/cli.js" in show("ExecStart")
+         and f"CODEBRIDGE_SOURCE_COMMIT={revision}" in show("Environment").split(),
+         "RETENTION_RUNTIME_MISMATCH")
+    paths = show("DropInPaths").split()
+    need(len(paths) <= 100 and len(paths) == len(set(paths)),
+         "RETENTION_DROPINS_UNBOUNDED")
+    need(str(COMMIT_CONF) in paths and hashlib.sha256(
+        regular_owner_file(COMMIT_CONF, max_size=16384)).hexdigest() == COMMIT_CONF_SHA,
+         "SOURCE_COMMIT_OVERRIDE_DRIFT")
+    # Environment is compared in memory only; it is never printed or archived.
+    effective = tuple(show(p) for p in (
+        "ExecStart", "Environment", "WorkingDirectory", "User", "Group",
+        "MainPID", "ActiveState", "FragmentPath"))
+    need(pid == int(show("MainPID")) and show("NeedDaemonReload") == "no",
+         "RETENTION_GATEWAY_CHANGED")
+    return {"pid": pid, "paths": paths, "effective": effective}
+
+
+def step_retention(args, key, tmp):
+    revision = args["rev"]
+    release, _ = signed_release(revision, args["manifest_sha256"], key, tmp)
+    require_root_parent(DIR / "x")
+    baseline = retention_snapshot(revision, release)
+    records = {}
+    for name in os.listdir(DIR):
+        if CONF_RE.fullmatch(name):
+            raw = regular_owner_file(DIR / name, max_size=16384)
+            directory, commit, _ = parse_override(raw.decode("utf-8"))
+            manifest_path = STATIC_ROOT / commit / "release-manifest.json"
+            require_root_parent(manifest_path)
+            manifest = regular_owner_file(manifest_path, private=False, max_size=4096)
+            signature = regular_owner_file(manifest_path.parent / "release-manifest.sig",
+                                           private=False, max_size=4096)
+            info = parse_manifest(manifest, commit)
+            verify_signing(manifest, signature, key)
+            need(info["sequence"] == int(CONF_RE.fullmatch(name).group(2))
+                 and info["runtime_dir"] == directory,
+                 "RETENTION_OVERRIDE_SIGNED_IDENTITY_MISMATCH")
+            records[name] = raw
+    loaded = {pathlib.Path(p).name for p in baseline["paths"]
+              if pathlib.Path(p).parent == DIR}
+    need(all(not CONF_RE.fullmatch(pathlib.Path(p).name)
+             or pathlib.Path(p).parent == DIR for p in baseline["paths"]),
+         "RETENTION_FOREIGN_SIGNED_OVERRIDE")
+    candidates = retention_plan(records, loaded, release["sequence"], revision)
+    remaining = [p for p in baseline["paths"] if pathlib.Path(p).name not in candidates
+                 or pathlib.Path(p).parent != DIR]
+    need(len(remaining) <= 29, "RETENTION_UNRELATED_DROPINS_BLOCK_CUTOVER")
+    print("RETENTION_ARCHIVE_COUNT=" + str(len(candidates)))
+    print("RETENTION_REMAINING_DROPINS=" + str(len(remaining)))
+    print("RETENTION_ACTIVE_AND_PREVIOUS=PRESERVED")
+    if not args["apply"] or not candidates:
+        print("RETENTION=" + ("NO_CHANGE_REQUIRED" if not candidates else "DRY_RUN"))
+        return
+    need(not os.path.lexists(LOCK), "GATEWAY_OWNER_LOCK_PRESENT")
+    fd = os.open(LOCK, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    archive = None
+    moved = []
+    manifest = None
+    reconciled = False
+    try:
+        os.write(fd, (str(os.getpid()) + "\n").encode())
+        os.fsync(fd)
+        need(retention_snapshot(revision, release) == baseline,
+             "RETENTION_GATEWAY_CHANGED")
+        for name, raw in records.items():
+            need(regular_owner_file(DIR / name, max_size=16384) == raw,
+                 "RETENTION_OVERRIDE_CHANGED")
+        archive = pathlib.Path(tempfile.mkdtemp(prefix=".kmj-superseded-signed-", dir=DIR))
+        os.chmod(archive, 0o700)
+        manifest = {"state": "PLANNED", "activeRevision": revision,
+                    "activeSequence": release["sequence"],
+                    "files": {name: hashlib.sha256(records[name]).hexdigest()
+                              for name in candidates}}
+        retention_manifest(archive, manifest)
+        sync_directory(DIR)
+        for name in candidates:
+            need(regular_owner_file(DIR / name, max_size=16384) == records[name],
+                 "RETENTION_OVERRIDE_CHANGED")
+            os.rename(DIR / name, archive / name)
+            moved.append(name)
+            sync_directory(archive)
+            sync_directory(DIR)
+        cmd("systemctl", "daemon-reload", timeout=40)
+        after = retention_snapshot(revision, release)
+        need(after["effective"] == baseline["effective"]
+             and after["paths"] == remaining, "RETENTION_EFFECTIVE_CONFIG_CHANGED")
+        for name in candidates:
+            need(regular_owner_file(archive / name, max_size=16384) == records[name],
+                 "RETENTION_ARCHIVE_BYTES_CHANGED")
+        retention_manifest(archive, {**manifest, "state": "COMPLETE"})
+        reconciled = True
+        print("RETENTION=PASS")
+        print("RETENTION_ARCHIVE=" + str(archive))
+        print("GATEWAY_PID_AND_EFFECTIVE_CONFIG=PRESERVED")
+        print("GATEWAY_RESTARTED=NO")
+    except BaseException:
+        try:
+            if archive is not None:
+                for name in reversed(moved):
+                    need(not os.path.lexists(DIR / name)
+                         and regular_owner_file(archive / name, max_size=16384) == records[name],
+                         "RETENTION_ROLLBACK_CONFLICT")
+                    os.rename(archive / name, DIR / name)
+                sync_directory(DIR)
+                sync_directory(archive)
+                if moved:
+                    cmd("systemctl", "daemon-reload", timeout=40)
+                need(retention_snapshot(revision, release) == baseline,
+                     "RETENTION_ROLLBACK_DRIFT")
+                if manifest is not None:
+                    retention_manifest(archive, {**manifest, "state": "ROLLED_BACK"})
+            reconciled = True
+            print("RETENTION_ROLLBACK=PASS")
+        except BaseException:
+            print("RETENTION_ROLLBACK=OWNER_REVIEW_REQUIRED")
+        raise Blocked("RETENTION_FAILED") from None
+    finally:
+        os.close(fd)
+        if reconciled:
+            os.unlink(LOCK)
+        else:
+            print("GATEWAY_OWNER_LOCK=RETAINED_AFTER_FAILED_RETENTION")
+
+
 # ---------------------------------------------------------------------- main
 def run(argv):
     args = parse_args(argv)
@@ -661,6 +846,8 @@ def run(argv):
             step_feed(args)
         if args["step"] in ("cutover", "all"):
             step_cutover(args, tmp)
+        if args["step"] == "retention":
+            step_retention(args, key, tmp)
     print("ELITE_RELEASE=" + ("DONE" if args["apply"] else "DRY_RUN_UNCHANGED"))
 
 
