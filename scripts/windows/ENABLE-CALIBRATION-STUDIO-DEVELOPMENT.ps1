@@ -1,7 +1,7 @@
 # Owner-only P520 Calibration Studio development profile admission.
 # No private config is printed, no service is installed, no project file is overwritten.
 [CmdletBinding()]
-param([switch]$Apply,[switch]$EnableHardware,[switch]$EnablePython,[switch]$EnableSupervisor,[switch]$EnablePackaging,[switch]$EnableDesktopUI,[switch]$EnableDesktopCapture,[switch]$SelfTest,[switch]$SchemaSelfTest)
+param([switch]$Apply,[switch]$EnableHardware,[switch]$EnablePython,[switch]$EnableSupervisor,[switch]$EnablePackaging,[switch]$EnableDesktopUI,[switch]$EnableDesktopCapture,[switch]$EnablePowerShell7,[switch]$SelfTest,[switch]$SchemaSelfTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $device='kmj-kmj-calibration-studio-desktop-5fvjmet'
@@ -213,6 +213,10 @@ function ExactStudioProfiles([string]$Node,[string]$Runtime,[string]$State,[stri
     }
     return $extra
 }
+# This fixed probe admits no script body, command expression or caller arguments.
+function StudioPowerShell7Profile([string]$PowerShell) {
+    return (Profile 'inspect' 'Inspect the owner-admitted PowerShell 7 executable version only.' $PowerShell ([ordered]@{version=(Variant @('--version') 10000)}))
+}
 function StudioPackageProfile([string]$Node,[string]$Runtime,[string]$State,[string]$Git,[string]$PowerShell,[string]$Qt) {
     return (Profile 'build' 'Run exact-head locked acceptance and build an isolated Windows ZIP candidate; never install, sign or publish.' $Node ([ordered]@{
         candidate=(Variant @((Join-Path $Runtime 'scripts\studio-locked-package.mjs'),$State,$Git,$PowerShell,$Qt) 300000)
@@ -329,6 +333,10 @@ try {
                 $package=StudioPackageProfile $nodeFixture $runtimeFixture $transportFixture 'C:\git.exe' 'C:\powershell.exe' 'C:\Qt'
                 Require ($package.variants.candidate.args[0] -ieq (Join-Path $runtimeFixture 'scripts\studio-locked-package.mjs')) 'STUDIO_PACKAGE_PROFILE_SCOPE'
                 $synthetic.projects[0].commands.calibration_studio_package=$package
+                $pwshProbe=StudioPowerShell7Profile 'C:\Program Files\PowerShell\7\pwsh.exe'
+                Require ($pwshProbe.category -ceq 'inspect' -and $pwshProbe.variants.Count -eq 1 -and $pwshProbe.variants.version.args.Count -eq 1 -and $pwshProbe.variants.version.args[0] -ceq '--version' -and $pwshProbe.variants.version.timeoutMs -eq 10000) 'STUDIO_PWSH7_PROFILE_SCOPE'
+                $synthetic.projects[0].commands.studio_pwsh7=$pwshProbe
+                Write-Output 'STUDIO_PWSH7_PROFILE_SELFTEST=PASS'
                 $desktop=StudioDesktopProfile $runtimeFixture $transportFixture 'C:\powershell.exe'
                 Require ($desktop.category -ceq 'inspect' -and $desktop.variants.release.args -ccontains 'Inspect' -and !($desktop.variants.release.args -ccontains 'Invoke')) 'STUDIO_DESKTOP_PROFILE_SCOPE'
                 $synthetic.projects[0].commands.studio_desktop_ui=$desktop
@@ -515,6 +523,19 @@ try {
         Ordinary $desktopPs $false
         $wanted.studio_desktop_capture=StudioDesktopCaptureProfile $runtime $root $desktopPs $desktopState
         Write-Output 'STUDIO_DESKTOP_CAPTURE_PROFILE=LOCAL_ONLY_READY'
+    }
+    if($EnablePowerShell7){
+        # Do not discover a PATH shim or install another executable. Owner-only
+        # profile admission uses the native Program Files installation.
+        $programFiles=[Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+        Require (![string]::IsNullOrWhiteSpace($programFiles) -and [Environment]::Is64BitProcess) 'STUDIO_PWSH7_PROGRAMFILES_UNVERIFIED'
+        $pwsh=Join-Path $programFiles 'PowerShell\7\pwsh.exe'
+        Ordinary $pwsh $false
+        $signature=Get-AuthenticodeSignature -LiteralPath $pwsh
+        Require ($signature.Status -eq [System.Management.Automation.SignatureStatus]::Valid -and $null -ne $signature.SignerCertificate -and $signature.SignerCertificate.Subject -match '(?i)(^|,\s*)O=Microsoft Corporation(,|$)') 'STUDIO_PWSH7_SIGNATURE_UNVERIFIED'
+        Require ((Get-Item -LiteralPath $pwsh).VersionInfo.ProductMajorPart -eq 7) 'STUDIO_PWSH7_MAJOR_MISMATCH'
+        $wanted.studio_pwsh7=StudioPowerShell7Profile $pwsh
+        Write-Output 'STUDIO_PWSH7_PROFILE=VERSION_ONLY_READY'
     }
     $changed=AddProfiles $p $wanted
     $newSupervisor=$false
