@@ -21,6 +21,7 @@ function healthy(receipt, release, scope) {
     receipt.authenticated === true &&
     receipt.processIdentityVerified === true &&
     receipt.catalogVerified === true &&
+    receipt.freshObservationVerified === true &&
     receipt.device === scope.device &&
     receipt.project === scope.project
   );
@@ -82,6 +83,9 @@ export async function runWindowsUpdateTransaction(adapter) {
         stage.manifestSha256 === plan.manifestSha256 &&
         stage.archiveBytes === plan.archiveBytes &&
         stage.archiveVerified === true &&
+        stage.postInstallSourceVerified === true &&
+        stage.dependencyInventoryVerified === true &&
+        stage.dependencyContentVerified === true &&
         stage.runtimePreflightVerified === true &&
         stage.protectedStageVerified === true,
       "WINDOWS_UPDATE_STAGE_UNVERIFIED",
@@ -94,6 +98,11 @@ export async function runWindowsUpdateTransaction(adapter) {
     );
     // An ambiguous reservation/commit must leave the gate closed. Never retry
     // a sequence automatically after activation has been attempted.
+    const drainedHealth = await adapter.readHealth();
+    requireEvidence(
+      healthy(drainedHealth, baseline, baseline),
+      "WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED",
+    );
     const reserved = await adapter.reserveSequence(baseline, plan);
     requireEvidence(
       releaseMatches(reserved, plan) &&
@@ -108,7 +117,11 @@ export async function runWindowsUpdateTransaction(adapter) {
       await adapter.activatePreparedCandidate(plan);
       const after = await adapter.readHealth();
       requireEvidence(
-        healthy(after, plan, baseline),
+        healthy(after, plan, baseline) &&
+          after.signedArtifactIdentityVerified === true &&
+          after.archiveSha256 === plan.archiveSha256 &&
+          after.manifestSha256 === plan.manifestSha256 &&
+          after.archiveBytes === plan.archiveBytes,
         "WINDOWS_UPDATE_CANDIDATE_HEALTH_UNVERIFIED",
       );
       result = { state: "ACTIVATED", active: plan };
