@@ -17,12 +17,12 @@ gateway configuration.
    existing token environment is available to the trusted operator process and
    that the token itself has repository permission.
 2. Run `node scripts/repair-private-calibration-studio-repo.mjs --check
-   /ABSOLUTE/PROTECTED/gateway.json` on the gateway Linux host. Check prints
+/ABSOLUTE/PROTECTED/gateway.json` on the gateway Linux host. Check prints
    only fixed status and an input SHA-256; it makes **no writes**. If private
    repository metadata/main ref cannot be authenticated, stop.
 3. After exact owner/operator authorization and config backup checks, run
    `node scripts/repair-private-calibration-studio-repo.mjs --apply
-   /ABSOLUTE/PROTECTED/gateway.json <EXACT_CONFIG_SHA256>` with that check
+/ABSOLUTE/PROTECTED/gateway.json <EXACT_CONFIG_SHA256>` with that check
    receipt. Apply requires root, refuses changed config, preserves existing
    allowlist/OAuth and 0600 mode/ownership, writes an exclusive backup and
    installs only the exact repo entry. No service restart is performed.
