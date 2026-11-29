@@ -252,7 +252,7 @@ test("retention is explicit and preserves active and predecessor overrides", () 
 revs = ["a"*40, "b"*40, "c"*40, "d"*40]
 names = ["zz-kmj-signed47.conf", "zzz-kmj-signed48.conf",
          "zzzz-kmj-signed49.conf", "zzzzz-kmj-signed50.conf"]
-records = {n: m.override_content(m.RELEASES / ("0.3.2-" + r[:12]), r,
+records = {n: m.override_content("/opt/kmj-codebridge-stable/releases/0.3.2-" + r[:12], r,
                                  m.NODE, "/etc/kmj-codebridge-stage/gateway.json")
            for n,r in zip(names,revs)}
 out(lambda: m.retention_plan(records, names + ["other.conf"], 50, revs[-1]))
@@ -272,8 +272,8 @@ b = "b"*40
 n1 = "zz-kmj-signed49.conf"
 n2 = "zzz-kmj-signed50.conf"
 records = {
- n1: m.override_content(m.RELEASES / ("0.3.2-"+a[:12]), a, m.NODE, "/etc/kmj-codebridge-stage/gateway.json"),
- n2: m.override_content(m.RELEASES / ("0.3.2-"+b[:12]), b, m.NODE, "/etc/kmj-codebridge-stage/gateway.json")
+ n1: m.override_content("/opt/kmj-codebridge-stable/releases/0.3.2-"+a[:12], a, m.NODE, "/etc/kmj-codebridge-stage/gateway.json"),
+ n2: m.override_content("/opt/kmj-codebridge-stable/releases/0.3.2-"+b[:12], b, m.NODE, "/etc/kmj-codebridge-stage/gateway.json")
 }
 `;
   for (const expression of [
