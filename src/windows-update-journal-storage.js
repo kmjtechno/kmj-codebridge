@@ -167,8 +167,7 @@ export function appendWindowsUpdateJournalFile(privateRoot, expectedSha, next) {
           project: row.project,
         });
         const outcomeBytes = Buffer.byteLength(JSON.stringify(outcome) + "\n");
-        if (before.bytes.length + line.length + outcomeBytes > LIMIT)
-          reject();
+        if (before.bytes.length + line.length + outcomeBytes > LIMIT) reject();
       }
     }
     const written = fs.writeSync(fd, line, 0, line.length, before.bytes.length);
