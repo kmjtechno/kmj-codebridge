@@ -233,12 +233,16 @@ test(
     t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
     const npm = process.env.npm_execpath;
     assert.ok(npm, "CI npm executable is required");
-    const locate = spawnSync(process.execPath, [npm, "config", "get", "cache"], {
-      encoding: "utf8",
-      timeout: 10000,
-      windowsHide: true,
-      shell: false,
-    });
+    const locate = spawnSync(
+      process.execPath,
+      [npm, "config", "get", "cache"],
+      {
+        encoding: "utf8",
+        timeout: 10000,
+        windowsHide: true,
+        shell: false,
+      },
+    );
     assert.equal(locate.status, 0, "CI npm cache location unavailable");
     const existingCache = path.resolve(locate.stdout.trim());
     const stages = path.join(parent, "stages");
