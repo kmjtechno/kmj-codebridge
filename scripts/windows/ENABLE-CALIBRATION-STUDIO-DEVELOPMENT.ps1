@@ -1,7 +1,7 @@
 # Owner-only P520 Calibration Studio development profile admission.
 # No private config is printed, no service is installed, no project file is overwritten.
 [CmdletBinding()]
-param([switch]$Apply,[switch]$EnableHardware,[switch]$EnablePython,[switch]$EnableSupervisor,[switch]$EnablePackaging,[switch]$EnableDesktopUI,[switch]$EnableDesktopCapture,[switch]$EnablePowerShell7,[switch]$SelfTest,[switch]$SchemaSelfTest)
+param([switch]$Apply,[switch]$EnableHardware,[switch]$EnablePython,[switch]$EnableSupervisor,[switch]$EnablePackaging,[switch]$EnableDesktopUI,[switch]$EnableDesktopCapture,[switch]$EnablePowerShell7,[string]$ReviewedRuntimeRepo,[string]$ReviewedRuntimeRevision,[switch]$SelfTest,[switch]$SchemaSelfTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $device='kmj-kmj-calibration-studio-desktop-5fvjmet'
@@ -39,6 +39,93 @@ function GitScope([string]$Root,[string[]]$Origins) {
     $origin=[string]((& git.exe -C $Root remote get-url origin 2>$null)|Select-Object -First 1)
     Require ($LASTEXITCODE -eq 0 -and $origin.Trim() -cin $Origins) 'STUDIO_GIT_ORIGIN_DENIED'
 }
+# Owner-local archive profile admission; marker alone is not provenance.
+# Compare the executable source roots with a separately reviewed exact Git
+# commit. This does not verify the release signature or native process health.
+function GitBlobHash([string]$File) {
+    Ordinary $File $false
+    Require ((Get-Item -LiteralPath $File).Length -le 16777216) 'STUDIO_RUNTIME_FILE_TOO_LARGE'
+    $bytes=[IO.File]::ReadAllBytes($File)
+    $header=[Text.Encoding]::ASCII.GetBytes(('blob '+$bytes.Length+[char]0))
+    $sha=[Security.Cryptography.SHA1]::Create()
+    try{
+        [void]$sha.TransformBlock($header,0,$header.Length,$header,0)
+        [void]$sha.TransformFinalBlock($bytes,0,$bytes.Length)
+        return [BitConverter]::ToString($sha.Hash).Replace('-','').ToLowerInvariant()
+    }finally{$sha.Dispose()}
+}
+function VerifyReviewedRuntimeTree([string]$Runtime,[string[]]$Rows) {
+    Ordinary $Runtime $true
+    Require ($Rows.Count -ge 5 -and $Rows.Count -le 10000) 'STUDIO_RUNTIME_TREE_SIZE'
+    $expected=[System.Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    $names=[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach($row in $Rows){
+        $m=[regex]::Match($row,'^100(?:644|755) blob ([a-f0-9]{40})\t((?:src|scripts)/[A-Za-z0-9_./-]+|package(?:-lock)?\.json)$')
+        Require $m.Success 'STUDIO_RUNTIME_TREE_ENTRY'
+        $relative=$m.Groups[2].Value
+        Require (@($relative.Split('/') | Where-Object {$_ -in @('','.','..')}).Count -eq 0) 'STUDIO_RUNTIME_TREE_ENTRY'
+        Require ($names.Add($relative)) 'STUDIO_RUNTIME_CASE_COLLISION'
+        $expected.Add($relative,$m.Groups[1].Value)
+    }
+    foreach($required in @('src/config.js','src/cli.js','package.json','package-lock.json')){
+        Require ($expected.ContainsKey($required)) 'STUDIO_RUNTIME_REQUIRED_FILE'
+    }
+    $seen=[System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach($rootName in @('src','scripts')){
+        $rootPath=Join-Path $Runtime $rootName
+        Ordinary $rootPath $true
+        $pending=New-Object 'System.Collections.Generic.Stack[string]'
+        $pending.Push($rootPath)
+        $objects=0
+        while($pending.Count -gt 0){
+            $dir=$pending.Pop()
+            foreach($entry in (Get-ChildItem -LiteralPath $dir -Force)){
+                $objects++
+                Require ($objects -le 20000 -and (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)) 'STUDIO_RUNTIME_TREE_UNTRUSTED'
+                $relative=$entry.FullName.Substring($Runtime.TrimEnd('\').Length+1).Replace('\','/')
+                if($entry -is [IO.DirectoryInfo]){
+                    Require (@($expected.Keys | Where-Object {$_.StartsWith($relative+'/',[StringComparison]::Ordinal)} | Select-Object -First 1).Count -eq 1) 'STUDIO_RUNTIME_EXTRA_DIRECTORY'
+                    $pending.Push($entry.FullName)
+                }else{
+                    Require ($entry -is [IO.FileInfo] -and $expected.ContainsKey($relative) -and $seen.Add($relative)) 'STUDIO_RUNTIME_EXTRA_FILE'
+                    Require ((GitBlobHash $entry.FullName) -ceq $expected[$relative]) 'STUDIO_RUNTIME_SOURCE_DRIFT'
+                }
+            }
+        }
+    }
+    foreach($relative in @('package.json','package-lock.json')){
+        Require ((GitBlobHash (Join-Path $Runtime $relative)) -ceq $expected[$relative]) 'STUDIO_RUNTIME_SOURCE_DRIFT'
+        [void]$seen.Add($relative)
+    }
+    Require ($seen.Count -eq $expected.Count) 'STUDIO_RUNTIME_SOURCE_MISSING'
+    return ,$expected
+}
+function ReviewedArchiveRuntime([string]$Runtime,[string]$Repo,[string]$Revision) {
+    Require ($Revision -cmatch '^[a-f0-9]{40}$' -and ![string]::IsNullOrWhiteSpace($Repo)) 'STUDIO_REVIEWED_RUNTIME_REFERENCE_REQUIRED'
+    $Repo=[IO.Path]::GetFullPath($Repo)
+    Require ($Repo -ine $Runtime) 'STUDIO_REVIEWED_RUNTIME_REFERENCE_REQUIRED'
+    GitScope $Repo $runtimeOrigins
+    $markerPath=Join-Path $Runtime '.codebridge-release.json'
+    Ordinary $markerPath $false
+    Require ((Get-Item -LiteralPath $markerPath).Length -le 4096) 'STUDIO_RUNTIME_MARKER_INVALID'
+    $marker=Get-Content -LiteralPath $markerPath -Raw|ConvertFrom-Json
+    Require ($marker.schema -eq 1 -and $marker.revision -ceq $Revision) 'STUDIO_RUNTIME_MARKER_MISMATCH'
+    $kind=[string](& git.exe --no-replace-objects -C $Repo cat-file -t $Revision 2>$null)
+    Require ($LASTEXITCODE -eq 0 -and $kind -ceq 'commit') 'STUDIO_REVIEWED_RUNTIME_COMMIT_MISSING'
+    $rows=@(& git.exe --no-replace-objects -C $Repo ls-tree -r --full-tree $Revision -- src scripts package.json package-lock.json 2>$null)
+    Require ($LASTEXITCODE -eq 0) 'STUDIO_REVIEWED_RUNTIME_TREE_FAILED'
+    return ,(VerifyReviewedRuntimeTree $Runtime $rows)
+}
+function RequireReviewedHelper([string]$Runtime,[string]$Relative,$ReviewedTree,[string]$ErrorCode) {
+    Ordinary (Join-Path $Runtime $Relative) $false
+    if($null -ne $ReviewedTree){
+        Require ($ReviewedTree.ContainsKey($Relative) -and (GitBlobHash (Join-Path $Runtime $Relative)) -ceq $ReviewedTree[$Relative]) $ErrorCode
+    }else{
+        $null=& git.exe -C $Runtime ls-files --error-unmatch -- $Relative 2>$null
+        Require ($LASTEXITCODE -eq 0) $ErrorCode
+    }
+}
+
 # PowerShell 5.1's native -e quoting loses embedded JavaScript quotes.
 # Send fixed source via stdin, use an ordinary file argument, and never surface
 # child stderr (which may contain private paths or schema values).
@@ -427,9 +514,17 @@ try {
     $cli=[IO.Path]::GetFullPath($cliMatch.Groups['cli'].Value)
     Ordinary $cli $false
     $runtime=Split-Path -Parent (Split-Path -Parent $cli)
-    GitScope $runtime $runtimeOrigins
-    $dirty=@(& git.exe -C $runtime status --porcelain --untracked-files=no)
-    Require ($LASTEXITCODE -eq 0 -and $dirty.Count -eq 0) 'STUDIO_RUNTIME_TRACKED_DIRTY'
+    $reviewedTree=$null
+    if(Test-Path -LiteralPath (Join-Path $runtime '.git')){
+        Require (!$ReviewedRuntimeRepo -and !$ReviewedRuntimeRevision) 'STUDIO_RUNTIME_REFERENCE_MODE_CONFLICT'
+        GitScope $runtime $runtimeOrigins
+        $dirty=@(& git.exe -C $runtime status --porcelain --untracked-files=no)
+        Require ($LASTEXITCODE -eq 0 -and $dirty.Count -eq 0) 'STUDIO_RUNTIME_TRACKED_DIRTY'
+    }else{
+        $reviewedTree=ReviewedArchiveRuntime $runtime $ReviewedRuntimeRepo $ReviewedRuntimeRevision
+        Write-Output 'STUDIO_RUNTIME_REVIEWED_SOURCE=PASS'
+        Write-Output 'STUDIO_RUNTIME_SIGNATURE_INDEPENDENT_PROOF_REQUIRED=YES'
+    }
     Ordinary (Join-Path $runtime 'src\config.js') $false
 
     $cmake=(Get-Command cmake.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
@@ -473,8 +568,7 @@ try {
     $qaHelper=Join-Path $runtime 'scripts\studio-exact-head-qa.mjs'
     if(Test-Path -LiteralPath $qaHelper -PathType Leaf){
         Ordinary $qaHelper $false
-        $null=& git.exe -C $runtime ls-files --error-unmatch -- 'scripts/studio-exact-head-qa.mjs' 2>$null
-        Require ($LASTEXITCODE -eq 0) 'STUDIO_QA_HELPER_UNTRACKED'
+        RequireReviewedHelper $runtime 'scripts/studio-exact-head-qa.mjs' $reviewedTree 'STUDIO_QA_HELPER_UNTRACKED'
         $state=[IO.Path]::GetFullPath([string]$cfg.stateDir)
         Require ($state -ieq (Join-Path $base 'state')) 'STUDIO_QA_STATE_SCOPE_MISMATCH'
         Ordinary $state $true
@@ -489,8 +583,8 @@ try {
         $packageHelper=Join-Path $runtime 'scripts\studio-locked-package.mjs'
         Ordinary $packageHelper $false
         Ordinary $qaHelper $false
-        $null=& git.exe -C $runtime ls-files --error-unmatch -- 'scripts/studio-locked-package.mjs' 'scripts/studio-exact-head-qa.mjs' 2>$null
-        Require ($LASTEXITCODE -eq 0) 'STUDIO_PACKAGE_HELPER_UNTRACKED'
+        RequireReviewedHelper $runtime 'scripts/studio-locked-package.mjs' $reviewedTree 'STUDIO_PACKAGE_HELPER_UNTRACKED'
+        RequireReviewedHelper $runtime 'scripts/studio-exact-head-qa.mjs' $reviewedTree 'STUDIO_PACKAGE_HELPER_UNTRACKED'
         $packageState=[IO.Path]::GetFullPath([string]$cfg.stateDir)
         Require ($packageState -ieq (Join-Path $base 'state')) 'STUDIO_PACKAGE_STATE_SCOPE_MISMATCH'
         Ordinary $packageState $true
@@ -503,8 +597,7 @@ try {
     if($EnableDesktopUI){
         $desktopHelper=Join-Path $runtime 'scripts\windows\PROJECT-DESKTOP-UI.ps1'
         Ordinary $desktopHelper $false
-        $null=& git.exe -C $runtime ls-files --error-unmatch -- 'scripts/windows/PROJECT-DESKTOP-UI.ps1' 2>$null
-        Require ($LASTEXITCODE -eq 0) 'STUDIO_DESKTOP_HELPER_UNTRACKED'
+        RequireReviewedHelper $runtime 'scripts/windows/PROJECT-DESKTOP-UI.ps1' $reviewedTree 'STUDIO_DESKTOP_HELPER_UNTRACKED'
         $desktopPs=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         Ordinary $desktopPs $false
         $wanted.studio_desktop_ui=StudioDesktopProfile $runtime $root $desktopPs
@@ -513,8 +606,7 @@ try {
     if($EnableDesktopCapture){
         $desktopHelper=Join-Path $runtime 'scripts\windows\PROJECT-DESKTOP-UI.ps1'
         Ordinary $desktopHelper $false
-        $null=& git.exe -C $runtime ls-files --error-unmatch -- 'scripts/windows/PROJECT-DESKTOP-UI.ps1' 2>$null
-        Require ($LASTEXITCODE -eq 0) 'STUDIO_DESKTOP_HELPER_UNTRACKED'
+        RequireReviewedHelper $runtime 'scripts/windows/PROJECT-DESKTOP-UI.ps1' $reviewedTree 'STUDIO_DESKTOP_HELPER_UNTRACKED'
         $desktopState=[IO.Path]::GetFullPath([string]$cfg.stateDir)
         Require ($desktopState -ieq (Join-Path $base 'state')) 'STUDIO_DESKTOP_STATE_SCOPE_MISMATCH'
         Ordinary $desktopState $true
@@ -589,6 +681,9 @@ try {
         & "$env:SystemRoot\System32\icacls.exe" $tmp '/inheritance:r' '/grant:r' ('*'+$sid+':F') 1>$null 2>$null
         Require ($LASTEXITCODE -eq 0) 'STUDIO_STAGE_ACL_FAILED'
         PrivateAcl $tmp
+        if($null -ne $reviewedTree){
+            $null=ReviewedArchiveRuntime $runtime $ReviewedRuntimeRepo $ReviewedRuntimeRevision
+        }
         ValidateStagedConfig $node $runtime $tmp
         Write-Output 'STUDIO_STAGED_SCHEMA=PASS'
         Require ((Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash -ceq $originalHash) 'STUDIO_CONFIG_MOVED'
