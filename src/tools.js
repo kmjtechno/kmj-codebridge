@@ -1942,9 +1942,10 @@ export const definitions = {
   autopilot_claim: {
     title: "Claim next autopilot task",
     description:
-      "Claim the highest-priority dependency-ready task as a time-bounded lease. Returns leaseToken: pass it to checkpoint/wait/complete (checkpoints renew the lease). Expired leases return to the queue so a disconnected chat cannot hold work forever.",
+      "Claim the highest-priority dependency-ready task, or an explicitly selected dependency-ready task in this project, as a time-bounded lease. Returns leaseToken: pass it to checkpoint/wait/complete (checkpoints renew the lease). An unavailable selected task returns null without claiming another task. Expired leases return to the queue.",
     input: {
       ...scoped,
+      task: z.string().uuid().optional(),
       holder: z
         .string()
         .regex(/^[A-Za-z0-9._:@\/# -]{1,96}$/)
@@ -3731,13 +3732,19 @@ export function createDispatcher(
       });
     }
     if (name === "autopilot_claim") {
-      const claimed = autopilot.claim(p.id, { holder: a.holder });
+      const claimed = autopilot.claim(p.id, {
+        holder: a.holder,
+        ...(a.task === undefined
+          ? {}
+          : { eligible: (task) => task.id === a.task }),
+      });
       // Never acknowledge a claim that a worker cannot fence. This catches
       // mixed-version/incorrect journal integrations before a caller attempts
       // an unsafe tokenless checkpoint or completion.
       if (
         claimed !== null &&
         (claimed.state !== "running" ||
+          (a.task !== undefined && claimed.id !== a.task) ||
           !z.string().uuid().safeParse(claimed.leaseToken).success ||
           claimed.lease?.holder !== (a.holder ?? null))
       )
