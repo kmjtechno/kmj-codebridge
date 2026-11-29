@@ -1,7 +1,8 @@
 # P520 read-only native Supervisor task + authenticated hardware check.
 # No task start/stop, new listener, credential output or configuration mutation.
 [CmdletBinding()]
-param([switch]$CheckNativePipeContract)
+param([switch]$CheckNativePipeContract, [switch]$CheckPermanentLifecycle)
+if ($CheckNativePipeContract -and $CheckPermanentLifecycle) { throw 'INCOMPATIBLE_DIAGNOSTIC_MODES' }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $taskName = 'KMJ-CodeBridge-Supervisor-P520'
@@ -129,6 +130,19 @@ try {
   Need (@($task).Count -eq 1) 'TASK_IDENTITY_INVALID'
   Need ([string]$task.State -eq 'Running') 'SUPERVISOR_TASK_NOT_RUNNING'
   Write-Output 'P520_SUPERVISOR_TASK=RUNNING'
+  if ($CheckPermanentLifecycle) {
+    $boot = @($task.Triggers | Where-Object {
+      $_.CimClass.CimClassName -ceq 'MSFT_TaskBootTrigger' -and
+      $_.Enabled -eq $true
+    })
+    Need ($boot.Count -ge 1) 'SUPERVISOR_BOOT_TRIGGER_NOT_VERIFIED'
+    $settings = $task.Settings
+    Need ([string]$settings.MultipleInstances -ceq 'IgnoreNew') 'SUPERVISOR_MULTI_INSTANCE_POLICY_UNVERIFIED'
+    Need ([int]$settings.RestartCount -ge 1 -and
+      [int]$settings.RestartCount -le 10) 'SUPERVISOR_RESTART_COUNT_UNVERIFIED'
+    $interval = [string]$settings.RestartInterval
+    Need ($interval -match '^PT(?:[1-9]|[1-5][0-9])M$') 'SUPERVISOR_RESTART_BACKOFF_UNVERIFIED'
+  }
   foreach ($p in @('C:\ProgramData', 'C:\ProgramData\KMJ-CodeBridge', $root, $configFile, $tokenFile)) {
     $item = Get-Item -LiteralPath $p -Force
     Need (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) 'SUPERVISOR_REPARSE_POINT_DENIED'
@@ -183,6 +197,14 @@ try {
   Write-Output 'P520_AGENT_PROCESS_IDENTITY=NOT_ATTESTED'
   Write-Output ('P520_CPU_COUNT=' + [int]$device.response.result.cpuCount)
   Write-Output 'P520_HARDWARE_RPC=PASS_LOCAL_ONLY'
+  if ($CheckPermanentLifecycle) {
+    Write-Output 'P520_SUPERVISOR_BOOT_TRIGGER=PASS_CONFIG_ONLY'
+    Write-Output 'P520_SUPERVISOR_SINGLE_INSTANCE=PASS_CONFIG_ONLY'
+    Write-Output 'P520_SUPERVISOR_CRASH_BACKOFF=PASS_CONFIG_ONLY'
+    Write-Output 'P520_REBOOT_RECOVERY=NOT_TESTED'
+    Write-Output 'P520_CRASH_RECOVERY=NOT_TESTED'
+    Write-Output 'P520_FRAMEWORK_UPDATE_SURVIVAL=NOT_TESTED'
+  }
   Write-Output 'P520_SETUP=REMOTE_AGENT_READBACK_REQUIRED'
 } catch {
   $reason = [string]$_.Exception.Message
