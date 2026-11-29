@@ -266,6 +266,7 @@ test("structured project commands expose profiles without raw argv and run exact
   assert.deepEqual(listed.commands, [
     {
       id: "inspect_node",
+      invocationTool: "ide_run_project_task",
       category: "inspect",
       description: "Read the configured Node runtime version.",
       risk: "READ",
@@ -274,6 +275,7 @@ test("structured project commands expose profiles without raw argv and run exact
     },
     {
       id: "build_echo",
+      invocationTool: "ide_run_project_task",
       category: "build",
       description: "Run a bounded build fixture.",
       risk: "TEST",
