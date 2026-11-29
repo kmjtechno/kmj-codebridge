@@ -81,7 +81,8 @@ export function attestEliteLocalGitAncestry({
       return output.trim();
     };
     if (git(["rev-parse", "--is-bare-repository"]) !== "true") denied();
-    const head = () => git(["rev-parse", "--verify", "refs/heads/main^{commit}"]);
+    const head = () =>
+      git(["rev-parse", "--verify", "refs/heads/main^{commit}"]);
     if (head() !== expectedSha) denied();
     if (git(["cat-file", "-t", expectedSha]) !== "commit") denied();
     if (git(["cat-file", "-t", previousRevision]) !== "commit") denied();
@@ -89,9 +90,15 @@ export function attestEliteLocalGitAncestry({
       denied();
     // A separate zero-exit ancestor probe denies a forged merge-base stdout
     // or a local graph that cannot prove the predecessor relation.
-    if (git(["merge-base", "--is-ancestor", previousRevision, expectedSha]) !== "")
+    if (
+      git(["merge-base", "--is-ancestor", previousRevision, expectedSha]) !== ""
+    )
       denied();
-    const count = git(["rev-list", "--count", previousRevision + ".." + expectedSha]);
+    const count = git([
+      "rev-list",
+      "--count",
+      previousRevision + ".." + expectedSha,
+    ]);
     if (!/^[1-9][0-9]{0,2}$/.test(count) || Number(count) > 100) denied();
     if (head() !== expectedSha) denied();
     return true;
