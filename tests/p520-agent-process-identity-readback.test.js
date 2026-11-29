@@ -53,7 +53,10 @@ test("P520 Studio probe checks independent native process, SID and protected ACL
     source,
     /\b(?:Start|Stop|Set|Register|Unregister|Disable|Enable)-ScheduledTask\b|\b(?:Start|Stop)-Process\b|\b(?:Remove|Move|Copy|New|Set)-Item\b|\bInvoke-Expression\b|\bStart-Job\b/i,
   );
-  assert.doesNotMatch(source, /Get-ScheduledTask|Restart-Computer|Stop-Service/);
+  assert.doesNotMatch(
+    source,
+    /Get-ScheduledTask|Restart-Computer|Stop-Service/,
+  );
   assert.doesNotMatch(source, /Write-(?:Output|Host)\s+\$\w+/);
   assert.doesNotMatch(
     source,
