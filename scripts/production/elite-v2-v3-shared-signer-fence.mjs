@@ -56,17 +56,22 @@ export function withPrivateSignerFence({
   )
     blocked();
   const statDir = (file, uid, privateOnly) => {
-    const info = filesystem.lstatSync(file);
-    if (
-      !info.isDirectory() ||
-      info.isSymbolicLink() ||
-      info.uid !== uid ||
-      (info.mode & 0o022) !== 0 ||
-      (privateOnly && (info.mode & 0o077) !== 0) ||
-      filesystem.realpathSync(file) !== file
-    )
+    try {
+      const info = filesystem.lstatSync(file);
+      if (
+        !info.isDirectory() ||
+        info.isSymbolicLink() ||
+        info.uid !== uid ||
+        (info.mode & 0o022) !== 0 ||
+        (privateOnly && (info.mode & 0o077) !== 0) ||
+        filesystem.realpathSync(file) !== file
+      )
+        blocked();
+      return info;
+    } catch {
+      // Never disclose a private signer path or account name in an OS error.
       blocked();
-    return info;
+    }
   };
   for (const parent of parentDirs) {
     if (
