@@ -344,8 +344,8 @@ test("candidate health must attest the exact signed artifact before success", as
         freshObservationVerified: true,
         signedArtifactIdentityVerified: true,
         archiveSha256: "e".repeat(64),
-        admissionClosed: phase >= 2 && phase <= 4,
-        admissionOpen: phase === 1 || phase >= 5,
+        admissionClosed: phase >= 2 && phase <= 5,
+        admissionOpen: phase === 1 || phase >= 6,
         activeJobs: 0,
       };
     },
