@@ -52,6 +52,11 @@ function fixture() {
     previousRevision: PREVIOUS,
     token: "fixture-token-not-real",
     now: () => NOW,
+    localAncestry: async ({ expectedSha, previousRevision }) => {
+      assert.equal(expectedSha, SOURCE);
+      assert.equal(previousRevision, PREVIOUS);
+      return true;
+    },
     request: async (url, init) => {
       assert.ok(url.startsWith("https://api.github.com/repos/" + REPO + "/"));
       assert.equal(init.method, "GET");
@@ -131,5 +136,18 @@ test("V3 evidence cannot survive clock rollback or an expired acquisition", asyn
       acquireEliteArtifactEvidence(f.options),
       /V3_GITHUB_EVIDENCE_UNVERIFIED/,
     );
+  }
+});
+
+test("V3 refuses missing or negative independent local ancestry", async () => {
+  for (const attestation of [false, null, {}, "true"]) {
+    const f = fixture();
+    f.options.localAncestry = async () => attestation;
+    await assert.rejects(
+      acquireEliteArtifactEvidence(f.options),
+      /V3_GITHUB_EVIDENCE_UNVERIFIED/,
+    );
+    // Local denial happens before the final GitHub main re-read.
+    assert.equal(f.calls.length, 7);
   }
 });
