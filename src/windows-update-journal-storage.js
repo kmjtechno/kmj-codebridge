@@ -155,6 +155,21 @@ export function appendWindowsUpdateJournalFile(privateRoot, expectedSha, next) {
     validateTransition(before.row, row);
     const line = Buffer.from(JSON.stringify(row) + "\n", "utf8");
     if (before.bytes.length + line.length > LIMIT) reject();
+    // Reserve room for either terminal outcome before consuming a sequence.
+    // The rollback record retains the candidate and may be larger than READY.
+    if (row.state === "PENDING") {
+      if (before.records + 2 > RECORD_LIMIT) reject();
+      for (const state of ["ACTIVATED", "ROLLED_BACK"]) {
+        const outcome = finishWindowsUpdateJournal(row, {
+          state,
+          active: state === "ACTIVATED" ? row.candidate : row.active,
+          device: row.device,
+          project: row.project,
+        });
+        const outcomeBytes = Buffer.byteLength(JSON.stringify(outcome) + "\n");
+        if (before.bytes.length + line.length + outcomeBytes > LIMIT) reject();
+      }
+    }
     const written = fs.writeSync(fd, line, 0, line.length, before.bytes.length);
     if (written !== line.length) reject();
     fs.fsyncSync(fd);
