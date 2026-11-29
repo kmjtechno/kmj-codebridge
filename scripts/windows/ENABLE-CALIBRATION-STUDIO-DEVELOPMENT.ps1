@@ -392,6 +392,32 @@ try {
             try{Ordinary $leaf $true}catch{$wrongTypeDenied=$_.Exception.Message -ceq 'STUDIO_PATH_TYPE'}
             Require $wrongTypeDenied 'STUDIO_SELFTEST_PATH_TYPE'
             Write-Output 'STUDIO_PATH_TRAVERSAL_SELFTEST=PASS'
+            $archiveFixture=Join-Path $fixture 'archive-runtime'
+            [void][IO.Directory]::CreateDirectory((Join-Path $archiveFixture 'src'))
+            [void][IO.Directory]::CreateDirectory((Join-Path $archiveFixture 'scripts'))
+            $rows=@()
+            foreach($relative in @('src/config.js','src/cli.js','scripts/helper.mjs','package.json','package-lock.json')){
+                $file=Join-Path $archiveFixture $relative
+                [IO.File]::WriteAllText($file,'fixture-'+$relative,[Text.UTF8Encoding]::new($false))
+                $hash=GitBlobHash $file
+                $rows+=('100644 blob '+$hash+[char]9+$relative)
+                $gitHash=[string](& git.exe hash-object --no-filters -- $file)
+                Require ($LASTEXITCODE -eq 0 -and $gitHash -ceq $hash) 'STUDIO_RUNTIME_BLOB_SELFTEST_FAILED'
+            }
+            $tree=VerifyReviewedRuntimeTree $archiveFixture $rows
+            Require ($tree.Count -eq 5) 'STUDIO_RUNTIME_TREE_SELFTEST_FAILED'
+            RequireReviewedHelper $archiveFixture 'scripts/helper.mjs' $tree 'STUDIO_RUNTIME_HELPER_SELFTEST_FAILED'
+            $extra=Join-Path $archiveFixture 'src\extra.js'
+            [IO.File]::WriteAllText($extra,'unreviewed')
+            $denied=$false
+            try{$null=VerifyReviewedRuntimeTree $archiveFixture $rows}catch{$denied=$_.Exception.Message -ceq 'STUDIO_RUNTIME_EXTRA_FILE'}
+            Require $denied 'STUDIO_RUNTIME_EXTRA_SELFTEST_FAILED'
+            [IO.File]::Delete($extra)
+            [IO.File]::WriteAllText((Join-Path $archiveFixture 'scripts/helper.mjs'),'tampered')
+            $denied=$false
+            try{$null=VerifyReviewedRuntimeTree $archiveFixture $rows}catch{$denied=$_.Exception.Message -ceq 'STUDIO_RUNTIME_SOURCE_DRIFT'}
+            Require $denied 'STUDIO_RUNTIME_DRIFT_SELFTEST_FAILED'
+            Write-Output 'STUDIO_REVIEWED_ARCHIVE_TREE_SELFTEST=PASS'
         }finally{
             if([IO.Directory]::Exists($fixture)){[IO.Directory]::Delete($fixture,$true)}
         }
