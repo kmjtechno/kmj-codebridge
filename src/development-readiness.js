@@ -1,0 +1,171 @@
+// Read-only development readiness from the agent's scoped observations.
+// A catalog entry, a running worker, or a signed release marker alone does not
+// prove a successful development task, update, deployment, or authorization.
+const STUDIO_TASKS = Object.freeze([
+  ["studio_pwsh7", "version", "POWERSHELL_VERSION_PROBE"],
+  ["calibration_studio_qt_qa", "full", "EXACT_HEAD_QA"],
+  ["calibration_studio_package", "candidate", "ISOLATED_PACKAGING"],
+  ["studio_desktop_ui", "release", "DESKTOP_INSPECTION"],
+  ["studio_desktop_capture", "release", "LOCAL_WINDOW_CAPTURE"],
+  ["studio_hardware", "scan", "OPERATOR_CONSENTED_RIG_QA"],
+]);
+
+function safeCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function observed(result) {
+  return result?.ok === true ? result.value : null;
+}
+
+export function inspectDevelopmentReadiness({
+  project,
+  platform,
+  writable,
+  executeGranted,
+  writeGranted,
+  revision,
+  supervisorVerified,
+  windowsSupervisor,
+  commands,
+  capacity,
+  workers,
+  browser,
+  pinnedPowerShellVariants,
+}) {
+  const catalog = observed(commands)?.commands;
+  const slots = observed(capacity);
+  const worker = observed(workers);
+  const browserState = observed(browser);
+  const blockers = [];
+  const add = (code, nextAction) => blockers.push({ code, nextAction });
+  const windows = platform === "win32";
+  const studio = windows && project === "kmj-calibration-studio";
+  const runtime = /^[a-f0-9]{40}$/.test(revision?.commit ?? "")
+    ? {
+        commit: revision.commit,
+        source: ["release-marker", "git-branch", "git-detached"].includes(
+          revision.source,
+        )
+          ? revision.source
+          : "unknown",
+      }
+    : null;
+
+  if (!writable || !writeGranted)
+    add("PROJECT_WRITE_NOT_GRANTED", "Review the exact project write grant.");
+  if (!executeGranted)
+    add("PROJECT_EXECUTE_NOT_GRANTED", "Review the exact project execute grant.");
+  if (!runtime)
+    add("RUNTIME_REVISION_UNKNOWN", "Verify the running runtime identity.");
+  if (!supervisorVerified)
+    add("SUPERVISOR_NOT_VERIFIED", "Verify the existing supervisor enrollment.");
+  if (windows && windowsSupervisor?.activeProcessRuntime?.verified !== true)
+    add(
+      "WINDOWS_PROCESS_IDENTITY_UNVERIFIED",
+      "Correlate the live process with its approved service or task.",
+    );
+  if (windows && windowsSupervisor?.update?.supported !== true)
+    add(
+      "WINDOWS_SIGNED_UPDATE_UNAVAILABLE",
+      "Verify the signed updater and rollback integration before activation.",
+    );
+  if (windows && windowsSupervisor?.restart?.supported !== true)
+    add(
+      "WINDOWS_RESTART_UNAVAILABLE",
+      "Verify restart authority and idle admission; never restart an unknown process.",
+    );
+
+  const requiredProfiles = studio
+    ? STUDIO_TASKS.map(([command, variant, capability]) => {
+        const configured = Array.isArray(catalog)
+          ? catalog.some(
+              (item) =>
+                item.id === command &&
+                Array.isArray(item.variants) &&
+                item.variants.includes(variant),
+            )
+          : null;
+        if (configured !== true)
+          add(
+            configured === false
+              ? "STUDIO_PROFILE_MISSING"
+              : "STUDIO_PROFILE_UNVERIFIED",
+            "Review the exact owner-approved Studio profile: " + command,
+          );
+        return {
+          command,
+          variant,
+          capability,
+          configured,
+          executionProven: false,
+        };
+      })
+    : [];
+  const pinned = windows ? safeCount(pinnedPowerShellVariants) : null;
+  if (windows && pinned === 0)
+    add(
+      "PINNED_POWERSHELL_TASKS_NOT_CONFIGURED",
+      "Admit reviewed project-local script hashes in the private agent profile.",
+    );
+  const configuredSlots = safeCount(slots?.configuredMaxConcurrent);
+  const effectiveSlots = safeCount(slots?.effectiveMaxConcurrent);
+  if (effectiveSlots === null || configuredSlots === null)
+    add("CAPACITY_UNVERIFIED", "Read the scoped execution capacity.");
+  else if (effectiveSlots === 0)
+    add("EXECUTION_CAPACITY_BLOCKED", "Resolve the reported resource constraint.");
+  else if (configuredSlots === 1)
+    add(
+      "PARALLEL_ENTITLEMENT_LIMIT",
+      "Review the signed concurrent-job entitlement; never override its limit.",
+    );
+  else if (effectiveSlots === 1)
+    add(
+      "PARALLEL_RESOURCE_CONSTRAINT",
+      "Wait for measured resources or active work to recover.",
+    );
+
+  const coding =
+    worker?.processAvailable === true &&
+    worker?.workers?.coding?.loopStarted === true;
+  if (!coding)
+    add(
+      "CODING_WORKER_NOT_RUNNING",
+      "Enable only the approved strict-free cloud route and verify a real leased task.",
+    );
+  const gate =
+    worker?.processAvailable === true &&
+    worker?.workers?.gate?.loopStarted === true;
+  const repair =
+    worker?.processAvailable === true &&
+    worker?.workers?.repair?.loopStarted === true;
+  const ciWatch =
+    worker?.processAvailable === true &&
+    worker?.workers?.githubCiWatch?.loopStarted === true;
+  const browserAvailable = browserState?.fidelity?.available === true;
+  if (!browserAvailable)
+    add("BROWSER_QA_UNVERIFIED", "Check the installed scoped QA browser.");
+  return {
+    status: blockers.length ? "ACTION_REQUIRED" : "LIVE_PROOFS_REQUIRED",
+    runtime,
+    latestSignedReleaseVerified: false,
+    supervisorVerified: supervisorVerified === true,
+    writable: writable === true && writeGranted === true,
+    executeGranted: executeGranted === true,
+    requiredProfiles,
+    pinnedPowerShellVariants: pinned,
+    capacity: { configuredSlots, effectiveSlots },
+    workers: { gate, repair, ciWatch, coding },
+    browser: {
+      available: browserAvailable,
+      authenticatedAutomationProven: false,
+    },
+    unrestrictedTerminalGranted: false,
+    fullDesktopControlProven: false,
+    autonomousCodingProven: false,
+    productionReleaseProven: false,
+    fullDevelopmentReady: false,
+    blockers,
+    noPermissionOrServiceMutation: true,
+  };
+}
