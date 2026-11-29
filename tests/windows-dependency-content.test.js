@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,11 +66,16 @@ const lockIdentity = {
   },
 };
 
-function fixture(extra = [], globalRevision = revision, lock = lockIdentity) {
+function fixture(
+  extra = [],
+  globalRevision = revision,
+  lock = lockIdentity,
+  identity = packageIdentity,
+) {
   const tar = Buffer.concat([
     member("pax_global_header", "g", pax("comment", globalRevision)),
     member(root + "/", "5"),
-    member(root + "/package.json", "0", JSON.stringify(packageIdentity)),
+    member(root + "/package.json", "0", JSON.stringify(identity)),
     member(root + "/package-lock.json", "0", JSON.stringify(lock)),
     member(root + "/src/", "5"),
     member(root + "/src/cli.js", "0", "console.log('fixture');"),
@@ -210,3 +216,104 @@ test("combined content readback requires both signed source and locked packages"
   fs.writeFileSync(path.join(stage, "src", "cli.js"), "changed");
   assert.throws(verifyCombined, /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/);
 });
+
+test(
+  "CI production dependency cache verifies actual locked packages offline",
+  { skip: process.env.GITHUB_ACTIONS !== "true", timeout: 180000 },
+  (t) => {
+    const identity = JSON.parse(
+      fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+    );
+    const lock = JSON.parse(
+      fs.readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"),
+    );
+    const parent = fs.mkdtempSync(
+      path.join(fs.realpathSync.native(os.tmpdir()), "kmj-real-cache-"),
+    );
+    t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+    const npm = process.env.npm_execpath;
+    assert.ok(npm, "CI npm executable is required");
+    const locate = spawnSync(process.execPath, [npm, "config", "get", "cache"], {
+      encoding: "utf8",
+      timeout: 10000,
+      windowsHide: true,
+      shell: false,
+    });
+    assert.equal(locate.status, 0, "CI npm cache location unavailable");
+    const existingCache = path.resolve(locate.stdout.trim());
+    const stages = path.join(parent, "stages");
+    const privateCache = path.join(parent, "npm-cache");
+    fs.mkdirSync(stages);
+    fs.mkdirSync(privateCache);
+    const { archive, manifest } = fixture([], revision, lock, identity);
+    const { stage } = materializeWindowsRuntimeArchive(
+      archive,
+      manifest,
+      stages,
+    );
+    const config = path.join(parent, "user.npmrc");
+    const globalConfig = path.join(parent, "global.npmrc");
+    fs.writeFileSync(config, "", { flag: "wx" });
+    fs.writeFileSync(globalConfig, "", { flag: "wx" });
+    const result = spawnSync(
+      process.execPath,
+      [
+        npm,
+        "ci",
+        "--offline",
+        "--omit=dev",
+        "--ignore-scripts",
+        "--bin-links=false",
+        "--no-audit",
+        "--no-fund",
+        "--cache=" + existingCache,
+        "--userconfig=" + config,
+        "--globalconfig=" + globalConfig,
+      ],
+      {
+        cwd: stage,
+        encoding: "utf8",
+        timeout: 120000,
+        windowsHide: true,
+        shell: false,
+      },
+    );
+    assert.equal(result.status, 0, "actual production offline install failed");
+    const production = Object.entries(lock.packages).filter(
+      ([key, spec]) => key && !spec.dev,
+    );
+    for (const [, spec] of production) {
+      const digest = Buffer.from(spec.integrity.slice(7), "base64").toString(
+        "hex",
+      );
+      const relative = path.join(
+        "_cacache",
+        "content-v2",
+        "sha512",
+        digest.slice(0, 2),
+        digest.slice(2, 4),
+        digest.slice(4),
+      );
+      const target = path.join(privateCache, relative);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      if (!fs.existsSync(target)) {
+        fs.copyFileSync(
+          path.join(existingCache, relative),
+          target,
+          fs.constants.COPYFILE_EXCL,
+        );
+      }
+    }
+    const receipt = verifyWindowsOfflineDependencyContentReadback(
+      archive,
+      manifest,
+      parent,
+      path.basename(stage),
+    );
+    assert.equal(receipt.dependencies, production.length);
+    assert.equal(receipt.dependencyContentVerified, true);
+    assert.equal(receipt.postInstallSourceVerified, true);
+    assert.equal(receipt.runtimePreflightVerified, false);
+    assert.equal(receipt.activationAttempted, false);
+  },
+);
