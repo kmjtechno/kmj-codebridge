@@ -271,7 +271,6 @@ export async function stageWindowsSignedOfflineRuntime(
         ...staged,
         ...dependencies,
         protectedStageVerified: false,
-        dependencyContentVerified: false,
         runtimePreflightVerified: false,
         activationAttempted: false,
       };
