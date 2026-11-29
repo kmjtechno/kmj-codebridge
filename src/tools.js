@@ -28,6 +28,7 @@ import { WRITER_IDENTITY_INSPECT_CONFIRMATION } from "./main-platform-writer-ide
 import { redact } from "./jobs.js";
 import { VERSION } from "./version.js";
 import { runtimeRevision } from "./runtime-revision.js";
+import { inspectDevelopmentReadiness } from "./development-readiness.js";
 import { observeSupervisorSocket } from "./supervisor-socket-observation.js";
 import { selectSkillPacks } from "./skill-packs.js";
 import {
@@ -2569,6 +2570,51 @@ export function createDispatcher(
           doctorSupervisorRpcFailure = safeSupervisorRpcFailure(error);
         }
       }
+      let developmentReadiness = null;
+      if (name === "connection_doctor") {
+        const scope = { device: config.id, project: p.id };
+        const read = async (tool) => {
+          try {
+            return {
+              ok: true,
+              value: await dispatchCore(tool, scope, permissions),
+            };
+          } catch {
+            return { ok: false };
+          }
+        };
+        const [commands, capacity, workers, browser] = await Promise.all([
+          read("list_project_commands"),
+          read("execution_capacity"),
+          read("autopilot_worker_runtime_status"),
+          read("browser_runtime_status"),
+        ]);
+        const entitlement = licenseProvider();
+        const granted = (access) =>
+          permissions.includes(access) && entitlement.features.includes(access);
+        developmentReadiness = inspectDevelopmentReadiness({
+          project: p.id,
+          platform: process.platform,
+          writable: p.writable,
+          executeGranted: granted("execute"),
+          writeGranted: granted("write"),
+          revision: runtimeRevision(),
+          supervisorVerified: doctorSupervisorVerified,
+          windowsSupervisor: doctorWindowsSupervisorStatus,
+          commands,
+          capacity,
+          workers,
+          browser,
+          pinnedPowerShellVariants: Object.values(p.commands ?? {}).reduce(
+            (count, profile) =>
+              count +
+              Object.values(profile.variants).filter(
+                (variant) => variant.powershellScript !== undefined,
+              ).length,
+            0,
+          ),
+        });
+      }
       return {
         device: config.id,
         project: p.id,
@@ -2589,6 +2635,7 @@ export function createDispatcher(
         runtimeRevision: runtimeRevision(),
         ...(name === "connection_doctor"
           ? {
+              developmentReadiness,
               modelUsageStatus: {
                 scope: "device_project_current_agent_process",
                 lastVerifiedInvocation: lastModelUsage.get(p.id) ?? null,
