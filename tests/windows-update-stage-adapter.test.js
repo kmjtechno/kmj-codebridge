@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { generateKeyPairSync } from "node:crypto";
 import {
+  prepareJournalBoundWindowsOfflineStage,
   prepareJournalBoundWindowsStage,
   prepareLockedWindowsStage,
 } from "../src/windows-update-stage-adapter.js";
@@ -145,4 +146,31 @@ test("journal-bound stage still requires the pinned owner signer", async (t) => 
   );
   assert.deepEqual(fs.readFileSync(file), before);
   assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
+});
+
+test("offline staging refuses missing protected cache before loading context", async (t) => {
+  const { root } = journalFixture(t);
+  await assert.rejects(
+    prepareJournalBoundWindowsOfflineStage(root, () => {
+      assert.fail("missing cache cannot load trusted context");
+    }),
+    /WINDOWS_UPDATE_WORKSPACE_UNTRUSTED/,
+  );
+  assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
+  assert.ok(fs.existsSync(path.join(root, "update-transaction.lock")));
+});
+
+test("offline staging preserves the journal identity gate", async (t) => {
+  const { root, file } = journalFixture(t);
+  fs.mkdirSync(path.join(root, "npm-cache"));
+  const before = fs.readFileSync(file);
+  await assert.rejects(
+    prepareJournalBoundWindowsOfflineStage(root, () => ({
+      health: { ...health, freshObservationVerified: false },
+    })),
+    /WINDOWS_UPDATE_JOURNAL_HEALTH_MISMATCH/,
+  );
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
+  assert.deepEqual(fs.readdirSync(path.join(root, "npm-cache")), []);
 });
