@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 
@@ -33,7 +34,7 @@ function configFixture(t) {
 }
 
 function run(...args) {
-  return spawnSync(process.execPath, [helper.pathname, ...args], {
+  return spawnSync(process.execPath, [fileURLToPath(helper), ...args], {
     encoding: "utf8",
     windowsHide: true,
     timeout: 10000,
