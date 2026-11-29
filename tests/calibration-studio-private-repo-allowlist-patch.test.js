@@ -96,9 +96,15 @@ test("private metadata and git/main content grant must both succeed", async () =
         ref: "refs/heads/main",
         object: { sha: "a".repeat(40) },
       });
-    return response({ private: true, full_name: PRIVATE_CALIBRATION_STUDIO_REPOSITORY });
+    return response({
+      private: true,
+      full_name: PRIVATE_CALIBRATION_STUDIO_REPOSITORY,
+    });
   };
-  const verified = await verifyCalibrationStudioPrivateRepoGrant("x".repeat(40), request);
+  const verified = await verifyCalibrationStudioPrivateRepoGrant(
+    "x".repeat(40),
+    request,
+  );
   assert.deepEqual(verified, {
     privateRepositoryVerified: true,
     readOnlyRefVerified: true,
@@ -107,19 +113,26 @@ test("private metadata and git/main content grant must both succeed", async () =
   assert.ok(seen.every((x) => x.method === "GET" && x.redirect === "error"));
   assert.ok(
     seen.every((x) =>
-      x.url.startsWith("https://api.github.com/repos/kmjtechno/KMJ-Calibration-Studio"),
+      x.url.startsWith(
+        "https://api.github.com/repos/kmjtechno/KMJ-Calibration-Studio",
+      ),
     ),
   );
 });
 
 test("public repo, absent token, 404, and bad SHA never permit mutation", async () => {
   await assert.rejects(
-    verifyCalibrationStudioPrivateRepoGrant(undefined, async () => response({})),
+    verifyCalibrationStudioPrivateRepoGrant(undefined, async () =>
+      response({}),
+    ),
     /REPO_REPAIR_TOKEN_MISSING/,
   );
   await assert.rejects(
     verifyCalibrationStudioPrivateRepoGrant("x".repeat(40), async () =>
-      response({ private: false, full_name: PRIVATE_CALIBRATION_STUDIO_REPOSITORY }),
+      response({
+        private: false,
+        full_name: PRIVATE_CALIBRATION_STUDIO_REPOSITORY,
+      }),
     ),
     /REPO_REPAIR_PRIVATE_GRANT_NOT_PROVEN/,
   );
@@ -134,7 +147,10 @@ test("public repo, absent token, 404, and bad SHA never permit mutation", async 
     verifyCalibrationStudioPrivateRepoGrant("x".repeat(40), async () => {
       count += 1;
       return count === 1
-        ? response({ private: true, full_name: PRIVATE_CALIBRATION_STUDIO_REPOSITORY })
+        ? response({
+            private: true,
+            full_name: PRIVATE_CALIBRATION_STUDIO_REPOSITORY,
+          })
         : response({ ref: "refs/heads/main", object: { sha: "invalid" } });
     }),
     /REPO_REPAIR_CONTENT_GRANT_NOT_PROVEN/,
