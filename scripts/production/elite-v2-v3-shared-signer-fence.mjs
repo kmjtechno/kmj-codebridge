@@ -114,6 +114,14 @@ export function withPrivateSignerFence({
       0o600,
     );
     ownsLock = true;
+    const acquired = filesystem.fstatSync(lockFd);
+    if (
+      !acquired.isFile() ||
+      acquired.uid !== ownerUid ||
+      acquired.nlink !== 1 ||
+      (acquired.mode & 0o077) !== 0
+    )
+      blocked();
     filesystem.writeSync(lockFd, String(process.pid));
     filesystem.fsyncSync(lockFd);
     filesystem.closeSync(lockFd);
@@ -130,6 +138,8 @@ export function withPrivateSignerFence({
       held.isSymbolicLink() ||
       held.uid !== ownerUid ||
       held.nlink !== 1 ||
+      held.dev !== acquired.dev ||
+      held.ino !== acquired.ino ||
       (held.mode & 0o077) !== 0 ||
       still.uid !== ownerUid ||
       still.dev !== before.dev ||
