@@ -61,7 +61,14 @@ function fixture() {
       protection: {
         required_pull_request_reviews: { required_approving_review_count: 1 },
         enforce_admins: { enabled: true },
-        required_status_checks: { strict: true },
+        required_status_checks: {
+          strict: true,
+          contexts: [...REQUIRED_RELEASE_CHECKS],
+          checks: REQUIRED_RELEASE_CHECKS.map((context) => ({
+            context,
+            app_id: 15368,
+          })),
+        },
       },
       pullRequest: {
         merged: true,
@@ -85,7 +92,7 @@ function fixture() {
         check_runs: REQUIRED_RELEASE_CHECKS.map((name) => ({
           name,
           head_sha: SOURCE,
-          app: { slug: "github-actions" },
+          app: { slug: "github-actions", id: 15368 },
           status: "completed",
           conclusion: "success",
         })),
@@ -194,4 +201,43 @@ test("V3 rejects replay, skipped sequence, wrong key and tampered archive", () =
     edit(f);
     assert.equal(f.assess().ready, false);
   }
+});
+
+test("V3 rejects missing live protection contexts and wrong app identity", () => {
+  for (const edit of [
+    (s) => s.protection.required_status_checks.contexts.push("new-required"),
+    (s) =>
+      s.protection.required_status_checks.checks.push({
+        context: "new-required",
+        app_id: 15368,
+      }),
+    (s) => (s.protection.required_status_checks.checks[0].app_id = 999),
+    (s) => {
+      s.protection.required_status_checks.contexts = [];
+      s.protection.required_status_checks.checks = [];
+    },
+    (s) => delete s.protection.required_status_checks.contexts,
+  ]) {
+    const f = fixture();
+    edit(f.evidence.snapshot);
+    assert.equal(f.assess().reason, "V3_PROTECTED_CHECKS_UNVERIFIED");
+  }
+});
+
+test("V3 accepts an extra required check only with matching successful exact evidence", () => {
+  const f = fixture();
+  const s = f.evidence.snapshot;
+  s.protection.required_status_checks.contexts.push("new-required");
+  s.protection.required_status_checks.checks.push({
+    context: "new-required",
+    app_id: 15368,
+  });
+  s.checks.check_runs.push({
+    ...s.checks.check_runs[0],
+    name: "new-required",
+  });
+  s.checks.total_count++;
+  assert.equal(f.assess().ready, true);
+  s.checks.check_runs.at(-1).head_sha = HEAD;
+  assert.equal(f.assess().ready, false);
 });
