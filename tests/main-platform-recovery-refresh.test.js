@@ -67,7 +67,9 @@ function adapters(overrides = {}) {
       };
     },
     readFile: (path) =>
-      path === RECOVERY_REFRESH_UNIT_PATH ? RECOVERY_REFRESH_UNIT_CONTENT : helper,
+      path === RECOVERY_REFRESH_UNIT_PATH
+        ? RECOVERY_REFRESH_UNIT_CONTENT
+        : helper,
   };
 }
 
