@@ -24,7 +24,7 @@ test("exact Studio Qt plan is bounded and never targets the shared root", () => 
   assert.ok(stages[2].args.includes("--no-tests=error"));
   assert.ok(
     stages[2].args.includes(
-      "^(desktop-smoke|independent-engine|media-control|measured-fisheye|measured-surface)$",
+      "^(desktop-smoke|independent-engine|media-control|measured-fisheye|measured-surface|camera-login-store|measured-surface-replay|recovery-storage|shared-surface-solver|shipping-camera-vault)$",
     ),
   );
 });
@@ -110,4 +110,35 @@ test("required Studio tests cannot be disabled or configured to skip", () => {
     classifyStudioTestInventory(inventory({ name: "DISABLED", value: false })),
     "NOT_REGISTERED",
   );
+});
+
+test("current release suite is all-or-nothing; legacy QA is not release coverage", () => {
+  const core = ["desktop-smoke", "independent-engine", "media-control"];
+  const measured = ["measured-fisheye", "measured-surface"];
+  const release = [
+    "camera-login-store",
+    "measured-surface-replay",
+    "recovery-storage",
+    "shared-surface-solver",
+    "shipping-camera-vault",
+  ];
+  const inventory = (names) => ({ tests: names.map((name) => ({ name })) });
+  const full = [...core, ...measured, ...release];
+  assert.equal(
+    classifyStudioTestInventory(inventory(full)),
+    "FULL_RELEASE_INVENTORY",
+  );
+  for (const name of release) {
+    assert.throws(
+      () =>
+        classifyStudioTestInventory(inventory(full.filter((n) => n !== name))),
+      /STUDIO_QA_TEST_INVENTORY_REJECTED/,
+    );
+  }
+  for (const names of [[...core, ...release], [...full, "hardware-scan"]]) {
+    assert.throws(
+      () => classifyStudioTestInventory(inventory(names)),
+      /STUDIO_QA_TEST_INVENTORY_REJECTED/,
+    );
+  }
 });
