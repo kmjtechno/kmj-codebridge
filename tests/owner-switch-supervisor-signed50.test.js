@@ -9,7 +9,10 @@ const source = fs.readFileSync(
 
 test("signed50 Supervisor binding uses the exact owner-signed release", () => {
   assert.match(source, /31539261b67f06d3f6d3782e33428601c9e78cfd/);
-  assert.match(source, /d70f73c2fa23979d39814d68bfecf60ede75e6b857b4c90c5aedafe680e3e606/);
+  assert.match(
+    source,
+    /d70f73c2fa23979d39814d68bfecf60ede75e6b857b4c90c5aedafe680e3e606/,
+  );
   assert.match(source, /c\.verify\(null,/);
   assert.match(source, /SIGNED50_INSTALLED_SOURCE_DRIFT/);
   assert.match(source, /SIGNED50_EXTRA_SOURCE/);
