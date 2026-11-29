@@ -1,6 +1,6 @@
 # Elite single-approval release V3
 
-Status: admission kernel candidate only. V2 remains the active path. This
+Status: admission, evidence acquisition and private spool candidate. V2 remains the active path. This
 change does not authorize publication, sign a new sequence, or alter a live
 service, GitHub rule, signing key, or device.
 
@@ -28,15 +28,26 @@ Neither function is a remote tool or an authorization token. Caller-provided
 GitHub evidence is not trusted. The positive test uses actual Ed25519 signing
 with an ephemeral fixture key, never the owner key.
 
+## Additional implemented slices
+
+The fixed GitHub evidence adapter reads exact main, branch protection, merged
+PR, reviews, complete exact-commit CI and bounded ancestry; it rechecks main
+before returning. Pagination, source drift and incomplete evidence fail closed.
+The private Linux spool stages the verified artifact in a dedicated private
+account directory, with exclusive lock, no-overwrite writes, fsync and a
+sticky failure fence. No public artifact or runtime is modified.
+
+The CI watcher rejects truncated run and job listings. Consolidated #1330
+readiness diagnostics are included in the same candidate; they report worker,
+command, entitlement and browser gaps without granting privileges.
+
 ## Remaining installation and migration gates
 
-1. Build a fixed-origin acquisition adapter using a read-only GitHub identity,
-   exact source PR/merge evidence and complete pagination, authenticated branch
-   protection readback, exact main push checks and local Git ancestry. Bind the
-   evidence to a fresh acquisition timestamp and recheck main before publish.
-2. Extend the reviewed nonroot Elite signer with a separately opted-in
-   artifact-only output path, protected private spool, sequence ledger and
-   single-flight lock. Intersect the V3 policy with the existing signer
+1. Install and independently verify the fixed-origin acquisition adapter with
+   a scoped GitHub identity; add local Git ancestry and an immediate source
+   recheck at publication. Oversized or paginated evidence remains blocked.
+2. Integrate the private spool with the reviewed nonroot Elite signer and
+   a shared cross-version sequence ledger and single-flight lock. Intersect the V3 policy with the existing signer
    expiry and sequence cap; preserve sticky failure locks. Never export the
    private key or execute source-controlled scripts as root.
 3. Build a root-owned publisher with an immutable artifact-only channel,
