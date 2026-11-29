@@ -24,6 +24,7 @@ const plan = {
 function fixture(overrides = {}) {
   const calls = [];
   let active = baseline;
+  let admissionClosed = false;
   const adapter = {
     withExclusiveLock: async (run) => run(),
     readProtectedBaseline: async () => baseline,
@@ -36,6 +37,8 @@ function fixture(overrides = {}) {
       catalogVerified: true,
       freshObservationVerified: true,
       signedArtifactIdentityVerified: true,
+      admissionClosed,
+      activeJobs: 0,
     }),
     inspectSignedFeed: async () => plan,
     prepareVerifiedCandidate: async () => ({
@@ -47,13 +50,16 @@ function fixture(overrides = {}) {
       runtimePreflightVerified: true,
       protectedStageVerified: true,
     }),
-    drainJobs: async () => ({
-      ...active,
-      device: baseline.device,
-      project: baseline.project,
-      admissionClosed: true,
-      activeJobs: 0,
-    }),
+    drainJobs: async () => {
+      admissionClosed = true;
+      return {
+        ...active,
+        device: baseline.device,
+        project: baseline.project,
+        admissionClosed: true,
+        activeJobs: 0,
+      };
+    },
     reserveSequence: async () => ({
       ...plan,
       device: baseline.device,
@@ -330,6 +336,8 @@ test("candidate health must attest the exact signed artifact before success", as
       freshObservationVerified: true,
       signedArtifactIdentityVerified: true,
       archiveSha256: "e".repeat(64),
+      admissionClosed: true,
+      activeJobs: 0,
     }),
     activatePreparedCandidate: async () => {
       active = plan;
@@ -355,7 +363,9 @@ test("stale rollback health preserves pending reservation and closed gate", asyn
       authenticated: true,
       processIdentityVerified: true,
       catalogVerified: true,
-      freshObservationVerified: ++reads <= 2,
+      freshObservationVerified: ++reads <= 3,
+      admissionClosed: true,
+      activeJobs: 0,
     }),
   });
   await assert.rejects(
@@ -452,4 +462,86 @@ test("stale or cross-scope resume evidence cannot report successful activation",
       /WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED/,
     );
   }
+});
+
+test("reopened admission after drain blocks sequence reservation", async () => {
+  for (const mismatch of [
+    { admissionClosed: false },
+    { activeJobs: 1 },
+    { activeJobs: undefined },
+  ]) {
+    const { adapter, calls } = fixture({
+      readHealth: async () => ({
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionClosed: true,
+        activeJobs: 0,
+        ...mismatch,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
+    );
+    assert.equal(calls.includes("reserveSequence"), false);
+  }
+});
+
+test("activation with reopened admission cannot record or restart a runtime", async () => {
+  let active = baseline;
+  const { adapter, calls } = fixture({
+    readHealth: async () => ({
+      ...active,
+      device: baseline.device,
+      project: baseline.project,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: true,
+      signedArtifactIdentityVerified: true,
+      admissionClosed: active === baseline,
+      activeJobs: active === baseline ? 0 : 1,
+    }),
+    activatePreparedCandidate: async () => {
+      active = plan;
+    },
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
+  );
+  assert.equal(calls.includes("restoreKnownGood"), false);
+  assert.equal(calls.includes("recordOutcome"), false);
+  assert.equal(calls.includes("resumeJobs"), false);
+});
+
+test("rollback health with reopened admission cannot finalize the journal", async () => {
+  let restored = false;
+  const { adapter, calls } = fixture({
+    activatePreparedCandidate: async () => {
+      throw new Error("fixture failure");
+    },
+    restoreKnownGood: async () => {
+      restored = true;
+    },
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: true,
+      admissionClosed: !restored,
+      activeJobs: restored ? 1 : 0,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
+  );
+  assert.equal(calls.includes("restoreKnownGood"), true);
+  assert.equal(calls.includes("recordOutcome"), false);
+  assert.equal(calls.includes("resumeJobs"), false);
 });
