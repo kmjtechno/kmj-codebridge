@@ -616,6 +616,7 @@ function toolRisk(name, definition) {
   )
     return "DEPLOY";
   if (
+    name === "supervisor_main_platform_public_receipt_refresh" ||
     name === "supervisor_development_ci_start" ||
     name === "supervisor_main_platform_offsite_diagnostic" ||
     name === "supervisor_main_platform_writer_identity_inspect"
@@ -2109,6 +2110,23 @@ export const definitions = {
       "Report fixed KMJ-elite daily PGDMP and encrypted vault pair counts, orphan counts, latest matching stamp, freshness, and advisory-only oldest-stamp retention preview. Includes unit result without claiming restore or scheduled unit proof. No caller path/argv, file mutation, deletion or root shell.",
     input: scoped,
     access: "read",
+  },
+  supervisor_main_platform_public_receipt_refresh_status: {
+    title: "Inspect fixed Elite public receipt refresh readiness",
+    description:
+      "Read fixed signed service readiness and last unit exit. Not a receipt or production approval.",
+    input: scoped,
+    access: "read",
+  },
+  supervisor_main_platform_public_receipt_refresh: {
+    title: "Refresh exact-stage public receipts on Elite",
+    description:
+      "Start only the owner-installed attested fixed unit to probe staged main and staging-approved and refresh two public HTTP receipts. No caller commands, paths, SHA, shell, approval or production activation. Accepted is not a completed refresh.",
+    input: {
+      ...scoped,
+      confirmation: z.literal("REFRESH_FIXED_PUBLIC_RECEIPTS"),
+    },
+    access: "execute",
   },
   supervisor_main_platform_receipt_readback: {
     title: "Read exact protected Elite release receipt freshness",
@@ -3997,6 +4015,25 @@ export function createDispatcher(
         fail("ACCESS_DENIED");
       return await supervisor.request({
         op: "main_platform_backup_inventory",
+      });
+    }
+    if (
+      name === "supervisor_main_platform_public_receipt_refresh_status" ||
+      name === "supervisor_main_platform_public_receipt_refresh"
+    ) {
+      if (
+        a.project !== "kmj-main-platform" ||
+        config.id !== "kmj-elite-main-platform" ||
+        !p.writable
+      )
+        fail("ACCESS_DENIED");
+      if (name === "supervisor_main_platform_public_receipt_refresh_status")
+        return await supervisor.request({
+          op: "main_platform_public_receipt_refresh_status",
+        });
+      return await supervisor.request({
+        op: "main_platform_public_receipt_refresh",
+        confirmation: a.confirmation,
       });
     }
     if (name === "supervisor_main_platform_receipt_readback") {
