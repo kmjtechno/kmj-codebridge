@@ -8,7 +8,7 @@ export const RECOVERY_REFRESH_DIR = "/opt/kmj-main-platform-recovery-refresh";
 export const RECOVERY_REFRESH_HELPER =
   RECOVERY_REFRESH_DIR + "/elite_recovery_receipt_refresh.py";
 export const RECOVERY_REFRESH_SHA256 =
-  "7b67680358c9e35d9f5571fad81cae7df4d4d6ed214add9720a512ecbc1209fe";
+  "9e583ebe7aea8ee6497a4945dea5120f8408b00a77b2be656032a0b429318f19";
 export const RECOVERY_REFRESH_CONFIRMATION = "REFRESH_FIXED_RECOVERY_RECEIPTS";
 export const RECOVERY_REFRESH_UNIT_CONTENT =
   "[Unit]\nDescription=KMJ Elite exact recovery receipt refresh and approval preflight\n[Service]\nType=oneshot\nUser=root\nGroup=root\nWorkingDirectory=/\nExecStart=/usr/bin/python3 -I -B /opt/kmj-main-platform-recovery-refresh/elite_recovery_receipt_refresh.py\nNoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=read-only\nTemporaryFileSystem=/root:rw,mode=0700\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\nLockPersonality=yes\nCapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL\nAmbientCapabilities=\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\nReadWritePaths=/root /etc/kmj-codebridge /var/lib/kmj-release-rehearsal /var/lib/kmj-release-receipts /var/backups/kmj-platform /run/lock\nReadOnlyPaths=/etc/kmj-codebridge/main-platform-production-release.json\nTimeoutStartSec=7200\nMemoryMax=1073741824\nTasksMax=64\nUMask=0077\n";
