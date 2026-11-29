@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createHash } from "node:crypto";
 import {
   validateReceiptReadback,
   runReceiptReadback,
+  RECEIPT_PINS,
 } from "../src/main-platform-receipt-readback-policy.js";
 import { createSupervisorHandler } from "../src/supervisor.js";
 
@@ -104,4 +107,24 @@ test("Supervisor rejects receipt readback on other host profiles or with caller 
     }),
     /INVALID_SUPERVISOR_REQUEST/,
   );
+});
+
+test("offline installer embeds exactly the pinned six-file helper closure", () => {
+  const script = fs.readFileSync(
+    "scripts/production/owner_install_receipt_readback.py",
+    "utf8",
+  );
+  const match = /PAYLOAD = json\.loads\(r'''([^\n]+)'''\)/.exec(script);
+  assert.ok(match);
+  const payload = JSON.parse(match[1]);
+  assert.deepEqual(
+    Object.keys(payload).sort(),
+    Object.keys(RECEIPT_PINS).sort(),
+  );
+  for (const [name, pin] of Object.entries(RECEIPT_PINS)) {
+    const entry = payload[name];
+    assert.equal(entry.sha256, pin);
+    const bytes = Buffer.from(entry.base64, "base64");
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), pin);
+  }
 });
