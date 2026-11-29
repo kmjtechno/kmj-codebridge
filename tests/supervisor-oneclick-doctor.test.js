@@ -52,7 +52,8 @@ test("permanent Supervisor configuration proof is opt-in, read-only, and not reb
     "P520_REBOOT_RECOVERY=NOT_TESTED",
     "P520_CRASH_RECOVERY=NOT_TESTED",
     "P520_FRAMEWORK_UPDATE_SURVIVAL=NOT_TESTED",
-  ]) assert.ok(source.includes(marker), marker);
+  ])
+    assert.ok(source.includes(marker), marker);
   assert.ok(
     source.indexOf("P520_SUPERVISOR_BOOT_TRIGGER=PASS_CONFIG_ONLY") >
       source.indexOf("HARDWARE_STATUS_FAILED"),
