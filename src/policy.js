@@ -9,6 +9,7 @@ import {
   REPO_INTELLIGENCE_ADAPTER,
 } from "./repo-intelligence.js";
 export const MAX_FILE_BYTES = 262144;
+export const MAX_LARGE_EDIT_BYTES = 2 * 1024 * 1024;
 export const hash = (text) => createHash("sha256").update(text).digest("hex");
 // Always-protected names: dotfile credential stores, SSH identities and key
 // material, whatever the rest of the name says.
@@ -527,6 +528,147 @@ export class ProjectFiles {
       return { path: relative, content, sha256: hash(bytes), bytes: n };
     } finally {
       fs.closeSync(fd);
+    }
+  }
+  // Restricted large-file lane: unlike read(), returns full content ONLY to
+  // the agent process. MCP exposes hashes and bounded, redacted line slices.
+  // The existing 256 KiB full-file read/write limit remains untouched.
+  readForLargeEdit(relative) {
+    const target = this.resolve(relative);
+    const fd = fs.openSync(
+      target,
+      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0),
+    );
+    try {
+      const before = fs.fstatSync(fd);
+      if (!before.isFile() || before.nlink !== 1) fail("NOT_REGULAR_FILE");
+      if (before.size > MAX_LARGE_EDIT_BYTES) fail("FILE_TOO_LARGE");
+      const bytes = Buffer.alloc(before.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const read = fs.readSync(
+          fd,
+          bytes,
+          offset,
+          bytes.length - offset,
+          offset,
+        );
+        if (read < 1) fail("CONTENT_CONFLICT");
+        offset += read;
+      }
+      const after = fs.fstatSync(fd);
+      if (
+        after.dev !== before.dev ||
+        after.ino !== before.ino ||
+        after.size !== before.size ||
+        after.mtimeMs !== before.mtimeMs ||
+        after.ctimeMs !== before.ctimeMs
+      )
+        fail("CONTENT_CONFLICT");
+      if (bytes.includes(0)) fail("BINARY_FILE");
+      let content;
+      try {
+        content = decoder.decode(bytes);
+      } catch {
+        fail("BINARY_FILE");
+      }
+      return {
+        path: relative,
+        content,
+        sha256: hash(bytes),
+        bytes: bytes.length,
+      };
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  inspectLarge(relative) {
+    const { path: filePath, sha256, bytes } = this.readForLargeEdit(relative);
+    return { path: filePath, sha256, bytes, contentReturned: false };
+  }
+  readLargeRange(relative, startLine = 1, maxLines = 60) {
+    if (
+      !Number.isInteger(startLine) ||
+      startLine < 1 ||
+      !Number.isInteger(maxLines) ||
+      maxLines < 1 ||
+      maxLines > 100
+    )
+      fail("INVALID_RANGE");
+    const file = this.readForLargeEdit(relative);
+    const lines = file.content.split("\n");
+    const start = Math.min(startLine - 1, lines.length);
+    const end = Math.min(start + maxLines, lines.length);
+    const content = lines.slice(start, end).join("\n");
+    if (content.length > 8192) fail("RANGE_TOO_LARGE");
+    return {
+      path: relative,
+      sha256: file.sha256,
+      bytes: file.bytes,
+      startLine,
+      endLine: end,
+      totalLines: lines.length,
+      hasMore: end < lines.length,
+      content,
+    };
+  }
+  editLarge(relative, oldText, newText, expectedHash, allowChange) {
+    if (
+      typeof oldText !== "string" ||
+      oldText.length < 1 ||
+      typeof newText !== "string" ||
+      oldText.includes("\0") ||
+      newText.includes("\0") ||
+      Buffer.byteLength(oldText) > 65536 ||
+      Buffer.byteLength(newText) > 65536 ||
+      typeof allowChange !== "function"
+    )
+      fail("INVALID_CONTENT");
+    const before = this.readForLargeEdit(relative);
+    if (before.sha256 !== expectedHash) fail("CONTENT_CONFLICT");
+    const first = before.content.indexOf(oldText);
+    if (first < 0) fail("EDIT_TEXT_NOT_FOUND");
+    if (before.content.indexOf(oldText, first + oldText.length) !== -1)
+      fail("EDIT_TEXT_AMBIGUOUS");
+    const content =
+      before.content.slice(0, first) +
+      newText +
+      before.content.slice(first + oldText.length);
+    if (Buffer.byteLength(content) > MAX_LARGE_EDIT_BYTES)
+      fail("FILE_TOO_LARGE");
+    if (!allowChange(before.content, content))
+      fail("SENSITIVE_CONTENT_PROTECTED");
+    const target = this.resolve(relative);
+    const original = fs.statSync(target);
+    const tmp = path.join(
+      path.dirname(target),
+      `.codebridge-${randomUUID()}.large`,
+    );
+    try {
+      const fd = fs.openSync(tmp, "wx", original.mode & 0o777);
+      try {
+        fs.writeFileSync(fd, content);
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      // Fail closed if another writer changed the original while staging.
+      if (this.readForLargeEdit(relative).sha256 !== expectedHash)
+        fail("CONTENT_CONFLICT");
+      fs.renameSync(tmp, target);
+      return {
+        path: relative,
+        previous_sha256: expectedHash,
+        sha256: hash(content),
+        bytes: Buffer.byteLength(content),
+        changed: content !== before.content,
+      };
+    } finally {
+      try {
+        fs.unlinkSync(tmp);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
     }
   }
   readTail(relative, maxLines = 40) {

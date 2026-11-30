@@ -1,9 +1,20 @@
 # Owner-only P520 Calibration Studio development profile admission.
 # No private config is printed, no service is installed, no project file is overwritten.
 [CmdletBinding()]
-param([switch]$Apply,[switch]$EnableHardware,[switch]$EnablePython,[switch]$EnableSupervisor,[switch]$EnablePackaging,[switch]$EnableDesktopUI,[switch]$EnableDesktopCapture,[switch]$EnablePowerShell7,[string]$ReviewedRuntimeRepo,[string]$ReviewedRuntimeRevision,[switch]$SelfTest,[switch]$SchemaSelfTest)
+param([switch]$Apply,[switch]$EnableHardware,[switch]$EnablePython,[switch]$EnableSupervisor,[switch]$EnablePackaging,[switch]$EnableDesktopUI,[switch]$EnableDesktopCapture,[switch]$EnablePowerShell7,[switch]$EnableFullDevelopment,[string]$ReviewedRuntimeRepo,[string]$ReviewedRuntimeRevision,[switch]$SelfTest,[switch]$SchemaSelfTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+# One owner's single opt-in for separately reviewed, bounded development
+# profiles. Hardware actions stay excluded, and this does not grant native
+# agent restarts, arbitrary desktop input, signed updates or extra job slots.
+if($EnableFullDevelopment){
+    $EnablePython=$true
+    $EnableSupervisor=$true
+    $EnablePackaging=$true
+    $EnableDesktopUI=$true
+    $EnableDesktopCapture=$true
+    $EnablePowerShell7=$true
+}
 $device='kmj-kmj-calibration-studio-desktop-5fvjmet'
 $project='kmj-calibration-studio'
 $studioOrigins=@('https://github.com/kmjtechno/KMJ-Calibration-Studio','https://github.com/kmjtechno/KMJ-Calibration-Studio.git','git@github.com:kmjtechno/KMJ-Calibration-Studio.git')
@@ -503,6 +514,10 @@ try {
         $denied=$false
         try{$null=AddProfiles $p (Profiles 'C:\fixture' 'C:\cmake.exe' 'C:\ctest.exe' 'C:\Qt' 'C:\fixture\qa' $true)}catch{$denied=$_.Exception.Message -ceq 'STUDIO_PROFILE_CONFLICT'}
         Require $denied 'STUDIO_SELFTEST_CONFLICT'
+        if($EnableFullDevelopment){
+            Require ([bool]$EnablePython -and [bool]$EnableSupervisor -and [bool]$EnablePackaging -and [bool]$EnableDesktopUI -and [bool]$EnableDesktopCapture -and [bool]$EnablePowerShell7 -and !([bool]$EnableHardware)) 'STUDIO_FULL_DEVELOPMENT_SCOPE'
+            Write-Output 'STUDIO_FULL_DEVELOPMENT_BUNDLE_SELFTEST=PASS'
+        }
         Write-Output 'STUDIO_DEV_SELFTEST=PASS'
         exit 0
     }
