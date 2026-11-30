@@ -27,7 +27,14 @@ function fixture(t) {
   fs.writeFileSync(file, png, { flag: "wx", mode: 0o600 });
   return {
     file,
-    args: { stateDir, device, project, evidenceId, expectedSha256: sha256, platform: "win32" },
+    args: {
+      stateDir,
+      device,
+      project,
+      evidenceId,
+      expectedSha256: sha256,
+      platform: "win32",
+    },
   };
 }
 
@@ -47,30 +54,36 @@ test("only the exact authorized P520 Studio evidence is transferable", (t) => {
   });
   assert.equal(shown.structuredContent.sha256, sha256);
   assert.equal(shown.structuredContent.liveVisualAcceptance, false);
-  assert.equal(JSON.stringify(shown.structuredContent).includes(record.data), false);
-});
-
-test("no arbitrary file paths, cross-projects or unverifiable captures", (t) => {
-  const { args, file } = fixture(t);
-  for (const modified of [
-    { device: "kmj-codebridge-elite" },
-    { project: "kmj-codebridge" },
-    { platform: "linux" },
-    { evidenceId: "../other" },
-    { expectedSha256: "0".repeat(64) },
-    { stateDir: "." },
-  ]) {
-    assert.throws(
-      () => readStudioDesktopEvidence({ ...args, ...modified }),
-      /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
-    );
-  }
-  fs.writeFileSync(file, "not a screenshot");
-  assert.throws(
-    () => readStudioDesktopEvidence(args),
-    /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
+  assert.equal(
+    JSON.stringify(shown.structuredContent).includes(record.data),
+    false,
   );
 });
+
+test(
+  "no arbitrary file paths, cross-projects or unverifiable captures",
+  (t) => {
+    const { args, file } = fixture(t);
+    for (const modified of [
+      { device: "kmj-codebridge-elite" },
+      { project: "kmj-codebridge" },
+      { platform: "linux" },
+      { evidenceId: "../other" },
+      { expectedSha256: "0".repeat(64) },
+      { stateDir: "." },
+    ]) {
+      assert.throws(
+        () => readStudioDesktopEvidence({ ...args, ...modified }),
+        /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
+      );
+    }
+    fs.writeFileSync(file, "not a screenshot");
+    assert.throws(
+      () => readStudioDesktopEvidence(args),
+      /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
+    );
+  },
+);
 
 test("symlink, hardlink and oversize image attempts fail closed", (t) => {
   const { file, args } = fixture(t);
@@ -118,8 +131,18 @@ test("gateway validates the PNG bytes and never echoes raw data as text", () => 
     );
   }
   assert.deepEqual(
-    Object.keys(toStudioImageToolResult(result, sha256, evidenceId).structuredContent).sort(),
-    ["bytes", "evidenceId", "height", "liveVisualAcceptance", "sha256", "source", "width"].sort(),
+    Object.keys(
+      toStudioImageToolResult(result, sha256, evidenceId).structuredContent,
+    ).sort(),
+    [
+      "bytes",
+      "evidenceId",
+      "height",
+      "liveVisualAcceptance",
+      "sha256",
+      "source",
+      "width",
+    ].sort(),
   );
 });
 
