@@ -86,7 +86,20 @@ function fixture(t, overrides = {}) {
             name: "verify (ubuntu-24.04)",
             status: "completed",
             conclusion: overrides.jobConclusion ?? "failure",
-            ...(overrides.steps ? { steps: overrides.steps } : {}),
+            ...(overrides.omitSteps
+              ? {}
+              : {
+                  steps:
+                    overrides.steps === undefined
+                      ? [
+                          {
+                            name: "Custom verification gate",
+                            status: "completed",
+                            conclusion: "failure",
+                          },
+                        ]
+                      : overrides.steps,
+                }),
           },
         ],
       });
@@ -206,6 +219,21 @@ test("duplicate CI runs or jobs cannot enqueue stale automatic repairs", async (
     const f = fixture(t, options);
     await f.worker.tick();
     assert.equal(f.calls.length, expectedRequests);
+    assert.equal(f.journal.state.tasks.length, 0);
+  }
+});
+
+test("zero-step, missing-step and non-failing-step jobs never enqueue repair work", async (t) => {
+  for (const options of [
+    { omitSteps: true },
+    { steps: null },
+    { steps: [] },
+    { steps: [{ name: "Setup", status: "completed", conclusion: "success" }] },
+    { steps: [{ name: "Tests", status: "in_progress", conclusion: null }] },
+  ]) {
+    const f = fixture(t, options);
+    await f.worker.tick();
+    assert.equal(f.calls.length, 2);
     assert.equal(f.journal.state.tasks.length, 0);
   }
 });
