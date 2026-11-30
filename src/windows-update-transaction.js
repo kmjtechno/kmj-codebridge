@@ -1,6 +1,8 @@
 // Local trusted updater orchestration only. The adapter owns the Windows ACL,
 // exclusive lock, durable journal, fixed process identity and verified archive.
 // Never construct it from a gateway request or a caller-selected command.
+import { verifyWindowsDrainReceipt } from "./windows-drain-receipt.js";
+
 const SHA = /^[a-f0-9]{40}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 
@@ -138,6 +140,17 @@ export async function runWindowsUpdateTransaction(adapter) {
         scopeMatches(drained, baseline) &&
         releaseMatches(drained, baseline),
       "WINDOWS_UPDATE_JOBS_NOT_DRAINED",
+    );
+    const correlation = verifyWindowsDrainReceipt(
+      drained.drainRequest,
+      drained.drainReceipt,
+      drained.nativeEvidence,
+    );
+    requireEvidence(
+      correlation.cooperativeReceiptVerified === true &&
+        correlation.nativeActivationVerified === false &&
+        correlation.restartAuthorized === false,
+      "WINDOWS_UPDATE_DRAIN_EVIDENCE_UNVERIFIED",
     );
     // An ambiguous reservation/commit must leave the gate closed. Never retry
     // a sequence automatically after activation has been attempted.
