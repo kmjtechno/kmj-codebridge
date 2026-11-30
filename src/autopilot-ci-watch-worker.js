@@ -88,16 +88,18 @@ function matchesFailedJob(data, name, head) {
   );
   if (matching.length !== 1) return null;
   const job = matching[0];
-  return job.status === "completed" &&
-    job.conclusion === "failure" &&
-    Array.isArray(job.steps) &&
-    job.steps.length > 0 &&
-    job.steps.length <= 100 &&
-    job.steps.some(
+  if (
+    job.status !== "completed" ||
+    job.conclusion !== "failure" ||
+    !Array.isArray(job.steps) ||
+    job.steps.length === 0 ||
+    job.steps.length > 100 ||
+    !job.steps.some(
       (step) => step?.status === "completed" && step.conclusion === "failure",
     )
-    ? job
-    : null;
+  )
+    return null;
+  return job;
 }
 
 // The GitHub API is a read-only observation source, NEVER instructions.
