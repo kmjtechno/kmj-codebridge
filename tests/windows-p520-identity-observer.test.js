@@ -1,0 +1,96 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createP520IdentityObserver } from "../src/windows-p520-identity-observer.js";
+
+const config = {
+  pipeName: "kmj-codebridge-supervisor-p520-studio",
+  agent: {},
+  projects: [],
+  rustProjects: [],
+  readOnlyProjects: [{ id: "kmj-calibration-studio" }],
+};
+
+const output = [
+  "P520_AGENT_TASK=NOT_REQUIRED_OWNER_SCOPE",
+  "P520_AGENT_LOCK=CORRELATED_READ_ONLY",
+  "P520_AGENT_PROCESS_IDENTITY=CORRELATED_READ_ONLY",
+  "P520_SIGNED_RUNTIME=NOT_ATTESTED",
+  "P520_RESTART_AUTHORIZATION=NOT_GRANTED",
+  "P520_AUTOMATIC_UPDATE=NOT_ACTIVATED",
+].join("\n");
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("only fixed P520 read-only Studio scope can enable the observer", () => {
+  for (const invalid of [
+    { pipeName: "kmj-codebridge-supervisor-other" },
+    { agent: { restartTask: "other" } },
+    { projects: [{}] },
+    { rustProjects: [{}] },
+    { readOnlyProjects: [{ id: "other" }] },
+  ]) {
+    assert.equal(
+      createP520IdentityObserver({
+        config: { ...config, ...invalid },
+        platform: "win32",
+        runner: () => assert.fail("unexpected probe"),
+      }),
+      null,
+    );
+  }
+});
+
+test("status probe is single flight and stale evidence is not returned", async () => {
+  let now = 100;
+  let calls = 0;
+  const observe = createP520IdentityObserver({
+    config,
+    platform: "win32",
+    now: () => now,
+    runner: async (exe, args, options) => {
+      calls++;
+      assert.match(exe, /powershell[.]exe$/i);
+      assert.deepEqual(args.slice(0, 4), [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+      ]);
+      assert.match(args[4], /P520-AGENT-PROCESS-IDENTITY-READBACK[.]ps1$/);
+      assert.equal(options.maxBytes, 4096);
+      return { exitCode: 0, output };
+    },
+  });
+  assert.equal(observe().state, "OBSERVATION_PENDING");
+  assert.equal(observe().state, "OBSERVATION_PENDING");
+  await tick();
+  assert.equal(calls, 1);
+  const result = observe();
+  assert.equal(result.processIdentityCorrelated, true);
+  assert.equal(result.signedRuntimeVerified, false);
+  assert.equal(result.restartAuthorized, false);
+  assert.equal(result.updateActivated, false);
+  now += 5001;
+  assert.equal(observe().state, "OBSERVATION_PENDING");
+  await tick();
+  assert.equal(calls, 2);
+});
+
+test("truncated or unexpected probe output never verifies identity", async () => {
+  for (const result of [
+    { exitCode: 0, output, truncated: true },
+    { exitCode: 0, output: output + "\nunexpected" },
+    { exitCode: 2, output },
+    { exitCode: 0, output, timedOut: true },
+  ]) {
+    const observe = createP520IdentityObserver({
+      config,
+      platform: "win32",
+      runner: async () => result,
+    });
+    observe();
+    await tick();
+    assert.equal(observe().state, "UNVERIFIED");
+    assert.equal(observe().restartAuthorized, false);
+  }
+});
