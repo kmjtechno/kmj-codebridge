@@ -139,12 +139,16 @@ test("native journal hash does not attest durability", () => {
   assert.ok(source.includes("WINDOWS_UPDATE_JOURNAL_DURABILITY=NOT_ATTESTED"));
 });
 
-test("native journal flush requires explicit scoped approval", windowsOnly, () => {
-  const result = run(["-InspectJournal", "-FlushJournal"]);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /WINDOWS_UPDATE_JOURNAL_FLUSH_SCOPE_REQUIRED/);
-  assert.doesNotMatch(result.stdout, /NATIVE_FLUSH=PASS/);
-});
+test(
+  "native journal flush requires explicit scoped approval",
+  windowsOnly,
+  () => {
+    const result = run(["-InspectJournal", "-FlushJournal"]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /WINDOWS_UPDATE_JOURNAL_FLUSH_SCOPE_REQUIRED/);
+    assert.doesNotMatch(result.stdout, /NATIVE_FLUSH=PASS/);
+  },
+);
 
 test("native journal flush requires inspection mode", windowsOnly, () => {
   const result = run([
