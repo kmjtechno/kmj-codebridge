@@ -29,6 +29,7 @@ import { validateReceiptReadback } from "./main-platform-receipt-readback-policy
 import { redact } from "./jobs.js";
 import { VERSION } from "./version.js";
 import { runtimeRevision } from "./runtime-revision.js";
+import { boundedWindowsUpdaterStatus } from "./windows-update-readiness.js";
 import { readStudioDesktopEvidence } from "./studio-desktop-evidence.js";
 import { inspectDevelopmentReadiness } from "./development-readiness.js";
 import { observeSupervisorSocket } from "./supervisor-socket-observation.js";
@@ -2318,7 +2319,7 @@ export const definitions = {
   supervisor_update_status: {
     title: "Auto-update status",
     description:
-      "Read bounded status for the fixed CodeBridge development auto-update timer/service and existing Main Platform agent refresh service. No arbitrary service names or paths.",
+      "Read fixed Linux signed-updater status or a bounded, HMAC-authenticated Windows native read-only updater diagnostic. Windows never starts update or restart; no arbitrary service names or paths.",
     input: scoped,
     access: "read",
   },
@@ -4321,8 +4322,21 @@ export function createDispatcher(
       return await supervisor.request({ op: "private_pr419_ci_status" });
     if (name === "supervisor_private_pr419_ci_start")
       return await supervisor.request({ op: "private_pr419_ci_start" });
-    if (name === "supervisor_update_status")
+    if (name === "supervisor_update_status") {
+      if (process.platform === "win32") {
+        // The Windows native Supervisor has no update_status operation.
+        // Reuse only its already HMAC-authenticated status: never issue
+        // update_now/restart or credit the installed release marker as live.
+        const status = await supervisor.request({
+          op: "status",
+          service: "agent",
+        });
+        if (!isTrustedWindowsSupervisorStatus(status))
+          fail("SUPERVISOR_RESPONSE_UNVERIFIED");
+        return boundedWindowsUpdaterStatus(status);
+      }
       return await supervisor.request({ op: "update_status" });
+    }
     if (name === "supervisor_update_check")
       return await supervisor.request({ op: "update_check" });
     if (name === "supervisor_release_history")

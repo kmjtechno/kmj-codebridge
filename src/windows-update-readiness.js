@@ -1,0 +1,128 @@
+// Bounded read-only diagnostics for the native Windows updater admission.
+// The signed feed / transaction logic exists as reviewed local-only source,
+// but an HMAC status response and a file-system revision are not live runtime,
+// Windows ACL, signer or rollback proofs. Never promote these observations
+// into restart, update or licensing authorization.
+const STUDIO_PIPE = "kmj-codebridge-supervisor-p520-studio";
+const STUDIO_PROJECT = "kmj-calibration-studio";
+const HEX40 = /^[a-f0-9]{40}$/;
+
+export function windowsNativeUpdateReadiness(
+  config,
+  revision,
+  identity,
+  observation,
+) {
+  const p520Studio =
+    config?.pipeName === STUDIO_PIPE &&
+    !config?.agent?.restartTask &&
+    Array.isArray(config?.projects) &&
+    config.projects.length === 0 &&
+    Array.isArray(config?.rustProjects) &&
+    config.rustProjects.length === 0 &&
+    Array.isArray(config?.readOnlyProjects) &&
+    config.readOnlyProjects.length === 1 &&
+    config.readOnlyProjects[0]?.id === STUDIO_PROJECT;
+  const markerPresent =
+    typeof revision?.commit === "string" &&
+    HEX40.test(revision.commit) &&
+    revision.source === "release-marker";
+  const readOnlyIdentity =
+    p520Studio &&
+    observation?.state === "CORRELATED_READ_ONLY" &&
+    observation.processIdentityCorrelated === true &&
+    Number.isInteger(observation.observationAgeMs) &&
+    observation.observationAgeMs >= 0 &&
+    observation.observationAgeMs <= 5000;
+  const processAttested = identity?.verified === true;
+  // These independent signals are intentionally never inferred from a
+  // source manifest, local marker, reported profile or process enumeration.
+  const blockers = [];
+  if (!p520Studio) blockers.push("WINDOWS_UPDATER_SCOPE_NOT_APPROVED");
+  if (!markerPresent) blockers.push("WINDOWS_SIGNED_INSTALL_MARKER_MISSING");
+  if (!readOnlyIdentity) blockers.push("WINDOWS_PROCESS_READBACK_UNVERIFIED");
+  if (!processAttested) blockers.push("WINDOWS_PROCESS_RUNTIME_NOT_ATTESTED");
+  blockers.push("WINDOWS_NATIVE_UPDATE_ADAPTER_NOT_INSTALLED");
+  blockers.push("WINDOWS_SIGNED_CANDIDATE_NOT_ATTESTED");
+  blockers.push("WINDOWS_DURABLE_ROLLBACK_NOT_ATTESTED");
+  return {
+    state: "BLOCKED",
+    scope: p520Studio ? "p520-studio" : "not-allowlisted",
+    installedMarkerPresent: markerPresent,
+    processIdentityReadOnlyCorrelated: Boolean(readOnlyIdentity),
+    processRuntimeAttested: Boolean(processAttested),
+    signedCandidateAttested: false,
+    independentAclAttested: false,
+    durableRollbackAttested: false,
+    nativeAdapterInstalled: false,
+    restartAuthorized: false,
+    activationAuthorized: false,
+    blockers,
+  };
+}
+
+const SAFE_CODES = /^WINDOWS_[A-Z0-9_]{3,100}$/;
+
+// Public bounded projection of the authenticated native Supervisor status.
+// The installed marker is NOT the running process identity. An older Windows
+// Supervisor without this diagnostic can still be inspected, but must be
+// reported as blocked, never interpreted as supporting a native update.
+export function boundedWindowsUpdaterStatus(status) {
+  if (
+    status?.platform !== "win32" ||
+    status.supervisor !== "windows-native" ||
+    status.service !== "agent" ||
+    status.installed !== true ||
+    status.update?.supported !== false ||
+    status.restart?.supported !== false
+  )
+    throw new Error("WINDOWS_UPDATE_STATUS_UNVERIFIED");
+
+  const info = status.update.readiness;
+  if (
+    info !== undefined &&
+    (info?.state !== "BLOCKED" ||
+      info.activationAuthorized !== false ||
+      info.restartAuthorized !== false ||
+      info.nativeAdapterInstalled !== false ||
+      !["p520-studio", "not-allowlisted"].includes(info.scope) ||
+      !Array.isArray(info.blockers) ||
+      info.blockers.length < 1 ||
+      info.blockers.length > 10 ||
+      !info.blockers.every(
+        (value) => typeof value === "string" && SAFE_CODES.test(value),
+      ))
+  )
+    throw new Error("WINDOWS_UPDATE_STATUS_UNVERIFIED");
+
+  return {
+    platform: "win32",
+    source: "HMAC_WINDOWS_NATIVE_SUPERVISOR",
+    status: "BLOCKED",
+    installedReleaseMarker:
+      typeof status.runtime?.commit === "string" &&
+      HEX40.test(status.runtime.commit)
+        ? status.runtime.commit
+        : null,
+    activeProcessRuntimeVerified: false,
+    updateSupported: false,
+    restartAuthorized: false,
+    activationAttempted: false,
+    readiness: info
+      ? {
+          state: "BLOCKED",
+          scope: info.scope,
+          installedMarkerPresent: info.installedMarkerPresent === true,
+          processIdentityReadOnlyCorrelated:
+            info.processIdentityReadOnlyCorrelated === true,
+          blockers: info.blockers,
+        }
+      : {
+          state: "BLOCKED",
+          scope: "unknown",
+          installedMarkerPresent: false,
+          processIdentityReadOnlyCorrelated: false,
+          blockers: ["WINDOWS_UPDATER_READINESS_NOT_INSTALLED"],
+        },
+  };
+}

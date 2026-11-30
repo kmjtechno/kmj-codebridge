@@ -18,6 +18,7 @@ import {
   defaultDeviceStatus,
 } from "./supervisor.js";
 import { runtimeRevision } from "./runtime-revision.js";
+import { windowsNativeUpdateReadiness } from "./windows-update-readiness.js";
 
 // Windows-native local supervisor.
 //
@@ -455,6 +456,10 @@ export function createWindowsSupervisorHandler({
       const task = await agentTaskState();
       const identity = agentProcessIdentity();
       const rev = revision(config.agent.installDir);
+      const observation =
+        typeof observeP520Identity === "function"
+          ? observeP520Identity()
+          : null;
       return {
         response: {
           service: "agent",
@@ -466,8 +471,8 @@ export function createWindowsSupervisorHandler({
           runtime: rev ? { commit: rev.commit, source: rev.source } : null,
           runtimeScope: "configured-install-dir",
           activeProcessRuntime: identity,
-          ...(observeP520Identity
-            ? { processIdentityObservation: observeP520Identity() }
+          ...(observation !== null
+            ? { processIdentityObservation: observation }
             : {}),
           state: task.state,
           restart: {
@@ -486,6 +491,12 @@ export function createWindowsSupervisorHandler({
             supported: false,
             scope: "supervisor-command",
             reason: "WINDOWS_UPDATE_NOT_IMPLEMENTED",
+            readiness: windowsNativeUpdateReadiness(
+              config,
+              rev,
+              identity,
+              observation,
+            ),
           },
         },
       };
