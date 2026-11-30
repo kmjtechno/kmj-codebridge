@@ -34,7 +34,10 @@ test("only signed owner entitlement enables resource-only concurrency", (t) => {
       .map((value) => Buffer.from(JSON.stringify(value)).toString("base64url"))
       .join(".");
     const signature = sign(null, Buffer.from(message), privateKey);
-    fs.writeFileSync(tokenFile, message + "." + signature.toString("base64url"));
+    fs.writeFileSync(
+      tokenFile,
+      message + "." + signature.toString("base64url"),
+    );
   }
   const license = {
     mode: "signed",
