@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { boundedWindowsUpdaterStatus } from "../src/windows-update-readiness.js";
+
+const report = {
+  platform: "win32",
+  supervisor: "windows-native",
+  service: "agent",
+  installed: true,
+  state: "unknown",
+  runtime: { commit: "a".repeat(40), source: "release-marker" },
+  activeProcessRuntime: { verified: false },
+  restart: { supported: false, mechanism: null },
+  update: {
+    supported: false,
+    scope: "supervisor-command",
+    reason: "WINDOWS_UPDATE_NOT_IMPLEMENTED",
+    readiness: {
+      state: "BLOCKED",
+      scope: "p520-studio",
+      installedMarkerPresent: true,
+      processIdentityReadOnlyCorrelated: true,
+      nativeAdapterInstalled: false,
+      activationAuthorized: false,
+      restartAuthorized: false,
+      blockers: [
+        "WINDOWS_NATIVE_UPDATE_ADAPTER_NOT_INSTALLED",
+        "WINDOWS_SIGNED_CANDIDATE_NOT_ATTESTED",
+      ],
+    },
+  },
+};
+
+test("native update status reports blockers without enabling activation", () => {
+  const view = boundedWindowsUpdaterStatus(report);
+  assert.equal(view.source, "HMAC_WINDOWS_NATIVE_SUPERVISOR");
+  assert.equal(view.updateSupported, false);
+  assert.equal(view.activeProcessRuntimeVerified, false);
+  assert.equal(view.activationAttempted, false);
+  assert.equal(view.restartAuthorized, false);
+  assert.equal(view.installedReleaseMarker, "a".repeat(40));
+  assert.deepEqual(view.readiness.blockers, report.update.readiness.blockers);
+  assert.equal(JSON.stringify(view).includes("agent.json"), false);
+});
+
+test("older Windows supervisor status remains blocked, never updated", () => {
+  const view = boundedWindowsUpdaterStatus({
+    ...report,
+    update: { supported: false, reason: "WINDOWS_UPDATE_NOT_IMPLEMENTED" },
+  });
+  assert.equal(view.readiness.state, "BLOCKED");
+  assert.deepEqual(view.readiness.blockers, [
+    "WINDOWS_UPDATER_READINESS_NOT_INSTALLED",
+  ]);
+  assert.equal(view.activationAttempted, false);
+});
+
+test("malformed or forged native updater status is rejected", () => {
+  for (const poisoned of [
+    { ...report, supervisor: "systemd" },
+    { ...report, update: { supported: true } },
+    { ...report, restart: { supported: true } },
+    {
+      ...report,
+      update: {
+        ...report.update,
+        readiness: { ...report.update.readiness, activationAuthorized: true },
+      },
+    },
+    {
+      ...report,
+      update: {
+        ...report.update,
+        readiness: { ...report.update.readiness, blockers: ["../private"] },
+      },
+    },
+    {
+      ...report,
+      update: {
+        ...report.update,
+        readiness: { ...report.update.readiness, scope: "any" },
+      },
+    },
+  ]) {
+    assert.throws(
+      () => boundedWindowsUpdaterStatus(poisoned),
+      /WINDOWS_UPDATE_STATUS_UNVERIFIED/,
+    );
+  }
+});
