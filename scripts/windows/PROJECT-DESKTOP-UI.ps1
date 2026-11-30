@@ -54,6 +54,27 @@ function TargetWindow([string]$Path,[int]$Session) {
 }
 # Recovery only in an owner-admitted fixed profile, on the interactive
 # default desktop, with exactly one visible executable-matched top-level window.
+function ApprovedAppWindow([string]$Path,[int]$Session) {
+    $name=[IO.Path]::GetFileNameWithoutExtension($Path)
+    $candidates=@(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object {
+        $_.SessionId -eq $Session -and $_.Path -ieq $Path -and
+        $_.MainWindowHandle -ne [IntPtr]::Zero
+    })
+    Require ($candidates.Count -eq 1) 'DESKTOP_APPROVED_WINDOW_NOT_UNIQUE'
+    $p=$candidates[0]
+    $handle=[IntPtr]$p.MainWindowHandle
+    [uint32]$targetPid=0
+    [void][KMJDesktopNative]::GetWindowThreadProcessId($handle,[ref]$targetPid)
+    Require ($targetPid -eq $p.Id) 'DESKTOP_PID_UNVERIFIED'
+    $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.Id)
+    Require ($null -ne $process) 'DESKTOP_PID_UNVERIFIED'
+    $owner=Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid
+    Require ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) 'DESKTOP_OWNER_MISMATCH'
+    Require ([KMJDesktopNative]::IsWindowVisible($handle) -and ![KMJDesktopNative]::IsIconic($handle)) 'DESKTOP_WINDOW_NOT_VISIBLE'
+    $element=[Windows.Automation.AutomationElement]::FromHandle($handle)
+    Require ($null -ne $element -and $element.Current.ProcessId -eq $targetPid) 'DESKTOP_UIA_ROOT_UNVERIFIED'
+    return @{Handle=$handle;Pid=$targetPid;Element=$element;Started=$p.StartTime.ToUniversalTime().Ticks}
+}
 function FocusApprovedWindow([string]$Path,[int]$Session) {
     $matches=New-Object 'System.Collections.Generic.List[object]'
     foreach($handle in [KMJDesktopNative]::TopLevelWindows()){
@@ -65,6 +86,10 @@ function FocusApprovedWindow([string]$Path,[int]$Session) {
             if($process.SessionId -ne $Session -or $process.Path -ine $Path){continue}
             $ui=[Windows.Automation.AutomationElement]::FromHandle($handle)
             if($null -eq $ui -or $ui.Current.ProcessId -ne $candidatePid){continue}
+            $ownerProcess=Get-CimInstance Win32_Process -Filter ('ProcessId='+$candidatePid)
+            if($null -eq $ownerProcess){continue}
+            $owner=Invoke-CimMethod -InputObject $ownerProcess -MethodName GetOwnerSid
+            if($owner.ReturnValue -ne 0 -or $owner.Sid -cne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){continue}
             $matches.Add(@{Handle=$handle;Pid=$candidatePid;Started=$process.StartTime.ToUniversalTime().Ticks})
         }catch{
             # Ignore unrelated or inaccessible windows without leaking titles.
@@ -113,7 +138,7 @@ function CaptureEvidence($Target,[string]$Path,[string]$Directory,[int]$Session)
             try{Require ([KMJDesktopNative]::PrintWindow($Target.Handle,$dc,2)) 'DESKTOP_CAPTURE_FAILED'}
             finally{$graphics.ReleaseHdc($dc)}
         }finally{$graphics.Dispose()}
-        $again=TargetWindow $Path (AssertInteractive)
+        $again=ApprovedAppWindow $Path (AssertInteractive)
         Require ($again.Handle -eq $Target.Handle -and $again.Pid -eq $Target.Pid -and $again.Started -eq $Target.Started -and $Session -eq [Diagnostics.Process]::GetCurrentProcess().SessionId) 'DESKTOP_TARGET_CHANGED'
         $bitmap.Save($memory,[Drawing.Imaging.ImageFormat]::Png)
         Require ($memory.Length -gt 0 -and $memory.Length -le 16777216) 'DESKTOP_CAPTURE_SIZE'
@@ -170,20 +195,19 @@ public static class KMJDesktopNative {
 }
 '@
     $session=AssertInteractive
-    if($RecoverForeground){
-        $handle=[KMJDesktopNative]::GetForegroundWindow()
-        [uint32]$foregroundPid=0
-        if($handle -ne [IntPtr]::Zero){[void][KMJDesktopNative]::GetWindowThreadProcessId($handle,[ref]$foregroundPid)}
-        $foregroundApproved=$false
-        if($foregroundPid -gt 0){
-            try{
-                $foregroundProcess=Get-Process -Id $foregroundPid -ErrorAction Stop
-                $foregroundApproved=($foregroundProcess.SessionId -eq $session -and $foregroundProcess.Path -ieq $approved)
-            }catch{$foregroundApproved=$false}
+    # Read-only Inspection/Capture first use the uniquely owned Studio window
+    # without disturbing an owner's other foreground application. Only a
+    # separately reviewed recovery profile may restore an unavailable window.
+    if($Mode -eq 'Invoke'){
+        $target=TargetWindow $approved $session
+    }else{
+        try{$target=ApprovedAppWindow $approved $session}
+        catch{
+            $reason=$_.Exception.Message
+            if(!$RecoverForeground -or $reason -notin @('DESKTOP_APPROVED_WINDOW_NOT_UNIQUE','DESKTOP_WINDOW_NOT_VISIBLE')){throw}
+            $target=FocusApprovedWindow $approved $session
         }
-        if(!$foregroundApproved){$null=FocusApprovedWindow $approved $session}
     }
-    $target=TargetWindow $approved $session
     if($Mode -eq 'Capture'){
         CaptureEvidence $target $approved $EvidenceDir $session
         exit 0
