@@ -18,7 +18,10 @@ function denied() {
   throw new Error("OWNER_RELEASE_PUBLIC_TRUST_DENIED");
 }
 
-export function stageOwnerReleasePublicKey(rootAttestedSpkiSha256, pem = PUBLIC_PEM) {
+export function stageOwnerReleasePublicKey(
+  rootAttestedSpkiSha256,
+  pem = PUBLIC_PEM,
+) {
   if (
     typeof rootAttestedSpkiSha256 !== "string" ||
     !SHA256.test(rootAttestedSpkiSha256) ||
