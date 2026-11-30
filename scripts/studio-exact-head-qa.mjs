@@ -56,6 +56,15 @@ export function classifyStudioTestInventory(inventory) {
   return measured.length === 0 ? "NOT_REGISTERED" : "REGISTERED";
 }
 
+// Only the complete named 10-test offline inventory can satisfy the profile
+// advertised as "full". The 3 legacy tests remain useful for smoke checks,
+// but must never produce an exact-head full QA success result.
+export function requireStudioFullReleaseInventory(coverage) {
+  if (coverage !== "FULL_RELEASE_INVENTORY")
+    throw new Error("STUDIO_QA_FULL_RELEASE_INVENTORY_REQUIRED");
+  return 10;
+}
+
 // First-party bounded job, invoked only through the exact-head Studio profile.
 // The job runner owns the overall deadline and process-tree cancellation.
 export function planStudioQa({ cmake, ctest, qt, build }) {
@@ -164,6 +173,10 @@ function main() {
           (coverage === "FULL_RELEASE_INVENTORY" ? "REGISTERED" : coverage),
       );
       console.log("STUDIO_EXACT_QA_INVENTORY=" + coverage);
+      console.log("STUDIO_EXACT_QA_REQUIRED_TESTS=10");
+      // Refuse 3/10 or 5/10 before executing CTest, even when -R and
+      // --no-tests=error would otherwise let a subset return exit 0.
+      requireStudioFullReleaseInventory(coverage);
     }
     const result = spawnSync(stage.command, stage.args, {
       cwd,
