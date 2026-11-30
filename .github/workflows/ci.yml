@@ -90,6 +90,28 @@ jobs:
             throw 'P520_PARSER_NEGATIVE_CONTROL_FAILED'
           }
           Write-Output 'P520_POWERSHELL5_PARSER=PASS'
+      - name: Parse P520 signed Owner activation and key-import scripts with Windows PowerShell 5.1
+        if: matrix.os == 'windows-latest'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($relative in @(
+            'scripts/windows/ENABLE-P520-OWNER-SIGNED-ENTITLEMENT.ps1',
+            'scripts/windows/IMPORT-P520-OWNER-LICENSE-PUBLIC-KEYS.ps1'
+          )) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $relative), [ref]$tokens, [ref]$parseErrors
+            )
+            if (@($parseErrors).Count -ne 0) {
+              foreach ($parseError in $parseErrors) {
+                Write-Output ('OWNER_SCRIPT_PARSE_ERROR=' + $parseError.ErrorId)
+              }
+              throw 'OWNER_SCRIPT_POWERSHELL5_PARSER_FAILED'
+            }
+          }
+          Write-Output 'P520_OWNER_SCRIPTS_POWERSHELL5_PARSER=PASS'
       # Formats every path `npm run check` covers, so a failed check shows the
       # exact diff for whichever file broke it rather than three fixed files.
       - name: Print exact formatting diff on failed source checks
