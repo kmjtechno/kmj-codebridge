@@ -1793,7 +1793,35 @@ export async function startGateway(rawConfig) {
                   content: [{ type: "text", text: JSON.stringify(result) }],
                 };
               }
-              return await withProgress(() => forward(user, name, args));
+              const result = await withProgress(() => forward(user, name, args));
+              // Keep the legacy text receipt, but also expose the same bounded
+              // file result to clients that consume structured MCP responses.
+              if (
+                [
+                  "read_file",
+                  "read_file_range",
+                  "read_file_tail",
+                  "read_files_batch",
+                  "inspect_large_file",
+                  "read_large_file_range",
+                  "write_file",
+                  "edit_file",
+                  "edit_large_file",
+                  "write_files_atomic",
+                ].includes(name)
+              ) {
+                const decoded = decodeForwardedResult(result);
+                if (
+                  !result?.isError &&
+                  decoded.ok &&
+                  decoded.value !== null &&
+                  typeof decoded.value === "object" &&
+                  !Array.isArray(decoded.value)
+                )
+                  return { ...result, structuredContent: decoded.value };
+                if (!result?.isError) fail("INVALID_AGENT_RESULT");
+              }
+              return result;
             } catch (e) {
               return {
                 isError: true,
