@@ -7,7 +7,12 @@ import { AutopilotJournal } from "../src/autopilot.js";
 import { JobRunner } from "../src/jobs.js";
 import { createDispatcher } from "../src/tools.js";
 
-function setup(t, projectId = "p1", deviceId = "d1", supervisorResponse = null) {
+function setup(
+  t,
+  projectId = "p1",
+  deviceId = "d1",
+  supervisorResponse = null,
+) {
   const base = fs.mkdtempSync(
     path.join(os.tmpdir(), "cb-supervisor-dispatch-"),
   );
