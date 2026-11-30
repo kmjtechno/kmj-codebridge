@@ -411,6 +411,50 @@ test("GitHub safe merge rejects moved heads and non-green checks", async (t) => 
   );
 });
 
+test("protected merge HTTP 405 is a policy denial, never a green release", async (t) => {
+  const head = "a".repeat(40);
+  const methods = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const value = String(url);
+    methods.push(options.method);
+    if (value.endsWith("/pulls/9"))
+      return json({ state: "open", draft: false, head: { sha: head } });
+    if (value.includes(`/commits/${head}/check-runs`))
+      return json({
+        total_count: 1,
+        check_runs: [{ status: "completed", conclusion: "success" }],
+      });
+    if (value.includes(`/actions/runs?head_sha=${head}`))
+      return json({
+        total_count: 1,
+        workflow_runs: [
+          { head_sha: head, status: "completed", conclusion: "success" },
+        ],
+      });
+    if (value.endsWith("/pulls/9/merge"))
+      return new Response("5 of 5 required checks are expected", {
+        status: 405,
+      });
+    throw Error(`unexpected request ${value}`);
+  });
+
+  const dispatch = writableBridge(t);
+  await assert.rejects(
+    dispatch("github_merge_pull_request", {
+      repository: "kmjtechno/kmj-codebridge",
+      number: 9,
+      expectedHeadSha: head,
+      method: "squash",
+    }),
+    (error) => {
+      assert.match(String(error), /GITHUB_MERGE_NOT_PERMITTED/);
+      assert.doesNotMatch(String(error), /5 of 5/);
+      return true;
+    },
+  );
+  assert.equal(methods.filter((method) => method === "PUT").length, 1);
+});
+
 test("GitHub bridge supports credential-free reads only for explicitly public mode", async (t) => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
