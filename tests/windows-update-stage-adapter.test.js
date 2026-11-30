@@ -178,9 +178,9 @@ test("offline staging preserves the journal identity gate", async (t) => {
   assert.deepEqual(fs.readdirSync(path.join(root, "npm-cache")), []);
 });
 
-test("signed staging refuses busy or contradictory runtime before contacting feed", async (t) => {
+test("signed staging refuses ambiguous or contradictory runtime before contacting feed", async (t) => {
   for (const patch of [
-    { activeJobs: 1 },
+    { activeJobs: 1.5 },
     { activeJobs: undefined },
     { activeJobs: -1 },
     { admissionOpen: false },
@@ -203,18 +203,31 @@ test("signed staging refuses busy or contradictory runtime before contacting fee
   }
 });
 
-test("offline signed staging refuses active calibration jobs without cache mutation", async (t) => {
-  const { root, file } = journalFixture(t);
-  fs.mkdirSync(path.join(root, "npm-cache"));
-  const original = fs.readFileSync(file);
-  await assert.rejects(
-    prepareJournalBoundWindowsOfflineStage(root, () => ({
-      health: { ...health, activeJobs: 2 },
-    })),
-    /WINDOWS_UPDATE_JOURNAL_HEALTH_MISMATCH/,
-  );
-  assert.deepEqual(fs.readFileSync(file), original);
-  assert.deepEqual(fs.readdirSync(path.join(root, "npm-cache")), []);
-  assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
-  assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
+test("authenticated busy staging defers without a sticky lock or cache mutation", async (t) => {
+  for (const stage of [
+    prepareJournalBoundWindowsStage,
+    prepareJournalBoundWindowsOfflineStage,
+  ]) {
+    const { root, file } = journalFixture(t);
+    fs.mkdirSync(path.join(root, "npm-cache"));
+    const original = fs.readFileSync(file);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await stage(root, () => ({
+        health: { ...health, activeJobs: 2 },
+      }));
+      assert.equal(result.state, "DEFERRED_ACTIVE_JOBS");
+      assert.equal(result.activationAttempted, false);
+      assert.equal(result.protectedStageVerified, false);
+      assert.equal(result.sequence, baseline.active.sequence);
+      assert.equal(result.revision, baseline.active.revision);
+      assert.equal(
+        fs.existsSync(path.join(root, "update-transaction.lock")),
+        false,
+      );
+    }
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(fs.readdirSync(path.join(root, "npm-cache")), []);
+    assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
+    assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
+  }
 });
