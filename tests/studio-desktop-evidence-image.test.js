@@ -9,7 +9,8 @@ import {
   STUDIO_IMAGE_MAX_BYTES,
 } from "../src/studio-desktop-evidence.js";
 import { toStudioImageToolResult } from "../src/studio-image-result.js";
-import { definitions } from "../src/tools.js";
+import { createDispatcher, definitions } from "../src/tools.js";
+import { JobRunner } from "../src/jobs.js";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==",
@@ -152,4 +153,42 @@ test("private screenshot is a scoped, read-only tool, not arbitrary desktop cont
   assert.ok(def.input.evidenceId);
   assert.ok(def.input.expectedSha256);
   assert.equal(Object.hasOwn(def.input, "path"), false);
+});
+
+test("scoped CodeBridge dispatcher serves only the approved private image", async (t) => {
+  const { args } = fixture(t);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-studio-app-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const runner = new JobRunner(path.join(args.stateDir, "jobs"));
+  const dispatch = createDispatcher(
+    {
+      id: device,
+      stateDir: args.stateDir,
+      projects: [{ id: project, root, writable: true, gates: {} }],
+    },
+    runner,
+    () => ({ features: ["read"], limits: { concurrent_jobs: 1 } }),
+  );
+  const scoped = {
+    device,
+    project,
+    evidenceId,
+    expectedSha256: sha256,
+  };
+  const accepted = await dispatch("studio_desktop_evidence_image", scoped, [
+    "read",
+  ]);
+  assert.equal(accepted.sha256, sha256);
+  assert.equal(accepted.data, png.toString("base64"));
+  await assert.rejects(
+    dispatch("studio_desktop_evidence_image", {
+      ...scoped,
+      expectedSha256: "f".repeat(64),
+    }, ["read"]),
+    /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
+  );
+  await assert.rejects(
+    dispatch("studio_desktop_evidence_image", scoped, []),
+    /ACCESS_DENIED/,
+  );
 });
