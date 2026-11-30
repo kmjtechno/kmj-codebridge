@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createWindowsSupervisorHandler } from "../src/windows-supervisor.js";
 import { createP520IdentityObserver } from "../src/windows-p520-identity-observer.js";
 
 const config = {
@@ -93,4 +94,26 @@ test("truncated or unexpected probe output never verifies identity", async () =>
     assert.equal(observe().state, "UNVERIFIED");
     assert.equal(observe().restartAuthorized, false);
   }
+});
+
+test("authenticated supervisor status preserves separate restart denial", async () => {
+  const observation = {
+    state: "CORRELATED_READ_ONLY",
+    processIdentityCorrelated: true,
+    signedRuntimeVerified: false,
+    restartAuthorized: false,
+    updateActivated: false,
+  };
+  const handler = createWindowsSupervisorHandler({
+    config: { ...config, agent: { installDir: "C:\\runtime" } },
+    revision: () => null,
+    exists: () => true,
+    observeP520Identity: () => observation,
+    runner: () => assert.fail("unexpected task command"),
+  });
+  const { response } = await handler({ op: "status", service: "agent" });
+  assert.deepEqual(response.processIdentityObservation, observation);
+  assert.equal(response.activeProcessRuntime.verified, false);
+  assert.equal(response.restart.supported, false);
+  assert.equal(response.update.supported, false);
 });
