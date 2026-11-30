@@ -114,3 +114,26 @@ test(
     assert.doesNotMatch(result.stdout, /CREATED_PROTECTED/);
   },
 );
+
+test("Windows journal digest must be lowercase SHA256", windowsOnly, () => {
+  for (const value of ["bad", "A".repeat(64), "a".repeat(63)]) {
+    const result = run(["-InspectJournal", "-ExpectedJournalSha256", value]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /WINDOWS_UPDATE_JOURNAL_EXPECTED_SHA_INVALID/);
+    assert.doesNotMatch(result.stdout, /PASS_READ_ONLY/);
+  }
+});
+
+test("Windows journal digest requires inspection mode", windowsOnly, () => {
+  const result = run(["-ExpectedJournalSha256", "a".repeat(64)]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /WINDOWS_UPDATE_JOURNAL_EXPECTED_SHA_INVALID/);
+  assert.doesNotMatch(result.stdout, /PASS_READ_ONLY/);
+});
+
+test("native journal hash does not attest durability", () => {
+  const source = readFileSync(script, "utf8");
+  assert.ok(source.includes("[IO.FileAccess]::Read, [IO.FileShare]::Read"));
+  assert.ok(source.includes("WINDOWS_UPDATE_JOURNAL_SNAPSHOT_MISMATCH"));
+  assert.ok(source.includes("WINDOWS_UPDATE_JOURNAL_DURABILITY=NOT_ATTESTED"));
+});
