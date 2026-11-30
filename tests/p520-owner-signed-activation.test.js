@@ -103,17 +103,16 @@ test("owner stage rejects wrong key pin, wrong device, missing owner claim and b
 test("activation requires independently pinned release signature and matching installed source", async () => {
   let networkUsed = false;
   const untrusted = publicKey.export({ type: "spki", format: "pem" });
-  await assert.rejects(
-    () =>
-      verifyInstalledSignedRuntime({
-        runtime: "C:\\\\KMJ-CodeBridge",
-        revision: "a".repeat(40),
-        releaseKey: untrusted,
-        fetchBytes: async () => {
-          networkUsed = true;
-          throw Error("network must not be reached");
-        },
-      }),
+  await assert.rejects(() =>
+    verifyInstalledSignedRuntime({
+      runtime: "C:\\\\KMJ-CodeBridge",
+      revision: "a".repeat(40),
+      releaseKey: untrusted,
+      fetchBytes: async () => {
+        networkUsed = true;
+        throw Error("network must not be reached");
+      },
+    }),
   );
   assert.equal(networkUsed, false);
 });
