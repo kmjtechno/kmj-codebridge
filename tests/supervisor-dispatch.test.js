@@ -7,7 +7,7 @@ import { AutopilotJournal } from "../src/autopilot.js";
 import { JobRunner } from "../src/jobs.js";
 import { createDispatcher } from "../src/tools.js";
 
-function setup(t, projectId = "p1", deviceId = "d1") {
+function setup(t, projectId = "p1", deviceId = "d1", supervisorResponse = null) {
   const base = fs.mkdtempSync(
     path.join(os.tmpdir(), "cb-supervisor-dispatch-"),
   );
@@ -21,7 +21,7 @@ function setup(t, projectId = "p1", deviceId = "d1") {
   const supervisor = {
     request: async (request) => {
       calls.push(request);
-      return { ok: true, ...request };
+      return supervisorResponse?.(request) ?? { ok: true, ...request };
     },
   };
   const config = {
@@ -97,16 +97,53 @@ test("supervisor restart requires execute permission", async (t) => {
 });
 
 test("auto-update supervisor tools preserve read versus execute permissions", async (t) => {
-  const { dispatch, calls } = setup(t);
-  await dispatch("supervisor_update_status", scope, ["read"]);
+  const native = {
+    service: "agent",
+    platform: "win32",
+    supervisor: "windows-native",
+    installed: true,
+    state: "unknown",
+    runtime: { commit: "a".repeat(40), source: "release-marker" },
+    restart: { supported: false },
+    update: { supported: false, reason: "WINDOWS_UPDATE_NOT_IMPLEMENTED" },
+  };
+  const { dispatch, calls } = setup(t, "p1", "d1", (request) =>
+    request.op === "status" && request.service === "agent"
+      ? native
+      : { ok: true, ...request },
+  );
+  const result = await dispatch("supervisor_update_status", scope, ["read"]);
+  if (process.platform === "win32") {
+    assert.equal(result.updateSupported, false);
+    assert.equal(result.readiness.state, "BLOCKED");
+    assert.deepEqual(result.readiness.blockers, [
+      "WINDOWS_UPDATER_READINESS_NOT_INSTALLED",
+    ]);
+  }
   await assert.rejects(
     dispatch("supervisor_update_now", scope, ["read", "write"]),
     /ACCESS_DENIED/,
   );
   await dispatch("supervisor_update_now", scope, ["execute"]);
-  assert.deepEqual(calls, [{ op: "update_status" }, { op: "update_now" }]);
+  assert.deepEqual(calls, [
+    process.platform === "win32"
+      ? { op: "status", service: "agent" }
+      : { op: "update_status" },
+    { op: "update_now" },
+  ]);
 });
 
+test(
+  "Windows updater diagnostics fail closed on untrusted Supervisor replies",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const { dispatch } = setup(t);
+    await assert.rejects(
+      dispatch("supervisor_update_status", scope, ["read"]),
+      /SUPERVISOR_RESPONSE_UNVERIFIED/,
+    );
+  },
+);
 test("supervisor operations fail closed when local supervisor is absent", async (t) => {
   const { dispatch } = setup(t);
   const noSupervisor = createDispatcher(
