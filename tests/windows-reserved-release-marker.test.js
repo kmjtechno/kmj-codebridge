@@ -33,14 +33,10 @@ function fixture(t, pending = true) {
   fs.mkdirSync(stage, { recursive: true });
   fs.mkdirSync(path.join(root, "update-transaction.lock"));
   const journal = path.join(root, "update-journal.jsonl");
-  const row = pending
-    ? reserveWindowsUpdateJournal(baseline, candidate)
-    : null;
+  const row = pending ? reserveWindowsUpdateJournal(baseline, candidate) : null;
   fs.writeFileSync(
     journal,
-    JSON.stringify(baseline) +
-      "\n" +
-      (row ? JSON.stringify(row) + "\n" : ""),
+    JSON.stringify(baseline) + "\n" + (row ? JSON.stringify(row) + "\n" : ""),
   );
   const snapshot = readWindowsUpdateJournalFile(root);
   const plan = {
@@ -121,20 +117,10 @@ test("marker creation rejects unreserved, stale or mismatched evidence", (t) => 
     );
   }
   assert.throws(() =>
-    writeWindowsReservedReleaseMarker(
-      f.root,
-      f.name,
-      "f".repeat(64),
-      f.plan,
-    ),
+    writeWindowsReservedReleaseMarker(f.root, f.name, "f".repeat(64), f.plan),
   );
   assert.throws(() =>
-    writeWindowsReservedReleaseMarker(
-      f.root,
-      "../" + f.name,
-      f.sha,
-      f.plan,
-    ),
+    writeWindowsReservedReleaseMarker(f.root, "../" + f.name, f.sha, f.plan),
   );
   assert.equal(fs.existsSync(f.marker), false);
   fs.rmdirSync(path.join(f.root, "update-transaction.lock"));
