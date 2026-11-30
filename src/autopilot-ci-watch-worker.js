@@ -87,7 +87,14 @@ function matchesFailedJob(data, name, head) {
       job.name === name &&
       job.head_sha === head &&
       job.status === "completed" &&
-      job.conclusion === "failure",
+      job.conclusion === "failure" &&
+      Array.isArray(job.steps) &&
+      job.steps.length > 0 &&
+      job.steps.length <= 100 &&
+      job.steps.some(
+        (step) =>
+          step?.status === "completed" && step.conclusion === "failure",
+      ),
   );
 }
 
