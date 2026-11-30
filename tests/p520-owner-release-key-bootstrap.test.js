@@ -36,7 +36,7 @@ test("wrong or missing root proof and altered public PEM fail closed", () => {
     );
   }
   assert.throws(
-    () => stageOwnerReleasePublicKey(ROOT_PIN, "-----BEGIN PRIVATE KEY-----"),
+    () => stageOwnerReleasePublicKey(ROOT_PIN, "not a public Ed25519 key"),
     /OWNER_RELEASE_PUBLIC_TRUST_DENIED/,
   );
   const genuine = stageOwnerReleasePublicKey(ROOT_PIN).pem;
