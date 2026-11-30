@@ -1,9 +1,6 @@
 import { createHash, createPublicKey } from "node:crypto";
 
-const PUBLIC_SPKI_PREFIX = Buffer.from(
-  "302a300506032b6570032100",
-  "hex",
-);
+const PUBLIC_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const SHA = /^[0-9a-f]{64}$/;
 const RAW_KEY = /^[A-Za-z0-9_-]{43}$/;
 const KID = /^cb-license-[0-9a-f]{32}$/;
@@ -53,8 +50,7 @@ export function buildPinnedOwnerKeyset(feedText, expectedSpkiSha256, now) {
   const matching = [];
   const seen = new Set();
   for (const entry of data.keys) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry))
-      deny();
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) deny();
     if (
       entry.purpose !== "license" ||
       entry.status !== "active" ||
@@ -71,13 +67,13 @@ export function buildPinnedOwnerKeyset(feedText, expectedSpkiSha256, now) {
       raw.length !== 32 ||
       raw.toString("base64url") !== entry.public_key ||
       entry.kid !==
-        "cb-license-" + createHash("sha256").update(raw).digest("hex").slice(0, 32)
+        "cb-license-" +
+          createHash("sha256").update(raw).digest("hex").slice(0, 32)
     )
       deny();
     const spki = Buffer.concat([PUBLIC_SPKI_PREFIX, raw]);
     if (
-      createHash("sha256").update(spki).digest("hex") ===
-      expectedSpkiSha256
+      createHash("sha256").update(spki).digest("hex") === expectedSpkiSha256
     ) {
       const key = createPublicKey({ key: spki, format: "der", type: "spki" });
       if (key.asymmetricKeyType !== "ed25519") deny();
