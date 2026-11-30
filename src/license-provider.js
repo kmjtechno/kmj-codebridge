@@ -63,7 +63,14 @@ export function createLicenseProvider(
       // high-water mark so an older ACTIVE token cannot be swapped back in.
       if (p.state === "REVOKED") fail("LICENSE_REVOKED");
       observe(p.state);
-      return p;
+      // Internal scheduling sentinel, never accepted as a wire-format limit.
+      // It is reachable only after verifying the signed owner claim.
+      return p.owner_unlimited === true
+        ? {
+            ...p,
+            limits: { ...p.limits, concurrent_jobs: Number.MAX_SAFE_INTEGER },
+          }
+        : p;
     } catch (e) {
       if (
         c.license.fallbackToFree === true &&

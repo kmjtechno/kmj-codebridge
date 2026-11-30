@@ -87,6 +87,16 @@ export function verifyEntitlement(
       p.limits.devices < 1
     )
       fail("LICENSE_LIMITS");
+    // The optional owner claim is covered by the existing Ed25519 signature.
+    // Legacy numeric limits remain in the token for older agents.
+    if (
+      p.owner_unlimited !== undefined &&
+      (p.owner_unlimited !== true ||
+        p.limits.concurrent_jobs !== 16 ||
+        p.limits.devices !== 2147483647 ||
+        !["read", "write", "execute"].every((f) => p.features.includes(f)))
+    )
+      fail("LICENSE_LIMITS");
     if (p.status === "REVOKED") return { ...p, state: "REVOKED" };
     return { ...p, state: now < p.exp ? "ACTIVE" : "GRACE" };
   } catch (e) {
