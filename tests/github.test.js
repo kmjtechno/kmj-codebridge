@@ -251,8 +251,18 @@ test("GitHub bridge updates exact files and merges only an exact green head", as
       return json({
         total_count: 2,
         check_runs: [
-          { status: "completed", conclusion: "success" },
-          { status: "completed", conclusion: "success" },
+          {
+            id: 11,
+            head_sha: "a".repeat(40),
+            status: "completed",
+            conclusion: "success",
+          },
+          {
+            id: 12,
+            head_sha: "a".repeat(40),
+            status: "completed",
+            conclusion: "success",
+          },
         ],
       });
     if (value.includes(`/actions/runs?head_sha=${"a".repeat(40)}`))
@@ -260,6 +270,7 @@ test("GitHub bridge updates exact files and merges only an exact green head", as
         total_count: 1,
         workflow_runs: [
           {
+            id: 21,
             head_sha: "a".repeat(40),
             status: "completed",
             conclusion: "success",
@@ -368,6 +379,8 @@ test("GitHub safe merge rejects moved heads and non-green checks", async (t) => 
         total_count: 1,
         check_runs: [
           {
+            id: 31,
+            head_sha: "a".repeat(40),
             status: green ? "completed" : "in_progress",
             conclusion: green ? "success" : null,
           },
@@ -378,6 +391,7 @@ test("GitHub safe merge rejects moved heads and non-green checks", async (t) => 
         total_count: 1,
         workflow_runs: [
           {
+            id: 41,
             head_sha: "a".repeat(40),
             status: green ? "completed" : "in_progress",
             conclusion: green ? "success" : null,
@@ -422,13 +436,25 @@ test("protected merge HTTP 405 is a policy denial, never a green release", async
     if (value.includes(`/commits/${head}/check-runs`))
       return json({
         total_count: 1,
-        check_runs: [{ status: "completed", conclusion: "success" }],
+        check_runs: [
+          {
+            id: 901,
+            head_sha: head,
+            status: "completed",
+            conclusion: "success",
+          },
+        ],
       });
     if (value.includes(`/actions/runs?head_sha=${head}`))
       return json({
         total_count: 1,
         workflow_runs: [
-          { head_sha: head, status: "completed", conclusion: "success" },
+          {
+            id: 902,
+            head_sha: head,
+            status: "completed",
+            conclusion: "success",
+          },
         ],
       });
     if (value.endsWith("/pulls/9/merge"))
