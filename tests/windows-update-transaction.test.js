@@ -21,7 +21,7 @@ const plan = {
   archiveBytes: 2048,
 };
 
-function fixture(overrides = {}) {
+function fixture(overrides = {}, { initialIdle = false } = {}) {
   const calls = [];
   let active = baseline;
   let admissionClosed = false;
@@ -104,7 +104,19 @@ function fixture(overrides = {}) {
     const fn = adapter[key];
     adapter[key] = async (...args) => {
       calls.push(key);
-      return fn(...args);
+      const result = await fn(...args);
+      if (
+        initialIdle &&
+        key === "readHealth" &&
+        calls.filter((name) => name === "readHealth").length === 1
+      )
+        return {
+          ...result,
+          admissionOpen: true,
+          admissionClosed: false,
+          activeJobs: 0,
+        };
+      return result;
     };
   }
   return { adapter, calls };
@@ -324,7 +336,7 @@ test("health must still be fresh after draining and before reservation", async (
       catalogVerified: true,
       freshObservationVerified: ++reads === 1,
     }),
-  });
+  }, { initialIdle: true });
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
@@ -382,7 +394,7 @@ test("stale rollback health preserves pending reservation and closed gate", asyn
       admissionClosed: true,
       activeJobs: 0,
     }),
-  });
+  }, { initialIdle: true });
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -496,7 +508,7 @@ test("reopened admission after drain blocks sequence reservation", async () => {
         activeJobs: 0,
         ...mismatch,
       }),
-    });
+    }, { initialIdle: true });
     await assert.rejects(
       runWindowsUpdateTransaction(adapter),
       /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
@@ -523,7 +535,7 @@ test("activation with reopened admission cannot record or restart a runtime", as
     activatePreparedCandidate: async () => {
       active = plan;
     },
-  });
+  }, { initialIdle: true });
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -551,7 +563,7 @@ test("rollback health with reopened admission cannot finalize the journal", asyn
       admissionClosed: !restored,
       activeJobs: restored ? 1 : 0,
     }),
-  });
+  }, { initialIdle: true });
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -576,7 +588,7 @@ test("uncorrelated recovery gate cannot authorize restart of known-good runtime"
       admissionClosed: true,
       activeJobs: 0,
     }),
-  });
+  }, { initialIdle: true });
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -662,7 +674,7 @@ test("post-resume observation must confirm the execution gate reopened", async (
         activeJobs: 0,
       };
     },
-  });
+  }, { initialIdle: true });
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED/,
@@ -682,7 +694,7 @@ test("contradictory open and closed gate cannot reserve a sequence", async () =>
       admissionOpen: true,
       activeJobs: 0,
     }),
-  });
+  }, { initialIdle: true });
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
@@ -707,7 +719,7 @@ test("unknown runtime cannot authorize recovery restart", async () => {
       admissionOpen: false,
       activeJobs: 0,
     }),
-  });
+  }, { initialIdle: true });
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -729,7 +741,7 @@ test("contradictory open and closed gate cannot reserve a sequence", async () =>
       admissionOpen: true,
       activeJobs: 0,
     }),
-  });
+  }, { initialIdle: true });
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
@@ -754,7 +766,7 @@ test("unknown runtime cannot authorize recovery restart", async () => {
       admissionOpen: false,
       activeJobs: 0,
     }),
-  });
+  }, { initialIdle: true });
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -876,4 +888,36 @@ test("resume acknowledgement with simultaneous open and closed admission is reje
     /WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED/,
   );
   assert.equal(calls.filter((name) => name === "readHealth").length, 3);
+});
+
+test("initial unknown or contradictory admission prevents any staging", async () => {
+  for (const admission of [
+    {},
+    { admissionOpen: true, admissionClosed: true, activeJobs: 0 },
+    { admissionOpen: true, admissionClosed: false },
+    { admissionOpen: true, admissionClosed: false, activeJobs: -1 },
+    { admissionOpen: true, admissionClosed: false, activeJobs: 0.5 },
+    { admissionOpen: false, admissionClosed: true, activeJobs: 0 },
+    { admissionOpen: true, activeJobs: 0 },
+  ]) {
+    const { adapter, calls } = fixture({
+      readHealth: async () => ({
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        ...admission,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_INITIAL_ADMISSION_UNVERIFIED/,
+    );
+    assert.deepEqual(calls, [
+      "withExclusiveLock",
+      "readProtectedBaseline",
+      "readHealth",
+    ]);
+  }
 });
