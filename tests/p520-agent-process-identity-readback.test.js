@@ -14,7 +14,10 @@ const enrollment = fs.readFileSync(
 );
 
 test("P520 probe matches owner-private Studio Supervisor and interactive agent", () => {
-  assert.match(source, /\[CmdletBinding\(\)\]\s*param\(\[switch\]\$VerifyDrainReceipt\)/);
+  assert.match(
+    source,
+    /\[CmdletBinding\(\)\]\s*param\(\[switch\]\$VerifyDrainReceipt\)/,
+  );
   assert.match(source, /DESKTOP-5FVJMET/);
   assert.match(source, /kmj-kmj-calibration-studio-desktop-5fvjmet/);
   assert.match(source, /studio-supervisor[.]json/);
