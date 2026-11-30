@@ -38,7 +38,7 @@ function admissionHeld(receipt, scope) {
     receipt.catalogVerified === true &&
     receipt.freshObservationVerified === true &&
     receipt.admissionClosed === true &&
-    receipt.admissionOpen !== true &&
+    receipt.admissionOpen === false &&
     receipt.activeJobs === 0
   );
 }
@@ -133,7 +133,7 @@ export async function runWindowsUpdateTransaction(adapter) {
     const drained = await adapter.drainJobs();
     requireEvidence(
       drained?.admissionClosed === true &&
-        drained.admissionOpen !== true &&
+        drained.admissionOpen === false &&
         drained.activeJobs === 0 &&
         scopeMatches(drained, baseline) &&
         releaseMatches(drained, baseline),
