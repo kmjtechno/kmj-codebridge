@@ -699,7 +699,7 @@ export class ProjectFiles {
   // Larger inspection is read-only. Stream the whole bounded file to obtain
   // its raw digest and line count, but never return a partial oversized line.
   // The caller still applies the ordinary content redactor.
-  readLargeRange(relative, startLine, maxLines) {
+  readLargeInspectionRange(relative, startLine, maxLines) {
     const target = this.resolve(relative);
     const fd = fs.openSync(
       target,
@@ -831,7 +831,7 @@ export class ProjectFiles {
     )
       fail("INVALID_RANGE");
     if (this.fileInfo(relative).bytes > MAX_FILE_BYTES)
-      return this.readLargeRange(relative, startLine, maxLines);
+      return this.readLargeInspectionRange(relative, startLine, maxLines);
     const file = this.read(relative);
     const lines = file.content.split("\n");
     const start = Math.min(startLine - 1, lines.length);
