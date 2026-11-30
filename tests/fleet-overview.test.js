@@ -169,3 +169,85 @@ test("invalid ready IDs and no active slots fail closed without false work claim
   assert.deepEqual(next.candidates, []);
   assert.equal(next.workExecutionStarted, false);
 });
+
+test("fleet rollout distinguishes exact signed runtime markers from checkout and unknown state", () => {
+  const commit = "a".repeat(40);
+  const inspect = (device, project, source, revision = commit) => ({
+    ok: true,
+    value: {
+      device,
+      project,
+      connection: "connected",
+      runtimeRevision: { commit: revision, source, secret: "do-not-forward" },
+    },
+  });
+  const lanes = [
+    fleetLane(
+      "a",
+      "p",
+      "READY",
+      ap,
+      capacity,
+      inspect("a", "p", "release-marker"),
+    ),
+    fleetLane(
+      "b",
+      "p",
+      "READY",
+      ap,
+      capacity,
+      inspect("b", "p", "git-detached"),
+    ),
+    fleetLane(
+      "c",
+      "p",
+      "READY",
+      ap,
+      capacity,
+      inspect("c", "p", "release-marker", "b".repeat(40)),
+    ),
+    fleetLane(
+      "d",
+      "p",
+      "READY",
+      ap,
+      capacity,
+      inspect("other", "p", "release-marker"),
+    ),
+    fleetLane(
+      "e",
+      "p",
+      "AGENT_OFFLINE",
+      ap,
+      capacity,
+      inspect("e", "p", "release-marker"),
+    ),
+  ];
+  const rollout = fleetSummary(lanes, 6, {
+    commit,
+    source: "release-marker",
+  }).releaseRollout;
+  assert.equal(rollout.targetRevision, commit);
+  assert.equal(rollout.observedMatching, 1);
+  assert.equal(rollout.partial, true);
+  assert.deepEqual(rollout.observations.map((row) => row.state), [
+    "MATCHING_RELEASE_MARKER",
+    "CHECKOUT_RUNTIME",
+    "DIFFERENT_RELEASE_MARKER",
+    "RUNTIME_UNKNOWN",
+    "OFFLINE_OR_UNREGISTERED",
+  ]);
+  assert.equal(rollout.fleetSignedActivationVerified, false);
+  assert.equal(rollout.automaticUpdateExecutionStarted, false);
+  assert.ok(
+    rollout.observations.every((row) => row.signedActivationVerified === false),
+  );
+  assert.ok(!JSON.stringify(rollout).includes("do-not-forward"));
+  const unknownTarget = fleetSummary(lanes, 5, {
+    commit,
+    source: "git-detached",
+  }).releaseRollout;
+  assert.equal(unknownTarget.targetRevision, null);
+  assert.equal(unknownTarget.observedMatching, 0);
+  assert.equal(unknownTarget.observations[0].state, "TARGET_UNKNOWN");
+});
