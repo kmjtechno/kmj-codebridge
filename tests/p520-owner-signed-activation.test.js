@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import os from "node:os";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { prepareOwnerActivation } from "../scripts/windows/prepare-p520-owner-activation.mjs";
+import {
+  prepareOwnerActivation,
+  verifyInstalledSignedRuntime,
+} from "../scripts/windows/prepare-p520-owner-activation.mjs";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const now = 1800000000;
@@ -95,4 +98,22 @@ test("owner stage rejects wrong key pin, wrong device, missing owner claim and b
   ]) {
     await assert.rejects(() => prepareOwnerActivation(value));
   }
+});
+
+test("activation requires independently pinned release signature and matching installed source", async () => {
+  let networkUsed = false;
+  const untrusted = publicKey.export({ type: "spki", format: "pem" });
+  await assert.rejects(
+    () =>
+      verifyInstalledSignedRuntime({
+        runtime: "C:\\\\KMJ-CodeBridge",
+        revision: "a".repeat(40),
+        releaseKey: untrusted,
+        fetchBytes: async () => {
+          networkUsed = true;
+          throw Error("network must not be reached");
+        },
+      }),
+  );
+  assert.equal(networkUsed, false);
 });
