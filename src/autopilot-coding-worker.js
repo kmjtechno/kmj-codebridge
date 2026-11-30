@@ -525,8 +525,14 @@ export class LocalFirstCodingWorker {
           if (
             capacity.blocked ||
             capacity.constrained ||
+            !Number.isSafeInteger(capacity.effectiveMaxConcurrent) ||
             capacity.effectiveMaxConcurrent < 1 ||
-            capacity.activeJobs > 0
+            !Number.isSafeInteger(capacity.activeJobs) ||
+            !Number.isSafeInteger(capacity.queuedJobs) ||
+            capacity.activeJobs < 0 ||
+            capacity.queuedJobs < 0 ||
+            capacity.activeJobs + capacity.queuedJobs >=
+              capacity.effectiveMaxConcurrent
           )
             continue;
 
@@ -572,8 +578,14 @@ export class LocalFirstCodingWorker {
           if (
             currentCapacity.blocked ||
             currentCapacity.constrained ||
+            !Number.isSafeInteger(currentCapacity.effectiveMaxConcurrent) ||
             currentCapacity.effectiveMaxConcurrent < 1 ||
-            currentCapacity.activeJobs > 0
+            !Number.isSafeInteger(currentCapacity.activeJobs) ||
+            !Number.isSafeInteger(currentCapacity.queuedJobs) ||
+            currentCapacity.activeJobs < 0 ||
+            currentCapacity.queuedJobs < 0 ||
+            currentCapacity.activeJobs + currentCapacity.queuedJobs >=
+              currentCapacity.effectiveMaxConcurrent
           )
             continue;
 
