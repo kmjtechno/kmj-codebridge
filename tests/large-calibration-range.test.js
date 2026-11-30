@@ -15,7 +15,9 @@ function fixture(t) {
 test("large calibration range streams digest but never partial oversized lines", (t) => {
   const { root, files } = fixture(t);
   const name = "project.kjcalib";
-  const data = Buffer.from("first\n" + "x".repeat(13 * 1024 * 1024) + "\nlast\n");
+  const data = Buffer.from(
+    "first\n" + "x".repeat(13 * 1024 * 1024) + "\nlast\n",
+  );
   fs.writeFileSync(path.join(root, name), data);
   const read = files.readRange(name, 1, 3);
   assert.equal(read.bytes, data.length);
@@ -24,6 +26,7 @@ test("large calibration range streams digest but never partial oversized lines",
   assert.equal(read.inspectionOnly, true);
   assert.equal(read.contentTruncated, true);
   assert.equal(read.omittedLines, 1);
+  assert.deepEqual(read.returnedLineNumbers, [1, 3]);
   assert.equal(read.content, "first\nlast");
   assert.equal(files.readRange(name, 3, 1).content, "last");
   assert.throws(() => files.read(name), /FILE_TOO_LARGE/);
