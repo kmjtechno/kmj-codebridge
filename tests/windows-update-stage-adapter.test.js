@@ -77,6 +77,7 @@ const health = {
   admissionOpen: true,
   admissionClosed: false,
   activeJobs: 0,
+  queuedJobs: 0,
 };
 
 function journalFixture(t) {
@@ -183,6 +184,10 @@ test("signed staging refuses ambiguous or contradictory runtime before contactin
     { activeJobs: 1.5 },
     { activeJobs: undefined },
     { activeJobs: -1 },
+    { queuedJobs: -1 },
+    { queuedJobs: undefined },
+    { queuedJobs: 1.5 },
+    { queuedJobs: Number.NaN },
     { admissionOpen: false },
     { admissionOpen: undefined },
     { admissionClosed: true },
@@ -200,6 +205,36 @@ test("signed staging refuses ambiguous or contradictory runtime before contactin
     assert.deepEqual(fs.readFileSync(file), original);
     assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
     assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
+  }
+});
+
+test("authenticated queued work defers signed staging without fetching or mutation", async (t) => {
+  for (const stage of [
+    prepareJournalBoundWindowsStage,
+    prepareJournalBoundWindowsOfflineStage,
+  ]) {
+    const { root, file } = journalFixture(t);
+    fs.mkdirSync(path.join(root, "npm-cache"));
+    const original = fs.readFileSync(file);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await stage(root, () => ({
+        health: { ...health, activeJobs: 0, queuedJobs: 1 },
+        trustedPublicKeyPem: "NO_NETWORK_OR_FEED_SHOULD_BE_ACCESSED",
+      }));
+      assert.equal(result.state, "DEFERRED_QUEUED_JOBS");
+      assert.equal(result.activationAttempted, false);
+      assert.equal(result.protectedStageVerified, false);
+      assert.equal(result.sequence, baseline.active.sequence);
+      assert.equal(result.revision, baseline.active.revision);
+      assert.equal(
+        fs.existsSync(path.join(root, "update-transaction.lock")),
+        false,
+      );
+    }
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
+    assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
+    assert.deepEqual(fs.readdirSync(path.join(root, "npm-cache")), []);
   }
 });
 
