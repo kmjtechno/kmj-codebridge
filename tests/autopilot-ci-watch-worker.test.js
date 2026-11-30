@@ -64,7 +64,7 @@ function fixture(t, overrides = {}) {
     if (String(url).includes("/actions/runs?"))
       return Response.json({
         total_count: overrides.runCount ?? 1,
-        workflow_runs: [
+        workflow_runs: overrides.runs ?? [
           {
             id: 101,
             head_sha: overrides.runSha ?? HEAD,
@@ -79,7 +79,7 @@ function fixture(t, overrides = {}) {
     if (String(url).includes("/actions/runs/101/jobs?"))
       return Response.json({
         total_count: overrides.jobCount ?? 1,
-        jobs: [
+        jobs: overrides.jobs ?? [
           {
             id: 202,
             head_sha: overrides.jobSha ?? HEAD,
@@ -178,6 +178,34 @@ test("incomplete, successful, unrelated, stale or non-push runs are never execut
   ]) {
     const f = fixture(t, options);
     await f.worker.tick();
+    assert.equal(f.journal.state.tasks.length, 0);
+  }
+});
+
+test("duplicate CI runs or jobs cannot enqueue stale automatic repairs", async (t) => {
+  const failedRun = {
+    id: 101,
+    head_sha: HEAD,
+    head_branch: "main",
+    name: "CodeBridge CI",
+    event: "push",
+    status: "completed",
+    conclusion: "failure",
+  };
+  const failedJob = {
+    id: 202,
+    head_sha: HEAD,
+    name: "verify (ubuntu-24.04)",
+    status: "completed",
+    conclusion: "failure",
+  };
+  for (const [options, expectedRequests] of [
+    [{ runCount: 2, runs: [failedRun, { ...failedRun }] }, 1],
+    [{ jobCount: 2, jobs: [failedJob, { ...failedJob }] }, 2],
+  ]) {
+    const f = fixture(t, options);
+    await f.worker.tick();
+    assert.equal(f.calls.length, expectedRequests);
     assert.equal(f.journal.state.tasks.length, 0);
   }
 });
