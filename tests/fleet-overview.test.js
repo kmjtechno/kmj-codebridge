@@ -230,13 +230,16 @@ test("fleet rollout distinguishes exact signed runtime markers from checkout and
   assert.equal(rollout.targetRevision, commit);
   assert.equal(rollout.observedMatching, 1);
   assert.equal(rollout.partial, true);
-  assert.deepEqual(rollout.observations.map((row) => row.state), [
-    "MATCHING_RELEASE_MARKER",
-    "CHECKOUT_RUNTIME",
-    "DIFFERENT_RELEASE_MARKER",
-    "RUNTIME_UNKNOWN",
-    "OFFLINE_OR_UNREGISTERED",
-  ]);
+  assert.deepEqual(
+    rollout.observations.map((row) => row.state),
+    [
+      "MATCHING_RELEASE_MARKER",
+      "CHECKOUT_RUNTIME",
+      "DIFFERENT_RELEASE_MARKER",
+      "RUNTIME_UNKNOWN",
+      "OFFLINE_OR_UNREGISTERED",
+    ],
+  );
   assert.equal(rollout.fleetSignedActivationVerified, false);
   assert.equal(rollout.automaticUpdateExecutionStarted, false);
   assert.ok(

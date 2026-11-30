@@ -9,7 +9,11 @@ const states = [
 ];
 
 const RELEASE_SHA = /^[a-f0-9]{40}$/;
-const RUNTIME_SOURCES = new Set(["release-marker", "git-detached", "git-branch"]);
+const RUNTIME_SOURCES = new Set([
+  "release-marker",
+  "git-detached",
+  "git-branch",
+]);
 
 function safeRuntime(value) {
   return typeof value?.commit === "string" &&
