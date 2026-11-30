@@ -11,8 +11,7 @@ test("importer requests only exact public CodeBridge keyset and verifies root SP
   const raw = spki.subarray(-32);
   const pin = createHash("sha256").update(spki).digest("hex");
   const kid =
-    "cb-license-" +
-    createHash("sha256").update(raw).digest("hex").slice(0, 32);
+    "cb-license-" + createHash("sha256").update(raw).digest("hex").slice(0, 32);
   const now = Date.now();
   const body = {
     product: "KMJ_CODEBRIDGE",
@@ -63,5 +62,8 @@ test("native import remains owner-private and never writes enrollment or restart
   assert.match(source, /PrivateAcl \$target/);
   assert.match(source, /OWNER_PUBLIC_KEYS_SHA256/);
   assert.match(source, /AGENT_RESTARTED=NO/);
-  assert.doesNotMatch(source, /Stop-Process|Restart-Service|Set-Content|\bgit\s+reset\b/i);
+  assert.doesNotMatch(
+    source,
+    /Stop-Process|Restart-Service|Set-Content|\bgit\s+reset\b/i,
+  );
 });
