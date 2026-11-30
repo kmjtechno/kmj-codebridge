@@ -65,6 +65,21 @@ export async function runWindowsUpdateTransaction(adapter) {
       healthy(before, baseline, baseline),
       "WINDOWS_UPDATE_BASELINE_HEALTH_UNVERIFIED",
     );
+    // An unattended tick should leave an authenticated busy runtime alone.
+    // This is only an early deferral, never proof that a later drain is safe.
+    if (
+      before.admissionOpen === true &&
+      before.admissionClosed === false &&
+      Number.isSafeInteger(before.activeJobs) &&
+      before.activeJobs > 0
+    ) {
+      return {
+        state: "DEFERRED_ACTIVE_JOBS",
+        sequence: baseline.sequence,
+        revision: baseline.revision,
+        activationAttempted: false,
+      };
+    }
     const plan = await adapter.inspectSignedFeed(baseline);
     if (
       plan?.state === "CURRENT_ACCEPTED_REVISION" &&

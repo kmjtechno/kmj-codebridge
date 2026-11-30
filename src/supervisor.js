@@ -100,6 +100,8 @@ const MAIN_PLATFORM_AGENT_SERVICE = "kmj-codebridge-kmj-main-platform.service";
 const UPDATE_TIMER = "kmj-codebridge-auto-update.timer";
 const UPDATE_CHECK_SERVICE = "kmj-codebridge-stable-update.service";
 const SIGNED_UPDATE_TIMER = "kmj-codebridge-stable-update.timer";
+const AUTO_RELEASE_TIMER = "kmj-codebridge-auto-release.timer";
+const AUTO_RELEASE_SERVICE = "kmj-codebridge-auto-release.service";
 const PRIVATE_PR322_CI_SERVICE = "kmj-codebridge-private-pr322-ci.service";
 const PRIVATE_PR337_CI_SERVICE = "kmj-codebridge-private-pr337-ci.service";
 const PRIVATE_PR337_CI_EVIDENCE =
@@ -1957,6 +1959,24 @@ export function createSupervisorHandler({
 
     if (request.op === "update_status") {
       exactKeys(request, ["op"]);
+      const releaseTimer = fixedUnitStatus(
+        run,
+        AUTO_RELEASE_TIMER,
+        ["ActiveState", "SubState", "UnitFileState"],
+        { triState: true },
+      );
+      const releaseService = fixedUnitStatus(
+        run,
+        AUTO_RELEASE_SERVICE,
+        [
+          "ActiveState",
+          "SubState",
+          "Result",
+          "ExecMainStatus",
+          "ExecMainExitTimestamp",
+        ],
+        { triState: true },
+      );
       const signedTimer = fixedUnitStatus(
         run,
         SIGNED_UPDATE_TIMER,
@@ -2046,6 +2066,16 @@ export function createSupervisorHandler({
               ["enabled", "enabled-runtime"].includes(
                 signedTimer.unitFileState,
               ),
+          },
+          automaticRelease: {
+            timer: releaseTimer,
+            service: releaseService,
+            checksEnabled:
+              releaseTimer.installed === true &&
+              releaseTimer.activeState === "active" &&
+              releaseTimer.unitFileState === "enabled",
+            liveCutoverVerified: false,
+            updateExecutionStarted: false,
           },
           mainPlatformRefresh,
           mainPlatformAgent,

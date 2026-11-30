@@ -80,3 +80,49 @@ test("only explicit absence of both updaters reports not installed", () => {
   }).runtime;
   assert.equal(runtime.updaterInstalled, false);
 });
+
+test("automatic release pipeline timer is distinct from the signed device updater", async () => {
+  const calls = [];
+  const handle = createSupervisorHandler({
+    run: (command, args) => {
+      calls.push([command, args]);
+      if (args[1] === "kmj-codebridge-auto-release.timer")
+        return "LoadState=loaded\nActiveState=active\nSubState=waiting\nUnitFileState=enabled\n";
+      if (args[1] === "kmj-codebridge-auto-release.service")
+        return "LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStatus=0\n";
+      return "LoadState=not-found\n";
+    },
+    lstat: () => {
+      throw Error("absent");
+    },
+  });
+  const { response } = await handle({ op: "update_status" });
+  assert.equal(response.automaticRelease.checksEnabled, true);
+  assert.equal(response.automaticRelease.service.result, "success");
+  assert.equal(response.automaticRelease.liveCutoverVerified, false);
+  assert.equal(response.automaticRelease.updateExecutionStarted, false);
+  assert.equal(response.signed.available, false);
+  assert.ok(
+    calls
+      .filter(([, args]) => args[1]?.startsWith("kmj-codebridge-auto-release."))
+      .every(
+        ([command, args]) =>
+          command === "/usr/bin/systemctl" && args[0] === "show",
+      ),
+  );
+});
+
+test("unknown auto-release timer never claims unattended rollout is enabled", async () => {
+  const handle = createSupervisorHandler({
+    run: () => {
+      throw Error("unavailable");
+    },
+    lstat: () => {
+      throw Error("absent");
+    },
+  });
+  const { response } = await handle({ op: "update_status" });
+  assert.equal(response.automaticRelease.timer.installed, null);
+  assert.equal(response.automaticRelease.checksEnabled, false);
+  assert.equal(response.automaticRelease.liveCutoverVerified, false);
+});

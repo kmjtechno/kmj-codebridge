@@ -711,3 +711,27 @@ test("unknown runtime cannot authorize recovery restart", async () => {
   assert.equal(calls.includes("recordOutcome"), false);
   assert.equal(calls.includes("resumeJobs"), false);
 });
+
+test("unattended tick defers authenticated active jobs before staging or admission mutation", async () => {
+  const { adapter, calls } = fixture({
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: true,
+      admissionOpen: true,
+      admissionClosed: false,
+      activeJobs: 2,
+    }),
+  });
+  const result = await runWindowsUpdateTransaction(adapter);
+  assert.equal(result.state, "DEFERRED_ACTIVE_JOBS");
+  assert.equal(result.activationAttempted, false);
+  assert.equal(result.revision, baseline.revision);
+  assert.deepEqual(calls, [
+    "withExclusiveLock",
+    "readProtectedBaseline",
+    "readHealth",
+  ]);
+});
