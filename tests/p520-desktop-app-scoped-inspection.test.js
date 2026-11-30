@@ -15,7 +15,6 @@ const source = fs.readFileSync(file, "utf8");
 test(
   "read-only desktop inspection requires a unique owner-session executable window",
   () => {
-
     assert.match(source, /function ApprovedAppWindow\(/);
     assert.match(source, /\$candidates\.Count -eq 1/);
     assert.match(source, /\$_.SessionId -eq \$Session/);
@@ -32,7 +31,6 @@ test(
 test(
   "capture retains no-input and private local-only evidence boundaries",
   () => {
-
     assert.match(
       source,
       /\$again=ApprovedAppWindow \$Path \(AssertInteractive\)/,
@@ -49,7 +47,6 @@ test(
 test(
   "invoke still requires the exact foreground app and reviewed executable digest",
   () => {
-
     assert.match(source, /function TargetWindow\(/);
     assert.match(source, /GetForegroundWindow/);
     assert.match(source, /DESKTOP_FOREGROUND_NOT_APPROVED_TARGET/);
