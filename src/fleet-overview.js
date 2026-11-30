@@ -8,18 +8,35 @@ const states = [
   "cancelled",
 ];
 
+const RELEASE_SHA = /^[a-f0-9]{40}$/;
+const RUNTIME_SOURCES = new Set([
+  "release-marker",
+  "git-detached",
+  "git-branch",
+]);
+
+function safeRuntime(value) {
+  return typeof value?.commit === "string" &&
+    RELEASE_SHA.test(value.commit) &&
+    RUNTIME_SOURCES.has(value.source)
+    ? { commit: value.commit, source: value.source }
+    : null;
+}
+
 export function fleetLane(
   device,
   project,
   connectionStatus,
   autopilot,
   capacity,
+  inspection,
 ) {
   const lane = {
     device,
     project,
     connectionStatus,
     operational: false,
+    runtimeRevision: null,
     taskCounts: null,
     nextReadyTaskId: null,
     availableSlots: null,
@@ -28,6 +45,13 @@ export function fleetLane(
     productionReleaseReadiness: "NOT_EVALUATED",
   };
   if (connectionStatus !== "READY") return lane;
+  if (
+    inspection?.ok === true &&
+    inspection.value?.device === device &&
+    inspection.value?.project === project &&
+    inspection.value?.connection === "connected"
+  )
+    lane.runtimeRevision = safeRuntime(inspection.value.runtimeRevision);
   if (!autopilot?.ok || !capacity?.ok) {
     lane.nextAction = "DIAGNOSE_AGENT_CAPABILITIES";
     return lane;
@@ -111,7 +135,46 @@ function nextWorkHandoff(lanes, deviceSlots, truncated) {
   };
 }
 
-export function fleetSummary(lanes, totalGrants) {
+// A matching release marker is process-reported evidence only, not a
+// signature, native process-identity, installation or restart attestation.
+export function fleetRollout(lanes, totalGrants, gatewayRuntime) {
+  const target = safeRuntime(gatewayRuntime);
+  const revision = target?.source === "release-marker" ? target.commit : null;
+  const observations = lanes.map((lane) => {
+    const observed = safeRuntime(lane.runtimeRevision);
+    let state = "RUNTIME_UNKNOWN";
+    if (lane.connectionStatus !== "READY") state = "OFFLINE_OR_UNREGISTERED";
+    else if (observed?.source && observed.source !== "release-marker")
+      state = "CHECKOUT_RUNTIME";
+    else if (observed && revision)
+      state =
+        observed.commit === revision
+          ? "MATCHING_RELEASE_MARKER"
+          : "DIFFERENT_RELEASE_MARKER";
+    else if (observed) state = "TARGET_UNKNOWN";
+    return {
+      device: lane.device,
+      project: lane.project,
+      state,
+      observedRevision: lane.connectionStatus === "READY" ? observed : null,
+      signedActivationVerified: false,
+    };
+  });
+  const partial = totalGrants > lanes.length;
+  return {
+    targetRevision: revision,
+    targetSource: revision ? "gateway-release-marker" : null,
+    observedMatching: observations.filter(
+      (row) => row.state === "MATCHING_RELEASE_MARKER",
+    ).length,
+    partial,
+    observations,
+    fleetSignedActivationVerified: false,
+    automaticUpdateExecutionStarted: false,
+  };
+}
+
+export function fleetSummary(lanes, totalGrants, gatewayRuntime) {
   // All projects on one agent share its licensed runner; never multiply slots
   // by the number of separately authorized projects on that device.
   const deviceSlots = new Map();
@@ -139,6 +202,7 @@ export function fleetSummary(lanes, totalGrants) {
     ),
     nextWork: nextWorkHandoff(lanes, deviceSlots, totalGrants > lanes.length),
     lanes,
+    releaseRollout: fleetRollout(lanes, totalGrants, gatewayRuntime),
     modeledOnly: false,
     noJobsStarted: true,
     wholeProjectCompletionPercent: null,
