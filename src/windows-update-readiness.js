@@ -7,7 +7,12 @@ const STUDIO_PIPE = "kmj-codebridge-supervisor-p520-studio";
 const STUDIO_PROJECT = "kmj-calibration-studio";
 const HEX40 = /^[a-f0-9]{40}$/;
 
-export function windowsNativeUpdateReadiness(config, revision, identity, observation) {
+export function windowsNativeUpdateReadiness(
+  config,
+  revision,
+  identity,
+  observation,
+) {
   const p520Studio =
     config?.pipeName === STUDIO_PIPE &&
     !config?.agent?.restartTask &&
