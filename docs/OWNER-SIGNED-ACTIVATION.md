@@ -92,3 +92,33 @@ The published production signer on Elite, actual trusted key distribution,
 Windows script parser acceptance, on-device native ACL execution, signed
 runtime rollout, successful authenticated renewal and post-restart
 `execution_capacity` remain distinct production gates.
+
+## Trust-pinned P520 public keyset import
+
+The Elite-side product signing-key initializer in Main Platform PR #1313
+prints only a **public RFC 8410 Ed25519 SPKI SHA-256 fingerprint** after
+successful product-scoped registration. It does not expose a private key.
+Obtain that fingerprint from an independently owner-attested Elite root
+session, never from an unauthenticated HTTP result.
+
+On the existing enrolled P520, the reviewed, signed CodeBridge runtime
+provides \`scripts/windows/IMPORT-P520-OWNER-LICENSE-PUBLIC-KEYS.ps1\`.
+It requires the independently attested exact
+\`-PublicSpkiSha256 <64-lowercase-hex>\` and literal
+\`-Confirm OWNER_APPROVES_PINNED_PUBLIC_KEY_IMPORT\`. The fixed HTTPS
+endpoint \`https://kmjtechno.com/api/v1/codebridge/license-keys\` is fetched
+with the existing public IPv4 DNS-pinned downloader, without redirects.
+The importer verifies product \`KMJ_CODEBRIDGE\`, Ed25519 type, active
+finite-validity key window, deterministic \`cb-license-\` key ID, canonical
+base64url public key and matching out-of-band SPKI digest. It stores
+only the matching public PEM in a private NTFS owner-only file, with
+exclusive no-overwrite staging and SHA-256 receipt.
+
+The import deliberately does **not** grant any license, issue a lease,
+modify the existing agent config or gateway token, restart the Studio app
+or bypass the required signed-runtime acceptance. It outputs
+\`OWNER_PUBLIC_KEYS_SHA256\` as the local keyset JSON digest. Supply this
+digest to the separately reviewed
+\`ENABLE-P520-OWNER-SIGNED-ENTITLEMENT.ps1\` only after all Elite
+renewal-service and Windows signed-runtime proofs pass. Existing key files
+must be reviewed and rotated explicitly; the importer never overwrites them.
