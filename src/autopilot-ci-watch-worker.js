@@ -43,7 +43,9 @@ function matchesFailedRun(data, config, identity) {
     data.total_count < 0 ||
     data.total_count > MAX_RUNS ||
     data.workflow_runs.length !== data.total_count ||
-    data.workflow_runs.some((run) => !Number.isSafeInteger(run?.id) || run.id < 1) ||
+    data.workflow_runs.some(
+      (run) => !Number.isSafeInteger(run?.id) || run.id < 1,
+    ) ||
     new Set(data.workflow_runs.map((run) => run.id)).size !== data.total_count
   )
     return null;
