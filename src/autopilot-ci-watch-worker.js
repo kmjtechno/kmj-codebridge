@@ -92,8 +92,7 @@ function matchesFailedJob(data, name, head) {
       job.steps.length > 0 &&
       job.steps.length <= 100 &&
       job.steps.some(
-        (step) =>
-          step?.status === "completed" && step.conclusion === "failure",
+        (step) => step?.status === "completed" && step.conclusion === "failure",
       ),
   );
 }
