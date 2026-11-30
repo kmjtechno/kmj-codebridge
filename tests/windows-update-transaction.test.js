@@ -21,6 +21,31 @@ const plan = {
   archiveBytes: 2048,
 };
 
+function drainEvidence() {
+  const token = "12345678-1234-1234-1234-123456789abc";
+  const agentOwner = "23456789-1234-1234-1234-123456789abc";
+  const pid = 1234;
+  return {
+    drainRequest: { schema: 1, phase: "drain", token },
+    drainReceipt: {
+      schema: 1,
+      token,
+      pid,
+      agentOwner,
+      cooperativeIdle: true,
+      nativeActivationVerified: false,
+    },
+    nativeEvidence: {
+      processIdentityVerified: true,
+      freshObservationVerified: true,
+      protectedControlFilesVerified: true,
+      agentLockVerified: true,
+      pid,
+      agentOwner,
+    },
+  };
+}
+
 function fixture(overrides = {}, { initialIdle = false } = {}) {
   const calls = [];
   let active = baseline;
@@ -54,6 +79,7 @@ function fixture(overrides = {}, { initialIdle = false } = {}) {
     drainJobs: async () => {
       admissionClosed = true;
       return {
+        ...drainEvidence(),
         ...active,
         device: baseline.device,
         project: baseline.project,
@@ -966,5 +992,51 @@ test("initial unknown or contradictory admission prevents any staging", async ()
       "readProtectedBaseline",
       "readHealth",
     ]);
+  }
+});
+
+test("uncorrelated drain evidence prevents sequence reservation", async () => {
+  const valid = drainEvidence();
+  for (const evidence of [
+    {},
+    { ...valid, drainReceipt: { ...valid.drainReceipt, pid: 4321 } },
+    {
+      ...valid,
+      drainReceipt: { ...valid.drainReceipt, nativeActivationVerified: true },
+    },
+    {
+      ...valid,
+      nativeEvidence: { ...valid.nativeEvidence, agentLockVerified: false },
+    },
+    {
+      ...valid,
+      nativeEvidence: {
+        ...valid.nativeEvidence,
+        protectedControlFilesVerified: false,
+      },
+    },
+    {
+      ...valid,
+      nativeEvidence: {
+        ...valid.nativeEvidence,
+        freshObservationVerified: false,
+      },
+    },
+  ]) {
+    const { adapter, calls } = fixture({
+      drainJobs: async () => ({
+        ...baseline,
+        ...evidence,
+        admissionClosed: true,
+        admissionOpen: false,
+        activeJobs: 0,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_DRAIN_EVIDENCE_UNVERIFIED/,
+    );
+    assert.equal(calls.includes("reserveSequence"), false);
+    assert.equal(calls.includes("activatePreparedCandidate"), false);
   }
 });
