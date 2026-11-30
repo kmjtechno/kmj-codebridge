@@ -78,7 +78,7 @@ function fixture(t, overrides = {}) {
       });
     if (String(url).includes("/actions/runs/101/jobs?"))
       return Response.json({
-        total_count: 1,
+        total_count: overrides.jobCount ?? 1,
         jobs: [
           {
             id: 202,
@@ -170,6 +170,11 @@ test("incomplete, successful, unrelated, stale or non-push runs are never execut
     { jobSha: "b".repeat(40) },
     { jobConclusion: "success" },
     { runCount: 11 },
+    { runCount: 2 },
+    { runCount: 0 },
+    { jobCount: 2 },
+    { jobCount: 0 },
+    { jobCount: 51 },
   ]) {
     const f = fixture(t, options);
     await f.worker.tick();

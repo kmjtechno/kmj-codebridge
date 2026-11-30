@@ -5,7 +5,14 @@ import { pathToFileURL } from "node:url";
 
 const CORE_TESTS = ["desktop-smoke", "independent-engine", "media-control"];
 const MEASURED_TESTS = ["measured-fisheye", "measured-surface"];
-const OFFLINE_TESTS = [...CORE_TESTS, ...MEASURED_TESTS];
+const RELEASE_TESTS = [
+  "camera-login-store",
+  "measured-surface-replay",
+  "recovery-storage",
+  "shared-surface-solver",
+  "shipping-camera-vault",
+];
+const OFFLINE_TESTS = [...CORE_TESTS, ...MEASURED_TESTS, ...RELEASE_TESTS];
 
 export function classifyStudioTestInventory(inventory) {
   const reject = () => {
@@ -19,7 +26,8 @@ export function classifyStudioTestInventory(inventory) {
     CORE_TESTS.some((name) => !names.includes(name))
   )
     reject();
-  // CTest can exit zero even when a required test is disabled or skipped.
+  // CTest can exit zero for disabled, skipped, or expected-failure tests.
+  // Do not admit regex overrides that can ignore a failing exit status.
   for (const test of inventory.tests) {
     const properties = test.properties ?? [];
     if (!Array.isArray(properties)) reject();
@@ -29,6 +37,8 @@ export function classifyStudioTestInventory(inventory) {
           !property ||
           typeof property.name !== "string" ||
           (property.name === "DISABLED" && property.value !== false) ||
+          (property.name === "WILL_FAIL" && property.value !== false) ||
+          property.name === "PASS_REGULAR_EXPRESSION" ||
           property.name === "SKIP_RETURN_CODE" ||
           property.name === "SKIP_REGULAR_EXPRESSION",
       )
@@ -38,7 +48,24 @@ export function classifyStudioTestInventory(inventory) {
   const measured = MEASURED_TESTS.filter((name) => names.includes(name));
   if (measured.length !== 0 && measured.length !== MEASURED_TESTS.length)
     reject();
+  const release = RELEASE_TESTS.filter((name) => names.includes(name));
+  if (
+    release.length !== 0 &&
+    (release.length !== RELEASE_TESTS.length ||
+      measured.length !== MEASURED_TESTS.length)
+  )
+    reject();
+  if (release.length === RELEASE_TESTS.length) return "FULL_RELEASE_INVENTORY";
   return measured.length === 0 ? "NOT_REGISTERED" : "REGISTERED";
+}
+
+// Only the complete named 10-test offline inventory can satisfy the profile
+// advertised as "full". The 3 legacy tests remain useful for smoke checks,
+// but must never produce an exact-head full QA success result.
+export function requireStudioFullReleaseInventory(coverage) {
+  if (coverage !== "FULL_RELEASE_INVENTORY")
+    throw new Error("STUDIO_QA_FULL_RELEASE_INVENTORY_REQUIRED");
+  return 10;
 }
 
 // First-party bounded job, invoked only through the exact-head Studio profile.
@@ -129,7 +156,7 @@ function main() {
     if (stage.name === "ctest") {
       const inventory = spawnSync(
         ctest,
-        [...stage.args, "--show-only=json-v1"],
+        [...stage.args.slice(0, -2), "--show-only=json-v1"],
         {
           cwd,
           env,
@@ -144,7 +171,15 @@ function main() {
       const coverage = classifyStudioTestInventory(
         JSON.parse(inventory.stdout),
       );
-      console.log("STUDIO_EXACT_QA_MEASURED=" + coverage);
+      console.log(
+        "STUDIO_EXACT_QA_MEASURED=" +
+          (coverage === "FULL_RELEASE_INVENTORY" ? "REGISTERED" : coverage),
+      );
+      console.log("STUDIO_EXACT_QA_INVENTORY=" + coverage);
+      console.log("STUDIO_EXACT_QA_REQUIRED_TESTS=10");
+      // Refuse 3/10 or 5/10 before executing CTest, even when -R and
+      // --no-tests=error would otherwise let a subset return exit 0.
+      requireStudioFullReleaseInventory(coverage);
     }
     const result = spawnSync(stage.command, stage.args, {
       cwd,
@@ -161,6 +196,7 @@ function main() {
     console.log("STUDIO_EXACT_QA_STAGE_PASS=" + stage.name);
   }
   console.log("STUDIO_EXACT_QA=PASS");
+  console.log("CALIBRATION_RELEASE_APPROVED=NO");
 }
 
 if (

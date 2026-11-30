@@ -25,9 +25,11 @@ import {
   FAILURE_CLASSES,
 } from "./offsite-diagnostic-policy.js";
 import { WRITER_IDENTITY_INSPECT_CONFIRMATION } from "./main-platform-writer-identity-policy.js";
+import { validateReceiptReadback } from "./main-platform-receipt-readback-policy.js";
 import { redact } from "./jobs.js";
 import { VERSION } from "./version.js";
 import { runtimeRevision } from "./runtime-revision.js";
+import { inspectDevelopmentReadiness } from "./development-readiness.js";
 import { observeSupervisorSocket } from "./supervisor-socket-observation.js";
 import { selectSkillPacks } from "./skill-packs.js";
 import {
@@ -614,6 +616,8 @@ function toolRisk(name, definition) {
   )
     return "DEPLOY";
   if (
+    name === "supervisor_main_platform_public_receipt_refresh" ||
+    name === "supervisor_main_platform_recovery_receipt_refresh" ||
     name === "supervisor_development_ci_start" ||
     name === "supervisor_main_platform_offsite_diagnostic" ||
     name === "supervisor_main_platform_writer_identity_inspect"
@@ -2108,6 +2112,47 @@ export const definitions = {
     input: scoped,
     access: "read",
   },
+  supervisor_main_platform_public_receipt_refresh_status: {
+    title: "Inspect fixed Elite public receipt refresh readiness",
+    description:
+      "Read fixed signed service readiness and last unit exit. Not a receipt or production approval.",
+    input: scoped,
+    access: "read",
+  },
+  supervisor_main_platform_public_receipt_refresh: {
+    title: "Refresh exact-stage public receipts on Elite",
+    description:
+      "Start only the owner-installed attested fixed unit to probe staged main and staging-approved and refresh two public HTTP receipts. No caller commands, paths, SHA, shell, approval or production activation. Accepted is not a completed refresh.",
+    input: {
+      ...scoped,
+      confirmation: z.literal("REFRESH_FIXED_PUBLIC_RECEIPTS"),
+    },
+    access: "execute",
+  },
+  supervisor_main_platform_recovery_receipt_refresh_status: {
+    title: "Inspect fixed Elite recovery receipt refresh readiness",
+    description:
+      "Read fixed signed service readiness and last unit exit. Not a receipt or production approval.",
+    input: scoped,
+    access: "read",
+  },
+  supervisor_main_platform_recovery_receipt_refresh: {
+    title: "Refresh exact-stage recovery receipts on Elite",
+    description:
+      "Start the owner-installed attested fixed recovery unit to verify immutable candidate and predecessor, rehash existing backup witness, run isolated restore and migration rehearsal as needed, refresh receipts, and inspect protected approval prerequisites. No caller commands, paths, SHA, shell, approval write, or activation. Accepted is not completed or verified.",
+    input: {
+      ...scoped,
+      confirmation: z.literal("REFRESH_FIXED_RECOVERY_RECEIPTS"),
+    },
+    access: "execute",
+  },
+  supervisor_main_platform_receipt_readback: {
+    title: "Read exact protected Elite release receipt freshness",
+    description:
+      "Read fixed root-owned candidate receipt freshness and observed staging HTTPS identity. Returns only bounded categorical evidence, never an approval, raw receipt, activation or caller-selected command.",
+    input: scoped,
+    access: "read",
+  },
   supervisor_main_platform_mail_health: {
     title: "Inspect redacted Elite Postfix mail health",
     description:
@@ -2569,6 +2614,51 @@ export function createDispatcher(
           doctorSupervisorRpcFailure = safeSupervisorRpcFailure(error);
         }
       }
+      let developmentReadiness = null;
+      if (name === "connection_doctor") {
+        const scope = { device: config.id, project: p.id };
+        const read = async (tool) => {
+          try {
+            return {
+              ok: true,
+              value: await dispatchCore(tool, scope, permissions),
+            };
+          } catch {
+            return { ok: false };
+          }
+        };
+        const [commands, capacity, workers, browser] = await Promise.all([
+          read("list_project_commands"),
+          read("execution_capacity"),
+          read("autopilot_worker_runtime_status"),
+          read("browser_runtime_status"),
+        ]);
+        const entitlement = licenseProvider();
+        const granted = (access) =>
+          permissions.includes(access) && entitlement.features.includes(access);
+        developmentReadiness = inspectDevelopmentReadiness({
+          project: p.id,
+          platform: process.platform,
+          writable: p.writable,
+          executeGranted: granted("execute"),
+          writeGranted: granted("write"),
+          revision: runtimeRevision(),
+          supervisorVerified: doctorSupervisorVerified,
+          windowsSupervisor: doctorWindowsSupervisorStatus,
+          commands,
+          capacity,
+          workers,
+          browser,
+          pinnedPowerShellVariants: Object.values(p.commands ?? {}).reduce(
+            (count, profile) =>
+              count +
+              Object.values(profile.variants).filter(
+                (variant) => variant.powershellScript !== undefined,
+              ).length,
+            0,
+          ),
+        });
+      }
       return {
         device: config.id,
         project: p.id,
@@ -2589,6 +2679,7 @@ export function createDispatcher(
         runtimeRevision: runtimeRevision(),
         ...(name === "connection_doctor"
           ? {
+              developmentReadiness,
               modelUsageStatus: {
                 scope: "device_project_current_agent_process",
                 lastVerifiedInvocation: lastModelUsage.get(p.id) ?? null,
@@ -3944,6 +4035,56 @@ export function createDispatcher(
         op: "main_platform_backup_inventory",
       });
     }
+    if (
+      name === "supervisor_main_platform_public_receipt_refresh_status" ||
+      name === "supervisor_main_platform_public_receipt_refresh"
+    ) {
+      if (
+        a.project !== "kmj-main-platform" ||
+        config.id !== "kmj-elite-main-platform" ||
+        !p.writable
+      )
+        fail("ACCESS_DENIED");
+      if (name === "supervisor_main_platform_public_receipt_refresh_status")
+        return await supervisor.request({
+          op: "main_platform_public_receipt_refresh_status",
+        });
+      return await supervisor.request({
+        op: "main_platform_public_receipt_refresh",
+        confirmation: a.confirmation,
+      });
+    }
+    if (
+      name === "supervisor_main_platform_recovery_receipt_refresh_status" ||
+      name === "supervisor_main_platform_recovery_receipt_refresh"
+    ) {
+      if (
+        a.project !== "kmj-main-platform" ||
+        config.id !== "kmj-elite-main-platform" ||
+        !p.writable
+      )
+        fail("ACCESS_DENIED");
+      if (name === "supervisor_main_platform_recovery_receipt_refresh_status")
+        return await supervisor.request({
+          op: "main_platform_recovery_receipt_refresh_status",
+        });
+      return await supervisor.request({
+        op: "main_platform_recovery_receipt_refresh",
+        confirmation: a.confirmation,
+      });
+    }
+    if (name === "supervisor_main_platform_receipt_readback") {
+      if (
+        a.project !== "kmj-main-platform" ||
+        config.id !== "kmj-elite-main-platform" ||
+        !p.writable
+      )
+        fail("ACCESS_DENIED");
+      const result = await supervisor.request({
+        op: "main_platform_receipt_readback",
+      });
+      return { response: validateReceiptReadback(result) };
+    }
     if (name === "supervisor_main_platform_mail_health") {
       if (
         a.project !== "kmj-main-platform" ||
@@ -3956,8 +4097,14 @@ export function createDispatcher(
       });
       // Trust is verified at this boundary too. Never reflect unknown
       // privileged provider fields even if the Supervisor is misconfigured.
-      const raw = result?.response;
-      if (raw?.schema !== "KMJ_ELITE_MAIL_HEALTH_V1")
+      // supervisorRequest returns the socket wire body's result, not the
+      // internal handler envelope { response, afterSend }.
+      const raw = result;
+      if (
+        raw?.schema !== "KMJ_ELITE_MAIL_HEALTH_V1" ||
+        raw?.mode !== "READ_ONLY" ||
+        raw?.scope !== "kmj-main-platform"
+      )
         fail("SUPERVISOR_RECEIPT_INVALID");
       const validCount = (n, maximum = 100000) =>
         Number.isSafeInteger(n) && n >= 0 && n <= maximum ? n : null;
@@ -4494,6 +4641,7 @@ export function createDispatcher(
         commands: [
           ...Object.entries(p.commands ?? {}).map(([id, profile]) => ({
             id,
+            invocationTool: "ide_run_project_task",
             category: profile.category,
             description: profile.description,
             risk: commandRisk(profile.category),
@@ -4510,6 +4658,7 @@ export function createDispatcher(
             ? [
                 {
                   id: "browser_public_qa",
+                  invocationTool: "run_project_command",
                   category: "build",
                   description:
                     "Start fixed-origin anonymous Chrome QA via the existing run_project_command tool. Nine private screenshots and SHA-256 receipts; no arbitrary URL, login, shell, or sandbox bypass.",
@@ -4519,6 +4668,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_ui_deps",
+                  invocationTool: "run_project_command",
                   category: "build",
                   description:
                     "Explicitly install SHA-pinned frontend dependencies into the private Main Platform CI worktree. Uses committed apps/platform/package-lock.json, ignores npm lifecycle scripts and never modifies the shared checkout.",
@@ -4528,6 +4678,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_php_deps",
+                  invocationTool: "run_project_command",
                   category: "build",
                   description:
                     "Explicit, SHA-pinned PHP Composer install (ci), Wayfinder route generation (routes) or the Laravel test suite (test) in the same private Main Platform CI worktree. Fixed argv; tests use a fixed in-memory SQLite testing env. No Composer plugins/scripts, no production env/DB or shared checkout.",
@@ -4547,6 +4698,7 @@ export function createDispatcher(
             ? [
                 {
                   id: "main_platform_offsite_status",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Read fixed KMJ-elite backup and health service/timer status via the approved root supervisor; no file contents, SSH access, transfer, restore, or release approval.",
@@ -4556,6 +4708,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_local_backup_evidence",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Read fixed root-only local daily PGDMP and age cipher/sidecar freshness via Supervisor, no shell/argv or production changes; never proves remote restore or health unit success.",
@@ -4565,6 +4718,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_backup_inventory",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Fixed read-only daily/vault inventory, orphan classification, retention PREVIEW and health unit status. No delete, backup, shell, secrets, restore proof or owner approval.",
@@ -4574,6 +4728,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_health_unit_receipt",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Read only the exact health-check systemd unit invocation result and journal success marker; never prints log lines, runs a service or claims the timer triggered.",
@@ -4583,6 +4738,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_offsite_diagnostic",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Explicitly run the fixed, root-owned SHA-pinned READ-ONLY exit-255 journal classifier via Supervisor. Requires the exact confirmation variant and execute permission; only fixed failure classes returned. No raw journal, SSH, keys, backup, restore or release approval.",
@@ -4592,6 +4748,7 @@ export function createDispatcher(
                 },
                 {
                   id: "main_platform_writer_identity_inspect",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Exact root-owned SHA-pinned read-only production FPM listener and writer identity diagnostic via trusted Supervisor. Requires execute grant and literal owner confirmation; no arbitrary path, shell, PID, port, release, permissions or broker start.",
@@ -4608,6 +4765,7 @@ export function createDispatcher(
             ? [
                 {
                   id: "cloudos_host_storage_audit",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Read fixed Google VPS disk and CloudOS service sizes without sudo, file changes, arbitrary shell, or production release credit.",
@@ -4617,6 +4775,7 @@ export function createDispatcher(
                 },
                 {
                   id: "cloudos_n2_guest_readiness",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Fixed N2/KVM/guest tools inspection without sudo, arbitrary commands, VM starts or release credit.",
@@ -4634,6 +4793,7 @@ export function createDispatcher(
             ? [
                 {
                   id: "cloudos_origin_https_audit",
+                  invocationTool: "run_project_command",
                   category: "inspect",
                   description:
                     "Check exact CloudOS loopback API and trusted SNI HTTPS on KMJ-elite without Nginx, TLS or production changes.",
@@ -4650,6 +4810,7 @@ export function createDispatcher(
             ? [
                 {
                   id: "cloudos_release_qa",
+                  invocationTool: "run_project_command",
                   category: "build",
                   description:
                     "Run CloudOS Python regression tests only in a detached, immutable-HEAD Git worktree; never the dirty shared checkout. This is NOT production release-gate credit.",

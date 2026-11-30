@@ -38,7 +38,11 @@ export function classifyWindowsUpdateRecovery(value, evidence) {
     return result(
       active ? "ROLLBACK_HEALTH_OBSERVED" : "ACTIVE_RUNTIME_MISMATCH",
     );
-  if (evidence.admissionClosed !== true || evidence.activeJobs !== 0)
+  if (
+    evidence.admissionClosed !== true ||
+    evidence.admissionOpen === true ||
+    evidence.activeJobs !== 0
+  )
     return result("PENDING_ADMISSION_UNVERIFIED");
   if (active) return result("PENDING_PREVIOUS_RUNTIME_OBSERVED");
   if (!sameRelease(evidence, journal.candidate))

@@ -250,9 +250,24 @@ export class IsolatedRepairWorker {
       try {
         const entitlement = this.licenseProvider();
         if (!entitlement.features.includes("execute")) continue;
-        this.runner.maxConcurrent = entitlement.limits.concurrent_jobs;
+        const limit = entitlement.limits.concurrent_jobs;
+        if (!Number.isSafeInteger(limit) || limit < 1) continue;
+        this.runner.maxConcurrent = limit;
         const capacity = this.runner.capacity(project.root);
-        if (capacity.blocked || capacity.constrained || capacity.activeJobs > 0)
+        // Independent private repair lanes may run alongside unrelated work
+        // only inside measured capacity and the signed concurrency limit.
+        // Never queue another job behind full slots or resource pressure.
+        if (
+          capacity.blocked ||
+          capacity.constrained ||
+          !Number.isSafeInteger(capacity.effectiveMaxConcurrent) ||
+          !Number.isSafeInteger(capacity.activeJobs) ||
+          !Number.isSafeInteger(capacity.queuedJobs) ||
+          capacity.activeJobs < 0 ||
+          capacity.queuedJobs < 0 ||
+          capacity.activeJobs + capacity.queuedJobs >=
+            Math.min(limit, capacity.effectiveMaxConcurrent)
+        )
           continue;
       } catch {
         continue;

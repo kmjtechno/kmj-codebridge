@@ -31,7 +31,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 RELEASE_FILE = "owner_elite_release.py"
-RELEASE_SHA256 = "e11e9d463d432bb0f2fbbc5b0eededbfb554e0f71653dad8d005c3d16f3aafd3"
+RELEASE_SHA256 = "4e82dadcc9ecb25a3cbf22f748d072735c49e381e876ce4d8e01a548c8e25c06"
 STATE_DIR = pathlib.Path("/var/lib/kmj-codebridge-release")
 STATE = STATE_DIR / "auto-release-state.json"
 DISABLED = pathlib.Path("/etc/kmj-codebridge-release/auto-release.disabled")

@@ -28,9 +28,11 @@ test(
     );
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /STUDIO_REVIEWED_ARCHIVE_TREE_SELFTEST=PASS/);
     assert.match(result.stdout, /STUDIO_NODE_TRANSPORT_SELFTEST=PASS/);
     assert.match(result.stdout, /STUDIO_EXACT_PROFILE_SELFTEST=PASS/);
     assert.match(result.stdout, /STUDIO_PACKAGE_PROFILE_SELFTEST=PASS/);
+    assert.match(result.stdout, /STUDIO_PWSH7_PROFILE_SELFTEST=PASS/);
     assert.match(result.stdout, /STUDIO_DESKTOP_PROFILE_SELFTEST=PASS/);
     assert.match(result.stdout, /STUDIO_DESKTOP_CAPTURE_PROFILE_SELFTEST=PASS/);
     assert.match(result.stdout, /STUDIO_SUPERVISOR_SCHEMA_SELFTEST=PASS/);

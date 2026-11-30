@@ -26,6 +26,17 @@ import {
 import { mainPlatformLocalBackupEvidence } from "./main-platform-local-backup-evidence.js";
 import { mainPlatformBackupInventory } from "./main-platform-backup-inventory.js";
 import { aggregateEliteMailHealth } from "./main-platform-mail-health.js";
+import { runReceiptReadback } from "./main-platform-receipt-readback-policy.js";
+import {
+  attestPublicReceiptRefresh,
+  PUBLIC_REFRESH_CONFIRMATION,
+  PUBLIC_REFRESH_UNIT,
+} from "./main-platform-public-receipt-refresh-policy.js";
+import {
+  attestRecoveryReceiptRefresh,
+  RECOVERY_REFRESH_CONFIRMATION,
+  RECOVERY_REFRESH_UNIT,
+} from "./main-platform-recovery-refresh-policy.js";
 
 const SERVICES = {
   agent: "kmj-codebridge-agent.service",
@@ -1721,9 +1732,52 @@ export function createSupervisorHandler({
     if (
       (profile === ELITE_CLOUDOS_SUPERVISOR_PROFILE ||
         profile === ELITE_DEV_SUPERVISOR_PROFILE) &&
-      !ELITE_CLOUDOS_READONLY_OPERATIONS.has(request.op)
+      !ELITE_CLOUDOS_READONLY_OPERATIONS.has(request.op) &&
+      !(
+        profile === ELITE_DEV_SUPERVISOR_PROFILE &&
+        request.op === "update_status"
+      )
     )
       fail("SUPERVISOR_OPERATION_NOT_ALLOWED");
+
+    // The dedicated Elite development socket may observe only the common
+    // signed updater's fixed unit states. It cannot start it or read any
+    // Main Platform config, private CI evidence, paths or journal.
+    if (
+      profile === ELITE_DEV_SUPERVISOR_PROFILE &&
+      request.op === "update_status"
+    ) {
+      exactKeys(request, ["op"]);
+      const timer = fixedUnitStatus(
+        run,
+        SIGNED_UPDATE_TIMER,
+        ["ActiveState", "SubState", "UnitFileState"],
+        { triState: true },
+      );
+      const service = fixedUnitStatus(
+        run,
+        UPDATE_CHECK_SERVICE,
+        ["ActiveState", "SubState", "Result", "ExecMainStatus"],
+        { triState: true },
+      );
+      return {
+        response: {
+          scope: "ELITE_DEV_SHARED_SIGNED_UPDATER_READ_ONLY",
+          signed: {
+            available: timer.installed === true && service.installed === true,
+            timer,
+            service,
+            checksRunning:
+              timer.installed === true && timer.activeState === "active",
+            checksEnabled:
+              timer.installed === true &&
+              ["enabled", "enabled-runtime"].includes(timer.unitFileState),
+          },
+          developmentAgentTargetVerified: false,
+          updateExecutionAllowed: false,
+        },
+      };
+    }
 
     if (request.op === "status") {
       exactKeys(request, ["op", "service"]);
@@ -2179,6 +2233,59 @@ export function createSupervisorHandler({
       }
     }
 
+    if (request.op === "main_platform_public_receipt_refresh_status") {
+      exactKeys(request, ["op"]);
+      return { response: attestPublicReceiptRefresh({ run, lstat, readFile }) };
+    }
+    if (request.op === "main_platform_public_receipt_refresh") {
+      exactKeys(request, ["op", "confirmation"]);
+      if (request.confirmation !== PUBLIC_REFRESH_CONFIRMATION)
+        fail("INVALID_SUPERVISOR_REQUEST");
+      if (!attestPublicReceiptRefresh({ run, lstat, readFile }).ready)
+        fail("SUPERVISOR_PUBLIC_RECEIPT_REFRESH_NOT_READY");
+      return {
+        response: {
+          accepted: true,
+          receiptRefreshVerified: false,
+          productionActivation: false,
+        },
+        afterSend: () => {
+          if (attestPublicReceiptRefresh({ run, lstat, readFile }).ready)
+            start(PUBLIC_REFRESH_UNIT);
+        },
+      };
+    }
+    if (request.op === "main_platform_recovery_receipt_refresh_status") {
+      exactKeys(request, ["op"]);
+      return {
+        response: attestRecoveryReceiptRefresh({ run, lstat, readFile }),
+      };
+    }
+    if (request.op === "main_platform_recovery_receipt_refresh") {
+      exactKeys(request, ["op", "confirmation"]);
+      if (request.confirmation !== RECOVERY_REFRESH_CONFIRMATION)
+        fail("INVALID_SUPERVISOR_REQUEST");
+      if (!attestRecoveryReceiptRefresh({ run, lstat, readFile }).ready)
+        fail("SUPERVISOR_RECOVERY_RECEIPT_REFRESH_NOT_READY");
+      return {
+        response: {
+          accepted: true,
+          receiptRefreshVerified: false,
+          approvalMutation: false,
+          productionActivation: false,
+        },
+        afterSend: () => {
+          if (attestRecoveryReceiptRefresh({ run, lstat, readFile }).ready)
+            start(RECOVERY_REFRESH_UNIT);
+        },
+      };
+    }
+    if (request.op === "main_platform_receipt_readback") {
+      exactKeys(request, ["op"]);
+      return {
+        response: runReceiptReadback({ run, lstat, readFile, readdir }),
+      };
+    }
     if (request.op === "main_platform_production_status") {
       exactKeys(request, ["op"]);
       return { response: productionReleaseState() };
