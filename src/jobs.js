@@ -430,10 +430,19 @@ export class JobRunner {
       blockReason === null &&
       (memoryFreeRatio < CONSTRAINED_MEMORY_RATIO ||
         loadPerCpu >= CONSTRAINED_LOAD_PER_CPU);
-    const configuredMaxConcurrent = Math.max(
+    const resourceOnly = this.maxConcurrent === Number.MAX_SAFE_INTEGER;
+    // A commercial unlimited grant is not permission to exhaust the machine.
+    // Count existing workers plus conservative headroom for new workers.
+    const memorySlots = Math.max(
       1,
-      Math.floor(boundedNonNegative(this.maxConcurrent, 1)),
+      this.active.size +
+        Math.floor(
+          Math.max(0, freeMemoryBytes - 2 * 1024 ** 3) / (512 * 1024 ** 2),
+        ),
     );
+    const configuredMaxConcurrent = resourceOnly
+      ? Math.max(1, Math.min(cpuCount, memorySlots))
+      : Math.max(1, Math.floor(boundedNonNegative(this.maxConcurrent, 1)));
     const effectiveMaxConcurrent = blockReason
       ? 0
       : constrained
@@ -445,6 +454,7 @@ export class JobRunner {
       blockReason,
       constrained,
       configuredMaxConcurrent,
+      ...(resourceOnly ? { commercialConcurrencyUnlimited: true } : {}),
       effectiveMaxConcurrent,
       activeJobs: this.active.size,
       queuedJobs: this.pending.size,
