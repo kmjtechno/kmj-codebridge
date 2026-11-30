@@ -116,11 +116,10 @@ and authentic detached signatures of the ten committed releases. They do
 **not** prove private-key custody, live origin feed publication, health check,
 rollback readiness or production auto-updater enablement.
 
-
 ## Fixed P520 Studio public trust bootstrap (source only)
 
 The existing private Windows Owner activation helper requires
-\`trusted-stable-release-key.pem\`. To avoid exporting a *private* release
+\`trusted-stable-release-key.pem\`. To avoid exporting a _private_ release
 signing key or installing arbitrary unverified network trust, the reviewed
 \`IMPORT-P520-TRUSTED-STABLE-RELEASE-KEY.ps1\` imports **only** the exact
 public-only PEM previously exported from the protected Elite root
