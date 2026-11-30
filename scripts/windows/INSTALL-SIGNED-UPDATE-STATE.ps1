@@ -11,7 +11,8 @@ param(
   [switch]$PrepareWorkspace,
   [string]$InspectCandidate = '',
   [switch]$InspectJournal,
-  [string]$ExpectedJournalSha256 = ''
+  [string]$ExpectedJournalSha256 = '',
+  [switch]$FlushJournal
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -125,15 +126,28 @@ function Assert-StageTree([IO.DirectoryInfo]$Candidate) {
 # Hash the exact bounded journal stream while excluding concurrent writers
 # and deletes. The caller still owns the transaction lock and must verify
 # content schema and independent power-loss durability. A hash is not either.
-function Assert-JournalSnapshot([IO.FileInfo]$Journal, [string]$Expected) {
+function Assert-JournalSnapshot([IO.FileInfo]$Journal, [string]$Expected,
+    [bool]$FlushToDisk = $false) {
   $Journal.Refresh()
   if (-not $Journal.Exists -or $Journal.Length -lt 1 -or
       $Journal.Length -gt 1048576 -or
       ($Journal.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'WINDOWS_UPDATE_JOURNAL_FILE_UNTRUSTED'
   }
+  $access = [IO.FileAccess]::Read
+  $share = [IO.FileShare]::Read
+  if ($FlushToDisk) {
+    # A native flush is only allowed while the transaction's protected
+    # exclusive lock is present. It never creates or removes that lock.
+    $lock = [IO.DirectoryInfo]::new([IO.Path]::Combine(
+      $Journal.Directory.FullName, 'update-transaction.lock'))
+    Assert-PlainDirectoryChain $lock
+    Assert-StageObjectAcl (Get-Acl -LiteralPath $lock.FullName)
+    $access = [IO.FileAccess]::ReadWrite
+    $share = [IO.FileShare]::None
+  }
   $stream = [IO.File]::Open($Journal.FullName, [IO.FileMode]::Open,
-    [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    $access, $share)
   try {
     $Journal.Refresh()
     if ($stream.Length -lt 1 -or $stream.Length -gt 1048576 -or
@@ -155,11 +169,33 @@ function Assert-JournalSnapshot([IO.FileInfo]$Journal, [string]$Expected) {
     }
     Assert-PlainDirectoryChain $Journal.Directory
     Assert-ProtectedAcl (Get-Acl -LiteralPath $Journal.Directory.FullName)
-    Assert-StageObjectAcl (Get-Acl -LiteralPath $Journal.FullName)
+    # FileShare.None precludes a separate path-based ACL open, so do not
+    # claim the ACL from a competing handle during the flush. Root and
+    # journal ACL are checked by the caller immediately before and after.
+    if ($FlushToDisk) {
+      $stream.Flush($true)
+      $stream.Position = 0
+      $again = [Security.Cryptography.SHA256]::Create()
+      try {
+        $afterDigest = ([BitConverter]::ToString($again.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+      } finally { $again.Dispose() }
+      if ($afterDigest -cne $Expected -or $stream.Length -ne $length -or
+          $stream.Position -ne $length) {
+        throw 'WINDOWS_UPDATE_JOURNAL_FLUSH_READBACK_MISMATCH'
+      }
+      Assert-PlainDirectoryChain $lock
+      Assert-StageObjectAcl (Get-Acl -LiteralPath $lock.FullName)
+    } else {
+      Assert-StageObjectAcl (Get-Acl -LiteralPath $Journal.FullName)
+    }
     return $digest
   } finally { $stream.Dispose() }
 }
 
+if ($FlushJournal -and (-not $InspectJournal -or -not $ExpectedJournalSha256 -or
+    $Confirm -cne 'OWNER_APPROVES_PROTECTED_JOURNAL_FLUSH')) {
+  throw 'WINDOWS_UPDATE_JOURNAL_FLUSH_SCOPE_REQUIRED'
+}
 if ($ExpectedJournalSha256 -and (-not $InspectJournal -or
     $ExpectedJournalSha256 -cnotmatch '\A[a-f0-9]{64}\z')) {
   throw 'WINDOWS_UPDATE_JOURNAL_EXPECTED_SHA_INVALID'
@@ -192,14 +228,14 @@ if ($InspectCandidate) {
   }
 }
 
-if ($InspectJournal -and ($Apply -or $Confirm -or $PrepareWorkspace -or $InspectCandidate)) {
+if ($InspectJournal -and ($Apply -or ($Confirm -and -not $FlushJournal) -or $PrepareWorkspace -or $InspectCandidate)) {
   throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT'
 }
 
 if ($Apply -and $Confirm -cne 'OWNER_APPROVES_PROTECTED_UPDATE_STATE') {
   throw 'WINDOWS_UPDATE_STATE_OWNER_CONFIRMATION_REQUIRED'
 }
-if (-not $Apply -and $Confirm) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
+if (-not $Apply -and $Confirm -and -not $FlushJournal) { throw 'WINDOWS_UPDATE_STATE_MODE_CONFLICT' }
 if (-not [Environment]::Is64BitProcess) { throw 'WINDOWS_UPDATE_STATE_64BIT_REQUIRED' }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -304,7 +340,14 @@ if ($InspectJournal) {
   }
   Assert-StageObjectAcl (Get-Acl -LiteralPath $journal.FullName)
   if ($ExpectedJournalSha256) {
-    $digest = Assert-JournalSnapshot $journal $ExpectedJournalSha256
+    $digest = Assert-JournalSnapshot $journal $ExpectedJournalSha256 ([bool]$FlushJournal)
+    Assert-PlainDirectoryChain $journal.Directory
+    Assert-ProtectedAcl (Get-Acl -LiteralPath $journal.Directory.FullName)
+    Assert-StageObjectAcl (Get-Acl -LiteralPath $journal.FullName)
+    if ($FlushJournal) {
+      Write-Output 'WINDOWS_UPDATE_JOURNAL_NATIVE_FLUSH=PASS'
+      Write-Output 'WINDOWS_UPDATE_JOURNAL_FLUSH_READBACK=PASS'
+    }
     Write-Output ('WINDOWS_UPDATE_JOURNAL_SNAPSHOT_SHA256=' + $digest)
     Write-Output 'WINDOWS_UPDATE_JOURNAL_SNAPSHOT=PASS_READ_ONLY'
   }
