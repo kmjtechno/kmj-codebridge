@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { enrolledAgentSchema } from "./config.js";
 import { resolveAgentGatewayCredential } from "./agent-gateway-credential.js";
 import { AgentUpdateGuard } from "./update-maintenance.js";
+import { WindowsAgentDrainGuard } from "./windows-agent-drain.js";
 import { JobRunner } from "./jobs.js";
 import { AutopilotJournal } from "./autopilot.js";
 import { startOptionalAutopilotContinuationBridge } from "./autopilot-continuation-bridge.js";
@@ -132,7 +133,12 @@ export function resolveEliteDevSupervisorSocket(
 
 export async function startAgent(
   rawConfig,
-  { createUpdateGuard = (options) => new AgentUpdateGuard(options) } = {},
+  {
+    createUpdateGuard = (options) =>
+      process.platform === "win32"
+        ? new WindowsAgentDrainGuard(options)
+        : new AgentUpdateGuard(options),
+  } = {},
 ) {
   const c = enrolledAgentSchema.parse(rawConfig);
   const dedicatedSocket = resolveEliteDevSupervisorSocket(c);
