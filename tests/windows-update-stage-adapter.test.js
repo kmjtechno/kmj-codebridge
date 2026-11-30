@@ -74,6 +74,9 @@ const health = {
   processIdentityVerified: true,
   catalogVerified: true,
   freshObservationVerified: true,
+  admissionOpen: true,
+  admissionClosed: false,
+  activeJobs: 0,
 };
 
 function journalFixture(t) {
@@ -173,4 +176,45 @@ test("offline staging preserves the journal identity gate", async (t) => {
   assert.deepEqual(fs.readFileSync(file), before);
   assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
   assert.deepEqual(fs.readdirSync(path.join(root, "npm-cache")), []);
+});
+
+test("signed staging refuses busy or contradictory runtime before contacting feed", async (t) => {
+  for (const patch of [
+    { activeJobs: 1 },
+    { activeJobs: undefined },
+    { activeJobs: -1 },
+    { admissionOpen: false },
+    { admissionOpen: undefined },
+    { admissionClosed: true },
+    { admissionClosed: undefined },
+    { admissionOpen: true, admissionClosed: true },
+  ]) {
+    const { root, file } = journalFixture(t);
+    const original = fs.readFileSync(file);
+    await assert.rejects(
+      prepareJournalBoundWindowsStage(root, () => ({
+        health: { ...health, ...patch },
+      })),
+      /WINDOWS_UPDATE_JOURNAL_HEALTH_MISMATCH/,
+    );
+    assert.deepEqual(fs.readFileSync(file), original);
+    assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
+    assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
+  }
+});
+
+test("offline signed staging refuses active calibration jobs without cache mutation", async (t) => {
+  const { root, file } = journalFixture(t);
+  fs.mkdirSync(path.join(root, "npm-cache"));
+  const original = fs.readFileSync(file);
+  await assert.rejects(
+    prepareJournalBoundWindowsOfflineStage(root, () => ({
+      health: { ...health, activeJobs: 2 },
+    })),
+    /WINDOWS_UPDATE_JOURNAL_HEALTH_MISMATCH/,
+  );
+  assert.deepEqual(fs.readFileSync(file), original);
+  assert.deepEqual(fs.readdirSync(path.join(root, "npm-cache")), []);
+  assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
+  assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
 });
