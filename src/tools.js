@@ -4321,8 +4321,7 @@ export function createDispatcher(
       }
       return p.files.write(a.path, a.content, a.expectedHash);
     }
-    if (name === "inspect_large_file")
-      return p.files.inspectLarge(a.path);
+    if (name === "inspect_large_file") return p.files.inspectLarge(a.path);
     if (name === "read_large_file_range") {
       const result = p.files.readLargeRange(a.path, a.startLine, a.maxLines);
       return {

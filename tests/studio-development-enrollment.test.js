@@ -44,13 +44,19 @@ test(
 
 test("P520 full-development wrapper is current-user scoped and excludes hardware/restart", () => {
   const cmd = readFileSync(
-    new URL("../scripts/windows/ONE-CLICK-STUDIO-DEVELOPMENT.cmd", import.meta.url),
+    new URL(
+      "../scripts/windows/ONE-CLICK-STUDIO-DEVELOPMENT.cmd",
+      import.meta.url,
+    ),
     "utf8",
   );
   assert.match(cmd, /ENABLE-CALIBRATION-STUDIO-DEVELOPMENT\.ps1/i);
   assert.match(cmd, /-EnableFullDevelopment -Apply/);
   assert.match(cmd, /-ExecutionPolicy RemoteSigned/);
-  assert.doesNotMatch(cmd, /-EnableHardware|schtasks|Restart-Computer|Stop-Process|Start-Process|powershell -Command/i);
+  assert.doesNotMatch(
+    cmd,
+    /-EnableHardware|schtasks|Restart-Computer|Stop-Process|Start-Process|powershell -Command/i,
+  );
 });
 
 test(
