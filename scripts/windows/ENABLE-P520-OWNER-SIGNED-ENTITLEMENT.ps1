@@ -38,6 +38,8 @@ function NewPrivateFile([string]$Path){
 }
 $stageConfig=$null
 $stageLease=$null
+$stageConfigCreated=$false
+$stageLeaseCreated=$false
 $leaseMoved=$false
 $configCommitted=$false
 try{
@@ -90,7 +92,9 @@ try{
     $stageConfig=Join-Path $base ('owner-stage-'+$nonce+'.json')
     $stageLease=Join-Path $state ('owner-stage-'+$nonce+'.jws')
     NewPrivateFile $stageConfig
+    $stageConfigCreated=$true
     NewPrivateFile $stageLease
+    $stageLeaseCreated=$true
     & $node $helper $config $keys $PublicKeysSha256 $stageConfig $stageLease 2>$null
     Require ($LASTEXITCODE -eq 0) 'OWNER_RENEWAL_OR_SIGNATURE_FAILED'
     foreach($file in @($stageConfig,$stageLease)){Ordinary $file $false;PrivateAcl $file}
@@ -114,9 +118,8 @@ try{
     Write-Output 'SECRET_OUTPUT=NONE'
     exit 2
 }finally{
-    foreach($file in @($stageConfig,$stageLease)){
-        if($file -and (Test-Path -LiteralPath $file -PathType Leaf)){Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue}
-    }
+    if($stageConfigCreated -and (Test-Path -LiteralPath $stageConfig -PathType Leaf)){Remove-Item -LiteralPath $stageConfig -Force -ErrorAction SilentlyContinue}
+    if($stageLeaseCreated -and (Test-Path -LiteralPath $stageLease -PathType Leaf)){Remove-Item -LiteralPath $stageLease -Force -ErrorAction SilentlyContinue}
     if($leaseMoved -and !$configCommitted){
         # Preserve a moved lease on ambiguous failure. Never reset a sequence.
         Write-Output 'OWNER_LEASE_PRESERVED_FOR_REVIEW=YES'
