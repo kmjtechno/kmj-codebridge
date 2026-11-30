@@ -646,6 +646,14 @@ export function createGitHubBridge(config) {
           fail("GITHUB_AUTHORIZATION_FAILED");
         }
         if (response.status === 404) fail("GITHUB_NOT_FOUND");
+        // A protected merge rejection is not a transient transport failure.
+        // Do not read untrusted GitHub error bodies or retry with a bypass.
+        if (
+          response.status === 405 &&
+          method === "PUT" &&
+          /^pulls\/\d+\/merge$/.test(suffix)
+        )
+          fail("GITHUB_MERGE_NOT_PERMITTED");
         if (response.status === 409 || response.status === 422)
           fail("GITHUB_CONFLICT");
         if (response.status === 429) {
