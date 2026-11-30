@@ -57,7 +57,10 @@ test("unverified keys and wrong product cannot bootstrap owner entitlement", () 
   for (const [body] of invalid) {
     assert.throws(() => inspect(body), /OWNER_PUBLIC_KEYSET_DENIED/);
   }
-  assert.throws(() => inspect(feed, "0".repeat(64)), /OWNER_PUBLIC_KEYSET_DENIED/);
+  assert.throws(
+    () => inspect(feed, "0".repeat(64)),
+    /OWNER_PUBLIC_KEYSET_DENIED/,
+  );
   assert.throws(() => buildPinnedOwnerKeyset("bad", spkiPin, now));
   assert.throws(() => buildPinnedOwnerKeyset("x".repeat(33000), spkiPin, now));
 });
