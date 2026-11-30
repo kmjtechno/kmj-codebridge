@@ -571,7 +571,9 @@ for (const scenario of [
           return resp({
             total_count: scenario === "duplicate-check-ids" ? 2 : 1,
             check_runs:
-              scenario === "duplicate-check-ids" ? [check, { ...check }] : [check],
+              scenario === "duplicate-check-ids"
+                ? [check, { ...check }]
+                : [check],
           });
         }
         if (location.endsWith("/actions/runs")) {
