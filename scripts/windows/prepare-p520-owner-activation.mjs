@@ -6,6 +6,7 @@ import { requestRenewal } from "../../src/renewal.js";
 import { OWNER_ADMIN_RENEWAL_URL } from "../../src/owner-admin-activation.js";
 import {
   downloadPinnedHttpsBytes,
+  downloadVerifiedReleaseArchive,
   verifyReleaseManifest,
 } from "../../src/update.js";
 import { inspectWindowsRuntimeArchive } from "../../src/windows-runtime-archive.js";
@@ -23,6 +24,8 @@ export async function verifyInstalledSignedRuntime({
   revision,
   releaseKey,
   fetchBytes = downloadPinnedHttpsBytes,
+  archiveDownload = downloadVerifiedReleaseArchive,
+  workDir,
 }) {
   requireFact(
     process.platform === "win32" &&
@@ -30,6 +33,13 @@ export async function verifyInstalledSignedRuntime({
       typeof runtime === "string" &&
       path.win32.isAbsolute(runtime) &&
       path.win32.normalize(runtime) === runtime,
+  );
+  requireFact(
+    typeof workDir === "string" &&
+      path.win32.isAbsolute(workDir) &&
+      path.win32.normalize(workDir) === workDir &&
+      fs.lstatSync(workDir).isDirectory() &&
+      !fs.lstatSync(workDir).isSymbolicLink(),
   );
   let publicKey;
   try {
@@ -60,10 +70,17 @@ export async function verifyInstalledSignedRuntime({
       manifest.archive.startsWith(prefix + "/") &&
       manifest.bytes <= 64 * 1024 * 1024,
   );
-  const archive = await fetchBytes(manifest.archive, {
-    maxBytes: 64 * 1024 * 1024,
-  });
-  const inspected = inspectWindowsRuntimeArchive(archive, manifest);
+  // Release archives exceed the 1 MiB metadata API limit. Reuse the
+  // already-audited bounded, DNS-pinned downloader with verified SHA-256.
+  // The native wrapper independently validates workDir as owner-private.
+  const downloaded = await archiveDownload(manifest, workDir);
+  let inspected;
+  try {
+    const archive = fs.readFileSync(downloaded.path);
+    inspected = inspectWindowsRuntimeArchive(archive, manifest);
+  } finally {
+    fs.unlinkSync(downloaded.path);
+  }
   const expected = new Map();
   const rootPrefix = inspected.root + "/";
   for (const entry of inspected.entries) {
@@ -267,6 +284,7 @@ if (
       runtime,
       revision,
       releaseKey: fs.readFileSync(releaseKeyFile, "utf8"),
+      workDir: state,
     });
     const prepared = await prepareOwnerActivation({
       configText: fs.readFileSync(cfgFile, "utf8").replace(/^\uFEFF/, ""),
