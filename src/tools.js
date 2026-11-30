@@ -30,6 +30,7 @@ import { redact } from "./jobs.js";
 import { VERSION } from "./version.js";
 import { runtimeRevision } from "./runtime-revision.js";
 import { boundedWindowsUpdaterStatus } from "./windows-update-readiness.js";
+import { readStudioDesktopEvidence } from "./studio-desktop-evidence.js";
 import { inspectDevelopmentReadiness } from "./development-readiness.js";
 import { observeSupervisorSocket } from "./supervisor-socket-observation.js";
 import { selectSkillPacks } from "./skill-packs.js";
@@ -1598,6 +1599,17 @@ export const definitions = {
         .optional(),
       caseSensitive: z.boolean().optional(),
       maxResults: z.number().int().min(1).max(100).optional(),
+    },
+    access: "read",
+  },
+  studio_desktop_evidence_image: {
+    title: "Read approved Studio screenshot evidence",
+    description:
+      "Return the bounded, hash-pinned actual PNG from a prior authorized P520 Calibration Studio capture. No caller file path, arbitrary screenshot, activation, focus, or camera access. Requires the capture evidence ID and SHA-256; larger screenshots fail closed.",
+    input: {
+      ...scoped,
+      evidenceId: z.string().regex(/^[a-f0-9]{32}$/),
+      expectedSha256: z.string().regex(/^[a-f0-9]{64}$/),
     },
     access: "read",
   },
@@ -3555,6 +3567,18 @@ export function createDispatcher(
           truncated: map.truncated,
         },
       };
+    }
+    if (name === "studio_desktop_evidence_image") {
+      // Only an existing owner-private PNG created by the separately approved
+      // P520 Studio capture profile. No project-file or arbitrary-path reads.
+      if (!laneStateDir) fail("STUDIO_IMAGE_STATE_UNAVAILABLE");
+      return readStudioDesktopEvidence({
+        stateDir: laneStateDir,
+        device: config.id,
+        project: p.id,
+        evidenceId: a.evidenceId,
+        expectedSha256: a.expectedSha256,
+      });
     }
     if (name === "read_file") {
       const r = p.files.read(a.path);
