@@ -21,7 +21,8 @@ test("read-only desktop inspection requires a unique owner-session executable wi
   assert.match(source, /MainWindowHandle/);
   assert.match(source, /IsWindowVisible/);
   assert.match(source, /IsIconic/);
-  assert.match(source, /\$target=if\(\$Mode -eq 'Invoke'\)\{TargetWindow/);
+  assert.match(source, /if\(\$Mode -eq 'Invoke'\)\{/);
+  assert.match(source, /\$target=TargetWindow \$approved \$session/);
 });
 
 test("capture retains no-input and private local-only evidence boundaries", () => {
@@ -32,10 +33,9 @@ test("capture retains no-input and private local-only evidence boundaries", () =
   assert.match(source, /DESKTOP_CAPTURE=LOCAL_PNG_ONLY/);
   assert.match(source, /DESKTOP_SCREENSHOT_TRANSFER=NOT_ATTEMPTED/);
   assert.match(source, /DESKTOP_EVIDENCE_RETENTION_LIMIT/);
-  assert.doesNotMatch(
-    source,
-    /SetForegroundWindow|SendInput|keybd_event|mouse_event/,
-  );
+  assert.doesNotMatch(source, /SendInput|keybd_event|mouse_event/);
+  assert.match(source, /\$target=ApprovedAppWindow \$approved \$session/);
+  assert.match(source, /if\(!\$RecoverForeground/);
 });
 
 test("invoke still requires the exact foreground app and reviewed executable digest", () => {
