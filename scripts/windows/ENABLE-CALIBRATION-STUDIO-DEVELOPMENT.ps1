@@ -470,7 +470,7 @@ try {
                 $null=[Management.Automation.Language.Parser]::ParseFile($desktopScript,[ref]$parseTokens,[ref]$parseErrors)
                 Require ($parseErrors.Count -eq 0) 'STUDIO_DESKTOP_HELPER_PARSE_FAILED'
                 $capture=StudioDesktopCaptureProfile $runtimeFixture $transportFixture 'C:\powershell.exe' $transportFixture
-                Require ($capture.category -ceq 'inspect' -and $capture.variants.release.args -ccontains 'Capture' -and !($capture.variants.release.args -ccontains 'Invoke') -and $capture.variants.release.args[-1] -ieq $transportFixture) 'STUDIO_DESKTOP_CAPTURE_PROFILE_SCOPE'
+                Require ($capture.category -ceq 'inspect' -and $capture.variants.release.args -ccontains 'Capture' -and !($capture.variants.release.args -ccontains 'Invoke') -and $capture.variants.release.args[-2] -ieq $transportFixture -and $capture.variants.release.args[-1] -ceq '-RecoverForeground') 'STUDIO_DESKTOP_CAPTURE_PROFILE_SCOPE'
                 $synthetic.projects[0].commands.studio_desktop_capture=$capture
                 Write-Output 'STUDIO_DESKTOP_CAPTURE_PROFILE_SELFTEST=PASS'
                 Write-Output 'STUDIO_DESKTOP_PROFILE_SELFTEST=PASS'
