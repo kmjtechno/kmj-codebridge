@@ -4,9 +4,121 @@ import { createHash, createPublicKey } from "node:crypto";
 import { enrolledAgentSchema } from "../../src/config.js";
 import { requestRenewal } from "../../src/renewal.js";
 import { OWNER_ADMIN_RENEWAL_URL } from "../../src/owner-admin-activation.js";
+import {
+  downloadPinnedHttpsBytes,
+  verifyReleaseManifest,
+} from "../../src/update.js";
+import { inspectWindowsRuntimeArchive } from "../../src/windows-runtime-archive.js";
 
 const DEVICE = "kmj-kmj-calibration-studio-desktop-5fvjmet";
 const PROJECT = "kmj-calibration-studio";
+
+const RELEASE_FEED = "https://kmjtechno.com/codebridge/releases/stable";
+const RELEASE_KID = "kmj-release-2026";
+const RELEASE_KEY_FINGERPRINT =
+  "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
+
+export async function verifyInstalledSignedRuntime({
+  runtime,
+  revision,
+  releaseKey,
+  fetchBytes = downloadPinnedHttpsBytes,
+}) {
+  requireFact(
+    process.platform === "win32" &&
+      /^[a-f0-9]{40}$/.test(revision) &&
+      typeof runtime === "string" &&
+      path.win32.isAbsolute(runtime) &&
+      path.win32.normalize(runtime) === runtime,
+  );
+  let publicKey;
+  try {
+    publicKey = createPublicKey(releaseKey);
+  } catch {
+    throw new Error("OWNER_RELEASE_KEY_UNTRUSTED");
+  }
+  requireFact(
+    publicKey.asymmetricKeyType === "ed25519" &&
+      createHash("sha256")
+        .update(publicKey.export({ type: "spki", format: "der" }))
+        .digest("hex") === RELEASE_KEY_FINGERPRINT,
+  );
+  const prefix = RELEASE_FEED + "/" + revision;
+  const [raw, rawSignature] = await Promise.all([
+    fetchBytes(prefix + "/release-manifest.json", { maxBytes: 65536 }),
+    fetchBytes(prefix + "/release-manifest.sig", { maxBytes: 1024 }),
+  ]);
+  const signature = rawSignature.toString("ascii").trim();
+  const manifest = verifyReleaseManifest(raw, signature, {
+    [RELEASE_KID]: publicKey.export({ type: "spki", format: "pem" }),
+  });
+  requireFact(
+    manifest.channel === "stable" &&
+      manifest.keyId === RELEASE_KID &&
+      manifest.revision === revision &&
+      manifest.nodeMajor === 24 &&
+      manifest.archive.startsWith(prefix + "/") &&
+      manifest.bytes <= 64 * 1024 * 1024,
+  );
+  const archive = await fetchBytes(manifest.archive, {
+    maxBytes: 64 * 1024 * 1024,
+  });
+  const inspected = inspectWindowsRuntimeArchive(archive, manifest);
+  const expected = new Map();
+  const rootPrefix = inspected.root + "/";
+  for (const entry of inspected.entries) {
+    if (entry.directory || !entry.name.startsWith(rootPrefix)) continue;
+    const relative = entry.name.slice(rootPrefix.length);
+    if (
+      relative.startsWith("src/") ||
+      relative.startsWith("scripts/") ||
+      relative === "package.json" ||
+      relative === "package-lock.json"
+    ) {
+      requireFact(!expected.has(relative));
+      expected.set(relative, entry.data);
+    }
+  }
+  requireFact(expected.size > 5);
+  const actual = new Set();
+  for (const rootName of ["src", "scripts"]) {
+    const dirs = [rootName];
+    while (dirs.length > 0) {
+      const rel = dirs.pop();
+      const directory = path.join(runtime, ...rel.split("/"));
+      const stat = fs.lstatSync(directory);
+      requireFact(stat.isDirectory() && !stat.isSymbolicLink());
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        requireFact(
+          !entry.isSymbolicLink() &&
+            (entry.isDirectory() || entry.isFile()) &&
+            !entry.name.includes("\\"),
+        );
+        const child = rel + "/" + entry.name;
+        if (entry.isDirectory()) dirs.push(child);
+        else actual.add(child);
+        requireFact(actual.size + dirs.length <= 20000);
+      }
+    }
+  }
+  for (const relative of ["package.json", "package-lock.json"]) {
+    actual.add(relative);
+  }
+  requireFact(actual.size === expected.size);
+  for (const relative of actual) {
+    const file = path.join(runtime, ...relative.split("/"));
+    const stat = fs.lstatSync(file);
+    const bytes = expected.get(relative);
+    requireFact(
+      stat.isFile() &&
+        !stat.isSymbolicLink() &&
+        Buffer.isBuffer(bytes) &&
+        bytes.length === stat.size &&
+        fs.readFileSync(file).equals(bytes),
+    );
+  }
+  return { revision, sequence: manifest.sequence, sourceMatched: true };
+}
 
 function requireFact(ok) {
   if (!ok) throw new Error("OWNER_ACTIVATION_PREPARE_DENIED");
@@ -123,9 +235,17 @@ if (
   path.resolve(process.argv[1]) === path.resolve(import.meta.filename)
 ) {
   try {
-    requireFact(process.platform === "win32" && process.argv.length === 7);
-    const [cfgFile, keysFile, pin, configStage, leaseStage] =
-      process.argv.slice(2);
+    requireFact(process.platform === "win32" && process.argv.length === 10);
+    const [
+      cfgFile,
+      keysFile,
+      pin,
+      configStage,
+      leaseStage,
+      runtime,
+      revision,
+      releaseKeyFile,
+    ] = process.argv.slice(2);
     const base = path.join(
       process.env.LOCALAPPDATA,
       "KMJ-CodeBridge",
@@ -142,6 +262,12 @@ if (
         path.dirname(path.resolve(leaseStage)).toLowerCase() ===
           state.toLowerCase(),
     );
+    requireFact(path.win32.isAbsolute(runtime));
+    await verifyInstalledSignedRuntime({
+      runtime,
+      revision,
+      releaseKey: fs.readFileSync(releaseKeyFile, "utf8"),
+    });
     const prepared = await prepareOwnerActivation({
       configText: fs.readFileSync(cfgFile, "utf8").replace(/^\uFEFF/, ""),
       keysText: fs.readFileSync(keysFile, "utf8"),
