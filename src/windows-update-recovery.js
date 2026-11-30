@@ -40,7 +40,7 @@ export function classifyWindowsUpdateRecovery(value, evidence) {
     );
   if (
     evidence.admissionClosed !== true ||
-    evidence.admissionOpen === true ||
+    evidence.admissionOpen !== false ||
     evidence.activeJobs !== 0
   )
     return result("PENDING_ADMISSION_UNVERIFIED");

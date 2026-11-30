@@ -58,6 +58,7 @@ function fixture(overrides = {}, { initialIdle = false } = {}) {
         device: baseline.device,
         project: baseline.project,
         admissionClosed: true,
+        admissionOpen: false,
         activeJobs: 0,
       };
     },
@@ -396,6 +397,7 @@ test("stale rollback health preserves pending reservation and closed gate", asyn
         catalogVerified: true,
         freshObservationVerified: ++reads <= 3,
         admissionClosed: true,
+        admissionOpen: false,
         activeJobs: 0,
       }),
     },
@@ -409,8 +411,11 @@ test("stale rollback health preserves pending reservation and closed gate", asyn
   assert.equal(calls.includes("resumeJobs"), false);
 });
 
-test("cross-project or stale drain receipts cannot reserve a sequence", async () => {
+test("cross-project, stale or ambiguous drain receipts cannot reserve a sequence", async () => {
   for (const mismatch of [
+    { admissionOpen: undefined },
+    { admissionOpen: null },
+    { admissionOpen: 0 },
     { device: "other" },
     { project: "other" },
     { revision: plan.revision },
@@ -420,6 +425,7 @@ test("cross-project or stale drain receipts cannot reserve a sequence", async ()
       drainJobs: async () => ({
         ...baseline,
         admissionClosed: true,
+        admissionOpen: false,
         activeJobs: 0,
         ...mismatch,
       }),
@@ -497,9 +503,12 @@ test("stale or cross-scope resume evidence cannot report successful activation",
   }
 });
 
-test("reopened admission after drain blocks sequence reservation", async () => {
+test("reopened or unknown admission after drain blocks sequence reservation", async () => {
   for (const mismatch of [
     { admissionClosed: false },
+    { admissionOpen: undefined },
+    { admissionOpen: null },
+    { admissionOpen: 0 },
     { activeJobs: 1 },
     { activeJobs: undefined },
   ]) {
@@ -512,6 +521,7 @@ test("reopened admission after drain blocks sequence reservation", async () => {
           catalogVerified: true,
           freshObservationVerified: true,
           admissionClosed: true,
+          admissionOpen: false,
           activeJobs: 0,
           ...mismatch,
         }),
@@ -540,6 +550,7 @@ test("activation with reopened admission cannot record or restart a runtime", as
         freshObservationVerified: true,
         signedArtifactIdentityVerified: true,
         admissionClosed: active === baseline,
+        admissionOpen: active !== baseline,
         activeJobs: active === baseline ? 0 : 1,
       }),
       activatePreparedCandidate: async () => {
@@ -574,6 +585,7 @@ test("rollback health with reopened admission cannot finalize the journal", asyn
         catalogVerified: true,
         freshObservationVerified: true,
         admissionClosed: !restored,
+        admissionOpen: restored,
         activeJobs: restored ? 1 : 0,
       }),
     },
@@ -602,6 +614,7 @@ test("uncorrelated recovery gate cannot authorize restart of known-good runtime"
         catalogVerified: true,
         freshObservationVerified: true,
         admissionClosed: true,
+        admissionOpen: false,
         activeJobs: 0,
       }),
     },
@@ -914,6 +927,7 @@ test("resume acknowledgement with simultaneous open and closed admission is reje
       project: baseline.project,
       admissionOpen: true,
       admissionClosed: true,
+      admissionOpen: false,
     }),
   });
   await assert.rejects(

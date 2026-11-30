@@ -14,7 +14,10 @@ const enrollment = fs.readFileSync(
 );
 
 test("P520 probe matches owner-private Studio Supervisor and interactive agent", () => {
-  assert.match(source, /\[CmdletBinding\(\)\]\s*param\(\)/);
+  assert.match(
+    source,
+    /\[CmdletBinding\(\)\]\s*param\(\[switch\]\$VerifyDrainReceipt\)/,
+  );
   assert.match(source, /DESKTOP-5FVJMET/);
   assert.match(source, /kmj-kmj-calibration-studio-desktop-5fvjmet/);
   assert.match(source, /studio-supervisor[.]json/);
@@ -42,6 +45,10 @@ test("P520 Studio probe checks independent native process, SID and protected ACL
     "AGENT_LOCK_IDENTITY_MISMATCH",
     "AGENT_LOCK_FRESHNESS_UNVERIFIED",
     "AGENT_LOCK_CHANGED",
+    "AGENT_DRAIN_RECEIPT_MISMATCH",
+    "AGENT_DRAIN_RECEIPT_FRESHNESS_UNVERIFIED",
+    "AGENT_DRAIN_RECEIPT_CHANGED",
+    "P520_COOPERATIVE_DRAIN=CORRELATED_READ_ONLY",
     "P520_AGENT_LOCK=CORRELATED_READ_ONLY",
     "AGENT_CONFIG_ACL_UNPROTECTED",
     "AGENT_CONFIG_OWNER_UNTRUSTED",
@@ -116,6 +123,45 @@ test(
       "$good=$q+$node+$q+' '+$q+$entry+$q+' agent '+$q+$config+$q",
       "if (-not (Test-ExactAgentCommand $good $node $entry $config)) { exit 4 }",
       "foreach($bad in @($good+' extra', $good.Replace(' agent ',' --inspect agent '), $good.Replace($entry,$entry+'.old'), $good.Replace($config,$config+'.copy'), $good.Replace($node,$node+'.copy'))) { if(Test-ExactAgentCommand $bad $node $entry $config) {exit 5} }",
+    ].join("; ");
+    const result = spawnSync(
+      "powershell.exe",
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
+      { encoding: "utf8", timeout: 20000, windowsHide: true },
+    );
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  },
+);
+
+test(
+  "P520 native drain matcher rejects stale identity and nonboolean evidence",
+  { skip: process.platform !== "win32" },
+  () => {
+    const quotedPath = sourcePath.replaceAll("'", "''");
+    const code = [
+      "$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null",
+      "$ast=[System.Management.Automation.Language.Parser]::ParseFile('" +
+        quotedPath +
+        "',[ref]$tokens,[ref]$errors)",
+      "if ($errors.Count -ne 0) { exit 2 }",
+      "$fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Test-CooperativeDrainReceipt'},$true)",
+      "if ($null -eq $fn) { exit 3 }",
+      ". ([scriptblock]::Create($fn.Extent.Text))",
+      "$id='11111111-1111-4111-8111-111111111111'",
+      "$ownerId='22222222-2222-4222-8222-222222222222'",
+      "$req=[pscustomobject]@{schema=1;phase='drain';token=$id}",
+      "$ack=[pscustomobject]@{schema=1;token=$id;agentOwner=$ownerId;pid=1200;cooperativeIdle=$true;nativeActivationVerified=$false}",
+      "if (-not (Test-CooperativeDrainReceipt $req $ack $ownerId 1200)) { exit 4 }",
+      "if (Test-CooperativeDrainReceipt $req $ack $ownerId 1201) { exit 5 }",
+      "if (Test-CooperativeDrainReceipt $req $ack $id 1200) { exit 6 }",
+      "$ack.cooperativeIdle='true'",
+      "if (Test-CooperativeDrainReceipt $req $ack $ownerId 1200) { exit 7 }",
+      "$ack.cooperativeIdle=$true; $ack.nativeActivationVerified=$true",
+      "if (Test-CooperativeDrainReceipt $req $ack $ownerId 1200) { exit 8 }",
+      "$ack.nativeActivationVerified=$false; $ack.token=$ownerId",
+      "if (Test-CooperativeDrainReceipt $req $ack $ownerId 1200) { exit 9 }",
+      "$ack.token=$id; $ack | Add-Member NoteProperty extra $true",
+      "if (Test-CooperativeDrainReceipt $req $ack $ownerId 1200) { exit 10 }",
     ].join("; ");
     const result = spawnSync(
       "powershell.exe",
