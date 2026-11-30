@@ -66,6 +66,8 @@ function fixture(overrides = {}) {
       device: baseline.device,
       project: baseline.project,
       durable: true,
+      protected: true,
+      pending: true,
     }),
     activatePreparedCandidate: async () => {
       active = plan;
@@ -82,6 +84,8 @@ function fixture(overrides = {}) {
       archiveBytes: candidate.archiveBytes,
       state: outcome.state,
       durable: true,
+      protected: true,
+      pending: false,
       highestAcceptedSequence: candidate.sequence,
     }),
     resumeJobs: async () => {
@@ -91,6 +95,7 @@ function fixture(overrides = {}) {
         device: baseline.device,
         project: baseline.project,
         admissionOpen: true,
+        admissionClosed: false,
       };
     },
     ...overrides,
@@ -710,4 +715,94 @@ test("unknown runtime cannot authorize recovery restart", async () => {
   assert.equal(calls.includes("restoreKnownGood"), false);
   assert.equal(calls.includes("recordOutcome"), false);
   assert.equal(calls.includes("resumeJobs"), false);
+});
+
+test("contradictory drained receipt refuses reservation even before reobserving health", async () => {
+  const { adapter, calls } = fixture({
+    drainJobs: async () => ({
+      ...baseline,
+      admissionClosed: true,
+      admissionOpen: true,
+      activeJobs: 0,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_JOBS_NOT_DRAINED/,
+  );
+  assert.equal(calls.filter((name) => name === "readHealth").length, 1);
+  assert.equal(calls.includes("reserveSequence"), false);
+});
+
+test("reserve receipt must attest a protected pending journal", async () => {
+  for (const mismatch of [
+    { pending: false },
+    { pending: undefined },
+    { protected: false },
+  ]) {
+    const { adapter, calls } = fixture({
+      reserveSequence: async () => ({
+        ...plan,
+        device: baseline.device,
+        project: baseline.project,
+        durable: true,
+        protected: true,
+        pending: true,
+        ...mismatch,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_RESERVATION_UNVERIFIED/,
+    );
+    assert.equal(calls.includes("activatePreparedCandidate"), false);
+    assert.equal(calls.includes("resumeJobs"), false);
+  }
+});
+
+test("unfinalized or unprotected outcome never resumes project jobs", async () => {
+  for (const mismatch of [
+    { pending: true },
+    { pending: undefined },
+    { protected: false },
+  ]) {
+    const { adapter, calls } = fixture({
+      recordOutcome: async (candidate, outcome) => ({
+        ...outcome.active,
+        device: baseline.device,
+        project: baseline.project,
+        manifestSha256: candidate.manifestSha256,
+        archiveSha256: candidate.archiveSha256,
+        archiveBytes: candidate.archiveBytes,
+        state: outcome.state,
+        durable: true,
+        protected: true,
+        pending: false,
+        highestAcceptedSequence: candidate.sequence,
+        ...mismatch,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_OUTCOME_UNVERIFIED/,
+    );
+    assert.equal(calls.includes("resumeJobs"), false);
+  }
+});
+
+test("resume acknowledgement with simultaneous open and closed admission is rejected", async () => {
+  const { adapter, calls } = fixture({
+    resumeJobs: async () => ({
+      ...plan,
+      device: baseline.device,
+      project: baseline.project,
+      admissionOpen: true,
+      admissionClosed: true,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED/,
+  );
+  assert.equal(calls.filter((name) => name === "readHealth").length, 3);
 });
