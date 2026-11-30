@@ -323,17 +323,17 @@ function StudioPackageProfile([string]$Node,[string]$Runtime,[string]$State,[str
 function StudioDesktopProfile([string]$Runtime,[string]$Root,[string]$PowerShell) {
     $helper=Join-Path $Runtime 'scripts\windows\PROJECT-DESKTOP-UI.ps1'
     $build=Join-Path $Root '.kmj-codebridge-studio-build'
-    return (Profile 'inspect' 'Inspect only the foreground approved Studio development window in the interactive Default desktop.' $PowerShell ([ordered]@{
-        debug=(Variant @('-NoProfile','-NonInteractive','-STA','-File',$helper,'-Mode','Inspect','-TargetExe',(Join-Path $build 'Debug\KJApp.exe')) 15000)
-        release=(Variant @('-NoProfile','-NonInteractive','-STA','-File',$helper,'-Mode','Inspect','-TargetExe',(Join-Path $build 'Release\KJApp.exe')) 15000)
+    return (Profile 'inspect' 'Inspect the approved Studio window with bounded focus recovery in the interactive Default desktop.' $PowerShell ([ordered]@{
+        debug=(Variant @('-NoProfile','-NonInteractive','-STA','-File',$helper,'-Mode','Inspect','-TargetExe',(Join-Path $build 'Debug\KJApp.exe'),'-RecoverForeground') 15000)
+        release=(Variant @('-NoProfile','-NonInteractive','-STA','-File',$helper,'-Mode','Inspect','-TargetExe',(Join-Path $build 'Release\KJApp.exe'),'-RecoverForeground') 15000)
     }))
 }
 function StudioDesktopCaptureProfile([string]$Runtime,[string]$Root,[string]$PowerShell,[string]$PrivateState) {
     $helper=Join-Path $Runtime 'scripts\windows\PROJECT-DESKTOP-UI.ps1'
     $build=Join-Path $Root '.kmj-codebridge-studio-build'
-    return (Profile 'inspect' 'Capture only an approved foreground Studio window into owner-private local evidence; never transfer image bytes.' $PowerShell ([ordered]@{
-        debug=(Variant @('-NoProfile','-NonInteractive','-STA','-File',$helper,'-Mode','Capture','-TargetExe',(Join-Path $build 'Debug\KJApp.exe'),'-EvidenceDir',$PrivateState) 20000)
-        release=(Variant @('-NoProfile','-NonInteractive','-STA','-File',$helper,'-Mode','Capture','-TargetExe',(Join-Path $build 'Release\KJApp.exe'),'-EvidenceDir',$PrivateState) 20000)
+    return (Profile 'inspect' 'Capture the uniquely approved Studio window with bounded focus recovery; never transfer image bytes.' $PowerShell ([ordered]@{
+        debug=(Variant @('-NoProfile','-NonInteractive','-STA','-File',$helper,'-Mode','Capture','-TargetExe',(Join-Path $build 'Debug\KJApp.exe'),'-EvidenceDir',$PrivateState,'-RecoverForeground') 20000)
+        release=(Variant @('-NoProfile','-NonInteractive','-STA','-File',$helper,'-Mode','Capture','-TargetExe',(Join-Path $build 'Release\KJApp.exe'),'-EvidenceDir',$PrivateState,'-RecoverForeground') 20000)
     }))
 }
 function Variant([string[]]$ArgumentList,[int]$TimeoutMs) {
