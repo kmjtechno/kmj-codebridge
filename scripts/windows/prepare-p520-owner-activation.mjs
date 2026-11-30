@@ -115,17 +115,29 @@ function writeStage(file, value) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(import.meta.filename)
+) {
   try {
     requireFact(process.platform === "win32" && process.argv.length === 7);
     const [cfgFile, keysFile, pin, configStage, leaseStage] =
       process.argv.slice(2);
-    const base = path.join(process.env.LOCALAPPDATA, "KMJ-CodeBridge", "private", "devices", DEVICE);
+    const base = path.join(
+      process.env.LOCALAPPDATA,
+      "KMJ-CodeBridge",
+      "private",
+      "devices",
+      DEVICE,
+    );
     const state = path.join(base, "state");
     requireFact(
-      path.resolve(cfgFile).toLowerCase() === path.join(base, "agent.json").toLowerCase() &&
-        path.dirname(path.resolve(configStage)).toLowerCase() === base.toLowerCase() &&
-        path.dirname(path.resolve(leaseStage)).toLowerCase() === state.toLowerCase(),
+      path.resolve(cfgFile).toLowerCase() ===
+        path.join(base, "agent.json").toLowerCase() &&
+        path.dirname(path.resolve(configStage)).toLowerCase() ===
+          base.toLowerCase() &&
+        path.dirname(path.resolve(leaseStage)).toLowerCase() ===
+          state.toLowerCase(),
     );
     const prepared = await prepareOwnerActivation({
       configText: fs.readFileSync(cfgFile, "utf8").replace(/^\uFEFF/, ""),
