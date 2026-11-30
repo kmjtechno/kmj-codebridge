@@ -115,3 +115,41 @@ These observations establish consistent owner-supplied public-key provenance
 and authentic detached signatures of the ten committed releases. They do
 **not** prove private-key custody, live origin feed publication, health check,
 rollback readiness or production auto-updater enablement.
+
+
+## Fixed P520 Studio public trust bootstrap (source only)
+
+The existing private Windows Owner activation helper requires
+\`trusted-stable-release-key.pem\`. To avoid exporting a *private* release
+signing key or installing arbitrary unverified network trust, the reviewed
+\`IMPORT-P520-TRUSTED-STABLE-RELEASE-KEY.ps1\` imports **only** the exact
+public-only PEM previously exported from the protected Elite root
+configuration and documented above.
+
+The owner must **independently reconfirm** the key's current Ed25519
+SPKI SHA-256 via the root-owned \`/etc/kmj-codebridge-update/stable-update.json\`
+trust configuration using the established owner-approved read-only
+procedure. A matching string in this repository, fetched manifest, web
+page, screenshot or unsigned installer **is not independent custody proof**.
+The fixed tool accepts only the explicitly supplied lower-case 64-hex
+\`-RootAttestedSpkiSha256\` matching the previously verified
+\`2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8\`
+and the literal owner opt-in
+\`-Confirm OWNER_APPROVES_ROOT_ATTESTED_PUBLIC_RELEASE_KEY\`.
+
+The public PEM is verified by its exact historical byte SHA-256 and
+Ed25519 DER/SPKI SHA-256 using independent crypto; the tool does not
+construct a new release signer or fetch keys from arbitrary URLs. The
+native PowerShell 5.1 wrapper requires the original enrolled P520 agent,
+current owner SID, owner-private protected NTFS ACL, exact approved runtime
+folder, a preexisting agent process, exclusive no-overwrite staging and
+atomic rename into \`trusted-stable-release-key.pem\`. No private signing
+key, agent token, unrelated project file or process is modified.
+
+This import alone **does not prove the latest stable release**, nor
+does it install or activate a new runtime. The next reviewed operation
+independently validates the signed stable manifest and archive digest and
+matches the full installed source bytes before accepting any signed
+Owner lease. Any mismatch must block deployment and preserve the existing
+enrollment and running Calibration Studio. It is not permission to
+relax normal branch protection, Win32 ACLs, identity or rollback checks.
