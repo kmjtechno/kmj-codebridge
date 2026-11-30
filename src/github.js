@@ -1382,14 +1382,24 @@ export function createGitHubBridge(config) {
         workflows.total_count > 100 ||
         workflowRuns.length !== workflows.total_count ||
         runs.some(
-          (run) => run.status !== "completed" || run.conclusion !== "success",
-        ) ||
-        workflowRuns.some(
           (run) =>
+            !Number.isSafeInteger(run?.id) ||
+            run.id < 1 ||
             run.head_sha !== a.expectedHeadSha ||
             run.status !== "completed" ||
             run.conclusion !== "success",
-        )
+        ) ||
+        new Set(runs.map((run) => run.id)).size !== checks.total_count ||
+        workflowRuns.some(
+          (run) =>
+            !Number.isSafeInteger(run?.id) ||
+            run.id < 1 ||
+            run.head_sha !== a.expectedHeadSha ||
+            run.status !== "completed" ||
+            run.conclusion !== "success",
+        ) ||
+        new Set(workflowRuns.map((run) => run.id)).size !==
+          workflows.total_count
       )
         fail("GITHUB_CHECKS_NOT_GREEN");
 
