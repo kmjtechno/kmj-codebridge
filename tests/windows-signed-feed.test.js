@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import path from "node:path";
 import {
+  finalizeWindowsSignedOfflineStage,
   inspectWindowsSignedFeed,
   planVerifiedWindowsRelease,
   stageWindowsSignedRuntime,
@@ -161,5 +162,18 @@ test("signed stage readback authenticates before opening stage", async () => {
       "candidate-" + next + "-Ab12Cd",
     ),
     /WINDOWS_UPDATE_OWNER_KEY_UNTRUSTED/,
+  );
+});
+
+test("offline finalization rejects untrusted candidate before feed access", async () => {
+  await assert.rejects(
+    finalizeWindowsSignedOfflineStage(
+      null,
+      { revision: next },
+      path.resolve("private-update-root"),
+      "../candidate-" + next + "-Ab12Cd",
+      "d".repeat(64),
+    ),
+    /WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE/,
   );
 });
