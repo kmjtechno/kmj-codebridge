@@ -95,8 +95,9 @@ function fixture(t, overrides = {}) {
     capacity: () => ({
       blocked: Boolean(overrides.pressure),
       constrained: false,
-      effectiveMaxConcurrent: 1,
-      activeJobs: 0,
+      effectiveMaxConcurrent: overrides.slots ?? 1,
+      activeJobs: overrides.activeJobs ?? 0,
+      queuedJobs: overrides.queuedJobs ?? 0,
     }),
     run: (args) => {
       const id = "job-" + (starts.length + 1);
@@ -342,6 +343,44 @@ test("offline model, missing execute permission, or resource pressure leaves tas
     assert.equal(f.starts.length, 0);
     assert.equal(f.generated(), 0);
   }
+});
+
+test("independent coding lanes use only measured free slots", async (t) => {
+  for (const [options, expectedStarts] of [
+    [{ concurrentJobs: 2, slots: 2, activeJobs: 1 }, 1],
+    [{ concurrentJobs: 1, slots: 1, activeJobs: 1 }, 0],
+    [{ concurrentJobs: 2, slots: 2, activeJobs: 1, queuedJobs: 1 }, 0],
+    [{ concurrentJobs: 2, slots: 2, activeJobs: -1 }, 0],
+    [{ concurrentJobs: 2, slots: 2, queuedJobs: Number.NaN }, 0],
+  ]) {
+    const f = fixture(t, options);
+    const task = f.enqueue();
+    await f.worker.tick();
+    assert.equal(f.starts.length, expectedStarts);
+    assert.equal(f.generated(), expectedStarts);
+    assert.equal(
+      f.journal.get(task.id, "repo").state,
+      expectedStarts ? "running" : "queued",
+    );
+  }
+});
+
+test("capacity consumed during model status blocks a stale coding claim", async (t) => {
+  const options = {
+    concurrentJobs: 2,
+    slots: 2,
+    activeJobs: 1,
+    queuedJobs: 0,
+  };
+  options.onStatus = () => {
+    options.queuedJobs = 1;
+  };
+  const f = fixture(t, options);
+  const task = f.enqueue();
+  await f.worker.tick();
+  assert.equal(f.generated(), 0);
+  assert.equal(f.starts.length, 0);
+  assert.equal(f.journal.get(task.id, "repo").state, "queued");
 });
 
 test("authorization revoked during asynchronous model status cannot claim or generate", async (t) => {
