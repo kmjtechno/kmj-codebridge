@@ -38,7 +38,13 @@ function snapshot(root, name) {
     if (!same(before, fs.fstatSync(fd, { bigint: true }))) invalid();
     const bytes = Buffer.alloc(Number(before.size));
     for (let offset = 0; offset < bytes.length;) {
-      const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+      const count = fs.readSync(
+        fd,
+        bytes,
+        offset,
+        bytes.length - offset,
+        offset,
+      );
       if (count <= 0) invalid();
       offset += count;
     }
@@ -95,10 +101,7 @@ export async function observeWindowsLocalDrain(
   }
   const rootBefore = fs.lstatSync(stateDir, { bigint: true });
   const request = snapshot(stateDir, "windows-update-drain.json");
-  if (
-    !request ||
-    request.text !== JSON.stringify(expectedRequest) + "\n"
-  )
+  if (!request || request.text !== JSON.stringify(expectedRequest) + "\n")
     invalid();
   const receipt = snapshot(stateDir, "windows-update-drained.json");
   if (!receipt)
