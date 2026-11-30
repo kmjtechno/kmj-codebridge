@@ -27,7 +27,7 @@ test("interactive Studio focus recovery is limited to inspect and capture", () =
 });
 
 test("trusted Studio desktop profiles opt into bounded exact-app recovery", () => {
-  assert.equal((enrollment.match(/'-RecoverForeground'/g) ?? []).length, 4);
+  assert.equal((enrollment.match(/'-RecoverForeground'/g) ?? []).length, 5);
   assert.match(enrollment, /function StudioDesktopProfile/);
   assert.match(enrollment, /function StudioDesktopCaptureProfile/);
   assert.match(desktop, /DESKTOP_SCREENSHOT_TRANSFER=NOT_ATTEMPTED/);
