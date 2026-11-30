@@ -52,8 +52,9 @@ try{
     $config=Join-Path $base 'agent.json'
     $keys=Join-Path $base 'owner-public-keys.json'
     $sup=Join-Path $base 'studio-supervisor.json'
+    $releasePublicKey=Join-Path $base 'trusted-stable-release-key.pem'
     foreach($dir in @($base,$state)){Ordinary $dir $true;PrivateAcl $dir}
-    foreach($file in @($config,$keys,$sup)){Ordinary $file $false;PrivateAcl $file;Require ((Get-Item -LiteralPath $file).Length -le 262144) 'OWNER_FILE_SIZE'}
+    foreach($file in @($config,$keys,$sup,$releasePublicKey)){Ordinary $file $false;PrivateAcl $file;Require ((Get-Item -LiteralPath $file).Length -le 262144) 'OWNER_FILE_SIZE'}
     Require ((Get-FileHash -LiteralPath $keys -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $PublicKeysSha256) 'OWNER_PUBLIC_KEY_PIN_MISMATCH'
     $cfg=Get-Content -LiteralPath $config -Raw|ConvertFrom-Json
     Require ($cfg.id -ceq $device -and $cfg.license.mode -ceq 'free' -and $cfg.stateDir -ieq $state) 'OWNER_CONFIG_SCOPE'
@@ -85,7 +86,7 @@ try{
     $originalHash=(Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash
     Write-Output 'OWNER_NATIVE_ACL=PASS'
     Write-Output 'OWNER_RUNTIME_MARKER=PASS'
-    Write-Output 'OWNER_RUNTIME_SIGNATURE_INDEPENDENT_PROOF_REQUIRED=YES'
+    Write-Output 'OWNER_RUNTIME_SIGNED_SOURCE=REQUIRED_FOR_APPLY'
     if(!$Apply){Write-Output 'OWNER_SIGNED_ACTIVATION=PRECHECK_ONLY';exit 0}
     Require ($Confirm -ceq 'OWNER_APPROVES_IDLE_SIGNED_ACTIVATION') 'OWNER_CONFIRMATION_REQUIRED'
     $nonce=[guid]::NewGuid().ToString('N')
@@ -95,8 +96,9 @@ try{
     $stageConfigCreated=$true
     NewPrivateFile $stageLease
     $stageLeaseCreated=$true
-    & $node $helper $config $keys $PublicKeysSha256 $stageConfig $stageLease 2>$null
+    & $node $helper $config $keys $PublicKeysSha256 $stageConfig $stageLease $runtime $ReviewedRuntimeRevision $releasePublicKey 2>$null
     Require ($LASTEXITCODE -eq 0) 'OWNER_RENEWAL_OR_SIGNATURE_FAILED'
+    Write-Output 'OWNER_RUNTIME_SIGNED_SOURCE=PASS'
     foreach($file in @($stageConfig,$stageLease)){Ordinary $file $false;PrivateAcl $file}
     Require ((Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash -ceq $originalHash) 'OWNER_CONFIG_CHANGED'
     [IO.File]::Move($stageLease,$lease)
