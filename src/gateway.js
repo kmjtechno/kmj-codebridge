@@ -1793,7 +1793,9 @@ export async function startGateway(rawConfig) {
                   content: [{ type: "text", text: JSON.stringify(result) }],
                 };
               }
-              const result = await withProgress(() => forward(user, name, args));
+              const result = await withProgress(() =>
+                forward(user, name, args),
+              );
               // Keep the legacy text receipt, but also expose the same bounded
               // file result to clients that consume structured MCP responses.
               if (
