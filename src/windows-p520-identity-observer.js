@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(
@@ -16,6 +18,42 @@ const EXPECTED = [
   "P520_RESTART_AUTHORIZATION=NOT_GRANTED",
   "P520_AUTOMATIC_UPDATE=NOT_ACTIVATED",
 ].join("\n");
+
+const SCRIPT_SHA256 =
+  "9888df61c3cc80626c807aa19ccda487cfa339d3aeb1f2f19fb2336fa6171040";
+
+// Pin the exact reviewed ASCII source, allowing only checkout line endings.
+// Execute the verified bytes themselves, not a second read of a mutable
+// script path. No ExecutionPolicy override or caller-supplied script.
+export function encodeP520IdentityProbe(bytes) {
+  if (
+    !Buffer.isBuffer(bytes) ||
+    bytes.length > 12288 ||
+    bytes.some((byte) => byte > 127)
+  )
+    throw new Error("P520_IDENTITY_PROBE_UNVERIFIED");
+  const source = bytes.toString("ascii").replaceAll("\r\n", "\n");
+  if (createHash("sha256").update(source).digest("hex") !== SCRIPT_SHA256)
+    throw new Error("P520_IDENTITY_PROBE_UNVERIFIED");
+  const encoded = Buffer.from(source, "utf16le").toString("base64");
+  if (encoded.length > 31000) throw new Error("P520_IDENTITY_PROBE_UNVERIFIED");
+  return encoded;
+}
+
+function readPinnedProbe() {
+  const fd = fs.openSync(SCRIPT, "r");
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size < 1 || stat.size > 12288)
+      throw new Error("P520_IDENTITY_PROBE_UNVERIFIED");
+    const bytes = Buffer.alloc(stat.size);
+    if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length)
+      throw new Error("P520_IDENTITY_PROBE_UNVERIFIED");
+    return encodeP520IdentityProbe(bytes);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 export function createP520IdentityObserver({
   config,
@@ -57,7 +95,13 @@ export function createP520IdentityObserver({
         .then(() =>
           runner(
             POWERSHELL,
-            ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", SCRIPT],
+            [
+              "-NoLogo",
+              "-NoProfile",
+              "-NonInteractive",
+              "-EncodedCommand",
+              readPinnedProbe(),
+            ],
             { timeoutMs: 12000, maxBytes: 4096 },
           ),
         )
