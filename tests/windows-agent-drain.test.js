@@ -96,3 +96,43 @@ test("invalid Windows drain markers deny admission without acknowledging idle", 
   guard.refresh();
   assert.equal(fs.existsSync(f.ack), false);
 });
+
+test("missing or stale cooperative receipt is reconciled only while idle", (t) => {
+  const f = fixture(t);
+  const guard = f.create();
+  f.drain();
+  guard.refresh();
+  const expected = fs.readFileSync(f.ack, "utf8");
+  fs.unlinkSync(f.ack);
+  f.setIdle(false);
+  guard.refresh();
+  assert.equal(fs.existsSync(f.ack), false);
+  assert.equal(guard.canStart(), false);
+  f.setIdle(true);
+  guard.refresh();
+  assert.equal(fs.readFileSync(f.ack, "utf8"), expected);
+  fs.writeFileSync(f.ack, "{}");
+  guard.refresh();
+  assert.equal(fs.readFileSync(f.ack, "utf8"), expected);
+  const prior = fs.statSync(f.ack, { bigint: true });
+  guard.refresh();
+  const after = fs.statSync(f.ack, { bigint: true });
+  assert.equal(after.mtimeNs, prior.mtimeNs);
+  assert.equal(after.ino, prior.ino);
+});
+
+test("unsafe receipt path is never overwritten by drain reconciliation", (t) => {
+  const f = fixture(t);
+  const guard = f.create();
+  f.drain();
+  fs.mkdirSync(f.ack);
+  guard.refresh();
+  assert.equal(fs.statSync(f.ack).isDirectory(), true);
+  assert.equal(guard.canStart(), false);
+  fs.rmdirSync(f.ack);
+  guard.refresh();
+  assert.equal(
+    JSON.parse(fs.readFileSync(f.ack, "utf8")).nativeActivationVerified,
+    false,
+  );
+});
