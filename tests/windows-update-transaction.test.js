@@ -65,6 +65,7 @@ function fixture(overrides = {}, { initialIdle = false } = {}) {
       admissionClosed,
       admissionOpen: !admissionClosed,
       activeJobs: 0,
+      queuedJobs: 0,
     }),
     inspectSignedFeed: async () => plan,
     prepareVerifiedCandidate: async () => ({
@@ -86,6 +87,7 @@ function fixture(overrides = {}, { initialIdle = false } = {}) {
         admissionClosed: true,
         admissionOpen: false,
         activeJobs: 0,
+        queuedJobs: 0,
       };
     },
     reserveSequence: async () => ({
@@ -142,6 +144,7 @@ function fixture(overrides = {}, { initialIdle = false } = {}) {
           admissionOpen: true,
           admissionClosed: false,
           activeJobs: 0,
+          queuedJobs: 0,
         };
       return result;
     };
@@ -169,6 +172,52 @@ test("activation requires drain, durable reservation and exact health", async ()
     "resumeJobs",
     "readHealth",
   ]);
+});
+
+test("queued calibration work prevents signed feed staging", async () => {
+  const { adapter, calls } = fixture({
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: true,
+      admissionOpen: true,
+      admissionClosed: false,
+      activeJobs: 0,
+      queuedJobs: 1,
+    }),
+  });
+  const result = await runWindowsUpdateTransaction(adapter);
+  assert.equal(result.state, "DEFERRED_QUEUED_JOBS");
+  assert.equal(result.activationAttempted, false);
+  assert.equal(calls.includes("inspectSignedFeed"), false);
+  assert.equal(calls.includes("reserveSequence"), false);
+});
+
+test("queued work appearing after drain blocks reservation", async () => {
+  let reads = 0;
+  const { adapter, calls } = fixture({
+    readHealth: async () => {
+      const first = ++reads === 1;
+      return {
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionOpen: first,
+        admissionClosed: !first,
+        activeJobs: 0,
+        queuedJobs: first ? 0 : 1,
+      };
+    },
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("reserveSequence"), false);
 });
 
 test("running jobs prevent reservation and activation", async () => {
@@ -394,6 +443,7 @@ test("candidate health must attest the exact signed artifact before success", as
         admissionClosed: phase >= 2 && phase <= 5,
         admissionOpen: phase === 1 || phase >= 6,
         activeJobs: 0,
+        queuedJobs: 0,
       };
     },
     activatePreparedCandidate: async () => {
@@ -425,6 +475,7 @@ test("stale rollback health preserves pending reservation and closed gate", asyn
         admissionClosed: true,
         admissionOpen: false,
         activeJobs: 0,
+        queuedJobs: 0,
       }),
     },
     { initialIdle: true },
@@ -453,6 +504,7 @@ test("cross-project, stale or ambiguous drain receipts cannot reserve a sequence
         admissionClosed: true,
         admissionOpen: false,
         activeJobs: 0,
+        queuedJobs: 0,
         ...mismatch,
       }),
     });
@@ -549,6 +601,7 @@ test("reopened or unknown admission after drain blocks sequence reservation", as
           admissionClosed: true,
           admissionOpen: false,
           activeJobs: 0,
+          queuedJobs: 0,
           ...mismatch,
         }),
       },
@@ -578,6 +631,7 @@ test("activation with reopened admission cannot record or restart a runtime", as
         admissionClosed: active === baseline,
         admissionOpen: active !== baseline,
         activeJobs: active === baseline ? 0 : 1,
+        queuedJobs: 0,
       }),
       activatePreparedCandidate: async () => {
         active = plan;
@@ -613,6 +667,7 @@ test("rollback health with reopened admission cannot finalize the journal", asyn
         admissionClosed: !restored,
         admissionOpen: restored,
         activeJobs: restored ? 1 : 0,
+        queuedJobs: 0,
       }),
     },
     { initialIdle: true },
@@ -642,6 +697,7 @@ test("uncorrelated recovery gate cannot authorize restart of known-good runtime"
         admissionClosed: true,
         admissionOpen: false,
         activeJobs: 0,
+        queuedJobs: 0,
       }),
     },
     { initialIdle: true },
@@ -672,6 +728,7 @@ test("post-resume observation must attest the actual running release", async () 
         admissionClosed: phase >= 2 && phase <= 3,
         admissionOpen: phase === 1 || phase >= 4,
         activeJobs: 0,
+        queuedJobs: 0,
         signedArtifactIdentityVerified: true,
         ...(phase === 4 ? { revision: baseline.revision } : {}),
       };
@@ -701,6 +758,7 @@ test("post-resume artifact mismatch cannot be reported as activated", async () =
         admissionClosed: phase >= 2 && phase <= 3,
         admissionOpen: phase === 1 || phase >= 4,
         activeJobs: 0,
+        queuedJobs: 0,
         signedArtifactIdentityVerified: true,
         archiveSha256: phase === 4 ? "e".repeat(64) : plan.archiveSha256,
       };
@@ -730,6 +788,7 @@ test("post-resume observation must confirm the execution gate reopened", async (
           admissionClosed: phase >= 2,
           admissionOpen: false,
           activeJobs: 0,
+          queuedJobs: 0,
         };
       },
     },
@@ -754,6 +813,7 @@ test("contradictory open and closed gate cannot reserve a sequence", async () =>
         admissionClosed: true,
         admissionOpen: true,
         activeJobs: 0,
+        queuedJobs: 0,
       }),
     },
     { initialIdle: true },
@@ -782,6 +842,7 @@ test("unknown runtime cannot authorize recovery restart", async () => {
         admissionClosed: true,
         admissionOpen: false,
         activeJobs: 0,
+        queuedJobs: 0,
       }),
     },
     { initialIdle: true },
@@ -807,6 +868,7 @@ test("contradictory open and closed gate cannot reserve a sequence", async () =>
         admissionClosed: true,
         admissionOpen: true,
         activeJobs: 0,
+        queuedJobs: 0,
       }),
     },
     { initialIdle: true },
@@ -835,6 +897,7 @@ test("unknown runtime cannot authorize recovery restart", async () => {
         admissionClosed: true,
         admissionOpen: false,
         activeJobs: 0,
+        queuedJobs: 0,
       }),
     },
     { initialIdle: true },
@@ -859,6 +922,7 @@ test("unattended tick defers authenticated active jobs before staging or admissi
       admissionOpen: true,
       admissionClosed: false,
       activeJobs: 2,
+      queuedJobs: 0,
     }),
   });
   const result = await runWindowsUpdateTransaction(adapter);
@@ -879,6 +943,7 @@ test("contradictory drained receipt refuses reservation even before reobserving 
       admissionClosed: true,
       admissionOpen: true,
       activeJobs: 0,
+      queuedJobs: 0,
     }),
   });
   await assert.rejects(
@@ -1030,6 +1095,7 @@ test("uncorrelated drain evidence prevents sequence reservation", async () => {
         admissionClosed: true,
         admissionOpen: false,
         activeJobs: 0,
+        queuedJobs: 0,
       }),
     });
     await assert.rejects(
