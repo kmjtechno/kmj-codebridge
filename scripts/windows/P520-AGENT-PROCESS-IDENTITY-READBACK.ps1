@@ -1,7 +1,7 @@
 # KMJ P520 Studio: owner-private native Supervisor and live process correlation.
 # Read-only. Does not attest a signed release, grant restart, or enable updates.
 [CmdletBinding()]
-param()
+param([switch]$VerifyDrainReceipt)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -65,6 +65,28 @@ function PrivateAcl([string]$value, [string]$sid, [bool]$requireProtected = $tru
       [Security.Principal.SecurityIdentifier])) {
     Need ($rule.IdentityReference.Value -in $allow) 'AGENT_CONFIG_ACL_WIDE'
   }
+}
+# This only correlates cooperative evidence; it never grants a restart.
+function Test-CooperativeDrainReceipt($request, $receipt, [string]$lockOwner, [int64]$processId) {
+  if ($null -eq $request -or $null -eq $receipt) { return $false }
+  $requestKeys = @($request.PSObject.Properties.Name | Sort-Object) -join ','
+  $receiptKeys = @($receipt.PSObject.Properties.Name | Sort-Object) -join ','
+  if ($requestKeys -cne 'phase,schema,token' -or
+      $receiptKeys -cne 'agentOwner,cooperativeIdle,nativeActivationVerified,pid,schema,token') { return $false }
+  $uuid = '\A[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\z'
+  return (
+    ($request.schema -is [int] -or $request.schema -is [long]) -and $request.schema -eq 1 -and
+    ($receipt.schema -is [int] -or $receipt.schema -is [long]) -and $receipt.schema -eq 1 -and
+    $request.phase -is [string] -and $request.phase -ceq 'drain' -and
+    $request.token -is [string] -and $request.token -cmatch $uuid -and
+    $receipt.token -is [string] -and $receipt.token -ceq $request.token -and
+    $lockOwner -cmatch $uuid -and $receipt.agentOwner -is [string] -and
+    $receipt.agentOwner -ceq $lockOwner -and
+    ($receipt.pid -is [int] -or $receipt.pid -is [long]) -and
+    $processId -gt 4 -and $receipt.pid -eq $processId -and
+    $receipt.cooperativeIdle -is [bool] -and $receipt.cooperativeIdle -eq $true -and
+    $receipt.nativeActivationVerified -is [bool] -and $receipt.nativeActivationVerified -eq $false
+  )
 }
 try {
   Need ($env:OS -ceq 'Windows_NT' -and
@@ -141,6 +163,23 @@ try {
   $created = ([datetime]$p.CreationDate).ToUniversalTime()
   Need ($lockTime -ge $created.AddSeconds(-2) -and
     $lockTime -le [datetime]::UtcNow.AddSeconds(2)) 'AGENT_LOCK_FRESHNESS_UNVERIFIED'
+  if ($VerifyDrainReceipt) {
+    $requestPath = Join-Path $state 'windows-update-drain.json'
+    $receiptPath = Join-Path $state 'windows-update-drained.json'
+    foreach ($file in @($requestPath, $receiptPath)) {
+      Ordinary $file $false 4096
+      PrivateAcl $file $sid $false
+    }
+    $requestHash = (Get-FileHash -LiteralPath $requestPath -Algorithm SHA256).Hash
+    $receiptHash = (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash
+    $requestTime = (Get-Item -LiteralPath $requestPath -Force).LastWriteTimeUtc
+    $receiptTime = (Get-Item -LiteralPath $receiptPath -Force).LastWriteTimeUtc
+    $request = Get-Content -LiteralPath $requestPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $receipt = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    Need (Test-CooperativeDrainReceipt $request $receipt ([string]$lock.owner) ([int64]$p.ProcessId)) 'AGENT_DRAIN_RECEIPT_MISMATCH'
+    Need ($receiptTime -ge $requestTime -and $receiptTime -ge $lockTime -and
+      $receiptTime -le [datetime]::UtcNow.AddSeconds(2)) 'AGENT_DRAIN_RECEIPT_FRESHNESS_UNVERIFIED'
+  }
   $fresh = @(Get-CimInstance Win32_Process -Filter ("ProcessId = " + [int]$p.ProcessId) -OperationTimeoutSec 5 -ErrorAction Stop)
   Need ($fresh.Count -eq 1 -and
     [string]$fresh[0].CreationDate -ceq [string]$p.CreationDate -and
@@ -149,6 +188,17 @@ try {
   Ordinary $lockPath $false 4096
   PrivateAcl $lockPath $sid $false
   Need ((Get-FileHash -LiteralPath $lockPath -Algorithm SHA256).Hash -ceq $lockHash) 'AGENT_LOCK_CHANGED'
+  if ($VerifyDrainReceipt) {
+    foreach ($file in @($requestPath, $receiptPath)) {
+      Ordinary $file $false 4096
+      PrivateAcl $file $sid $false
+    }
+    Need ((Get-FileHash -LiteralPath $requestPath -Algorithm SHA256).Hash -ceq $requestHash -and
+      (Get-FileHash -LiteralPath $receiptPath -Algorithm SHA256).Hash -ceq $receiptHash -and
+      (Get-Item -LiteralPath $requestPath -Force).LastWriteTimeUtc -eq $requestTime -and
+      (Get-Item -LiteralPath $receiptPath -Force).LastWriteTimeUtc -eq $receiptTime) 'AGENT_DRAIN_RECEIPT_CHANGED'
+    Write-Output 'P520_COOPERATIVE_DRAIN=CORRELATED_READ_ONLY'
+  }
   Write-Output 'P520_AGENT_TASK=NOT_REQUIRED_OWNER_SCOPE'
   Write-Output 'P520_AGENT_LOCK=CORRELATED_READ_ONLY'
   Write-Output 'P520_AGENT_PROCESS_IDENTITY=CORRELATED_READ_ONLY'
