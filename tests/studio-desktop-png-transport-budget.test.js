@@ -19,7 +19,10 @@ test("Studio capture has a transport-sized private PNG envelope", () => {
   assert.match(source, /\$png\.Length -le 1200000/);
   assert.match(source, /\$memory=EncodeBoundedStudioPng \$bitmap/);
   assert.match(source, /DESKTOP_CAPTURE_TRANSPORT_BUDGET/);
-  assert.match(source, /\$again=ApprovedAppWindow \$Path \(AssertInteractive\)/);
+  assert.match(
+    source,
+    /\$again=ApprovedAppWindow \$Path \(AssertInteractive\)/,
+  );
   assert.match(source, /DESKTOP_CAPTURE=LOCAL_PNG_ONLY/);
   assert.match(source, /DESKTOP_SCREENSHOT_TRANSFER=NOT_ATTEMPTED/);
   assert.doesNotMatch(source, /SendInput|mouse_event|keybd_event/);
