@@ -25,11 +25,17 @@ test("read-only desktop inspection requires a unique owner-session executable wi
 });
 
 test("capture retains no-input and private local-only evidence boundaries", () => {
-  assert.match(source, /\$again=ApprovedAppWindow \$Path \(AssertInteractive\)/);
+  assert.match(
+    source,
+    /\$again=ApprovedAppWindow \$Path \(AssertInteractive\)/,
+  );
   assert.match(source, /DESKTOP_CAPTURE=LOCAL_PNG_ONLY/);
   assert.match(source, /DESKTOP_SCREENSHOT_TRANSFER=NOT_ATTEMPTED/);
   assert.match(source, /DESKTOP_EVIDENCE_RETENTION_LIMIT/);
-  assert.doesNotMatch(source, /SetForegroundWindow|SendInput|keybd_event|mouse_event/);
+  assert.doesNotMatch(
+    source,
+    /SetForegroundWindow|SendInput|keybd_event|mouse_event/,
+  );
 });
 
 test("invoke still requires the exact foreground app and reviewed executable digest", () => {
