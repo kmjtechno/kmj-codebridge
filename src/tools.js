@@ -617,6 +617,7 @@ function toolRisk(name, definition) {
     return "DEPLOY";
   if (
     name === "supervisor_main_platform_public_receipt_refresh" ||
+    name === "supervisor_main_platform_recovery_receipt_refresh" ||
     name === "supervisor_development_ci_start" ||
     name === "supervisor_main_platform_offsite_diagnostic" ||
     name === "supervisor_main_platform_writer_identity_inspect"
@@ -2125,6 +2126,23 @@ export const definitions = {
     input: {
       ...scoped,
       confirmation: z.literal("REFRESH_FIXED_PUBLIC_RECEIPTS"),
+    },
+    access: "execute",
+  },
+  supervisor_main_platform_recovery_receipt_refresh_status: {
+    title: "Inspect fixed Elite recovery receipt refresh readiness",
+    description:
+      "Read fixed signed service readiness and last unit exit. Not a receipt or production approval.",
+    input: scoped,
+    access: "read",
+  },
+  supervisor_main_platform_recovery_receipt_refresh: {
+    title: "Refresh exact-stage recovery receipts on Elite",
+    description:
+      "Start the owner-installed attested fixed recovery unit to verify immutable candidate and predecessor, rehash existing backup witness, run isolated restore and migration rehearsal as needed, refresh receipts, and inspect protected approval prerequisites. No caller commands, paths, SHA, shell, approval write, or activation. Accepted is not completed or verified.",
+    input: {
+      ...scoped,
+      confirmation: z.literal("REFRESH_FIXED_RECOVERY_RECEIPTS"),
     },
     access: "execute",
   },
@@ -4033,6 +4051,25 @@ export function createDispatcher(
         });
       return await supervisor.request({
         op: "main_platform_public_receipt_refresh",
+        confirmation: a.confirmation,
+      });
+    }
+    if (
+      name === "supervisor_main_platform_recovery_receipt_refresh_status" ||
+      name === "supervisor_main_platform_recovery_receipt_refresh"
+    ) {
+      if (
+        a.project !== "kmj-main-platform" ||
+        config.id !== "kmj-elite-main-platform" ||
+        !p.writable
+      )
+        fail("ACCESS_DENIED");
+      if (name === "supervisor_main_platform_recovery_receipt_refresh_status")
+        return await supervisor.request({
+          op: "main_platform_recovery_receipt_refresh_status",
+        });
+      return await supervisor.request({
+        op: "main_platform_recovery_receipt_refresh",
         confirmation: a.confirmation,
       });
     }
