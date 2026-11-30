@@ -50,3 +50,45 @@ its durable queue limits; signed concurrency is a ceiling, not a guarantee.
 **Current deployment status:** the helper is an opt-in release capability,
 not evidence that the user's live agent is in signed mode. Only a successful
 operator run, agent restart and verified capacity prove activation.
+
+## P520 Windows Calibration Studio (source only, not activated)
+
+The new `scripts/windows/ENABLE-P520-OWNER-SIGNED-ENTITLEMENT.ps1`
+prepares the **existing enrolled** Studio device; it does not create a new
+enrollment, issue an entitlement, bypass approval, restart the app or update a
+supervisor. No commercial unlimited status is claimed until the live signed
+lease and active device capacity are verified.
+
+The owner-private directory
+`%LOCALAPPDATA%\\KMJ-CodeBridge\\private\\devices\\kmj-kmj-calibration-studio-desktop-5fvjmet`
+must already contain a real enrolled `agent.json`, `studio-supervisor.json`,
+the operator-reviewed `owner-public-keys.json` (CodeBridge license SPKI
+PEMs), and `trusted-stable-release-key.pem` (the **independently authenticated
+public release signing key**, not a secret). All files and ancestors require
+private protected NTFS ACLs; no symlinks, broad shares, project-root secrets
+or inherited ACLs. The operator pins the SHA-256 of the license public-key
+JSON separately. Do **not** derive trust from an unsigned downloaded key.
+
+Activation verifies the approved exact runtime marker **and** fetches its
+version-specific stable Ed25519-signed release manifest. It requires the
+fixed owner release key fingerprint, verifies the manifest signature and
+downloaded archive digest, and byte-matches every installed `src/`,
+`scripts/`, `package.json` and `package-lock.json` file against that
+signed archive. A missing, modified or unavailable release fails closed
+before requesting the owner lease. It then requires the actual HTTPS
+renewal to return a separately verified active, device-bound, signed
+`owner_unlimited=true` claim with the canonical owner features and limits.
+Only then are the original configuration backup and owner-private lease
+committed. The running agent is **not** restarted.
+
+The native preflight mode omits `-Apply`. Applied mode additionally requires
+`-Confirm OWNER_APPROVES_IDLE_SIGNED_ACTIVATION`; an independently verified
+reviewed runtime SHA and separately obtained public-key JSON digest are
+mandatory inputs. Never paste tokens, signing keys, lease JWS or private
+agent config into chat. External gatewayTokenFile configurations are
+intentionally denied in this initial Studio-only implementation.
+
+The published production signer on Elite, actual trusted key distribution,
+Windows script parser acceptance, on-device native ACL execution, signed
+runtime rollout, successful authenticated renewal and post-restart
+`execution_capacity` remain distinct production gates.
