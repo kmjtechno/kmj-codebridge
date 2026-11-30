@@ -32,6 +32,7 @@ import { normalizeObjectSchema } from "@modelcontextprotocol/sdk/server/zod-comp
 import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
 import { gatewaySchema } from "./config.js";
 import { definitions, FAST_READ_TOOLS } from "./tools.js";
+import { toStudioImageToolResult } from "./studio-image-result.js";
 import {
   adaptiveReadBatchResult,
   compactReadBatchResult,
@@ -1796,6 +1797,18 @@ export async function startGateway(rawConfig) {
               const result = await withProgress(() =>
                 forward(user, name, args),
               );
+              if (name === "studio_desktop_evidence_image") {
+                // The agent has independently checked its private file and
+                // SHA-256. Revalidate the envelope here before emitting an
+                // MCP image; never echo base64 into text or structured data.
+                const decoded = decodeForwardedResult(result);
+                if (!decoded.ok) return result;
+                return toStudioImageToolResult(
+                  decoded.value,
+                  args.expectedSha256,
+                  args.evidenceId,
+                );
+              }
               // Keep the legacy text receipt, but also expose the same bounded
               // file result to clients that consume structured MCP responses.
               if (
