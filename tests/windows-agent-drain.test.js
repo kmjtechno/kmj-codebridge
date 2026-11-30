@@ -27,7 +27,10 @@ function fixture(t) {
       idle = value;
     },
     drain: () =>
-      fs.writeFileSync(request, JSON.stringify({ schema: 1, phase: "drain", token })),
+      fs.writeFileSync(
+        request,
+        JSON.stringify({ schema: 1, phase: "drain", token }),
+      ),
   };
 }
 
@@ -36,10 +39,18 @@ test("Windows agent drain blocks new jobs and waits for result delivery", async 
   const guard = f.create();
   assert.equal(guard.canStart(), true);
   let finish;
-  const delivery = guard.track(() => new Promise((resolve) => { finish = resolve; }));
+  const delivery = guard.track(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
   f.drain();
   assert.equal(guard.canStart(), false);
-  await assert.rejects(guard.run(async () => assert.fail("ran")), /UPDATE_MAINTENANCE/);
+  await assert.rejects(
+    guard.run(async () => assert.fail("ran")),
+    /UPDATE_MAINTENANCE/,
+  );
   guard.refresh();
   assert.equal(fs.existsSync(f.ack), false);
   finish();
@@ -58,7 +69,10 @@ test("Windows agent drain blocks new jobs and waits for result delivery", async 
   const replacement = f.create("agent-two");
   assert.equal(replacement.canStart(), false);
   replacement.refresh();
-  assert.equal(JSON.parse(fs.readFileSync(f.ack, "utf8")).agentOwner, "agent-two");
+  assert.equal(
+    JSON.parse(fs.readFileSync(f.ack, "utf8")).agentOwner,
+    "agent-two",
+  );
   fs.unlinkSync(f.request);
   assert.equal(replacement.canStart(), true);
 });
@@ -66,7 +80,11 @@ test("Windows agent drain blocks new jobs and waits for result delivery", async 
 test("invalid Windows drain markers deny admission without acknowledging idle", (t) => {
   const f = fixture(t);
   const guard = f.create();
-  for (const contents of ["{", "x".repeat(4097), JSON.stringify({schema: 1, phase: "resume", token})]) {
+  for (const contents of [
+    "{",
+    "x".repeat(4097),
+    JSON.stringify({ schema: 1, phase: "resume", token }),
+  ]) {
     fs.writeFileSync(f.request, contents);
     assert.equal(guard.canStart(), false);
     guard.refresh();
