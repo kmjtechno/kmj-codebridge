@@ -318,6 +318,7 @@ export function createWindowsSupervisorHandler({
   spawnImpl = spawn,
   env = process.env,
   now = () => new Date(),
+  observeP520Identity = null,
 } = {}) {
   let busy = false;
   let terminationUnverified = false;
@@ -465,6 +466,9 @@ export function createWindowsSupervisorHandler({
           runtime: rev ? { commit: rev.commit, source: rev.source } : null,
           runtimeScope: "configured-install-dir",
           activeProcessRuntime: identity,
+          ...(observeP520Identity
+            ? { processIdentityObservation: observeP520Identity() }
+            : {}),
           state: task.state,
           restart: {
             supported:
