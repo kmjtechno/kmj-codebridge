@@ -33,7 +33,8 @@ export function diagnoseActionsRun({ run, jobs, totalCount, expectedHeadSha }) {
     totalCount <= 100 &&
     Array.isArray(jobs) &&
     jobs.length === totalCount &&
-    jobs.every((job) => Number.isSafeInteger(job?.id) && job.id > 0);
+    jobs.every((job) => Number.isSafeInteger(job?.id) && job.id > 0) &&
+    new Set(jobs.map((job) => job.id)).size === totalCount;
   const observed = (Array.isArray(jobs) ? jobs : [])
     .slice(0, 100)
     .map(classifyActionsJob);
