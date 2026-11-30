@@ -26,7 +26,8 @@ export function classifyStudioTestInventory(inventory) {
     CORE_TESTS.some((name) => !names.includes(name))
   )
     reject();
-  // CTest can exit zero even when a required test is disabled or skipped.
+  // CTest can exit zero for disabled, skipped, or expected-failure tests.
+  // Do not admit regex overrides that can ignore a failing exit status.
   for (const test of inventory.tests) {
     const properties = test.properties ?? [];
     if (!Array.isArray(properties)) reject();
@@ -36,6 +37,8 @@ export function classifyStudioTestInventory(inventory) {
           !property ||
           typeof property.name !== "string" ||
           (property.name === "DISABLED" && property.value !== false) ||
+          (property.name === "WILL_FAIL" && property.value !== false) ||
+          property.name === "PASS_REGULAR_EXPRESSION" ||
           property.name === "SKIP_RETURN_CODE" ||
           property.name === "SKIP_REGULAR_EXPRESSION",
       )
