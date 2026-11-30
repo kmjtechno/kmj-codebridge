@@ -88,7 +88,9 @@ test("unknown marker, spoofed scope and stale correlation fail closed", (t) => {
     {},
     correlation,
   );
-  assert.ok(noMarker.blockers.includes("WINDOWS_SIGNED_INSTALL_MARKER_MISSING"));
+  assert.ok(
+    noMarker.blockers.includes("WINDOWS_SIGNED_INSTALL_MARKER_MISSING"),
+  );
 });
 
 test("supervisor updater status preserves security gates", async (t) => {
