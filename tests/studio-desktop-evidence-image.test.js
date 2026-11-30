@@ -167,6 +167,15 @@ test("scoped CodeBridge dispatcher serves only the approved private image", asyn
     () => ({ features: ["read"], limits: { concurrent_jobs: 1 } }),
   );
   const scoped = { device, project, evidenceId, expectedSha256: sha256 };
+  if (process.platform !== "win32") {
+    // A real Linux agent must never impersonate a P520 capture; the direct
+    // file-reader fixture above separately exercises the image format parser.
+    await assert.rejects(
+      dispatch("studio_desktop_evidence_image", scoped, ["read"]),
+      /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
+    );
+    return;
+  }
   const accepted = await dispatch("studio_desktop_evidence_image", scoped, [
     "read",
   ]);
