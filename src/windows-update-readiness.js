@@ -60,3 +60,69 @@ export function windowsNativeUpdateReadiness(
     blockers,
   };
 }
+
+const SAFE_CODES = /^WINDOWS_[A-Z0-9_]{3,100}$/;
+
+// Public bounded projection of the authenticated native Supervisor status.
+// The installed marker is NOT the running process identity. An older Windows
+// Supervisor without this diagnostic can still be inspected, but must be
+// reported as blocked, never interpreted as supporting a native update.
+export function boundedWindowsUpdaterStatus(status) {
+  if (
+    status?.platform !== "win32" ||
+    status.supervisor !== "windows-native" ||
+    status.service !== "agent" ||
+    status.installed !== true ||
+    status.update?.supported !== false ||
+    status.restart?.supported !== false
+  )
+    throw new Error("WINDOWS_UPDATE_STATUS_UNVERIFIED");
+
+  const info = status.update.readiness;
+  if (
+    info !== undefined &&
+    (info?.state !== "BLOCKED" ||
+      info.activationAuthorized !== false ||
+      info.restartAuthorized !== false ||
+      info.nativeAdapterInstalled !== false ||
+      !["p520-studio", "not-allowlisted"].includes(info.scope) ||
+      !Array.isArray(info.blockers) ||
+      info.blockers.length < 1 ||
+      info.blockers.length > 10 ||
+      !info.blockers.every(
+        (value) => typeof value === "string" && SAFE_CODES.test(value),
+      ))
+  )
+    throw new Error("WINDOWS_UPDATE_STATUS_UNVERIFIED");
+
+  return {
+    platform: "win32",
+    source: "HMAC_WINDOWS_NATIVE_SUPERVISOR",
+    status: "BLOCKED",
+    installedReleaseMarker:
+      typeof status.runtime?.commit === "string" &&
+      HEX40.test(status.runtime.commit)
+        ? status.runtime.commit
+        : null,
+    activeProcessRuntimeVerified: false,
+    updateSupported: false,
+    restartAuthorized: false,
+    activationAttempted: false,
+    readiness: info
+      ? {
+          state: "BLOCKED",
+          scope: info.scope,
+          installedMarkerPresent: info.installedMarkerPresent === true,
+          processIdentityReadOnlyCorrelated:
+            info.processIdentityReadOnlyCorrelated === true,
+          blockers: info.blockers,
+        }
+      : {
+          state: "BLOCKED",
+          scope: "unknown",
+          installedMarkerPresent: false,
+          processIdentityReadOnlyCorrelated: false,
+          blockers: ["WINDOWS_UPDATER_READINESS_NOT_INSTALLED"],
+        },
+  };
+}
