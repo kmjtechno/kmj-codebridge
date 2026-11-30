@@ -92,7 +92,12 @@ export async function prepareOwnerActivation({
     },
   };
   enrolledAgentSchema.parse(updated);
-  return { config: JSON.stringify(updated, null, 2) + "\n", token: token + "\n" };
+  return {
+    config: JSON.stringify(updated, null, 2) + "\
+",
+    token: token + "\
+",
+  };
 }
 
 function writeStage(file, value) {
