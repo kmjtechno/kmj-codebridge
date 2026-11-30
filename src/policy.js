@@ -724,6 +724,7 @@ export class ProjectFiles {
       const digest = createHash("sha256");
       const buffer = Buffer.alloc(64 * 1024);
       const selected = [];
+      const returnedLineNumbers = [];
       let line = 1;
       let pending = "";
       let oversized = false;
@@ -743,13 +744,11 @@ export class ProjectFiles {
       const finishLine = () => {
         if (inRange()) {
           const cost = pending.length + (selected.length ? 1 : 0);
-          if (
-            oversized ||
-            returnedChars + cost > MAX_RANGE_CONTENT_CHARS
-          ) {
+          if (oversized || returnedChars + cost > MAX_RANGE_CONTENT_CHARS) {
             omittedLines += 1;
           } else {
             selected.push(pending);
+            returnedLineNumbers.push(line);
             returnedChars += cost;
           }
         }
@@ -815,6 +814,7 @@ export class ProjectFiles {
         contentTruncated: omittedLines > 0,
         omittedLines,
         linesReturned: selected.length,
+        returnedLineNumbers,
         inspectionOnly: true,
       };
     } finally {
