@@ -10,6 +10,8 @@ import {
 } from "./repo-intelligence.js";
 export const MAX_FILE_BYTES = 262144;
 export const MAX_LARGE_EDIT_BYTES = 2 * 1024 * 1024;
+export const MAX_RANGE_INSPECTION_BYTES = 32 * 1024 * 1024;
+const MAX_RANGE_CONTENT_CHARS = 32768;
 export const hash = (text) => createHash("sha256").update(text).digest("hex");
 // Always-protected names: dotfile credential stores, SSH identities and key
 // material, whatever the rest of the name says.
@@ -694,6 +696,131 @@ export class ProjectFiles {
       contentTruncated,
     };
   }
+  // Larger inspection is read-only. Stream the whole bounded file to obtain
+  // its raw digest and line count, but never return a partial oversized line.
+  // The caller still applies the ordinary content redactor.
+  readLargeInspectionRange(relative, startLine, maxLines) {
+    const target = this.resolve(relative);
+    const fd = fs.openSync(
+      target,
+      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0),
+    );
+    try {
+      const before = fs.fstatSync(fd, { bigint: true });
+      const same = (stat) =>
+        stat.isFile() &&
+        stat.nlink === 1n &&
+        stat.dev === before.dev &&
+        stat.ino === before.ino &&
+        stat.size === before.size &&
+        stat.mtimeNs === before.mtimeNs &&
+        stat.ctimeNs === before.ctimeNs;
+      if (!same(before) || !same(fs.lstatSync(target, { bigint: true })))
+        fail("CONTENT_CONFLICT");
+      if (before.size > BigInt(MAX_RANGE_INSPECTION_BYTES))
+        fail("FILE_TOO_LARGE");
+
+      const utf8 = new TextDecoder("utf-8", { fatal: true });
+      const digest = createHash("sha256");
+      const buffer = Buffer.alloc(64 * 1024);
+      const selected = [];
+      const returnedLineNumbers = [];
+      let line = 1;
+      let pending = "";
+      let oversized = false;
+      let returnedChars = 0;
+      let omittedLines = 0;
+      let bytesRead = 0;
+      const inRange = () => line >= startLine && line - startLine < maxLines;
+      const add = (part) => {
+        if (!inRange() || oversized) return;
+        if (pending.length + part.length > MAX_RANGE_CONTENT_CHARS) {
+          pending = "";
+          oversized = true;
+        } else {
+          pending += part;
+        }
+      };
+      const finishLine = () => {
+        if (inRange()) {
+          const cost = pending.length + (selected.length ? 1 : 0);
+          if (oversized || returnedChars + cost > MAX_RANGE_CONTENT_CHARS) {
+            omittedLines += 1;
+          } else {
+            selected.push(pending);
+            returnedLineNumbers.push(line);
+            returnedChars += cost;
+          }
+        }
+        pending = "";
+        oversized = false;
+        line += 1;
+      };
+      const consume = (text) => {
+        const parts = text.split("\n");
+        for (let i = 0; i < parts.length; i++) {
+          add(parts[i]);
+          if (i + 1 < parts.length) finishLine();
+        }
+      };
+      const size = Number(before.size);
+      while (bytesRead < size) {
+        const count = fs.readSync(
+          fd,
+          buffer,
+          0,
+          Math.min(buffer.length, size - bytesRead),
+          bytesRead,
+        );
+        if (count < 1) fail("CONTENT_CONFLICT");
+        const bytes = buffer.subarray(0, count);
+        if (bytes.includes(0)) fail("BINARY_FILE");
+        digest.update(bytes);
+        let text;
+        try {
+          text = utf8.decode(bytes, { stream: true });
+        } catch {
+          fail("BINARY_FILE");
+        }
+        consume(text);
+        bytesRead += count;
+      }
+      try {
+        consume(utf8.decode());
+      } catch {
+        fail("BINARY_FILE");
+      }
+      finishLine();
+      const totalLines = line - 1;
+      if (
+        this.resolve(relative) !== target ||
+        !same(fs.fstatSync(fd, { bigint: true })) ||
+        !same(fs.lstatSync(target, { bigint: true }))
+      )
+        fail("CONTENT_CONFLICT");
+      const endLine = Math.min(
+        Math.min(startLine - 1, totalLines) + maxLines,
+        totalLines,
+      );
+      return {
+        path: relative,
+        content: selected.join("\n"),
+        sha256: digest.digest("hex"),
+        bytes: bytesRead,
+        startLine,
+        endLine,
+        totalLines,
+        hasMore: endLine < totalLines,
+        contentTruncated: omittedLines > 0,
+        omittedLines,
+        linesReturned: selected.length,
+        returnedLineNumbers,
+        inspectionOnly: true,
+      };
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
   readRange(relative, startLine = 1, maxLines = 200) {
     if (
       !Number.isInteger(startLine) ||
@@ -703,6 +830,8 @@ export class ProjectFiles {
       maxLines > 500
     )
       fail("INVALID_RANGE");
+    if (this.fileInfo(relative).bytes > MAX_FILE_BYTES)
+      return this.readLargeInspectionRange(relative, startLine, maxLines);
     const file = this.read(relative);
     const lines = file.content.split("\n");
     const start = Math.min(startLine - 1, lines.length);
