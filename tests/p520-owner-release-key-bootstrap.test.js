@@ -75,7 +75,10 @@ test("Windows native wrapper retains owner-only ACL and no-service mutation", ()
   assert.match(code, /OWNER_APPROVES_ROOT_ATTESTED_PUBLIC_RELEASE_KEY/);
   assert.match(code, /PrivateAcl \$target/);
   assert.match(code, /FileMode\]::CreateNew/);
-  assert.match(code, /OWNER_RELEASE_PUBLIC_TRUST=ROOT_ATTESTED_FINGERPRINT_MATCH/);
+  assert.match(
+    code,
+    /OWNER_RELEASE_PUBLIC_TRUST=ROOT_ATTESTED_FINGERPRINT_MATCH/,
+  );
   assert.match(code, /SIGNED_RELEASE_VERIFIED=NOT_BY_THIS_TOOL/);
   assert.match(code, /AGENT_RESTARTED=NO/);
   assert.doesNotMatch(
@@ -88,11 +91,18 @@ test("Windows native wrapper retains owner-only ACL and no-service mutation", ()
     const script =
       "$tokens=$null;$errors=$null;" +
       "[void][System.Management.Automation.Language.Parser]::ParseFile(" +
-      "'" + p + "',[ref]$tokens,[ref]$errors);" +
+      "'" +
+      p +
+      "',[ref]$tokens,[ref]$errors);" +
       "if(@($errors).Count -ne 0){throw 'P520_RELEASE_KEY_PARSER_FAILED'}";
     execFileSync(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        Buffer.from(script, "utf16le").toString("base64"),
+      ],
       { timeout: 15000, stdio: "pipe" },
     );
   }
