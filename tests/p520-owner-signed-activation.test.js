@@ -16,9 +16,7 @@ const config = {
   tenant: "tenant1",
   stateDir: state,
   pollMs: 100,
-  projects: [
-    { id: "kmj-calibration-studio", root, writable: true, gates: {} },
-  ],
+  projects: [{ id: "kmj-calibration-studio", root, writable: true, gates: {} }],
   license: { mode: "free" },
 };
 const keysText = JSON.stringify({
@@ -48,7 +46,11 @@ function lease(overrides = {}) {
   const message = [{ alg: "EdDSA", kid: "owner" }, claims]
     .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
     .join(".");
-  return message + "." + sign(null, Buffer.from(message), privateKey).toString("base64url");
+  return (
+    message +
+    "." +
+    sign(null, Buffer.from(message), privateKey).toString("base64url")
+  );
 }
 
 function input(token = lease(), overrides = {}) {
@@ -76,7 +78,10 @@ test("signed owner stage preserves enrolled device and project grants", async ()
   assert.equal(updated.token, config.token);
   assert.equal(updated.license.mode, "signed");
   assert.equal(updated.license.fallbackToFree, false);
-  assert.equal(updated.license.tokenFile, path.join(state, "owner-admin-entitlement.jws"));
+  assert.equal(
+    updated.license.tokenFile,
+    path.join(state, "owner-admin-entitlement.jws"),
+  );
   assert.equal(staged.token.trim(), token);
 });
 
