@@ -717,6 +717,53 @@ test("unknown runtime cannot authorize recovery restart", async () => {
   assert.equal(calls.includes("resumeJobs"), false);
 });
 
+test("contradictory open and closed gate cannot reserve a sequence", async () => {
+  const { adapter, calls } = fixture({
+    readHealth: async () => ({
+      ...baseline,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: true,
+      admissionClosed: true,
+      admissionOpen: true,
+      activeJobs: 0,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("reserveSequence"), false);
+});
+
+test("unknown runtime cannot authorize recovery restart", async () => {
+  let observed = 0;
+  const { adapter, calls } = fixture({
+    activatePreparedCandidate: async () => {
+      throw new Error("fixture activation failure");
+    },
+    readHealth: async () => ({
+      ...baseline,
+      revision: ++observed >= 3 ? "e".repeat(40) : baseline.revision,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: true,
+      admissionClosed: true,
+      admissionOpen: false,
+      activeJobs: 0,
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
+  );
+  assert.equal(calls.includes("restoreKnownGood"), false);
+  assert.equal(calls.includes("recordOutcome"), false);
+  assert.equal(calls.includes("resumeJobs"), false);
+});
+
 test("unattended tick defers authenticated active jobs before staging or admission mutation", async () => {
   const { adapter, calls } = fixture({
     readHealth: async () => ({
