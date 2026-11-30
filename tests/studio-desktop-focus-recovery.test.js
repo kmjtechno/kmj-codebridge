@@ -39,7 +39,7 @@ test(
     skip: process.platform !== "win32",
   },
   () => {
-    const command = String.raw`$tokens=$null; $errors=$null; $script=Get-Content -LiteralPath 'scripts/windows/PROJECT-DESKTOP-UI.ps1' -Raw; $null=[System.Management.Automation.Language.Parser]::ParseInput($script,[ref]$tokens,[ref]$errors); if($errors.Count -ne 0){exit 2}; $c=[regex]::Match($script,"Add-Type -TypeDefinition @'\\r?\\n(?<body>[\\s\\S]*?)\\r?\\n'@"); if(!$c.Success){exit 3}; Add-Type -TypeDefinition $c.Groups['body'].Value -ErrorAction Stop; exit 0`;
+    const command = String.raw`$tokens=$null; $errors=$null; $script=Get-Content -LiteralPath 'scripts/windows/PROJECT-DESKTOP-UI.ps1' -Raw; $null=[System.Management.Automation.Language.Parser]::ParseInput($script,[ref]$tokens,[ref]$errors); if($errors.Count -ne 0){exit 2}; $c=[regex]::Match($script,"Add-Type -TypeDefinition @'\r?\n(?<body>[\s\S]*?)\r?\n'@"); if(!$c.Success){exit 3}; Add-Type -TypeDefinition $c.Groups['body'].Value -ErrorAction Stop; exit 0`;
     const encoded = Buffer.from(command, "utf16le").toString("base64");
     const result = spawnSync(
       "powershell.exe",
