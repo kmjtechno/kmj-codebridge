@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$TargetExe,
     [ValidatePattern('^[A-Za-z0-9_.-]{1,80}$')][string]$AutomationId,
     [ValidatePattern('^[a-f0-9]{64}$')][string]$ExecutableSha256,
-    [string]$EvidenceDir
+    [string]$EvidenceDir,
+    [switch]$RecoverForeground
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -50,6 +51,35 @@ function TargetWindow([string]$Path,[int]$Session) {
     $element=[Windows.Automation.AutomationElement]::FromHandle($handle)
     Require ($null -ne $element -and $element.Current.ProcessId -eq $targetPid) 'DESKTOP_UIA_ROOT_UNVERIFIED'
     return @{Handle=$handle;Pid=$targetPid;Element=$element;Started=$p.StartTime.ToUniversalTime().Ticks}
+}
+# Recovery only in an owner-admitted fixed profile, on the interactive
+# default desktop, with exactly one visible executable-matched top-level window.
+function FocusApprovedWindow([string]$Path,[int]$Session) {
+    $matches=New-Object 'System.Collections.Generic.List[object]'
+    foreach($handle in [KMJDesktopNative]::TopLevelWindows()){
+        [uint32]$candidatePid=0
+        [void][KMJDesktopNative]::GetWindowThreadProcessId($handle,[ref]$candidatePid)
+        if($candidatePid -eq 0){continue}
+        try{
+            $process=Get-Process -Id $candidatePid -ErrorAction Stop
+            if($process.SessionId -ne $Session -or $process.Path -ine $Path){continue}
+            $ui=[Windows.Automation.AutomationElement]::FromHandle($handle)
+            if($null -eq $ui -or $ui.Current.ProcessId -ne $candidatePid){continue}
+            $matches.Add(@{Handle=$handle;Pid=$candidatePid;Started=$process.StartTime.ToUniversalTime().Ticks})
+        }catch{
+            # Ignore unrelated or inaccessible windows without leaking titles.
+        }
+    }
+    Require ($matches.Count -eq 1) 'DESKTOP_FOCUS_TARGET_NOT_UNIQUE'
+    $selected=$matches[0]
+    if([KMJDesktopNative]::IsIconic($selected.Handle)){
+        [void][KMJDesktopNative]::ShowWindow($selected.Handle,9)
+    }
+    Require ([KMJDesktopNative]::SetForegroundWindow($selected.Handle)) 'DESKTOP_FOCUS_DENIED'
+    Start-Sleep -Milliseconds 150
+    $verified=TargetWindow $Path (AssertInteractive)
+    Require ($verified.Handle -eq $selected.Handle -and $verified.Pid -eq $selected.Pid -and $verified.Started -eq $selected.Started) 'DESKTOP_FOCUS_IDENTITY_CHANGED'
+    return $verified
 }
 function CaptureEvidence($Target,[string]$Path,[string]$Directory,[int]$Session) {
     Require ([IO.Path]::IsPathRooted($Directory) -and $Directory -match '^[A-Za-z]:\\') 'DESKTOP_EVIDENCE_PATH'
@@ -109,6 +139,7 @@ function CaptureEvidence($Target,[string]$Path,[string]$Directory,[int]$Session)
 }
 try {
     Require (($Mode -eq 'Inspect' -and !$AutomationId -and !$ExecutableSha256 -and !$EvidenceDir) -or ($Mode -eq 'Invoke' -and $AutomationId -and $ExecutableSha256 -and !$EvidenceDir) -or ($Mode -eq 'Capture' -and !$AutomationId -and !$ExecutableSha256 -and $EvidenceDir)) 'DESKTOP_MODE_SCOPE'
+    Require (!$RecoverForeground -or ($Mode -in @('Inspect','Capture'))) 'DESKTOP_FOCUS_SCOPE'
     $approved=OrdinaryExe $TargetExe
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
     Add-Type -TypeDefinition @'
@@ -120,6 +151,16 @@ public static class KMJDesktopNative {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int command);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  public delegate bool WindowEnum(IntPtr h,IntPtr state);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(WindowEnum callback,IntPtr state);
+  public static IntPtr[] TopLevelWindows() {
+    var windows = new System.Collections.Generic.List<IntPtr>();
+    WindowEnum cb = (h, state) => { if(IsWindowVisible(h)) windows.Add(h); return true; };
+    if(!EnumWindows(cb,IntPtr.Zero)) throw new InvalidOperationException("DESKTOP_WINDOW_ENUM_FAILED");
+    return windows.ToArray();
+  }
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT rect);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
@@ -129,6 +170,19 @@ public static class KMJDesktopNative {
 }
 '@
     $session=AssertInteractive
+    if($RecoverForeground){
+        $handle=[KMJDesktopNative]::GetForegroundWindow()
+        [uint32]$foregroundPid=0
+        if($handle -ne [IntPtr]::Zero){[void][KMJDesktopNative]::GetWindowThreadProcessId($handle,[ref]$foregroundPid)}
+        $foregroundApproved=$false
+        if($foregroundPid -gt 0){
+            try{
+                $foregroundProcess=Get-Process -Id $foregroundPid -ErrorAction Stop
+                $foregroundApproved=($foregroundProcess.SessionId -eq $session -and $foregroundProcess.Path -ieq $approved)
+            }catch{$foregroundApproved=$false}
+        }
+        if(!$foregroundApproved){$null=FocusApprovedWindow $approved $session}
+    }
     $target=TargetWindow $approved $session
     if($Mode -eq 'Capture'){
         CaptureEvidence $target $approved $EvidenceDir $session
