@@ -651,7 +651,7 @@ export function createGitHubBridge(config) {
         if (
           response.status === 405 &&
           method === "PUT" &&
-          /^pulls\\/\\d+\\/merge$/.test(suffix)
+          /^pulls\/\d+\/merge$/.test(suffix)
         )
           fail("GITHUB_MERGE_NOT_PERMITTED");
         if (response.status === 409 || response.status === 422)
