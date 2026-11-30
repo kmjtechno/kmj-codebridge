@@ -61,31 +61,27 @@ test("only the exact authorized P520 Studio evidence is transferable", (t) => {
   );
 });
 
-test(
-  "no arbitrary file paths, cross-projects or unverifiable captures",
-  (t) => {
-    const { args, file } = fixture(t);
-    for (const modified of [
-      { device: "kmj-codebridge-elite" },
-      { project: "kmj-codebridge" },
-      { platform: "linux" },
-      { evidenceId: "../other" },
-      { expectedSha256: "0".repeat(64) },
-      { stateDir: "." },
-    ]) {
-      assert.throws(
-        () => readStudioDesktopEvidence({ ...args, ...modified }),
-        /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
-      );
-    }
-    fs.writeFileSync(file, "not a screenshot");
+test("no arbitrary file paths, cross-projects or unverifiable captures", (t) => {
+  const { args, file } = fixture(t);
+  for (const modified of [
+    { device: "kmj-codebridge-elite" },
+    { project: "kmj-codebridge" },
+    { platform: "linux" },
+    { evidenceId: "../other" },
+    { expectedSha256: "0".repeat(64) },
+    { stateDir: "." },
+  ]) {
     assert.throws(
-      () => readStudioDesktopEvidence(args),
+      () => readStudioDesktopEvidence({ ...args, ...modified }),
       /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
     );
-  },
-);
-
+  }
+  fs.writeFileSync(file, "not a screenshot");
+  assert.throws(
+    () => readStudioDesktopEvidence(args),
+    /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
+  );
+});
 test("symlink, hardlink and oversize image attempts fail closed", (t) => {
   const { file, args } = fixture(t);
   fs.linkSync(file, file + ".linked");
@@ -127,7 +123,8 @@ test("gateway validates the PNG bytes and never echoes raw data as text", () => 
     { bytes: STUDIO_IMAGE_MAX_BYTES + 1 },
   ]) {
     assert.throws(
-      () => toStudioImageToolResult({ ...result, ...patch }, sha256, evidenceId),
+      () =>
+        toStudioImageToolResult({ ...result, ...patch }, sha256, evidenceId),
       /STUDIO_IMAGE_RESULT_INVALID/,
     );
   }
@@ -155,39 +152,36 @@ test("private screenshot is a scoped, read-only tool, not arbitrary desktop cont
   assert.equal(Object.hasOwn(def.input, "path"), false);
 });
 
-test(
-  "scoped CodeBridge dispatcher serves only the approved private image",
-  async (t) => {
-    const { args } = fixture(t);
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-studio-app-"));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const runner = new JobRunner(path.join(args.stateDir, "jobs"));
-    const dispatch = createDispatcher(
-      {
-        id: device,
-        stateDir: args.stateDir,
-        projects: [{ id: project, root, writable: true, gates: {} }],
-      },
-      runner,
-      () => ({ features: ["read"], limits: { concurrent_jobs: 1 } }),
-    );
-    const scoped = { device, project, evidenceId, expectedSha256: sha256 };
-    const accepted = await dispatch("studio_desktop_evidence_image", scoped, [
-      "read",
-    ]);
-    assert.equal(accepted.sha256, sha256);
-    assert.equal(accepted.data, png.toString("base64"));
-    await assert.rejects(
-      dispatch(
-        "studio_desktop_evidence_image",
-        { ...scoped, expectedSha256: "f".repeat(64) },
-        ["read"],
-      ),
-      /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
-    );
-    await assert.rejects(
-      dispatch("studio_desktop_evidence_image", scoped, []),
-      /ACCESS_DENIED/,
-    );
-  },
-);
+test("scoped CodeBridge dispatcher serves only the approved private image", async (t) => {
+  const { args } = fixture(t);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-studio-app-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const runner = new JobRunner(path.join(args.stateDir, "jobs"));
+  const dispatch = createDispatcher(
+    {
+      id: device,
+      stateDir: args.stateDir,
+      projects: [{ id: project, root, writable: true, gates: {} }],
+    },
+    runner,
+    () => ({ features: ["read"], limits: { concurrent_jobs: 1 } }),
+  );
+  const scoped = { device, project, evidenceId, expectedSha256: sha256 };
+  const accepted = await dispatch("studio_desktop_evidence_image", scoped, [
+    "read",
+  ]);
+  assert.equal(accepted.sha256, sha256);
+  assert.equal(accepted.data, png.toString("base64"));
+  await assert.rejects(
+    dispatch(
+      "studio_desktop_evidence_image",
+      { ...scoped, expectedSha256: "f".repeat(64) },
+      ["read"],
+    ),
+    /STUDIO_IMAGE_EVIDENCE_UNVERIFIED/,
+  );
+  await assert.rejects(
+    dispatch("studio_desktop_evidence_image", scoped, []),
+    /ACCESS_DENIED/,
+  );
+});
