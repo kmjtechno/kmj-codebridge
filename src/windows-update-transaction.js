@@ -41,7 +41,8 @@ function admissionHeld(receipt, scope) {
     receipt.freshObservationVerified === true &&
     receipt.admissionClosed === true &&
     receipt.admissionOpen === false &&
-    receipt.activeJobs === 0
+    receipt.activeJobs === 0 &&
+    receipt.queuedJobs === 0
   );
 }
 
@@ -73,10 +74,16 @@ export async function runWindowsUpdateTransaction(adapter) {
       before.admissionOpen === true &&
       before.admissionClosed === false &&
       Number.isSafeInteger(before.activeJobs) &&
-      before.activeJobs > 0
+      before.activeJobs >= 0 &&
+      Number.isSafeInteger(before.queuedJobs) &&
+      before.queuedJobs >= 0 &&
+      (before.activeJobs > 0 || before.queuedJobs > 0)
     ) {
       return {
-        state: "DEFERRED_ACTIVE_JOBS",
+        state:
+          before.activeJobs > 0
+            ? "DEFERRED_ACTIVE_JOBS"
+            : "DEFERRED_QUEUED_JOBS",
         sequence: baseline.sequence,
         revision: baseline.revision,
         activationAttempted: false,
@@ -87,7 +94,8 @@ export async function runWindowsUpdateTransaction(adapter) {
     requireEvidence(
       before.admissionOpen === true &&
         before.admissionClosed === false &&
-        before.activeJobs === 0,
+        before.activeJobs === 0 &&
+        before.queuedJobs === 0,
       "WINDOWS_UPDATE_INITIAL_ADMISSION_UNVERIFIED",
     );
     const plan = await adapter.inspectSignedFeed(baseline);
@@ -137,6 +145,7 @@ export async function runWindowsUpdateTransaction(adapter) {
       drained?.admissionClosed === true &&
         drained.admissionOpen === false &&
         drained.activeJobs === 0 &&
+        drained.queuedJobs === 0 &&
         scopeMatches(drained, baseline) &&
         releaseMatches(drained, baseline),
       "WINDOWS_UPDATE_JOBS_NOT_DRAINED",
