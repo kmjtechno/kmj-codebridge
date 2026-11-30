@@ -88,6 +88,8 @@ async function prepareJournalBoundStage(
       health.admissionClosed !== false ||
       !Number.isSafeInteger(health.activeJobs) ||
       health.activeJobs < 0 ||
+      !Number.isSafeInteger(health.queuedJobs) ||
+      health.queuedJobs < 0 ||
       health.device !== row.device ||
       health.project !== row.project ||
       health.revision !== row.active.revision ||
@@ -103,9 +105,12 @@ async function prepareJournalBoundStage(
     // Authenticated busy observations are ordinary scheduler deferrals,
     // not failed transactions. No feed, archive or npm work has begun.
     // Returning normally releases only this tick's exclusive lock.
-    if (health.activeJobs > 0) {
+    if (health.activeJobs > 0 || health.queuedJobs > 0) {
       return {
-        state: "DEFERRED_ACTIVE_JOBS",
+        state:
+          health.activeJobs > 0
+            ? "DEFERRED_ACTIVE_JOBS"
+            : "DEFERRED_QUEUED_JOBS",
         sequence: row.active.sequence,
         revision: row.active.revision,
         journalSnapshotSha256: before.sha256,
