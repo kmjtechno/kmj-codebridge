@@ -233,7 +233,24 @@ test(
       path.join(fs.realpathSync.native(os.tmpdir()), "kmj-real-cache-"),
     );
     t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
-    const npm = process.env.npm_execpath;
+    // GitHub Actions invokes node --test directly, not through npm, so
+    // npm_execpath is often unset. Locate the already-installed npm CLI
+    // next to the pinned Node runtime without a shell or any download.
+    const nodeDirectory = path.dirname(process.execPath);
+    const candidates = [
+      process.env.npm_execpath,
+      path.resolve(nodeDirectory, "node_modules/npm/bin/npm-cli.js"),
+      path.resolve(nodeDirectory, "../lib/node_modules/npm/bin/npm-cli.js"),
+    ];
+    const npm = candidates.find((candidate) => {
+      if (!candidate || !path.isAbsolute(candidate)) return false;
+      try {
+        const info = fs.lstatSync(candidate);
+        return info.isFile() && !info.isSymbolicLink();
+      } catch {
+        return false;
+      }
+    });
     assert.ok(npm, "CI npm executable is required");
     const locate = spawnSync(
       process.execPath,
