@@ -106,6 +106,45 @@ function FocusApprovedWindow([string]$Path,[int]$Session) {
     Require ($verified.Handle -eq $selected.Handle -and $verified.Pid -eq $selected.Pid -and $verified.Started -eq $selected.Started) 'DESKTOP_FOCUS_IDENTITY_CHANGED'
     return $verified
 }
+# The MCP agent/result transport is capped at 2 MiB JSON; its image payload
+# is base64-encoded. Never create a Studio screenshot larger than the
+# independently bounded 1,200,000-byte image envelope. Downscale only the
+# already-verified app window, never switch to desktop-wide capture.
+function EncodeBoundedStudioPng([Drawing.Bitmap]$Source) {
+    $width=$Source.Width
+    $height=$Source.Height
+    for($step=0;$step -le 7;$step++){
+        $png=New-Object IO.MemoryStream
+        $preview=$null
+        $accepted=$false
+        try{
+            if($step -eq 0){
+                $Source.Save($png,[Drawing.Imaging.ImageFormat]::Png)
+            }else{
+                $preview=New-Object Drawing.Bitmap $width,$height
+                $g=[Drawing.Graphics]::FromImage($preview)
+                try{
+                    $g.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
+                    $g.DrawImage($Source,0,0,$width,$height)
+                }finally{$g.Dispose()}
+                $preview.Save($png,[Drawing.Imaging.ImageFormat]::Png)
+            }
+            Require ($png.Length -gt 32 -and $png.Length -le 67108864) 'DESKTOP_CAPTURE_ENCODING_INVALID'
+            if($png.Length -le 1200000){
+                $png.Position=0
+                $accepted=$true
+                return $png
+            }
+        }finally{
+            if($null -ne $preview){$preview.Dispose()}
+            if(!$accepted){$png.Dispose()}
+        }
+        if($width -eq 1 -and $height -eq 1){break}
+        $width=[Math]::Max(1,[int][Math]::Ceiling($width/2.0))
+        $height=[Math]::Max(1,[int][Math]::Ceiling($height/2.0))
+    }
+    throw 'DESKTOP_CAPTURE_TRANSPORT_BUDGET'
+}
 function CaptureEvidence($Target,[string]$Path,[string]$Directory,[int]$Session) {
     Require ([IO.Path]::IsPathRooted($Directory) -and $Directory -match '^[A-Za-z]:\\') 'DESKTOP_EVIDENCE_PATH'
     $dir=Get-Item -LiteralPath $Directory -Force
@@ -130,7 +169,7 @@ function CaptureEvidence($Target,[string]$Path,[string]$Directory,[int]$Session)
     $height=$rect.Bottom-$rect.Top
     Require ($width -gt 0 -and $width -le 3840 -and $height -gt 0 -and $height -le 2160) 'DESKTOP_CAPTURE_DIMENSIONS'
     $bitmap=New-Object Drawing.Bitmap $width,$height
-    $memory=New-Object IO.MemoryStream
+    $memory=$null
     try{
         $graphics=[Drawing.Graphics]::FromImage($bitmap)
         try{
@@ -140,8 +179,8 @@ function CaptureEvidence($Target,[string]$Path,[string]$Directory,[int]$Session)
         }finally{$graphics.Dispose()}
         $again=ApprovedAppWindow $Path (AssertInteractive)
         Require ($again.Handle -eq $Target.Handle -and $again.Pid -eq $Target.Pid -and $again.Started -eq $Target.Started -and $Session -eq [Diagnostics.Process]::GetCurrentProcess().SessionId) 'DESKTOP_TARGET_CHANGED'
-        $bitmap.Save($memory,[Drawing.Imaging.ImageFormat]::Png)
-        Require ($memory.Length -gt 0 -and $memory.Length -le 16777216) 'DESKTOP_CAPTURE_SIZE'
+        $memory=EncodeBoundedStudioPng $bitmap
+        Require ($memory.Length -gt 32 -and $memory.Length -le 1200000) 'DESKTOP_CAPTURE_SIZE'
         # Create a unique owner-only file. Never fall back to screen-wide
         # capture, overwrite evidence, or print image bytes into chat logs.
         $id=[guid]::NewGuid().ToString('N')
@@ -160,7 +199,7 @@ function CaptureEvidence($Target,[string]$Path,[string]$Directory,[int]$Session)
         Write-Output 'DESKTOP_CAPTURE=LOCAL_PNG_ONLY'
         Write-Output 'DESKTOP_VISUAL_EFFECT=NOT_VERIFIED'
         Write-Output 'DESKTOP_SCREENSHOT_TRANSFER=NOT_ATTEMPTED'
-    }finally{$memory.Dispose();$bitmap.Dispose()}
+    }finally{if($null -ne $memory){$memory.Dispose()};$bitmap.Dispose()}
 }
 try {
     Require (($Mode -eq 'Inspect' -and !$AutomationId -and !$ExecutableSha256 -and !$EvidenceDir) -or ($Mode -eq 'Invoke' -and $AutomationId -and $ExecutableSha256 -and !$EvidenceDir) -or ($Mode -eq 'Capture' -and !$AutomationId -and !$ExecutableSha256 -and $EvidenceDir)) 'DESKTOP_MODE_SCOPE'
