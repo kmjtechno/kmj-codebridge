@@ -42,7 +42,7 @@ function requestAt(stateDir) {
     if (!same(initial, fs.fstatSync(fd, { bigint: true })))
       fail("WINDOWS_UPDATE_DRAIN_INVALID");
     const bytes = Buffer.alloc(Number(initial.size));
-    for (let offset = 0; offset < bytes.length; ) {
+    for (let offset = 0; offset < bytes.length;) {
       const count = fs.readSync(fd, bytes, offset, bytes.length - offset);
       if (count <= 0) fail("WINDOWS_UPDATE_DRAIN_INVALID");
       offset += count;
