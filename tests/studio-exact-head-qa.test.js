@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   planStudioQa,
   classifyStudioTestInventory,
+  requireStudioFullReleaseInventory,
   validateStudioLane,
 } from "../scripts/studio-exact-head-qa.mjs";
 
@@ -27,6 +28,35 @@ test("exact Studio Qt plan is bounded and never targets the shared root", () => 
       "^(desktop-smoke|independent-engine|media-control|measured-fisheye|measured-surface|camera-login-store|measured-surface-replay|recovery-storage|shared-surface-solver|shipping-camera-vault)$",
     ),
   );
+});
+
+test("full Studio QA cannot claim PASS for 3/10 or 5/10 registered suites", () => {
+  const core = ["desktop-smoke", "independent-engine", "media-control"];
+  const measured = ["measured-fisheye", "measured-surface"];
+  const release = [
+    "camera-login-store",
+    "measured-surface-replay",
+    "recovery-storage",
+    "shared-surface-solver",
+    "shipping-camera-vault",
+  ];
+  const inventory = (names) => ({ tests: names.map((name) => ({ name })) });
+  for (const names of [core, [...core, ...measured]]) {
+    const coverage = classifyStudioTestInventory(inventory(names));
+    assert.throws(
+      () => requireStudioFullReleaseInventory(coverage),
+      /STUDIO_QA_FULL_RELEASE_INVENTORY_REQUIRED/,
+    );
+  }
+  assert.equal(
+    requireStudioFullReleaseInventory(
+      classifyStudioTestInventory(inventory([...core, ...measured, ...release])),
+    ),
+    10,
+  );
+  const source = fs.readFileSync("scripts/studio-exact-head-qa.mjs", "utf8");
+  assert.match(source, /requireStudioFullReleaseInventory\(coverage\);/);
+  assert.match(source, /STUDIO_EXACT_QA_REQUIRED_TESTS=10/);
 });
 
 test("exact Studio QA refuses shared checkouts and preexisting build output", () => {
