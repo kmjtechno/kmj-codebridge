@@ -147,3 +147,21 @@ test("bad job identity cannot authorize a complete diagnosis", () => {
     null,
   );
 });
+
+test("duplicate job ids cannot impersonate a complete Actions page", () => {
+  for (const conclusion of ["failure", "success"]) {
+    const result = diagnoseActionsRun({
+      run: run(conclusion),
+      jobs: [
+        job(42, [], "completed", conclusion),
+        job(42, [], "completed", conclusion),
+      ],
+      totalCount: 2,
+      expectedHeadSha: HEAD,
+    });
+    assert.equal(result.evidenceComplete, false);
+    assert.equal(result.classification, "INCOMPLETE_EVIDENCE");
+    assert.equal(result.codeTestsPassed, false);
+    assert.match(result.mergeAuthorization, /^BLOCKED/);
+  }
+});
