@@ -42,7 +42,9 @@ function matchesFailedRun(data, config, identity) {
     !Number.isInteger(data.total_count) ||
     data.total_count < 0 ||
     data.total_count > MAX_RUNS ||
-    data.workflow_runs.length !== data.total_count
+    data.workflow_runs.length !== data.total_count ||
+    data.workflow_runs.some((run) => !Number.isSafeInteger(run?.id) || run.id < 1) ||
+    new Set(data.workflow_runs.map((run) => run.id)).size !== data.total_count
   )
     return null;
   // A pending newer run must block creating work from an older failed run.
@@ -72,7 +74,9 @@ function matchesFailedJob(data, name, head) {
     !Number.isInteger(data.total_count) ||
     data.total_count < 0 ||
     data.total_count > MAX_JOBS ||
-    data.jobs.length !== data.total_count
+    data.jobs.length !== data.total_count ||
+    data.jobs.some((job) => !Number.isSafeInteger(job?.id) || job.id < 1) ||
+    new Set(data.jobs.map((job) => job.id)).size !== data.total_count
   )
     return null;
   return data.jobs.find(
