@@ -84,6 +84,11 @@ async function prepareJournalBoundStage(
       health.processIdentityVerified !== true ||
       health.catalogVerified !== true ||
       health.freshObservationVerified !== true ||
+      // This is staging, not activation, but offline npm and archive work
+      // must not compete with a running calibration or an ambiguous gate.
+      health.admissionOpen !== true ||
+      health.admissionClosed !== false ||
+      health.activeJobs !== 0 ||
       health.device !== row.device ||
       health.project !== row.project ||
       health.revision !== row.active.revision ||
