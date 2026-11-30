@@ -80,6 +80,14 @@ export async function runWindowsUpdateTransaction(adapter) {
         activationAttempted: false,
       };
     }
+    // Unknown or contradictory admission is not idle. Never perform archive
+    // or dependency staging while the calibration gate cannot be established.
+    requireEvidence(
+      before.admissionOpen === true &&
+        before.admissionClosed === false &&
+        before.activeJobs === 0,
+      "WINDOWS_UPDATE_INITIAL_ADMISSION_UNVERIFIED",
+    );
     const plan = await adapter.inspectSignedFeed(baseline);
     if (
       plan?.state === "CURRENT_ACCEPTED_REVISION" &&

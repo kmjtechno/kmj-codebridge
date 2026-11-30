@@ -21,7 +21,7 @@ const plan = {
   archiveBytes: 2048,
 };
 
-function fixture(overrides = {}) {
+function fixture(overrides = {}, { initialIdle = false } = {}) {
   const calls = [];
   let active = baseline;
   let admissionClosed = false;
@@ -104,7 +104,19 @@ function fixture(overrides = {}) {
     const fn = adapter[key];
     adapter[key] = async (...args) => {
       calls.push(key);
-      return fn(...args);
+      const result = await fn(...args);
+      if (
+        initialIdle &&
+        key === "readHealth" &&
+        calls.filter((name) => name === "readHealth").length === 1
+      )
+        return {
+          ...result,
+          admissionOpen: true,
+          admissionClosed: false,
+          activeJobs: 0,
+        };
+      return result;
     };
   }
   return { adapter, calls };
@@ -316,15 +328,18 @@ test("missing content proof never drains or reserves an update", async () => {
 
 test("health must still be fresh after draining and before reservation", async () => {
   let reads = 0;
-  const { adapter, calls } = fixture({
-    readHealth: async () => ({
-      ...baseline,
-      authenticated: true,
-      processIdentityVerified: true,
-      catalogVerified: true,
-      freshObservationVerified: ++reads === 1,
-    }),
-  });
+  const { adapter, calls } = fixture(
+    {
+      readHealth: async () => ({
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: ++reads === 1,
+      }),
+    },
+    { initialIdle: true },
+  );
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
@@ -369,20 +384,23 @@ test("candidate health must attest the exact signed artifact before success", as
 
 test("stale rollback health preserves pending reservation and closed gate", async () => {
   let reads = 0;
-  const { adapter, calls } = fixture({
-    activatePreparedCandidate: async () => {
-      throw new Error("fixture failure");
+  const { adapter, calls } = fixture(
+    {
+      activatePreparedCandidate: async () => {
+        throw new Error("fixture failure");
+      },
+      readHealth: async () => ({
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: ++reads <= 3,
+        admissionClosed: true,
+        activeJobs: 0,
+      }),
     },
-    readHealth: async () => ({
-      ...baseline,
-      authenticated: true,
-      processIdentityVerified: true,
-      catalogVerified: true,
-      freshObservationVerified: ++reads <= 3,
-      admissionClosed: true,
-      activeJobs: 0,
-    }),
-  });
+    { initialIdle: true },
+  );
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -485,18 +503,21 @@ test("reopened admission after drain blocks sequence reservation", async () => {
     { activeJobs: 1 },
     { activeJobs: undefined },
   ]) {
-    const { adapter, calls } = fixture({
-      readHealth: async () => ({
-        ...baseline,
-        authenticated: true,
-        processIdentityVerified: true,
-        catalogVerified: true,
-        freshObservationVerified: true,
-        admissionClosed: true,
-        activeJobs: 0,
-        ...mismatch,
-      }),
-    });
+    const { adapter, calls } = fixture(
+      {
+        readHealth: async () => ({
+          ...baseline,
+          authenticated: true,
+          processIdentityVerified: true,
+          catalogVerified: true,
+          freshObservationVerified: true,
+          admissionClosed: true,
+          activeJobs: 0,
+          ...mismatch,
+        }),
+      },
+      { initialIdle: true },
+    );
     await assert.rejects(
       runWindowsUpdateTransaction(adapter),
       /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
@@ -507,23 +528,26 @@ test("reopened admission after drain blocks sequence reservation", async () => {
 
 test("activation with reopened admission cannot record or restart a runtime", async () => {
   let active = baseline;
-  const { adapter, calls } = fixture({
-    readHealth: async () => ({
-      ...active,
-      device: baseline.device,
-      project: baseline.project,
-      authenticated: true,
-      processIdentityVerified: true,
-      catalogVerified: true,
-      freshObservationVerified: true,
-      signedArtifactIdentityVerified: true,
-      admissionClosed: active === baseline,
-      activeJobs: active === baseline ? 0 : 1,
-    }),
-    activatePreparedCandidate: async () => {
-      active = plan;
+  const { adapter, calls } = fixture(
+    {
+      readHealth: async () => ({
+        ...active,
+        device: baseline.device,
+        project: baseline.project,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        signedArtifactIdentityVerified: true,
+        admissionClosed: active === baseline,
+        activeJobs: active === baseline ? 0 : 1,
+      }),
+      activatePreparedCandidate: async () => {
+        active = plan;
+      },
     },
-  });
+    { initialIdle: true },
+  );
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -535,23 +559,26 @@ test("activation with reopened admission cannot record or restart a runtime", as
 
 test("rollback health with reopened admission cannot finalize the journal", async () => {
   let restored = false;
-  const { adapter, calls } = fixture({
-    activatePreparedCandidate: async () => {
-      throw new Error("fixture failure");
+  const { adapter, calls } = fixture(
+    {
+      activatePreparedCandidate: async () => {
+        throw new Error("fixture failure");
+      },
+      restoreKnownGood: async () => {
+        restored = true;
+      },
+      readHealth: async () => ({
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionClosed: !restored,
+        activeJobs: restored ? 1 : 0,
+      }),
     },
-    restoreKnownGood: async () => {
-      restored = true;
-    },
-    readHealth: async () => ({
-      ...baseline,
-      authenticated: true,
-      processIdentityVerified: true,
-      catalogVerified: true,
-      freshObservationVerified: true,
-      admissionClosed: !restored,
-      activeJobs: restored ? 1 : 0,
-    }),
-  });
+    { initialIdle: true },
+  );
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -563,20 +590,23 @@ test("rollback health with reopened admission cannot finalize the journal", asyn
 
 test("uncorrelated recovery gate cannot authorize restart of known-good runtime", async () => {
   let healthReads = 0;
-  const { adapter, calls } = fixture({
-    activatePreparedCandidate: async () => {
-      throw new Error("fixture activation failure");
+  const { adapter, calls } = fixture(
+    {
+      activatePreparedCandidate: async () => {
+        throw new Error("fixture activation failure");
+      },
+      readHealth: async () => ({
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: ++healthReads !== 3,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionClosed: true,
+        activeJobs: 0,
+      }),
     },
-    readHealth: async () => ({
-      ...baseline,
-      authenticated: true,
-      processIdentityVerified: ++healthReads !== 3,
-      catalogVerified: true,
-      freshObservationVerified: true,
-      admissionClosed: true,
-      activeJobs: 0,
-    }),
-  });
+    { initialIdle: true },
+  );
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -644,25 +674,28 @@ test("post-resume artifact mismatch cannot be reported as activated", async () =
 });
 
 test("post-resume observation must confirm the execution gate reopened", async () => {
-  const { adapter, calls } = fixture({
-    readHealth: async () => {
-      const phase = calls.filter((name) => name === "readHealth").length;
-      const release = phase >= 3 ? plan : baseline;
-      return {
-        ...release,
-        device: baseline.device,
-        project: baseline.project,
-        authenticated: true,
-        processIdentityVerified: true,
-        catalogVerified: true,
-        freshObservationVerified: true,
-        signedArtifactIdentityVerified: true,
-        admissionClosed: phase >= 2,
-        admissionOpen: false,
-        activeJobs: 0,
-      };
+  const { adapter, calls } = fixture(
+    {
+      readHealth: async () => {
+        const phase = calls.filter((name) => name === "readHealth").length;
+        const release = phase >= 3 ? plan : baseline;
+        return {
+          ...release,
+          device: baseline.device,
+          project: baseline.project,
+          authenticated: true,
+          processIdentityVerified: true,
+          catalogVerified: true,
+          freshObservationVerified: true,
+          signedArtifactIdentityVerified: true,
+          admissionClosed: phase >= 2,
+          admissionOpen: false,
+          activeJobs: 0,
+        };
+      },
     },
-  });
+    { initialIdle: true },
+  );
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED/,
@@ -671,18 +704,21 @@ test("post-resume observation must confirm the execution gate reopened", async (
 });
 
 test("contradictory open and closed gate cannot reserve a sequence", async () => {
-  const { adapter, calls } = fixture({
-    readHealth: async () => ({
-      ...baseline,
-      authenticated: true,
-      processIdentityVerified: true,
-      catalogVerified: true,
-      freshObservationVerified: true,
-      admissionClosed: true,
-      admissionOpen: true,
-      activeJobs: 0,
-    }),
-  });
+  const { adapter, calls } = fixture(
+    {
+      readHealth: async () => ({
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionClosed: true,
+        admissionOpen: true,
+        activeJobs: 0,
+      }),
+    },
+    { initialIdle: true },
+  );
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
@@ -692,22 +728,25 @@ test("contradictory open and closed gate cannot reserve a sequence", async () =>
 
 test("unknown runtime cannot authorize recovery restart", async () => {
   let observed = 0;
-  const { adapter, calls } = fixture({
-    activatePreparedCandidate: async () => {
-      throw new Error("fixture activation failure");
+  const { adapter, calls } = fixture(
+    {
+      activatePreparedCandidate: async () => {
+        throw new Error("fixture activation failure");
+      },
+      readHealth: async () => ({
+        ...baseline,
+        revision: ++observed >= 3 ? "e".repeat(40) : baseline.revision,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionClosed: true,
+        admissionOpen: false,
+        activeJobs: 0,
+      }),
     },
-    readHealth: async () => ({
-      ...baseline,
-      revision: ++observed >= 3 ? "e".repeat(40) : baseline.revision,
-      authenticated: true,
-      processIdentityVerified: true,
-      catalogVerified: true,
-      freshObservationVerified: true,
-      admissionClosed: true,
-      admissionOpen: false,
-      activeJobs: 0,
-    }),
-  });
+    { initialIdle: true },
+  );
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -718,18 +757,21 @@ test("unknown runtime cannot authorize recovery restart", async () => {
 });
 
 test("contradictory open and closed gate cannot reserve a sequence", async () => {
-  const { adapter, calls } = fixture({
-    readHealth: async () => ({
-      ...baseline,
-      authenticated: true,
-      processIdentityVerified: true,
-      catalogVerified: true,
-      freshObservationVerified: true,
-      admissionClosed: true,
-      admissionOpen: true,
-      activeJobs: 0,
-    }),
-  });
+  const { adapter, calls } = fixture(
+    {
+      readHealth: async () => ({
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionClosed: true,
+        admissionOpen: true,
+        activeJobs: 0,
+      }),
+    },
+    { initialIdle: true },
+  );
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED/,
@@ -739,22 +781,25 @@ test("contradictory open and closed gate cannot reserve a sequence", async () =>
 
 test("unknown runtime cannot authorize recovery restart", async () => {
   let observed = 0;
-  const { adapter, calls } = fixture({
-    activatePreparedCandidate: async () => {
-      throw new Error("fixture activation failure");
+  const { adapter, calls } = fixture(
+    {
+      activatePreparedCandidate: async () => {
+        throw new Error("fixture activation failure");
+      },
+      readHealth: async () => ({
+        ...baseline,
+        revision: ++observed >= 3 ? "e".repeat(40) : baseline.revision,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionClosed: true,
+        admissionOpen: false,
+        activeJobs: 0,
+      }),
     },
-    readHealth: async () => ({
-      ...baseline,
-      revision: ++observed >= 3 ? "e".repeat(40) : baseline.revision,
-      authenticated: true,
-      processIdentityVerified: true,
-      catalogVerified: true,
-      freshObservationVerified: true,
-      admissionClosed: true,
-      admissionOpen: false,
-      activeJobs: 0,
-    }),
-  });
+    { initialIdle: true },
+  );
   await assert.rejects(
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
@@ -876,4 +921,36 @@ test("resume acknowledgement with simultaneous open and closed admission is reje
     /WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED/,
   );
   assert.equal(calls.filter((name) => name === "readHealth").length, 3);
+});
+
+test("initial unknown or contradictory admission prevents any staging", async () => {
+  for (const admission of [
+    {},
+    { admissionOpen: true, admissionClosed: true, activeJobs: 0 },
+    { admissionOpen: true, admissionClosed: false },
+    { admissionOpen: true, admissionClosed: false, activeJobs: -1 },
+    { admissionOpen: true, admissionClosed: false, activeJobs: 0.5 },
+    { admissionOpen: false, admissionClosed: true, activeJobs: 0 },
+    { admissionOpen: true, activeJobs: 0 },
+  ]) {
+    const { adapter, calls } = fixture({
+      readHealth: async () => ({
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        ...admission,
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_INITIAL_ADMISSION_UNVERIFIED/,
+    );
+    assert.deepEqual(calls, [
+      "withExclusiveLock",
+      "readProtectedBaseline",
+      "readHealth",
+    ]);
+  }
 });
