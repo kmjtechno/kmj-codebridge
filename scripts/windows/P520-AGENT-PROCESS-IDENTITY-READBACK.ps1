@@ -36,9 +36,28 @@ function Ordinary([string]$value, [bool]$directory, [int64]$maxBytes = 65536) {
     else { throw 'AGENT_PATH_TYPE_INVALID' }
   }
 }
-function PrivateAcl([string]$value, [string]$sid) {
+# Admit only the exact four-argument launch shape used by the owner launcher.
+# No substring match, extra Node options, extra CLI arguments, or shell text.
+function Test-ExactAgentCommand([string]$command, [string]$node,
+    [string]$entry, [string]$config) {
+  if ($command.Length -gt 32768) { return $false }
+  $parts = @()
+  foreach ($value in @($node, $entry, $config)) {
+    $escaped = [regex]::Escape($value)
+    if ($value -match '\s') {
+      $parts += '(?i:"' + $escaped + '")'
+    } else {
+      $parts += '(?i:"' + $escaped + '"|' + $escaped + ')'
+    }
+  }
+  $pattern = '\A' + $parts[0] + '[ \t]+' + $parts[1] +
+    '[ \t]+agent[ \t]+' + $parts[2] + '[ \t]*\z'
+  return [regex]::IsMatch($command, $pattern)
+}
+function PrivateAcl([string]$value, [string]$sid, [bool]$requireProtected = $true) {
   $acl = Get-Acl -LiteralPath $value -ErrorAction Stop
-  Need ($acl.AreAccessRulesProtected) 'AGENT_CONFIG_ACL_UNPROTECTED'
+  Need ($acl.AreAccessRulesCanonical -and
+    (-not $requireProtected -or $acl.AreAccessRulesProtected)) 'AGENT_CONFIG_ACL_UNPROTECTED'
   $allow = @($sid, 'S-1-5-18', 'S-1-5-32-544')
   $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
   Need ($owner -in $allow) 'AGENT_CONFIG_OWNER_UNTRUSTED'
@@ -93,11 +112,9 @@ try {
   $procs = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -OperationTimeoutSec 5 -ErrorAction Stop)
   Need ($procs.Count -le 256) 'AGENT_PROCESS_INVENTORY_UNBOUNDED'
   $match = @($procs | Where-Object {
-    $cmd = [string]$_.CommandLine
-    $cmd.Length -le 32768 -and
-    $cmd.IndexOf($configured, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
-    $cmd.IndexOf($entry, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
-    $cmd -match '(?i)src[\\/]+cli[.]js"?\s+agent(?:\s|$)'
+    $candidateNode = [string]$_.ExecutablePath
+    $candidateNode.Length -gt 3 -and
+    (Test-ExactAgentCommand ([string]$_.CommandLine) $candidateNode $entry $configured)
   })
   Need ($match.Count -eq 1) 'AGENT_PROCESS_IDENTITY_NOT_UNIQUE'
   $p = $match[0]
@@ -107,12 +124,33 @@ try {
   Ordinary $node $false 268435456
   $owner = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -OperationTimeoutSec 5 -ErrorAction Stop
   Need ($owner.ReturnValue -eq 0 -and [string]$owner.Sid -ceq $sid) 'AGENT_PROCESS_OWNER_MISMATCH'
+  # Correlate the same process to its agent-owned lock. This is a read-only
+  # runtime witness, not a signed artifact or native task authorization.
+  $state = Canonical ([string]$agent.stateDir)
+  Ordinary $state $true
+  PrivateAcl $state $sid $false
+  $lockPath = Join-Path $state 'agent.lock'
+  Ordinary $lockPath $false 4096
+  PrivateAcl $lockPath $sid $false
+  $lockHash = (Get-FileHash -LiteralPath $lockPath -Algorithm SHA256).Hash
+  $lock = Get-Content -LiteralPath $lockPath -Raw -ErrorAction Stop |
+    ConvertFrom-Json -ErrorAction Stop
+  Need ($lock.pid -eq [int64]$p.ProcessId -and
+    [string]$lock.owner -cmatch '\A[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\z') 'AGENT_LOCK_IDENTITY_MISMATCH'
+  $lockTime = (Get-Item -LiteralPath $lockPath -Force).LastWriteTimeUtc
+  $created = ([datetime]$p.CreationDate).ToUniversalTime()
+  Need ($lockTime -ge $created.AddSeconds(-2) -and
+    $lockTime -le [datetime]::UtcNow.AddSeconds(2)) 'AGENT_LOCK_FRESHNESS_UNVERIFIED'
   $fresh = @(Get-CimInstance Win32_Process -Filter ("ProcessId = " + [int]$p.ProcessId) -OperationTimeoutSec 5 -ErrorAction Stop)
   Need ($fresh.Count -eq 1 -and
     [string]$fresh[0].CreationDate -ceq [string]$p.CreationDate -and
     [string]$fresh[0].ExecutablePath -ieq $node -and
     [string]$fresh[0].CommandLine -ceq [string]$p.CommandLine) 'AGENT_PROCESS_REPLACED'
+  Ordinary $lockPath $false 4096
+  PrivateAcl $lockPath $sid $false
+  Need ((Get-FileHash -LiteralPath $lockPath -Algorithm SHA256).Hash -ceq $lockHash) 'AGENT_LOCK_CHANGED'
   Write-Output 'P520_AGENT_TASK=NOT_REQUIRED_OWNER_SCOPE'
+  Write-Output 'P520_AGENT_LOCK=CORRELATED_READ_ONLY'
   Write-Output 'P520_AGENT_PROCESS_IDENTITY=CORRELATED_READ_ONLY'
   Write-Output 'P520_SIGNED_RUNTIME=NOT_ATTESTED'
   Write-Output 'P520_RESTART_AUTHORIZATION=NOT_GRANTED'

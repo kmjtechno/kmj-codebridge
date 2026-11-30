@@ -38,6 +38,11 @@ test("P520 Studio probe checks independent native process, SID and protected ACL
     "GetOwnerSid",
     "AGENT_PROCESS_OWNER_MISMATCH",
     "AGENT_PROCESS_REPLACED",
+    "Test-ExactAgentCommand",
+    "AGENT_LOCK_IDENTITY_MISMATCH",
+    "AGENT_LOCK_FRESHNESS_UNVERIFIED",
+    "AGENT_LOCK_CHANGED",
+    "P520_AGENT_LOCK=CORRELATED_READ_ONLY",
     "AGENT_CONFIG_ACL_UNPROTECTED",
     "AGENT_CONFIG_OWNER_UNTRUSTED",
     "AGENT_CONFIG_ACL_WIDE",
@@ -87,5 +92,36 @@ test(
       0,
       "PowerShell AST parser rejected P520 Studio identity readback",
     );
+  },
+);
+
+test(
+  "P520 exact native argv matcher rejects substring and extra-argument decoys",
+  { skip: process.platform !== "win32" },
+  () => {
+    const quotedPath = sourcePath.replaceAll("'", "''");
+    const code = [
+      "$tokens=$null; $errors=$null",
+      "$ast=[System.Management.Automation.Language.Parser]::ParseFile('" +
+        quotedPath +
+        "',[ref]$tokens,[ref]$errors)",
+      "if ($errors.Count -ne 0) { exit 2 }",
+      "$fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Test-ExactAgentCommand'},$true)",
+      "if ($null -eq $fn) { exit 3 }",
+      ". ([scriptblock]::Create($fn.Extent.Text))",
+      String.raw`$node='C:\Program Files\nodejs\node.exe'`,
+      String.raw`$entry='C:\Runtime\src\cli.js'`,
+      String.raw`$config='C:\Private Agent\agent.json'`,
+      "$q=[char]34",
+      "$good=$q+$node+$q+' '+$q+$entry+$q+' agent '+$q+$config+$q",
+      "if (-not (Test-ExactAgentCommand $good $node $entry $config)) { exit 4 }",
+      "foreach($bad in @($good+' extra', $good.Replace(' agent ',' --inspect agent '), $good.Replace($entry,$entry+'.old'), $good.Replace($config,$config+'.copy'), $good.Replace($node,$node+'.copy'))) { if(Test-ExactAgentCommand $bad $node $entry $config) {exit 5} }",
+    ].join("; ");
+    const result = spawnSync(
+      "powershell.exe",
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
+      { encoding: "utf8", timeout: 20000, windowsHide: true },
+    );
+    assert.equal(result.status, 0, result.stdout + result.stderr);
   },
 );
