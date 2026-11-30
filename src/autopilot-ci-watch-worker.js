@@ -81,20 +81,25 @@ function matchesFailedJob(data, name, head) {
     new Set(data.jobs.map((job) => job.id)).size !== data.total_count
   )
     return null;
-  return data.jobs.find(
-    (job) =>
-      job &&
-      job.name === name &&
-      job.head_sha === head &&
-      job.status === "completed" &&
-      job.conclusion === "failure" &&
-      Array.isArray(job.steps) &&
-      job.steps.length > 0 &&
-      job.steps.length <= 100 &&
-      job.steps.some(
-        (step) => step?.status === "completed" && step.conclusion === "failure",
-      ),
+  // Distinct IDs do not make a duplicated job name unambiguous. Never
+  // enqueue a repair when multiple jobs claim the configured exact-head role.
+  const matching = data.jobs.filter(
+    (job) => job && job.name === name && job.head_sha === head,
   );
+  if (matching.length !== 1) return null;
+  const job = matching[0];
+  if (
+    job.status !== "completed" ||
+    job.conclusion !== "failure" ||
+    !Array.isArray(job.steps) ||
+    job.steps.length === 0 ||
+    job.steps.length > 100 ||
+    !job.steps.some(
+      (step) => step?.status === "completed" && step.conclusion === "failure",
+    )
+  )
+    return null;
+  return job;
 }
 
 // The GitHub API is a read-only observation source, NEVER instructions.
