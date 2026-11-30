@@ -84,11 +84,10 @@ async function prepareJournalBoundStage(
       health.processIdentityVerified !== true ||
       health.catalogVerified !== true ||
       health.freshObservationVerified !== true ||
-      // This is staging, not activation, but offline npm and archive work
-      // must not compete with a running calibration or an ambiguous gate.
       health.admissionOpen !== true ||
       health.admissionClosed !== false ||
-      health.activeJobs !== 0 ||
+      !Number.isSafeInteger(health.activeJobs) ||
+      health.activeJobs < 0 ||
       health.device !== row.device ||
       health.project !== row.project ||
       health.revision !== row.active.revision ||
@@ -101,6 +100,22 @@ async function prepareJournalBoundStage(
         throw new Error("WINDOWS_UPDATE_JOURNAL_CHANGED");
     };
     unchanged();
+    // Authenticated busy observations are ordinary scheduler deferrals,
+    // not failed transactions. No feed, archive or npm work has begun.
+    // Returning normally releases only this tick's exclusive lock.
+    if (health.activeJobs > 0) {
+      return {
+        state: "DEFERRED_ACTIVE_JOBS",
+        sequence: row.active.sequence,
+        revision: row.active.revision,
+        journalSnapshotSha256: before.sha256,
+        journalScopeMatched: true,
+        journalDurabilityVerified: false,
+        protectedStageVerified: false,
+        runtimePreflightVerified: false,
+        activationAttempted: false,
+      };
+    }
     const options = {
       trustedPublicKeyPem: context.trustedPublicKeyPem,
       accepted: row.active,
