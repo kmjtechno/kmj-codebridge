@@ -32,6 +32,7 @@ const health = {
   freshObservationVerified: true,
   signedArtifactIdentityVerified: true,
   admissionClosed: true,
+  admissionOpen: false,
   activeJobs: 0,
 };
 
@@ -78,6 +79,9 @@ test("candidate recovery requires exact signed artifact and closed admission", (
   for (const patch of [
     { admissionClosed: false },
     { admissionOpen: true },
+    { admissionOpen: undefined },
+    { admissionOpen: null },
+    { admissionOpen: 0 },
     { activeJobs: 1 },
   ])
     assertObservation(
