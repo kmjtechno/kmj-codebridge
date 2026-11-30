@@ -110,6 +110,7 @@ export async function runWindowsUpdateTransaction(adapter) {
     const drained = await adapter.drainJobs();
     requireEvidence(
       drained?.admissionClosed === true &&
+        drained.admissionOpen !== true &&
         drained.activeJobs === 0 &&
         scopeMatches(drained, baseline) &&
         releaseMatches(drained, baseline),
@@ -130,7 +131,9 @@ export async function runWindowsUpdateTransaction(adapter) {
         reserved.manifestSha256 === plan.manifestSha256 &&
         reserved.archiveSha256 === plan.archiveSha256 &&
         reserved.archiveBytes === plan.archiveBytes &&
-        reserved.durable === true,
+        reserved.durable === true &&
+        reserved.protected === true &&
+        reserved.pending === true,
       "WINDOWS_UPDATE_RESERVATION_UNVERIFIED",
     );
     let result;
@@ -183,6 +186,8 @@ export async function runWindowsUpdateTransaction(adapter) {
         recorded.archiveSha256 === plan.archiveSha256 &&
         recorded.archiveBytes === plan.archiveBytes &&
         recorded.durable === true &&
+        recorded.protected === true &&
+        recorded.pending === false &&
         recorded.highestAcceptedSequence === plan.sequence &&
         recorded.state === result.state,
       "WINDOWS_UPDATE_OUTCOME_UNVERIFIED",
@@ -190,6 +195,7 @@ export async function runWindowsUpdateTransaction(adapter) {
     const resumed = await adapter.resumeJobs();
     requireEvidence(
       resumed?.admissionOpen === true &&
+        resumed.admissionClosed === false &&
         scopeMatches(resumed, baseline) &&
         releaseMatches(resumed, result.active),
       "WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED",
