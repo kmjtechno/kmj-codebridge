@@ -1,0 +1,193 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { runWindowsJournalBoundTransaction } from "../src/windows-journal-bound-transaction.js";
+import { readWindowsUpdateJournalFile } from "../src/windows-update-journal-storage.js";
+import { parseWindowsUpdateJournal } from "../src/windows-update-journal.js";
+
+function fixture(t, { rejectPending = false, rollback = false } = {}) {
+  const privateRoot = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-journal-tx-"),
+  );
+  t.after(() => fs.rmSync(privateRoot, { recursive: true, force: true }));
+  const device = "studio";
+  const project = "calibration";
+  const baseline = parseWindowsUpdateJournal({
+    schema: 1,
+    state: "READY",
+    device,
+    project,
+    active: { sequence: 42, revision: "a".repeat(40) },
+    highestAcceptedSequence: 42,
+  });
+  fs.writeFileSync(
+    path.join(privateRoot, "update-journal.jsonl"),
+    JSON.stringify(baseline) + "\n",
+    { flag: "wx" },
+  );
+  const plan = {
+    state: "NEW_SIGNED_RELEASE_CANDIDATE",
+    sequence: 43,
+    revision: "b".repeat(40),
+    runningRevision: baseline.active.revision,
+    archiveSha256: "c".repeat(64),
+    manifestSha256: "d".repeat(64),
+    archiveBytes: 2048,
+  };
+  const calls = [];
+  let active = baseline.active;
+  let closed = false;
+  const token = "12345678-1234-1234-1234-123456789abc";
+  const agentOwner = "23456789-1234-1234-1234-123456789abc";
+  const pid = 1234;
+  const read = () => readWindowsUpdateJournalFile(privateRoot);
+  const native = {
+    verifyProtectedJournal: async ({ row, sha256 }) => ({
+      protected: true,
+      durable: !rejectPending || row.state !== "PENDING",
+      freshObservationVerified: true,
+      privateRootVerified: true,
+      sha256,
+      device,
+      project,
+    }),
+    readHealth: async () => ({
+      ...active,
+      device,
+      project,
+      authenticated: true,
+      processIdentityVerified: true,
+      catalogVerified: true,
+      freshObservationVerified: true,
+      signedArtifactIdentityVerified: true,
+      admissionOpen: !closed,
+      admissionClosed: closed,
+      activeJobs: 0,
+    }),
+    inspectSignedFeed: async () => plan,
+    prepareVerifiedCandidate: async () => ({
+      ...plan,
+      archiveVerified: true,
+      postInstallSourceVerified: true,
+      dependencyInventoryVerified: true,
+      dependencyContentVerified: true,
+      runtimePreflightVerified: true,
+      protectedStageVerified: true,
+    }),
+    drainJobs: async () => {
+      closed = true;
+      return {
+        ...active,
+        device,
+        project,
+        admissionOpen: false,
+        admissionClosed: true,
+        activeJobs: 0,
+        drainRequest: { schema: 1, phase: "drain", token },
+        drainReceipt: {
+          schema: 1,
+          token,
+          pid,
+          agentOwner,
+          cooperativeIdle: true,
+          nativeActivationVerified: false,
+        },
+        nativeEvidence: {
+          processIdentityVerified: true,
+          freshObservationVerified: true,
+          protectedControlFilesVerified: true,
+          agentLockVerified: true,
+          pid,
+          agentOwner,
+        },
+      };
+    },
+    activatePreparedCandidate: async () => {
+      calls.push("activate");
+      const { row, records } = read();
+      assert.equal(records, 2);
+      assert.equal(row.state, "PENDING");
+      assert.equal(row.highestAcceptedSequence, 43);
+      if (rollback) throw new Error("fixture activation failure");
+      active = plan;
+    },
+    restoreKnownGood: async () => {
+      calls.push("restore");
+      active = baseline.active;
+    },
+    resumeJobs: async ({ row, sha256 }) => {
+      calls.push("resume");
+      assert.equal(read().sha256, sha256);
+      assert.equal(read().records, 3);
+      assert.equal(row.state, rollback ? "ROLLED_BACK" : "READY");
+      closed = false;
+      return {
+        ...active,
+        device,
+        project,
+        admissionOpen: true,
+        admissionClosed: false,
+      };
+    },
+  };
+  return {
+    options: { privateRoot, device, project, native },
+    calls,
+    read,
+    lock: path.join(privateRoot, "update-transaction.lock"),
+  };
+}
+
+test("transaction commits actual journal before activation and resume", async (t) => {
+  const { options, calls, read, lock } = fixture(t);
+  const result = await runWindowsJournalBoundTransaction(options);
+  assert.equal(result.state, "ACTIVATED");
+  assert.deepEqual(calls, ["activate", "resume"]);
+  assert.equal(read().row.active.sequence, 43);
+  assert.equal(read().row.highestAcceptedSequence, 43);
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("rollback preserves consumed sequence in the actual journal", async (t) => {
+  const { options, calls, read, lock } = fixture(t, { rollback: true });
+  const result = await runWindowsJournalBoundTransaction(options);
+  assert.equal(result.state, "ROLLED_BACK");
+  assert.deepEqual(calls, ["activate", "restore", "resume"]);
+  assert.equal(read().row.active.sequence, 42);
+  assert.equal(read().row.highestAcceptedSequence, 43);
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("missing native durability evidence preserves pending journal and lock", async (t) => {
+  const { options, calls, read, lock } = fixture(t, { rejectPending: true });
+  await assert.rejects(
+    runWindowsJournalBoundTransaction(options),
+    /WINDOWS_UPDATE_NATIVE_JOURNAL_UNVERIFIED/,
+  );
+  assert.deepEqual(calls, []);
+  assert.equal(read().row.state, "PENDING");
+  assert.equal(read().row.highestAcceptedSequence, 43);
+  assert.equal(fs.existsSync(lock), true);
+});
+
+test("unverified root or wrong journal scope does not acquire lock", async (t) => {
+  const { options, read, lock } = fixture(t);
+  const verify = options.native.verifyProtectedJournal;
+  options.native.verifyProtectedJournal = async (input) => ({
+    ...(await verify(input)),
+    privateRootVerified: false,
+  });
+  await assert.rejects(
+    runWindowsJournalBoundTransaction(options),
+    /WINDOWS_UPDATE_NATIVE_JOURNAL_UNVERIFIED/,
+  );
+  assert.equal(read().records, 1);
+  assert.equal(fs.existsSync(lock), false);
+  await assert.rejects(
+    runWindowsJournalBoundTransaction({ ...options, project: "wrong" }),
+    /WINDOWS_UPDATE_NATIVE_JOURNAL_UNVERIFIED/,
+  );
+  assert.equal(fs.existsSync(lock), false);
+});
