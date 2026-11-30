@@ -522,6 +522,25 @@ test("auto-update status reports only fixed timer, updater and Main Platform ref
   const result = await handle({ op: "update_status" });
   assert.deepEqual(result.response, {
     available: true,
+    automaticRelease: {
+      timer: {
+        installed: true,
+        activeState: "inactive",
+        subState: "dead",
+        unitFileState: "unknown",
+      },
+      service: {
+        installed: true,
+        activeState: "inactive",
+        subState: "dead",
+        result: "success",
+        execMainStatus: "0",
+        execMainExitTimestamp: "unknown",
+      },
+      checksEnabled: false,
+      liveCutoverVerified: false,
+      updateExecutionStarted: false,
+    },
     signed: {
       available: true,
       timer: {
@@ -645,6 +664,8 @@ test("auto-update status reports only fixed timer, updater and Main Platform ref
       .filter((entry) => entry[0].endsWith("systemctl"))
       .map((entry) => entry[1][1]),
     [
+      "kmj-codebridge-auto-release.timer",
+      "kmj-codebridge-auto-release.service",
       "kmj-codebridge-stable-update.timer",
       "kmj-codebridge-stable-update.service",
       "kmj-codebridge-auto-update.timer",

@@ -58,6 +58,7 @@ import {
   compactStatusText,
 } from "./branded-status.js";
 import { fleetLane, fleetSummary } from "./fleet-overview.js";
+import { runtimeRevision } from "./runtime-revision.js";
 import { buildContextResume, unchangedResume } from "./context-resume.js";
 import { buildDevelopmentFlow } from "./development-flow.js";
 const GIT_SHA = /^[0-9a-f]{7,40}$/;
@@ -698,6 +699,7 @@ export async function startGateway(rawConfig) {
           [
             ["autopilot_status", { device, project, limit: 1 }],
             ["execution_capacity", { device, project }],
+            ["inspect_project", { device, project }],
           ].map(async ([name, input]) => {
             try {
               return decodeForwardedResult(await forward(user, name, input));
@@ -706,12 +708,19 @@ export async function startGateway(rawConfig) {
             }
           }),
         );
-        return fleetLane(device, project, status, results[0], results[1]);
+        return fleetLane(
+          device,
+          project,
+          status,
+          results[0],
+          results[1],
+          results[2],
+        );
       }),
     );
     return {
       generatedAt: new Date().toISOString(),
-      ...fleetSummary(lanes, all.length),
+      ...fleetSummary(lanes, all.length, runtimeRevision()),
     };
   }
 
