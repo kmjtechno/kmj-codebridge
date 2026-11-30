@@ -11,13 +11,19 @@ function deny() {
   throw new Error("OWNER_PUBLIC_KEYSET_IMPORT_DENIED");
 }
 
-export async function fetchPinnedOwnerKeyset(pin, fetchBytes = downloadPinnedHttpsBytes) {
+export async function fetchPinnedOwnerKeyset(
+  pin,
+  fetchBytes = downloadPinnedHttpsBytes,
+) {
   const raw = await fetchBytes(FEED, { maxBytes: 32768 });
   if (!Buffer.isBuffer(raw)) deny();
   return buildPinnedOwnerKeyset(raw.toString("utf8"), pin, Date.now());
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(import.meta.filename)
+) {
   try {
     if (process.platform !== "win32" || process.argv.length !== 4) deny();
     const [pin, stage] = process.argv.slice(2);
@@ -34,7 +40,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.met
     )
       deny();
     const stat = fs.lstatSync(stage);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== 0)
+    if (
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      stat.nlink !== 1 ||
+      stat.size !== 0
+    )
       deny();
     const result = await fetchPinnedOwnerKeyset(pin);
     const fd = fs.openSync(stage, "r+");
