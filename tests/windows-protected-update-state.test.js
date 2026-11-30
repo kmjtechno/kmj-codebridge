@@ -133,7 +133,36 @@ test("Windows journal digest requires inspection mode", windowsOnly, () => {
 
 test("native journal hash does not attest durability", () => {
   const source = readFileSync(script, "utf8");
-  assert.ok(source.includes("[IO.FileAccess]::Read, [IO.FileShare]::Read"));
+  assert.ok(source.includes("$access = [IO.FileAccess]::Read"));
+  assert.ok(source.includes("$share = [IO.FileShare]::Read"));
   assert.ok(source.includes("WINDOWS_UPDATE_JOURNAL_SNAPSHOT_MISMATCH"));
+  assert.ok(source.includes("WINDOWS_UPDATE_JOURNAL_DURABILITY=NOT_ATTESTED"));
+});
+
+test("native journal flush requires explicit scoped approval", windowsOnly, () => {
+  const result = run(["-InspectJournal", "-FlushJournal"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /WINDOWS_UPDATE_JOURNAL_FLUSH_SCOPE_REQUIRED/);
+  assert.doesNotMatch(result.stdout, /NATIVE_FLUSH=PASS/);
+});
+
+test("native journal flush requires inspection mode", windowsOnly, () => {
+  const result = run([
+    "-FlushJournal",
+    "-ExpectedJournalSha256",
+    "a".repeat(64),
+    "-Confirm",
+    "OWNER_APPROVES_PROTECTED_JOURNAL_FLUSH",
+  ]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /WINDOWS_UPDATE_JOURNAL_FLUSH_SCOPE_REQUIRED/);
+});
+
+test("native flush preserves protected lock and rehashes bytes", () => {
+  const source = readFileSync(script, "utf8");
+  assert.ok(source.includes("'update-transaction.lock'"));
+  assert.ok(source.includes("$share = [IO.FileShare]::None"));
+  assert.ok(source.includes("$stream.Flush($true)"));
+  assert.ok(source.includes("WINDOWS_UPDATE_JOURNAL_FLUSH_READBACK_MISMATCH"));
   assert.ok(source.includes("WINDOWS_UPDATE_JOURNAL_DURABILITY=NOT_ATTESTED"));
 });
