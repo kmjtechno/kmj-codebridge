@@ -38,7 +38,9 @@ function configuration(t, override = {}) {
   });
 }
 
-test("P520 read-only process correlation cannot grant signed update or restart", (t) => {
+test(
+  "P520 read-only process correlation cannot grant signed update or restart",
+  (t) => {
   const config = configuration(t);
   const a = windowsNativeUpdateReadiness(
     config,
@@ -56,7 +58,8 @@ test("P520 read-only process correlation cannot grant signed update or restart",
   assert.ok(a.blockers.includes("WINDOWS_NATIVE_UPDATE_ADAPTER_NOT_INSTALLED"));
   assert.ok(a.blockers.includes("WINDOWS_SIGNED_CANDIDATE_NOT_ATTESTED"));
   assert.ok(a.blockers.includes("WINDOWS_DURABLE_ROLLBACK_NOT_ATTESTED"));
-});
+  },
+);
 
 test("unknown marker, spoofed scope and stale correlation fail closed", (t) => {
   const config = configuration(t);
@@ -91,7 +94,9 @@ test("unknown marker, spoofed scope and stale correlation fail closed", (t) => {
   assert.ok(noMarker.blockers.includes("WINDOWS_SIGNED_INSTALL_MARKER_MISSING"));
 });
 
-test("native status exposes truthful read-only blocker details without mutation", async (t) => {
+test(
+  "native status exposes truthful read-only blocker details without mutation",
+  async (t) => {
   const config = configuration(t);
   let probeCalls = 0;
   const handler = createWindowsSupervisorHandler({
@@ -120,4 +125,5 @@ test("native status exposes truthful read-only blocker details without mutation"
     handler({ op: "update_status" }),
     /SUPERVISOR_OPERATION_NOT_ALLOWED/,
   );
-});
+  },
+);
