@@ -103,3 +103,50 @@ test("hardlinked files cannot be read or replaced", (t) => {
   fs.linkSync(path.join(root, "hello.txt"), path.join(root, "hard"));
   assert.throws(() => files.read("hard"), /HARDLINK/);
 });
+
+test("large-file editor uses exact SHA and bounded fragment without exposing whole file", (t) => {
+  const { root, files } = fixture(t);
+  const original = "start\\n" + "x".repeat(310000) + "\\nunique-anchor\\nend\\n";
+  fs.writeFileSync(path.join(root, "large.txt"), original);
+  assert.throws(() => files.read("large.txt"), /FILE_TOO_LARGE/);
+  const inspected = files.inspectLarge("large.txt");
+  assert.equal(inspected.bytes, Buffer.byteLength(original));
+  assert.equal(inspected.contentReturned, false);
+  assert.equal(Object.hasOwn(inspected, "content"), false);
+  const slice = files.readLargeRange("large.txt", 2, 1);
+  assert.equal(slice.sha256, inspected.sha256);
+  assert.throws(() => files.readLargeRange("large.txt", 2, 1), /RANGE_TOO_LARGE/);
+  const changed = files.editLarge(
+    "large.txt",
+    "unique-anchor",
+    "updated-anchor",
+    inspected.sha256,
+    () => true,
+  );
+  assert.notEqual(changed.sha256, inspected.sha256);
+  assert.equal(files.inspectLarge("large.txt").sha256, changed.sha256);
+  assert.throws(
+    () => files.editLarge("large.txt", "updated-anchor", "again", inspected.sha256, () => true),
+    /CONTENT_CONFLICT/,
+  );
+});
+
+test("large-file editor rejects ambiguous, binary, overlimit and protected changes", (t) => {
+  const { root, files } = fixture(t);
+  fs.writeFileSync(path.join(root, "large.txt"), "x".repeat(300000) + "repeat\\nrepeat\\n");
+  const initial = files.inspectLarge("large.txt");
+  assert.throws(
+    () => files.editLarge("large.txt", "repeat", "new", initial.sha256, () => true),
+    /EDIT_TEXT_AMBIGUOUS/,
+  );
+  assert.throws(
+    () => files.editLarge("large.txt", "repeat\\nrepeat", "new", initial.sha256, () => false),
+    /SENSITIVE_CONTENT_PROTECTED/,
+  );
+  assert.equal(files.inspectLarge("large.txt").sha256, initial.sha256);
+  fs.writeFileSync(path.join(root, "binary.bin"), Buffer.from([0, 1, 2]));
+  assert.throws(() => files.inspectLarge("binary.bin"), /BINARY_FILE/);
+  fs.writeFileSync(path.join(root, "huge.txt"), "x".repeat(2097153));
+  assert.throws(() => files.inspectLarge("huge.txt"), /FILE_TOO_LARGE/);
+  assert.throws(() => files.inspectLarge("../elsewhere"), /INVALID_PATH/);
+});

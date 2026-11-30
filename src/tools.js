@@ -1661,6 +1661,37 @@ export const definitions = {
     input: patch,
     access: "write",
   },
+  inspect_large_file: {
+    title: "KMJ • Inspect bounded large file hash",
+    description:
+      "Read only the SHA-256 and size of a guarded UTF-8 file up to 2 MiB, never its full contents.",
+    input: file,
+    access: "read",
+  },
+  read_large_file_range: {
+    title: "KMJ • Read bounded large-file line range",
+    description:
+      "Return a redacted 8 KiB maximum line slice from a guarded UTF-8 file up to 2 MiB with whole-file SHA-256.",
+    input: {
+      ...file,
+      startLine: z.number().int().min(1).optional(),
+      maxLines: z.number().int().min(1).max(100).optional(),
+    },
+    access: "read",
+  },
+  edit_large_file: {
+    title: "KMJ • Guarded large-file fragment edit",
+    description:
+      "Atomically replace exactly one unique fragment in a UTF-8 project file up to 2 MiB. Requires whole-file SHA-256, protected bindings, writable scope, and lease admission; returns only hashes.",
+    input: {
+      ...file,
+      oldText: z.string().min(1).max(65536),
+      newText: z.string().max(65536),
+      leaseToken: z.string().uuid().optional(),
+      expectedHash: z.string().regex(/^[a-f0-9]{64}$/),
+    },
+    access: "write",
+  },
   edit_file: {
     title: "KMJ • Apply exact fragment edit",
     description:
@@ -4289,6 +4320,27 @@ export function createDispatcher(
           fail("SENSITIVE_CONTENT_PROTECTED");
       }
       return p.files.write(a.path, a.content, a.expectedHash);
+    }
+    if (name === "inspect_large_file")
+      return p.files.inspectLarge(a.path);
+    if (name === "read_large_file_range") {
+      const result = p.files.readLargeRange(a.path, a.startLine, a.maxLines);
+      return {
+        ...result,
+        content: redact(result.content),
+        redacted: redact(result.content) !== result.content,
+      };
+    }
+    if (name === "edit_large_file") {
+      if (!p.writable) fail("READ_ONLY_PROJECT");
+      if (laneStateDir) lanes().assertWritable(p.id, [a.path], a.leaseToken);
+      return p.files.editLarge(
+        a.path,
+        a.oldText,
+        a.newText,
+        a.expectedHash,
+        preservesSensitiveBindings,
+      );
     }
     if (name === "edit_file") {
       if (!p.writable) fail("READ_ONLY_PROJECT");
