@@ -49,7 +49,11 @@ test("untrusted relative or linked state roots are rejected", (t) => {
     /WINDOWS_DRAIN_REQUEST_UNTRUSTED/,
   );
   const alias = path.join(root, "alias");
-  fs.symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
+  fs.symlinkSync(
+    root,
+    alias,
+    process.platform === "win32" ? "junction" : "dir",
+  );
   assert.throws(
     () => createWindowsDrainRequest(alias),
     /WINDOWS_DRAIN_REQUEST_UNTRUSTED/,
