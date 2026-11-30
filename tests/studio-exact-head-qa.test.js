@@ -50,7 +50,9 @@ test("full Studio QA cannot claim PASS for 3/10 or 5/10 registered suites", () =
   }
   assert.equal(
     requireStudioFullReleaseInventory(
-      classifyStudioTestInventory(inventory([...core, ...measured, ...release])),
+      classifyStudioTestInventory(
+        inventory([...core, ...measured, ...release]),
+      ),
     ),
     10,
   );
