@@ -432,7 +432,9 @@ test("protected merge HTTP 405 is a policy denial, never a green release", async
         ],
       });
     if (value.endsWith("/pulls/9/merge"))
-      return new Response("5 of 5 required checks are expected", { status: 405 });
+      return new Response("5 of 5 required checks are expected", {
+        status: 405,
+      });
     throw Error(`unexpected request ${value}`);
   });
 
