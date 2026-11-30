@@ -10,7 +10,8 @@ param(
   [switch]$CheckAclContract,
   [switch]$PrepareWorkspace,
   [string]$InspectCandidate = '',
-  [switch]$InspectJournal
+  [switch]$InspectJournal,
+  [string]$ExpectedJournalSha256 = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -119,6 +120,49 @@ function Assert-StageTree([IO.DirectoryInfo]$Candidate) {
     }
   }
   return $count
+}
+
+# Hash the exact bounded journal stream while excluding concurrent writers
+# and deletes. The caller still owns the transaction lock and must verify
+# content schema and independent power-loss durability. A hash is not either.
+function Assert-JournalSnapshot([IO.FileInfo]$Journal, [string]$Expected) {
+  $Journal.Refresh()
+  if (-not $Journal.Exists -or $Journal.Length -lt 1 -or
+      $Journal.Length -gt 1048576 -or
+      ($Journal.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'WINDOWS_UPDATE_JOURNAL_FILE_UNTRUSTED'
+  }
+  $stream = [IO.File]::Open($Journal.FullName, [IO.FileMode]::Open,
+    [IO.FileAccess]::Read, [IO.FileShare]::Read)
+  try {
+    $Journal.Refresh()
+    if ($stream.Length -lt 1 -or $stream.Length -gt 1048576 -or
+        $stream.Length -ne $Journal.Length -or
+        ($Journal.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw 'WINDOWS_UPDATE_JOURNAL_FILE_UNTRUSTED'
+    }
+    $length = $stream.Length
+    $modified = $Journal.LastWriteTimeUtc
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+      $digest = ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+    } finally { $sha.Dispose() }
+    $Journal.Refresh()
+    if ($stream.Position -ne $length -or $stream.Length -ne $length -or
+        $Journal.Length -ne $length -or $Journal.LastWriteTimeUtc -ne $modified -or
+        $digest -cne $Expected) {
+      throw 'WINDOWS_UPDATE_JOURNAL_SNAPSHOT_MISMATCH'
+    }
+    Assert-PlainDirectoryChain $Journal.Directory
+    Assert-ProtectedAcl (Get-Acl -LiteralPath $Journal.Directory.FullName)
+    Assert-StageObjectAcl (Get-Acl -LiteralPath $Journal.FullName)
+    return $digest
+  } finally { $stream.Dispose() }
+}
+
+if ($ExpectedJournalSha256 -and (-not $InspectJournal -or
+    $ExpectedJournalSha256 -cnotmatch '\A[a-f0-9]{64}\z')) {
+  throw 'WINDOWS_UPDATE_JOURNAL_EXPECTED_SHA_INVALID'
 }
 
 # In-memory Windows-native test only; no path, files or privilege changes.
@@ -259,6 +303,11 @@ if ($InspectJournal) {
     throw 'WINDOWS_UPDATE_JOURNAL_FILE_UNTRUSTED'
   }
   Assert-StageObjectAcl (Get-Acl -LiteralPath $journal.FullName)
+  if ($ExpectedJournalSha256) {
+    $digest = Assert-JournalSnapshot $journal $ExpectedJournalSha256
+    Write-Output ('WINDOWS_UPDATE_JOURNAL_SNAPSHOT_SHA256=' + $digest)
+    Write-Output 'WINDOWS_UPDATE_JOURNAL_SNAPSHOT=PASS_READ_ONLY'
+  }
   Write-Output 'WINDOWS_UPDATE_JOURNAL_ACL=PASS_READ_ONLY'
   Write-Output 'WINDOWS_UPDATE_JOURNAL_CONTENT=NOT_ATTESTED'
   Write-Output 'WINDOWS_UPDATE_JOURNAL_DURABILITY=NOT_ATTESTED'
