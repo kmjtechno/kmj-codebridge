@@ -65,6 +65,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       admissionOpen: !closed,
       admissionClosed: closed,
       activeJobs: 0,
+      queuedJobs: 0,
     }),
     inspectSignedFeed: async () => plan,
     prepareVerifiedCandidate: async () => ({
@@ -85,6 +86,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
         admissionOpen: false,
         admissionClosed: true,
         activeJobs: 0,
+        queuedJobs: 0,
         drainRequest: { schema: 1, phase: "drain", token },
         drainReceipt: {
           schema: 1,
