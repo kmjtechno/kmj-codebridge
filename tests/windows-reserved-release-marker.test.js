@@ -4,7 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { writeWindowsReservedReleaseMarker } from "../src/windows-reserved-release-marker.js";
-import { reserveWindowsUpdateJournal } from "../src/windows-update-journal.js";
+import {
+  parseWindowsUpdateJournal,
+  reserveWindowsUpdateJournal,
+} from "../src/windows-update-journal.js";
 import { readWindowsUpdateJournalFile } from "../src/windows-update-journal-storage.js";
 import { runtimeRevision } from "../src/runtime-revision.js";
 
@@ -13,14 +16,14 @@ function fixture(t, pending = true) {
     path.join(fs.realpathSync.native(os.tmpdir()), "kmj-marker-"),
   );
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const baseline = {
+  const baseline = parseWindowsUpdateJournal({
     schema: 1,
     state: "READY",
     device: "kmj-kmj-calibration-studio-desktop-5fvjmet",
     project: "kmj-calibration-studio",
     active: { sequence: 52, revision: "a".repeat(40) },
     highestAcceptedSequence: 52,
-  };
+  });
   const candidate = {
     sequence: 58,
     revision: "b".repeat(40),
