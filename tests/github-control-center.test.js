@@ -543,3 +543,59 @@ test("native GitHub merge fails closed for missing, pending, stale, or failed wo
   );
   assert.ok(requests.some((request) => request.path.endsWith("/actions/runs")));
 });
+
+for (const scenario of [
+  "duplicate-check-ids",
+  "duplicate-workflow-ids",
+  "wrong-check-head",
+]) {
+  test("native merge denies incomplete check identities: " + scenario, async (t) => {
+    let writes = 0;
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      const location = pathOf(url);
+      if (options.method === "PUT") {
+        writes++;
+        throw Error("UNAUTHORIZED_MERGE_ATTEMPT");
+      }
+      if (location.endsWith("/pulls/28"))
+        return resp({ state: "open", draft: false, head: { sha: SHA } });
+      if (location.endsWith("/check-runs")) {
+        const check = {
+          id: 101,
+          head_sha: scenario === "wrong-check-head" ? "b".repeat(40) : SHA,
+          status: "completed",
+          conclusion: "success",
+        };
+        return resp({
+          total_count: scenario === "duplicate-check-ids" ? 2 : 1,
+          check_runs:
+            scenario === "duplicate-check-ids" ? [check, { ...check }] : [check],
+        });
+      }
+      if (location.endsWith("/actions/runs")) {
+        const run = {
+          id: 201,
+          head_sha: SHA,
+          status: "completed",
+          conclusion: "success",
+        };
+        return resp({
+          total_count: scenario === "duplicate-workflow-ids" ? 2 : 1,
+          workflow_runs:
+            scenario === "duplicate-workflow-ids" ? [run, { ...run }] : [run],
+        });
+      }
+      throw Error("UNEXPECTED_GITHUB_ENDPOINT");
+    });
+    await assert.rejects(
+      bridge(t)("github_merge_pull_request", {
+        repository,
+        number: 28,
+        expectedHeadSha: SHA,
+        method: "squash",
+      }),
+      /GITHUB_CHECKS_NOT_GREEN/,
+    );
+    assert.equal(writes, 0);
+  });
+}
