@@ -50,8 +50,7 @@ export function createP520IdentityObserver({
   // authenticated status RPC or grant a task restart from this observation.
   return () => {
     const age = latest ? now() - latest.at : null;
-    if (latest && age >= 0 && age <= 5000)
-      return status(latest.state, age);
+    if (latest && age >= 0 && age <= 5000) return status(latest.state, age);
     if (!pending) {
       pending = true;
       Promise.resolve()
