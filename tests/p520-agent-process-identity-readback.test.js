@@ -101,7 +101,7 @@ test(
   () => {
     const quotedPath = sourcePath.replaceAll("'", "''");
     const code = [
-      "$tokens=$null; $errors=$null",
+      "$ErrorActionPreference='Stop'; $tokens=$null; $errors=$null",
       "$ast=[System.Management.Automation.Language.Parser]::ParseFile('" +
         quotedPath +
         "',[ref]$tokens,[ref]$errors)",
@@ -112,7 +112,7 @@ test(
       String.raw`$node='C:\Program Files\nodejs\node.exe'`,
       String.raw`$entry='C:\Runtime\src\cli.js'`,
       String.raw`$config='C:\Private Agent\agent.json'`,
-      "$q=[char]34",
+      "$q=[string][char]34",
       "$good=$q+$node+$q+' '+$q+$entry+$q+' agent '+$q+$config+$q",
       "if (-not (Test-ExactAgentCommand $good $node $entry $config)) { exit 4 }",
       "foreach($bad in @($good+' extra', $good.Replace(' agent ',' --inspect agent '), $good.Replace($entry,$entry+'.old'), $good.Replace($config,$config+'.copy'), $good.Replace($node,$node+'.copy'))) { if(Test-ExactAgentCommand $bad $node $entry $config) {exit 5} }",
