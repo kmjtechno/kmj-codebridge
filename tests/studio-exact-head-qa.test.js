@@ -118,7 +118,7 @@ test("Studio exact QA distinguishes legacy and measured offline coverage", () =>
   );
 });
 
-test("required Studio tests cannot be disabled or configured to skip", () => {
+test("required Studio tests cannot be disabled, skipped or mask failures", () => {
   const core = ["desktop-smoke", "independent-engine", "media-control"];
   const inventory = (property) => ({
     tests: core.map((name) => ({
@@ -131,6 +131,9 @@ test("required Studio tests cannot be disabled or configured to skip", () => {
     { name: "SKIP_RETURN_CODE", value: 1 },
     { name: "SKIP_REGULAR_EXPRESSION", value: ["SKIP"] },
     { name: "DISABLED", value: "false" },
+    { name: "WILL_FAIL", value: true },
+    { name: "WILL_FAIL", value: "false" },
+    { name: "PASS_REGULAR_EXPRESSION", value: ["PASS"] },
     null,
   ]) {
     assert.throws(
@@ -138,10 +141,12 @@ test("required Studio tests cannot be disabled or configured to skip", () => {
       /STUDIO_QA_TEST_INVENTORY_REJECTED/,
     );
   }
-  assert.equal(
-    classifyStudioTestInventory(inventory({ name: "DISABLED", value: false })),
-    "NOT_REGISTERED",
-  );
+  for (const name of ["DISABLED", "WILL_FAIL"]) {
+    assert.equal(
+      classifyStudioTestInventory(inventory({ name, value: false })),
+      "NOT_REGISTERED",
+    );
+  }
 });
 
 test("current release suite is all-or-nothing; legacy QA is not release coverage", () => {
