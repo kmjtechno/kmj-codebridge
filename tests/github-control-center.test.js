@@ -480,7 +480,13 @@ test("native GitHub merge fails closed for missing, pending, stale, or failed wo
       return resp({
         total_count: 1,
         check_runs: [
-          { name: "verify", status: "completed", conclusion: "success" },
+          {
+            id: 101,
+            head_sha: SHA,
+            name: "verify",
+            status: "completed",
+            conclusion: "success",
+          },
         ],
       });
     if (path.endsWith("/actions/runs"))
@@ -491,6 +497,7 @@ test("native GitHub merge fails closed for missing, pending, stale, or failed wo
             ? []
             : [
                 {
+                  id: 201,
                   head_sha: scenario === "stale" ? "b".repeat(40) : SHA,
                   status: scenario === "pending" ? "queued" : "completed",
                   conclusion: scenario === "failed" ? "failure" : "success",
