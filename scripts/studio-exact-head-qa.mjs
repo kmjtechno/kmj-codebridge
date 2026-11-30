@@ -26,7 +26,8 @@ export function classifyStudioTestInventory(inventory) {
     CORE_TESTS.some((name) => !names.includes(name))
   )
     reject();
-  // CTest can exit zero even when a required test is disabled or skipped.
+  // CTest can exit zero for disabled, skipped, or expected-failure tests.
+  // Do not admit regex overrides that can ignore a failing exit status.
   for (const test of inventory.tests) {
     const properties = test.properties ?? [];
     if (!Array.isArray(properties)) reject();
@@ -36,6 +37,8 @@ export function classifyStudioTestInventory(inventory) {
           !property ||
           typeof property.name !== "string" ||
           (property.name === "DISABLED" && property.value !== false) ||
+          (property.name === "WILL_FAIL" && property.value !== false) ||
+          property.name === "PASS_REGULAR_EXPRESSION" ||
           property.name === "SKIP_RETURN_CODE" ||
           property.name === "SKIP_REGULAR_EXPRESSION",
       )
@@ -54,6 +57,15 @@ export function classifyStudioTestInventory(inventory) {
     reject();
   if (release.length === RELEASE_TESTS.length) return "FULL_RELEASE_INVENTORY";
   return measured.length === 0 ? "NOT_REGISTERED" : "REGISTERED";
+}
+
+// Only the complete named 10-test offline inventory can satisfy the profile
+// advertised as "full". The 3 legacy tests remain useful for smoke checks,
+// but must never produce an exact-head full QA success result.
+export function requireStudioFullReleaseInventory(coverage) {
+  if (coverage !== "FULL_RELEASE_INVENTORY")
+    throw new Error("STUDIO_QA_FULL_RELEASE_INVENTORY_REQUIRED");
+  return 10;
 }
 
 // First-party bounded job, invoked only through the exact-head Studio profile.
@@ -164,6 +176,10 @@ function main() {
           (coverage === "FULL_RELEASE_INVENTORY" ? "REGISTERED" : coverage),
       );
       console.log("STUDIO_EXACT_QA_INVENTORY=" + coverage);
+      console.log("STUDIO_EXACT_QA_REQUIRED_TESTS=10");
+      // Refuse 3/10 or 5/10 before executing CTest, even when -R and
+      // --no-tests=error would otherwise let a subset return exit 0.
+      requireStudioFullReleaseInventory(coverage);
     }
     const result = spawnSync(stage.command, stage.args, {
       cwd,

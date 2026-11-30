@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   planStudioQa,
   classifyStudioTestInventory,
+  requireStudioFullReleaseInventory,
   validateStudioLane,
 } from "../scripts/studio-exact-head-qa.mjs";
 
@@ -27,6 +28,37 @@ test("exact Studio Qt plan is bounded and never targets the shared root", () => 
       "^(desktop-smoke|independent-engine|media-control|measured-fisheye|measured-surface|camera-login-store|measured-surface-replay|recovery-storage|shared-surface-solver|shipping-camera-vault)$",
     ),
   );
+});
+
+test("full Studio QA cannot claim PASS for 3/10 or 5/10 registered suites", () => {
+  const core = ["desktop-smoke", "independent-engine", "media-control"];
+  const measured = ["measured-fisheye", "measured-surface"];
+  const release = [
+    "camera-login-store",
+    "measured-surface-replay",
+    "recovery-storage",
+    "shared-surface-solver",
+    "shipping-camera-vault",
+  ];
+  const inventory = (names) => ({ tests: names.map((name) => ({ name })) });
+  for (const names of [core, [...core, ...measured]]) {
+    const coverage = classifyStudioTestInventory(inventory(names));
+    assert.throws(
+      () => requireStudioFullReleaseInventory(coverage),
+      /STUDIO_QA_FULL_RELEASE_INVENTORY_REQUIRED/,
+    );
+  }
+  assert.equal(
+    requireStudioFullReleaseInventory(
+      classifyStudioTestInventory(
+        inventory([...core, ...measured, ...release]),
+      ),
+    ),
+    10,
+  );
+  const source = fs.readFileSync("scripts/studio-exact-head-qa.mjs", "utf8");
+  assert.match(source, /requireStudioFullReleaseInventory\(coverage\);/);
+  assert.match(source, /STUDIO_EXACT_QA_REQUIRED_TESTS=10/);
 });
 
 test("exact Studio QA refuses shared checkouts and preexisting build output", () => {
@@ -86,7 +118,7 @@ test("Studio exact QA distinguishes legacy and measured offline coverage", () =>
   );
 });
 
-test("required Studio tests cannot be disabled or configured to skip", () => {
+test("required Studio tests cannot be disabled, skipped or mask failures", () => {
   const core = ["desktop-smoke", "independent-engine", "media-control"];
   const inventory = (property) => ({
     tests: core.map((name) => ({
@@ -99,6 +131,9 @@ test("required Studio tests cannot be disabled or configured to skip", () => {
     { name: "SKIP_RETURN_CODE", value: 1 },
     { name: "SKIP_REGULAR_EXPRESSION", value: ["SKIP"] },
     { name: "DISABLED", value: "false" },
+    { name: "WILL_FAIL", value: true },
+    { name: "WILL_FAIL", value: "false" },
+    { name: "PASS_REGULAR_EXPRESSION", value: ["PASS"] },
     null,
   ]) {
     assert.throws(
@@ -106,10 +141,12 @@ test("required Studio tests cannot be disabled or configured to skip", () => {
       /STUDIO_QA_TEST_INVENTORY_REJECTED/,
     );
   }
-  assert.equal(
-    classifyStudioTestInventory(inventory({ name: "DISABLED", value: false })),
-    "NOT_REGISTERED",
-  );
+  for (const name of ["DISABLED", "WILL_FAIL"]) {
+    assert.equal(
+      classifyStudioTestInventory(inventory({ name, value: false })),
+      "NOT_REGISTERED",
+    );
+  }
 });
 
 test("current release suite is all-or-nothing; legacy QA is not release coverage", () => {
