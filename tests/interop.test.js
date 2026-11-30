@@ -280,6 +280,37 @@ test("tool invocation returns structured results through the device agent", asyn
   assert.match(file.sha256, /^[a-f0-9]{64}$/);
 });
 
+test("file tools expose identical text and structured receipts", async (t) => {
+  const { connect, root } = await bridge(t);
+  const client = await connect(fullToken, "openai-mcp");
+  const read = await client.callTool({
+    name: "read_file",
+    arguments: { ...scoped, path: "hello.txt" },
+  });
+  assert.equal(read.isError ?? false, false);
+  assert.deepEqual(read.structuredContent, body(read));
+  assert.equal(read.structuredContent.content, "hello");
+  const write = await client.callTool({
+    name: "write_file",
+    arguments: {
+      ...scoped,
+      path: "hello.txt",
+      content: "",
+      expectedHash: read.structuredContent.sha256,
+    },
+  });
+  assert.equal(write.isError ?? false, false);
+  assert.deepEqual(write.structuredContent, body(write));
+  assert.equal(fs.readFileSync(path.join(root, "hello.txt"), "utf8"), "");
+  const empty = await client.callTool({
+    name: "read_file",
+    arguments: { ...scoped, path: "hello.txt" },
+  });
+  assert.deepEqual(empty.structuredContent, body(empty));
+  assert.equal(empty.structuredContent.content, "");
+  assert.equal(empty.structuredContent.sha256, digest(""));
+});
+
 test("MCP discovery is public while tool execution stays authenticated", async (t) => {
   const { gw } = await bridge(t);
   const init = JSON.stringify({
