@@ -12,6 +12,7 @@ import { checkWindowsSignedSourceSyntax } from "./windows-source-syntax.js";
 import { installWindowsOfflineDependencies } from "./windows-offline-dependencies.js";
 import { verifyWindowsOfflineCache } from "./windows-offline-cache.js";
 import { verifyWindowsInstalledRuntimeImports } from "./windows-runtime-import-preflight.js";
+import { writeWindowsReservedReleaseMarker } from "./windows-reserved-release-marker.js";
 import {
   materializeWindowsRuntimeArchive,
   verifyWindowsStagedSource,
@@ -321,5 +322,63 @@ export async function verifyWindowsSignedStage(
       ...verifyWindowsStagedSource(archive, manifest, stage),
       archiveVerified: true,
     }),
+  );
+}
+
+// Finalize only after the local native transaction has committed the exact
+// pending reservation and holds its exclusive lock. Re-authenticate the feed,
+// re-read the signed source and dependency bytes, and repeat isolated imports
+// before exclusively writing the marker. This is NOT process activation.
+export async function finalizeWindowsSignedOfflineStage(
+  options,
+  expected,
+  privateRoot,
+  candidateName,
+  expectedJournalSha,
+) {
+  if (
+    process.platform !== "win32" ||
+    typeof privateRoot !== "string" ||
+    !path.isAbsolute(privateRoot) ||
+    path.resolve(privateRoot) !== privateRoot ||
+    typeof candidateName !== "string" ||
+    !/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/.test(candidateName) ||
+    typeof expected?.revision !== "string" ||
+    !SHA.test(expected.revision) ||
+    !candidateName.startsWith("candidate-" + expected.revision + "-") ||
+    typeof expectedJournalSha !== "string" ||
+    !/^[a-f0-9]{64}$/.test(expectedJournalSha)
+  )
+    blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
+  return withVerifiedWindowsArchive(
+    options,
+    expected,
+    path.join(privateRoot, "downloads"),
+    (archive, manifest, plan) => {
+      const imports = verifyWindowsInstalledRuntimeImports(
+        archive,
+        manifest,
+        privateRoot,
+        candidateName,
+      );
+      if (
+        imports.revision !== plan.revision ||
+        imports.sequence !== plan.sequence ||
+        imports.postInstallSourceVerified !== true ||
+        imports.dependencyInventoryVerified !== true ||
+        imports.dependencyContentVerified !== true ||
+        imports.runtimeImportsVerified !== true
+      )
+        blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
+      return {
+        ...imports,
+        ...writeWindowsReservedReleaseMarker(
+          privateRoot,
+          candidateName,
+          expectedJournalSha,
+          plan,
+        ),
+      };
+    },
   );
 }
