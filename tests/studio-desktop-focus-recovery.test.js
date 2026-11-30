@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 
-const desktop = fs.readFileSync("scripts/windows/PROJECT-DESKTOP-UI.ps1", "utf8");
+const desktop = fs.readFileSync(
+  "scripts/windows/PROJECT-DESKTOP-UI.ps1",
+  "utf8",
+);
 const enrollment = fs.readFileSync(
   "scripts/windows/ENABLE-CALIBRATION-STUDIO-DEVELOPMENT.ps1",
   "utf8",
@@ -30,15 +33,23 @@ test("trusted Studio desktop profiles opt into bounded exact-app recovery", () =
   assert.match(desktop, /DESKTOP_SCREENSHOT_TRANSFER=NOT_ATTEMPTED/);
 });
 
-test("Windows parses the reviewed PowerShell helper and native focus declarations", {
-  skip: process.platform !== "win32",
-}, () => {
-  const command = String.raw`$tokens=$null; $errors=$null; $script=Get-Content -LiteralPath 'scripts/windows/PROJECT-DESKTOP-UI.ps1' -Raw; $null=[System.Management.Automation.Language.Parser]::ParseInput($script,[ref]$tokens,[ref]$errors); if($errors.Count -ne 0){exit 2}; $c=[regex]::Match($script,"Add-Type -TypeDefinition @'\\r?\\n(?<body>[\\s\\S]*?)\\r?\\n'@"); if(!$c.Success){exit 3}; Add-Type -TypeDefinition $c.Groups['body'].Value -ErrorAction Stop; exit 0`;
-  const encoded = Buffer.from(command, "utf16le").toString("base64");
-  const result = spawnSync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-    { cwd: process.cwd(), timeout: 20000, encoding: "utf8" },
-  );
-  assert.equal(result.status, 0, "PowerShell AST and native C# declaration syntax");
-});
+test(
+  "Windows parses the reviewed PowerShell helper and native focus declarations",
+  {
+    skip: process.platform !== "win32",
+  },
+  () => {
+    const command = String.raw`$tokens=$null; $errors=$null; $script=Get-Content -LiteralPath 'scripts/windows/PROJECT-DESKTOP-UI.ps1' -Raw; $null=[System.Management.Automation.Language.Parser]::ParseInput($script,[ref]$tokens,[ref]$errors); if($errors.Count -ne 0){exit 2}; $c=[regex]::Match($script,"Add-Type -TypeDefinition @'\\r?\\n(?<body>[\\s\\S]*?)\\r?\\n'@"); if(!$c.Success){exit 3}; Add-Type -TypeDefinition $c.Groups['body'].Value -ErrorAction Stop; exit 0`;
+    const encoded = Buffer.from(command, "utf16le").toString("base64");
+    const result = spawnSync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+      { cwd: process.cwd(), timeout: 20000, encoding: "utf8" },
+    );
+    assert.equal(
+      result.status,
+      0,
+      "PowerShell AST and native C# declaration syntax",
+    );
+  },
+);
