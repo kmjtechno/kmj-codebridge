@@ -51,6 +51,30 @@ function TargetWindow([string]$Path,[int]$Session) {
     Require ($null -ne $element -and $element.Current.ProcessId -eq $targetPid) 'DESKTOP_UIA_ROOT_UNVERIFIED'
     return @{Handle=$handle;Pid=$targetPid;Element=$element;Started=$p.StartTime.ToUniversalTime().Ticks}
 }
+# Inspect and Capture may target ONLY the unique visible main window of
+# the exact approved local executable. Invoke remains foreground-only.
+# This never enumerates controls in other processes, changes focus or sends input.
+function ApprovedAppWindow([string]$Path,[int]$Session) {
+    $name=[IO.Path]::GetFileNameWithoutExtension($Path)
+    $candidates=@(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object {
+        $_.SessionId -eq $Session -and $_.Path -ieq $Path -and
+        $_.MainWindowHandle -ne [IntPtr]::Zero
+    })
+    Require ($candidates.Count -eq 1) 'DESKTOP_APPROVED_WINDOW_NOT_UNIQUE'
+    $p=$candidates[0]
+    $handle=[IntPtr]$p.MainWindowHandle
+    [uint32]$targetPid=0
+    [void][KMJDesktopNative]::GetWindowThreadProcessId($handle,[ref]$targetPid)
+    Require ($targetPid -eq $p.Id) 'DESKTOP_PID_UNVERIFIED'
+    $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.Id)
+    Require ($null -ne $process) 'DESKTOP_PID_UNVERIFIED'
+    $owner=Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid
+    Require ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) 'DESKTOP_OWNER_MISMATCH'
+    Require ([KMJDesktopNative]::IsWindowVisible($handle) -and ![KMJDesktopNative]::IsIconic($handle)) 'DESKTOP_WINDOW_NOT_VISIBLE'
+    $element=[Windows.Automation.AutomationElement]::FromHandle($handle)
+    Require ($null -ne $element -and $element.Current.ProcessId -eq $targetPid) 'DESKTOP_UIA_ROOT_UNVERIFIED'
+    return @{Handle=$handle;Pid=$targetPid;Element=$element;Started=$p.StartTime.ToUniversalTime().Ticks}
+}
 function CaptureEvidence($Target,[string]$Path,[string]$Directory,[int]$Session) {
     Require ([IO.Path]::IsPathRooted($Directory) -and $Directory -match '^[A-Za-z]:\\') 'DESKTOP_EVIDENCE_PATH'
     $dir=Get-Item -LiteralPath $Directory -Force
@@ -83,7 +107,7 @@ function CaptureEvidence($Target,[string]$Path,[string]$Directory,[int]$Session)
             try{Require ([KMJDesktopNative]::PrintWindow($Target.Handle,$dc,2)) 'DESKTOP_CAPTURE_FAILED'}
             finally{$graphics.ReleaseHdc($dc)}
         }finally{$graphics.Dispose()}
-        $again=TargetWindow $Path (AssertInteractive)
+        $again=ApprovedAppWindow $Path (AssertInteractive)
         Require ($again.Handle -eq $Target.Handle -and $again.Pid -eq $Target.Pid -and $again.Started -eq $Target.Started -and $Session -eq [Diagnostics.Process]::GetCurrentProcess().SessionId) 'DESKTOP_TARGET_CHANGED'
         $bitmap.Save($memory,[Drawing.Imaging.ImageFormat]::Png)
         Require ($memory.Length -gt 0 -and $memory.Length -le 16777216) 'DESKTOP_CAPTURE_SIZE'
@@ -129,7 +153,7 @@ public static class KMJDesktopNative {
 }
 '@
     $session=AssertInteractive
-    $target=TargetWindow $approved $session
+    $target=if($Mode -eq 'Invoke'){TargetWindow $approved $session}else{ApprovedAppWindow $approved $session}
     if($Mode -eq 'Capture'){
         CaptureEvidence $target $approved $EvidenceDir $session
         exit 0
