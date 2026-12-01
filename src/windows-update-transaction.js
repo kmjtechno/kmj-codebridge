@@ -47,6 +47,9 @@ function admissionHeld(receipt, scope) {
 }
 
 export async function runWindowsUpdateTransaction(adapter) {
+  // Trusted native pair callers opt in before ANY staging/drain/reservation.
+  // Legacy runtime-only transactions retain their existing separate path.
+  const nativePairRequired = adapter.nativePairRequired === true;
   return adapter.withExclusiveLock(async () => {
     const baseline = await adapter.readProtectedBaseline();
     requireEvidence(
@@ -139,6 +142,21 @@ export async function runWindowsUpdateTransaction(adapter) {
         stage.protectedStageVerified === true,
       "WINDOWS_UPDATE_STAGE_UNVERIFIED",
     );
+    const nativePairSha = stage.nativePairManifestSha256;
+    if (nativePairRequired) {
+      requireEvidence(
+        stage.nativePairBytesVerified === true &&
+          stage.nativePairAclSnapshotVerified === true &&
+          stage.nativePairActivationAttempted === false &&
+          typeof nativePairSha === "string" &&
+          DIGEST.test(nativePairSha) &&
+          typeof stage.nativePairCandidateName === "string" &&
+          new RegExp("^candidate-" + plan.revision + "-[A-Za-z0-9]{6}$").test(
+            stage.nativePairCandidateName,
+          ),
+        "WINDOWS_NATIVE_PAIR_STAGE_UNVERIFIED",
+      );
+    }
     // Drain and hold the execution gate before reserving the watermark.
     const drained = await adapter.drainJobs();
     requireEvidence(
@@ -190,7 +208,12 @@ export async function runWindowsUpdateTransaction(adapter) {
           after.signedArtifactIdentityVerified === true &&
           after.archiveSha256 === plan.archiveSha256 &&
           after.manifestSha256 === plan.manifestSha256 &&
-          after.archiveBytes === plan.archiveBytes,
+          after.archiveBytes === plan.archiveBytes &&
+          (!nativePairRequired ||
+            (after.nativePairManifestSha256 === nativePairSha &&
+              after.nativeSupervisorProcessIdentityVerified === true &&
+              after.nativeRuntimeProcessIdentityVerified === true &&
+              after.nativeOwnerControlFileIdentityVerified === true)),
         "WINDOWS_UPDATE_CANDIDATE_HEALTH_UNVERIFIED",
       );
       requireEvidence(
@@ -256,7 +279,12 @@ export async function runWindowsUpdateTransaction(adapter) {
           (finalHealth.signedArtifactIdentityVerified === true &&
             finalHealth.archiveSha256 === plan.archiveSha256 &&
             finalHealth.manifestSha256 === plan.manifestSha256 &&
-            finalHealth.archiveBytes === plan.archiveBytes)),
+            finalHealth.archiveBytes === plan.archiveBytes &&
+            (!nativePairRequired ||
+              (finalHealth.nativePairManifestSha256 === nativePairSha &&
+                finalHealth.nativeSupervisorProcessIdentityVerified === true &&
+                finalHealth.nativeRuntimeProcessIdentityVerified === true &&
+                finalHealth.nativeOwnerControlFileIdentityVerified === true)))),
       "WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED",
     );
     return {
@@ -266,6 +294,8 @@ export async function runWindowsUpdateTransaction(adapter) {
       highestAcceptedSequence: plan.sequence,
       healthyActivationVerified: result.state === "ACTIVATED",
       rollbackHealthVerified: result.state === "ROLLED_BACK",
+      nativePairActivationVerified:
+        nativePairRequired && result.state === "ACTIVATED",
     };
   });
 }
