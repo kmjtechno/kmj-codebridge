@@ -150,7 +150,9 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
     calls,
     read,
     lock: path.join(privateRoot, "update-transaction.lock"),
-    expectRollback: () => { expectedRollback = true; },
+    expectRollback: () => {
+      expectedRollback = true;
+    },
   };
 }
 
