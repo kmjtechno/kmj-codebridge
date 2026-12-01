@@ -163,6 +163,8 @@ test(
     const probe = [
       "$ErrorActionPreference='Stop'",
       "$ProgressPreference='SilentlyContinue'",
+      "$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')",
+      "Import-Module -Name ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Security','Microsoft.PowerShell.Security.psd1')) -ErrorAction Stop",
       "function FixtureDigest([string]$file){$sha=[Security.Cryptography.SHA256]::Create();try{return ([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($file)))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}}",
       "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
       "$principal=[Security.Principal.WindowsPrincipal]::new($me)",
@@ -203,7 +205,15 @@ test(
         "-EncodedCommand",
         Buffer.from(probe, "utf16le").toString("base64"),
       ],
-      { timeout: 30000, encoding: "utf8", maxBuffer: 8192 },
+      {
+        timeout: 30000,
+        encoding: "utf8",
+        maxBuffer: 8192,
+        env: {
+          ...process.env,
+          PSModulePath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
+        },
+      },
     );
     if (result.status === 77 && !process.env.CI) {
       t.skip(
