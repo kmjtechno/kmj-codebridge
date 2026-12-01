@@ -16,6 +16,26 @@ is admitted. Service registration and executable entry point are not
 provided until that adapter, installation ACL and signed artifacts
 are ready. The existing Windows agent and Supervisor are unchanged.
 
+## Native manual owner command
+
+The Windows build also produces `kmj-supervisorctl.exe`:
+
+```powershell
+.\kmj-supervisorctl.exe status
+.\kmj-supervisorctl.exe update
+```
+
+The command accepts only these two fixed operations. Status requests only
+SCM query permission. Update requires an elevated local administrator
+and the independently installed service ACL to grant the custom control.
+It sends control 128 to the same single-flight transaction used by the
+timer. It cannot start arbitrary services, run scripts, install software,
+change permissions, select an update URL or bypass the signed transaction.
+
+These commands are usable for update only after the signed V2 service is
+installed. A delivered control is not an activation receipt. The current
+P520 service has not been replaced.
+
 ## Replacement architecture
 
 - Session 0: least-privilege native SCM coordinator, owner-only service
