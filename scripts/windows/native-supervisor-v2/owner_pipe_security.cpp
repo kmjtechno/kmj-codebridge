@@ -38,6 +38,14 @@ std::wstring canonical_account_sid(std::wstring_view value) {
     throw std::invalid_argument("WINDOWS_OWNER_SID_INVALID");
   return result;
 }
+std::wstring owner_pipe_name(std::wstring_view enrollment_id) {
+  if (enrollment_id.size() != 32)
+    throw std::invalid_argument("WINDOWS_OWNER_PIPE_ID_INVALID");
+  for (const wchar_t c : enrollment_id)
+    if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f')))
+      throw std::invalid_argument("WINDOWS_OWNER_PIPE_ID_INVALID");
+  return L"\\\\.\\pipe\\kmj-codebridge-v2-owner-" + std::wstring(enrollment_id);
+}
 }  // namespace
 
 OwnerPipeSecurity::OwnerPipeSecurity(std::wstring_view owner_sid) {
@@ -62,13 +70,7 @@ OwnerPipeSecurity::~OwnerPipeSecurity() {
 
 HANDLE create_owner_pipe(std::wstring_view enrollment_id,
                          std::wstring_view owner_sid) {
-  if (enrollment_id.size() != 32)
-    throw std::invalid_argument("WINDOWS_OWNER_PIPE_ID_INVALID");
-  for (const wchar_t c : enrollment_id)
-    if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f')))
-      throw std::invalid_argument("WINDOWS_OWNER_PIPE_ID_INVALID");
-  const std::wstring name =
-      L"\\\\.\\pipe\\kmj-codebridge-v2-owner-" + std::wstring(enrollment_id);
+  const auto name = owner_pipe_name(enrollment_id);
   OwnerPipeSecurity security(owner_sid);
   const HANDLE pipe = CreateNamedPipeW(
       name.c_str(),
@@ -78,5 +80,15 @@ HANDLE create_owner_pipe(std::wstring_view enrollment_id,
   if (pipe == INVALID_HANDLE_VALUE)
     throw std::runtime_error("WINDOWS_OWNER_PIPE_CREATE_FAILED");
   return pipe;
+}
+HANDLE open_owner_pipe(std::wstring_view enrollment_id) {
+  const auto name = owner_pipe_name(enrollment_id);
+  const HANDLE client = CreateFileW(
+      name.c_str(), kOwnerPipeClientAccess, 0, nullptr, OPEN_EXISTING,
+      FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+      nullptr);
+  if (client == INVALID_HANDLE_VALUE)
+    throw std::runtime_error("WINDOWS_OWNER_PIPE_CONNECT_FAILED");
+  return client;
 }
 }  // namespace kmj::supervisor

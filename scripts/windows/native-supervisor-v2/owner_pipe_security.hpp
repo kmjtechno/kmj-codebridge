@@ -34,5 +34,10 @@ class OwnerPipeSecurity final {
 // bounded, cancellable protocol I/O before admitting any command.
 HANDLE create_owner_pipe(std::wstring_view enrollment_id,
                          std::wstring_view owner_sid);
+// Client uses the same fixed enrollment name and exact individual access
+// rights. Identification-only SQOS prevents server impersonation beyond
+// identity inspection. No generic read/write or remote path fallback.
+// Caller owns the handle; peer authentication is a separate requirement.
+HANDLE open_owner_pipe(std::wstring_view enrollment_id);
 }  // namespace kmj::supervisor
 #endif

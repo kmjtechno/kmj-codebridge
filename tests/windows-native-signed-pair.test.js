@@ -110,3 +110,26 @@ test("fixture key proves signature logic but cannot pass Elite trust anchor", ()
     ),
   );
 });
+
+test("component field names cannot alias comma-joined key sets", () => {
+  assert.throws(() =>
+    verifyWindowsNativePairBytes(manifest, {
+      "runtimeArchive,supervisorExe": artifacts.runtimeArchive,
+      ownerControlExe: artifacts.ownerControlExe,
+    }),
+  );
+  assert.throws(() =>
+    parseWindowsNativePairManifest(
+      Buffer.from(
+        JSON.stringify({
+          ...manifest,
+          components: {
+            "runtimeArchive,supervisorExe": components.runtimeArchive,
+            ownerControlExe: components.ownerControlExe,
+          },
+        }),
+      ),
+      plan,
+    ),
+  );
+});

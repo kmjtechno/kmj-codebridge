@@ -2,12 +2,88 @@
 #include <sddl.h>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
+#include <cstdio>
 
 using namespace kmj::supervisor;
 
 namespace {
 void require(bool condition) {
   if (!condition) throw std::runtime_error("PIPE_SECURITY_TEST_FAILED");
+}
+
+class Handle final {
+ public:
+  explicit Handle(HANDLE value) : value_(value) {}
+  ~Handle() { if (value_ && value_ != INVALID_HANDLE_VALUE) CloseHandle(value_); }
+  Handle(const Handle&) = delete;
+  Handle& operator=(const Handle&) = delete;
+  HANDLE get() const { return value_; }
+ private:
+  HANDLE value_;
+};
+
+std::wstring current_owner() {
+  HANDLE raw = nullptr;
+  require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw) != FALSE);
+  Handle token(raw);
+  DWORD bytes = 0;
+  GetTokenInformation(token.get(), TokenUser, nullptr, 0, &bytes);
+  require(bytes > 0 && bytes <= 65536);
+  std::vector<BYTE> data(bytes);
+  require(GetTokenInformation(token.get(), TokenUser, data.data(), bytes,
+                              &bytes) != FALSE);
+  LPWSTR sid = nullptr;
+  require(ConvertSidToStringSidW(
+      reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid, &sid) != FALSE);
+  std::wstring result(sid);
+  LocalFree(sid);
+  return result;
+}
+
+void verify_real_pipe() {
+  const auto owner = current_owner();
+  // CI uses a disposable ordinary Windows account. Never create an
+  // enrollment pipe for a machine/service identity.
+  require(owner.starts_with(L"S-1-5-21-") ||
+          owner.starts_with(L"S-1-12-1-"));
+  wchar_t name[33]{};
+  require(swprintf_s(name, 33, L"%016llx%016llx",
+                      static_cast<unsigned long long>(GetCurrentProcessId()),
+                      static_cast<unsigned long long>(GetTickCount64())) == 32);
+  Handle server(create_owner_pipe(name, owner));
+  Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+  require(event.get() != nullptr);
+  OVERLAPPED connection{};
+  connection.hEvent = event.get();
+  const BOOL connected = ConnectNamedPipe(server.get(), &connection);
+  const DWORD error = connected ? ERROR_SUCCESS : GetLastError();
+  require(connected || error == ERROR_IO_PENDING);
+  try {
+    Handle client(open_owner_pipe(name));
+    if (!connected) {
+      require(WaitForSingleObject(event.get(), 3000) == WAIT_OBJECT_0);
+      DWORD transferred = 0;
+      require(GetOverlappedResult(server.get(), &connection, &transferred,
+                                  FALSE) != FALSE);
+    }
+    ULONG client_pid = 0, server_pid = 0;
+    require(GetNamedPipeClientProcessId(server.get(), &client_pid) != FALSE);
+    require(GetNamedPipeServerProcessId(client.get(), &server_pid) != FALSE);
+    require(client_pid == GetCurrentProcessId() &&
+            server_pid == GetCurrentProcessId());
+    bool duplicate_rejected = false;
+    try { Handle duplicate(create_owner_pipe(name, owner)); }
+    catch (const std::runtime_error&) { duplicate_rejected = true; }
+    require(duplicate_rejected);
+  } catch (...) {
+    if (!connected) {
+      CancelIoEx(server.get(), &connection);
+      DWORD transferred = 0;
+      GetOverlappedResult(server.get(), &connection, &transferred, TRUE);
+    }
+    throw;
+  }
 }
 
 void verify_acl() {
@@ -50,6 +126,7 @@ void verify_acl() {
 int main() {
   try {
     verify_acl();
+    verify_real_pipe();
     OwnerPipeSecurity entra(L"S-1-12-1-111-222-333-444");
     require(entra.attributes()->lpSecurityDescriptor != nullptr);
     for (const auto* bad : {L"S-1-1-0", L"S-1-5-18", L"S-1-5-32-544",
