@@ -187,7 +187,10 @@ export async function runWindowsUpdateTransaction(adapter) {
         admissionHeld(drainedHealth, baseline),
       "WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED",
     );
-    const reserved = await adapter.reserveSequence(baseline, plan);
+    const pairIdentity = nativePairRequired
+      ? { nativePairManifestSha256: nativePairSha }
+      : undefined;
+    const reserved = await adapter.reserveSequence(baseline, plan, pairIdentity);
     requireEvidence(
       releaseMatches(reserved, plan) &&
         scopeMatches(reserved, baseline) &&
@@ -196,7 +199,9 @@ export async function runWindowsUpdateTransaction(adapter) {
         reserved.archiveBytes === plan.archiveBytes &&
         reserved.durable === true &&
         reserved.protected === true &&
-        reserved.pending === true,
+        reserved.pending === true &&
+        (!nativePairRequired ||
+          reserved.nativePairManifestSha256 === nativePairSha),
       "WINDOWS_UPDATE_RESERVATION_UNVERIFIED",
     );
     let result;
@@ -246,7 +251,7 @@ export async function runWindowsUpdateTransaction(adapter) {
         throw new Error("WINDOWS_UPDATE_RECOVERY_REQUIRED");
       }
     }
-    const recorded = await adapter.recordOutcome(plan, result);
+    const recorded = await adapter.recordOutcome(plan, result, pairIdentity);
     requireEvidence(
       releaseMatches(recorded, result.active) &&
         scopeMatches(recorded, baseline) &&
@@ -257,7 +262,9 @@ export async function runWindowsUpdateTransaction(adapter) {
         recorded.protected === true &&
         recorded.pending === false &&
         recorded.highestAcceptedSequence === plan.sequence &&
-        recorded.state === result.state,
+        recorded.state === result.state &&
+        (!nativePairRequired ||
+          recorded.nativePairManifestSha256 === nativePairSha),
       "WINDOWS_UPDATE_OUTCOME_UNVERIFIED",
     );
     const resumed = await adapter.resumeJobs();
