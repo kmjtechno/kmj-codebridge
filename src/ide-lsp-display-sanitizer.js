@@ -70,8 +70,7 @@ function range(value) {
   if (!record(value)) throw Error("LSP_DISPLAY_RANGE_INVALID");
   const start = position(value.start);
   const end = position(value.end);
-  if (comparePosition(start, end) > 0)
-    throw Error("LSP_DISPLAY_RANGE_INVALID");
+  if (comparePosition(start, end) > 0) throw Error("LSP_DISPLAY_RANGE_INVALID");
   return { start, end };
 }
 
@@ -168,7 +167,11 @@ function documentSymbols(result, documentUri) {
       range: symbolRange,
       selectionRange,
       ...(children
-        ? { children: children.map((child) => symbol(child, depth + 1, symbolRange)) }
+        ? {
+            children: children.map((child) =>
+              symbol(child, depth + 1, symbolRange),
+            ),
+          }
         : {}),
     };
   }
