@@ -25,6 +25,7 @@ function lease(overrides = {}) {
     exp: now + 3600,
     grace_until: now + 3660,
     features: ["read", "write", "execute"],
+    owner_unlimited: true,
     limits: { devices: 2147483647, concurrent_jobs: 16 },
     ...overrides,
   };
@@ -122,7 +123,12 @@ test(
   { skip: process.platform === "win32" },
   async (t) => {
     const cases = [
-      lease({ limits: { devices: 3, concurrent_jobs: 2 } }),
+      lease({
+        owner_unlimited: undefined,
+        limits: { devices: 3, concurrent_jobs: 2 },
+      }),
+      lease({ owner_unlimited: undefined }),
+      lease({ status: "REVOKED" }),
       lease({ device: "different" }),
       lease().slice(0, -4) + "abcd",
     ];

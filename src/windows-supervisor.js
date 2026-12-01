@@ -19,6 +19,10 @@ import {
 } from "./supervisor.js";
 import { runtimeRevision } from "./runtime-revision.js";
 import { windowsNativeUpdateReadiness } from "./windows-update-readiness.js";
+import {
+  windowsPipeRequestMac,
+  windowsPipeResponseMac,
+} from "./windows-pipe-auth.js";
 
 // Windows-native local supervisor.
 //
@@ -906,7 +910,25 @@ export async function startWindowsSupervisor({
       if (newline < 0) return;
       handled = true;
       socket.pause();
+      let responseAuth = null;
+      const encodeResponse = (value) => {
+        const payload = JSON.stringify(value);
+        if (!responseAuth) return payload + "\n";
+        return (
+          JSON.stringify({
+            payload,
+            mac: windowsPipeResponseMac(
+              token,
+              nonce,
+              responseAuth.clientNonce,
+              responseAuth.requestMac,
+              payload,
+            ),
+          }) + "\n"
+        );
+      };
       try {
+        if (newline !== received.length - 1) fail("SUPERVISOR_UNAUTHENTICATED");
         const envelope = JSON.parse(
           received.subarray(0, newline).toString("utf8"),
         );
@@ -917,8 +939,22 @@ export async function startWindowsSupervisor({
           !/^[a-f0-9]{64}$/.test(envelope.mac)
         )
           fail("SUPERVISOR_UNAUTHENTICATED");
+        const v2 = Object.hasOwn(envelope, "clientNonce");
+        if (
+          v2 &&
+          (typeof envelope.clientNonce !== "string" ||
+            !/^[a-f0-9]{32}$/.test(envelope.clientNonce))
+        )
+          fail("SUPERVISOR_UNAUTHENTICATED");
         const expected = Buffer.from(
-          macFor(token, nonce, JSON.stringify(envelope.request)),
+          v2
+            ? windowsPipeRequestMac(
+                token,
+                nonce,
+                envelope.clientNonce,
+                envelope.request,
+              )
+            : macFor(token, nonce, JSON.stringify(envelope.request)),
           "hex",
         );
         const given = Buffer.from(envelope.mac, "hex");
@@ -927,23 +963,27 @@ export async function startWindowsSupervisor({
           !timingSafeEqual(expected, given)
         )
           fail("SUPERVISOR_UNAUTHENTICATED");
+        // Old clients may still use the old protocol during migration.
+        // New clients require mutual authentication with no downgrade.
+        if (v2)
+          responseAuth = {
+            clientNonce: envelope.clientNonce,
+            requestMac: envelope.mac,
+          };
         const { response, afterSend } = await handler(envelope.request);
-        socket.end(
-          JSON.stringify({ ok: true, result: response }) + "\n",
-          () => {
-            if (afterSend)
-              setTimeout(
-                () => Promise.resolve(afterSend()).catch(() => {}),
-                750,
-              ).unref?.();
-          },
-        );
+        socket.end(encodeResponse({ ok: true, result: response }), () => {
+          if (afterSend)
+            setTimeout(
+              () => Promise.resolve(afterSend()).catch(() => {}),
+              750,
+            ).unref?.();
+        });
       } catch (error) {
         const code =
           error instanceof CodeBridgeError
             ? publicError(error).error
             : "SUPERVISOR_REQUEST_FAILED";
-        socket.end(JSON.stringify({ ok: false, error: code }) + "\n");
+        socket.end(encodeResponse({ ok: false, error: code }));
       }
     });
     socket.once("close", () => {
