@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import {
   acceptLspReadOnlyReply,
   buildLspReadOnlyRequest,
+  LspFrameDecoder,
 } from "../src/ide-lsp-readonly.js";
 
 const document = {
@@ -87,4 +88,56 @@ test("accepts only correlated replies for the same freshly authorized version", 
       () => acceptLspReadOnlyReply(ticket, invalid, document),
       /LSP_RESPONSE_UNVERIFIED/,
     );
+});
+
+function responseFrame(value) {
+  const body = Buffer.from(JSON.stringify(value), "utf8");
+  return Buffer.concat([
+    Buffer.from("Content-Length: " + body.length + "\r\n\r\n"),
+    body,
+  ]);
+}
+
+test("LSP decoder supports bytewise fragmentation and coalesced replies", () => {
+  const first = { jsonrpc: "2.0", id: 1, result: "é" };
+  const second = { jsonrpc: "2.0", id: 2, result: null };
+  const bytes = Buffer.concat([responseFrame(first), responseFrame(second)]);
+  const decoder = new LspFrameDecoder();
+  const results = [];
+  for (const byte of bytes) results.push(...decoder.push(Buffer.from([byte])));
+  assert.deepEqual(results, [first, second]);
+  assert.deepEqual(new LspFrameDecoder().push(bytes), [first, second]);
+});
+
+test("LSP decoder rejects malformed headers, invalid UTF-8 and excess data", () => {
+  const invalid = [
+    Buffer.from("Content-Length: 1\r\nContent-Length: 1\r\n\r\n{}"),
+    Buffer.from("Content-Length: 9999999\r\n\r\n"),
+    Buffer.from("Content-Length: 2\r\n\r\n[]"),
+    Buffer.concat([
+      Buffer.from("Content-Length: 1\r\n\r\n"),
+      Buffer.from([255]),
+    ]),
+    Buffer.alloc(1025, 65),
+  ];
+  for (const bytes of invalid) {
+    const decoder = new LspFrameDecoder();
+    assert.throws(() => decoder.push(bytes), /LSP_FRAME_INVALID/);
+    assert.throws(() => decoder.push(Buffer.alloc(0)), /LSP_DECODER_CLOSED/);
+  }
+});
+
+test("LSP decoder rejects oversized batches and unsupported protocol version", () => {
+  const frame = responseFrame({ jsonrpc: "2.0", id: 1, result: null });
+  assert.throws(
+    () => new LspFrameDecoder().push(Buffer.concat(Array(65).fill(frame))),
+    /LSP_FRAME_INVALID/,
+  );
+  assert.throws(
+    () =>
+      new LspFrameDecoder().push(
+        responseFrame({ jsonrpc: "1.0", id: 1, result: null }),
+      ),
+    /LSP_FRAME_INVALID/,
+  );
 });
