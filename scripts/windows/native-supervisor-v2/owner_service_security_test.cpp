@@ -9,6 +9,34 @@ constexpr auto owner = L"S-1-5-21-123-456-789-1001";
 void require(bool value) {
   if (!value) throw std::runtime_error("SERVICE_DACL_TEST_FAILED");
 }
+void verify_service_config() {
+  wchar_t image[] = L"C:\\Program Files\\KMJ\\kmj-supervisor.exe";
+  wchar_t command[] = L"\"C:\\Program Files\\KMJ\\kmj-supervisor.exe\"";
+  wchar_t account[] = L"NT SERVICE\\KMJ-CodeBridge-SupervisorV2";
+  QUERY_SERVICE_CONFIGW config{};
+  config.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+  config.dwStartType = SERVICE_AUTO_START;
+  config.dwErrorControl = SERVICE_ERROR_NORMAL;
+  config.lpBinaryPathName = command;
+  config.lpServiceStartName = account;
+  require(valid_supervisor_service_config(config, image, account));
+  config.dwServiceType |= SERVICE_INTERACTIVE_PROCESS;
+  require(!valid_supervisor_service_config(config, image, account));
+  config.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+  config.dwStartType = SERVICE_DEMAND_START;
+  require(!valid_supervisor_service_config(config, image, account));
+  config.dwStartType = SERVICE_AUTO_START;
+  wchar_t arguments[] =
+      L"\"C:\\Program Files\\KMJ\\kmj-supervisor.exe\" --unexpected";
+  config.lpBinaryPathName = arguments;
+  require(!valid_supervisor_service_config(config, image, account));
+  config.lpBinaryPathName = command;
+  require(!valid_supervisor_service_config(config, image, L"LocalSystem"));
+  require(!valid_supervisor_service_config(config,
+      L"C:\\Program Files\\..\\KMJ\\kmj-supervisor.exe", account));
+  require(!valid_supervisor_service_config(config,
+      L"\\\\remote\\KMJ\\kmj-supervisor.exe", account));
+}
 void reject(const wchar_t* sddl) {
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -21,6 +49,7 @@ void reject(const wchar_t* sddl) {
 
 int main() {
   try {
+    verify_service_config();
     OwnerServiceSecurity security(owner);
     require(verify_owner_service_dacl(security.descriptor(), owner));
     require(!verify_owner_service_dacl(security.descriptor(),

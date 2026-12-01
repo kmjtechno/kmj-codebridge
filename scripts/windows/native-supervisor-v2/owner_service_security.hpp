@@ -34,5 +34,18 @@ class OwnerServiceSecurity final {
 // service account, signed installation or actual production activation.
 bool verify_owner_service_dacl(PSECURITY_DESCRIPTOR descriptor,
                                std::wstring_view owner_sid) noexcept;
+// Fixed-name read-only SCM observation; no create/start/stop/config mutation.
+// Expected values must come from admitted protected installation policy, not RPC.
+// Does not attest that the binary is signed, the process is healthy, or that
+// updates are operational. Access denial and missing service fail closed.
+enum class ServiceReadback {
+  verified, unavailable, access_denied, config_mismatch, acl_mismatch
+};
+bool valid_supervisor_service_config(const QUERY_SERVICE_CONFIGW& config,
+                                     std::wstring_view expected_image,
+                                     std::wstring_view expected_account) noexcept;
+ServiceReadback readback_supervisor_service(
+    std::wstring_view owner_sid, std::wstring_view expected_image,
+    std::wstring_view expected_account) noexcept;
 }  // namespace kmj::supervisor
 #endif
