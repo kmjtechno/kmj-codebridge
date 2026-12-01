@@ -62,3 +62,26 @@ test(
     assert.equal(result.status, 0, result.stdout + result.stderr);
   },
 );
+
+test("startup witness revalidates all file inputs before final process observation", () => {
+  for (const [file, digest] of [
+    ["config", "configHash"],
+    ["agent", "agentHash"],
+    ["token", "tokenHash"],
+    ["entry", "entryHash"],
+    ["node", "nodeHash"],
+    ["linkPath", "linkHash"],
+  ]) {
+    const hash = `(Get-FileHash -LiteralPath $${file} -Algorithm SHA256).Hash`;
+    assert.ok(source.includes(`$${digest} = ${hash}`));
+    assert.ok(source.includes(`${hash} -ceq $${digest}`));
+  }
+  const changed = source.indexOf("'STARTUP_EVIDENCE_CHANGED'");
+  const final = source.indexOf("$final = @(Get-CimInstance", changed);
+  const pass = source.indexOf("P520_SUPERVISOR_PROCESS=CORRELATED_READ_ONLY");
+  assert.ok(changed > 0 && final > changed && pass > final);
+  assert.ok(source.includes("[string]$final[0].CreationDate"));
+  assert.ok(source.includes("[string]$final[0].CommandLine"));
+  assert.ok(source.includes("[string]$final[0].ExecutablePath"));
+  assert.doesNotMatch(source, /Write-Output[^\n]*\$(?:tokenHash|agentHash)/i);
+});
