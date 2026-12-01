@@ -137,3 +137,89 @@ test("post-resume health mismatch cannot claim recovered", async () => {
   });
   await assert.rejects(reconcileWindowsPendingUpdate(adapter));
 });
+
+test("native V2 pending recovery refuses runtime-only health", async () => {
+  const { adapter, calls } = fixture(true);
+  const journal = adapter.readProtectedRecoveryJournal;
+  adapter.readProtectedRecoveryJournal = async () => ({
+    ...(await journal()),
+    row: {
+      ...row,
+      candidate: {
+        ...row.candidate,
+        nativePairManifestSha256: "f".repeat(64),
+      },
+    },
+  });
+  await assert.rejects(
+    reconcileWindowsPendingUpdate(adapter),
+    /WINDOWS_PENDING_RECOVERY_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("finishPendingRecovery"), false);
+  assert.equal(calls.includes("resumeJobs"), false);
+});
+
+test("native V2 pending recovery requires exact pair identity after reconnect", async () => {
+  const { adapter } = fixture(true);
+  const journal = adapter.readProtectedRecoveryJournal;
+  const health = adapter.readHealth;
+  const finished = adapter.finishPendingRecovery;
+  let reads = 0;
+  const nativePairManifestSha256 = "f".repeat(64);
+  adapter.readProtectedRecoveryJournal = async () => ({
+    ...(await journal()),
+    row: {
+      ...row,
+      candidate: { ...row.candidate, nativePairManifestSha256 },
+    },
+  });
+  adapter.readHealth = async () => {
+    const received = await health();
+    reads++;
+    return {
+      ...received,
+      nativePairManifestSha256:
+        reads === 3 ? "e".repeat(64) : nativePairManifestSha256,
+      nativeSupervisorProcessIdentityVerified: true,
+      nativeRuntimeProcessIdentityVerified: true,
+      nativeOwnerControlFileIdentityVerified: true,
+    };
+  };
+  adapter.finishPendingRecovery = async (...args) => ({
+    ...(await finished(...args)),
+    nativePairManifestSha256,
+  });
+  await assert.rejects(
+    reconcileWindowsPendingUpdate(adapter),
+    /WINDOWS_PENDING_RECOVERY_UNVERIFIED/,
+  );
+});
+
+test("native V2 recovery of real matching pair has explicit health proof", async () => {
+  const { adapter } = fixture(true);
+  const journal = adapter.readProtectedRecoveryJournal;
+  const health = adapter.readHealth;
+  const finished = adapter.finishPendingRecovery;
+  const nativePairManifestSha256 = "f".repeat(64);
+  adapter.readProtectedRecoveryJournal = async () => ({
+    ...(await journal()),
+    row: {
+      ...row,
+      candidate: { ...row.candidate, nativePairManifestSha256 },
+    },
+  });
+  adapter.readHealth = async () => ({
+    ...(await health()),
+    nativePairManifestSha256,
+    nativeSupervisorProcessIdentityVerified: true,
+    nativeRuntimeProcessIdentityVerified: true,
+    nativeOwnerControlFileIdentityVerified: true,
+  });
+  adapter.finishPendingRecovery = async (...args) => ({
+    ...(await finished(...args)),
+    nativePairManifestSha256,
+  });
+  const result = await reconcileWindowsPendingUpdate(adapter);
+  assert.equal(result.state, "ACTIVATED");
+  assert.equal(result.recoveryHealthVerified, true);
+});
