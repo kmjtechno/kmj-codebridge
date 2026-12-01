@@ -67,6 +67,8 @@ try {
     PrivateAcl $file $sid
   }
   $configHash = (Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash
+  $agentHash = (Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash
+  $tokenHash = (Get-FileHash -LiteralPath $token -Algorithm SHA256).Hash
   $sup = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
   $enrolled = Get-Content -LiteralPath $agent -Raw | ConvertFrom-Json
   Need ($enrolled.id -ceq $device -and @($enrolled.projects).Count -eq 1 -and
@@ -85,6 +87,7 @@ try {
   $entry = Join-Path $runtime 'src\cli.js'
   Ordinary $runtime $true
   Ordinary $entry $false 4194304
+  $entryHash = (Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash
 
   $startup = [Environment]::GetFolderPath([Environment+SpecialFolder]::Startup)
   Ordinary $startup $true
@@ -97,6 +100,7 @@ try {
   $link = $shell.CreateShortcut($linkPath)
   $node = [string]$link.TargetPath
   Ordinary $node $false 268435456
+  $nodeHash = (Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash
   Need ((Split-Path -Leaf $node) -ieq 'node.exe' -and
     [string]$link.WorkingDirectory -ieq $runtime -and
     [string]$link.Arguments -ceq ('"' + $entry + '" windows-supervisor "' + $config + '"')) 'STARTUP_SHORTCUT_SCOPE_MISMATCH'
@@ -118,12 +122,31 @@ try {
     [string]$fresh[0].CreationDate -ceq [string]$p.CreationDate -and
     [string]$fresh[0].CommandLine -ceq [string]$p.CommandLine -and
     [string]$fresh[0].ExecutablePath -ieq $node) 'STARTUP_PROCESS_REPLACED'
-  Ordinary $config $false
+  Ordinary $base $true
+  PrivateAcl $base $sid
+  foreach ($file in @($config, $agent, $token)) {
+    Ordinary $file $false
+    PrivateAcl $file $sid
+  }
+  Ordinary $runtime $true
+  Ordinary $entry $false 4194304
+  Ordinary $node $false 268435456
+  Ordinary $startup $true
+  PrivateAcl $startup $sid $false
   Ordinary $linkPath $false
-  PrivateAcl $config $sid
   PrivateAcl $linkPath $sid $false
   Need ((Get-FileHash -LiteralPath $config -Algorithm SHA256).Hash -ceq $configHash -and
+    (Get-FileHash -LiteralPath $agent -Algorithm SHA256).Hash -ceq $agentHash -and
+    (Get-FileHash -LiteralPath $token -Algorithm SHA256).Hash -ceq $tokenHash -and
+    (Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash -ceq $entryHash -and
+    (Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -ceq $nodeHash -and
     (Get-FileHash -LiteralPath $linkPath -Algorithm SHA256).Hash -ceq $linkHash) 'STARTUP_EVIDENCE_CHANGED'
+  # Re-observe process after the potentially slow executable hash read.
+  $final = @(Get-CimInstance Win32_Process -Filter ("ProcessId = " + [int]$p.ProcessId) -OperationTimeoutSec 5)
+  Need ($final.Count -eq 1 -and
+    [string]$final[0].CreationDate -ceq [string]$p.CreationDate -and
+    [string]$final[0].CommandLine -ceq [string]$p.CommandLine -and
+    [string]$final[0].ExecutablePath -ieq $node) 'STARTUP_PROCESS_REPLACED'
   Write-Output 'P520_SUPERVISOR_PROCESS=CORRELATED_READ_ONLY'
   Write-Output 'P520_SUPERVISOR_STARTUP_SHORTCUT=VERIFIED_READ_ONLY'
   Write-Output 'P520_REBOOT_PERSISTENCE=NOT_TESTED'
