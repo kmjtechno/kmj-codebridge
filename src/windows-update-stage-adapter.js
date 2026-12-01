@@ -6,7 +6,10 @@ import {
   stageWindowsSignedOfflineRuntime,
   stageWindowsSignedRuntime,
 } from "./windows-signed-feed.js";
-import { withWindowsUpdateLock } from "./windows-update-lock.js";
+import {
+  assertWindowsUpdateLockHeld,
+  withWindowsUpdateLock,
+} from "./windows-update-lock.js";
 import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
 import {
   flushWindowsJournalSnapshot,
@@ -80,15 +83,52 @@ export async function prepareNativeJournalBoundWindowsOfflineStage(
   return prepareJournalBoundStage(privateRoot, loadTrustedContext, true, true);
 }
 
+// Used by the owner-local transaction adapter after taking the SAME lock.
+// A path, a stale directory or a fabricated object cannot authorize staging.
+export async function prepareNativeJournalBoundWindowsOfflineStageUnderLock(
+  privateRoot,
+  loadTrustedContext,
+  capability,
+) {
+  assertWindowsUpdateLockHeld(privateRoot, capability);
+  inspectWindowsNativeWorkspace(privateRoot);
+  return prepareJournalBoundStage(
+    privateRoot,
+    loadTrustedContext,
+    true,
+    true,
+    capability,
+  );
+}
+
+// The source-only form is also useful to local callers composing a single
+// transaction. It never asserts native ACL or runtime preflight evidence.
+export async function prepareJournalBoundWindowsStageUnderLock(
+  privateRoot,
+  loadTrustedContext,
+  capability,
+) {
+  assertWindowsUpdateLockHeld(privateRoot, capability);
+  return prepareJournalBoundStage(
+    privateRoot,
+    loadTrustedContext,
+    false,
+    false,
+    capability,
+  );
+}
+
 async function prepareJournalBoundStage(
   privateRoot,
   loadTrustedContext,
   offline,
   native = false,
+  heldCapability,
 ) {
   if (typeof loadTrustedContext !== "function")
     throw new Error("WINDOWS_UPDATE_TRUSTED_STATE_LOADER_REQUIRED");
-  return withWindowsUpdateLock(privateRoot, async () => {
+  const run = async (capability) => {
+    assertWindowsUpdateLockHeld(privateRoot, capability);
     const downloads = workspaceChild(privateRoot, "downloads");
     const stages = workspaceChild(privateRoot, "stages");
     if (offline) workspaceChild(privateRoot, "npm-cache");
@@ -117,6 +157,7 @@ async function prepareJournalBoundStage(
     )
       throw new Error("WINDOWS_UPDATE_JOURNAL_HEALTH_MISMATCH");
     const unchanged = () => {
+      assertWindowsUpdateLockHeld(privateRoot, capability);
       const observed = readWindowsUpdateJournalFile(privateRoot);
       if (observed.sha256 !== before.sha256)
         throw new Error("WINDOWS_UPDATE_JOURNAL_CHANGED");
@@ -197,5 +238,7 @@ async function prepareJournalBoundStage(
       runtimePreflightVerified: false,
       activationAttempted: false,
     };
-  });
+  };
+  if (heldCapability !== undefined) return run(heldCapability);
+  return withWindowsUpdateLock(privateRoot, run);
 }
