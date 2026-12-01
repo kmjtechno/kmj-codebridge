@@ -15,7 +15,11 @@ test("native Supervisor V2 compiles and tests the shared update loop", (t) => {
       timeout: 120000,
       maxBuffer: 1024 * 1024,
     });
-    assert.equal(result.status, 0, String(result.stdout) + String(result.stderr));
+    assert.equal(
+      result.status,
+      0,
+      String(result.stdout) + String(result.stderr),
+    );
   }
   run("cmake", [
     "-S",
@@ -25,11 +29,5 @@ test("native Supervisor V2 compiles and tests the shared update loop", (t) => {
     "-DCMAKE_BUILD_TYPE=Release",
   ]);
   run("cmake", ["--build", build, "--config", "Release", "--parallel", "2"]);
-  run("ctest", [
-    "--test-dir",
-    build,
-    "-C",
-    "Release",
-    "--output-on-failure",
-  ]);
+  run("ctest", ["--test-dir", build, "-C", "Release", "--output-on-failure"]);
 });
