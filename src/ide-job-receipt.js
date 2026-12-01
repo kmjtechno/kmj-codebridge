@@ -101,6 +101,90 @@ export function compactTestSummaries(output) {
   return [...summaries.values()];
 }
 
+// The existing native Studio profiles produce a private PNG handle, never
+// image bytes. Accept a complete, successful capture receipt only. Printed
+// fields are untrusted hints; the separate scoped image tool verifies the file.
+function desktopEvidenceHint(job, output) {
+  if (
+    !/^command:studio_desktop_capture:(?:debug|release):inspect$/.test(
+      job.gate ?? "",
+    ) ||
+    job.state !== "succeeded" ||
+    job.exitCode !== 0 ||
+    job.truncated === true
+  )
+    return null;
+  const fields = new Map();
+  for (const line of output.split(/\r?\n/)) {
+    const m = /^(DESKTOP_EVIDENCE_ID|DESKTOP_EVIDENCE_SHA256|DESKTOP_EVIDENCE_BYTES|DESKTOP_CAPTURE|DESKTOP_SCREENSHOT_TRANSFER)=(.*)$/.exec(
+      line,
+    );
+    if (!m) continue;
+    if (fields.has(m[1])) return null;
+    fields.set(m[1], m[2]);
+  }
+  const evidenceId = fields.get("DESKTOP_EVIDENCE_ID");
+  const expectedSha256 = fields.get("DESKTOP_EVIDENCE_SHA256");
+  const bytes = fields.get("DESKTOP_EVIDENCE_BYTES");
+  if (
+    !/^[a-f0-9]{32}$/.test(evidenceId ?? "") ||
+    !/^[a-f0-9]{64}$/.test(expectedSha256 ?? "") ||
+    !/^[1-9][0-9]{0,6}$/.test(bytes ?? "") ||
+    Number(bytes) < 33 ||
+    Number(bytes) > 1200000 ||
+    fields.get("DESKTOP_CAPTURE") !== "LOCAL_PNG_ONLY" ||
+    fields.get("DESKTOP_SCREENSHOT_TRANSFER") !== "NOT_ATTEMPTED"
+  )
+    return null;
+  return {
+    evidenceId,
+    expectedSha256,
+    bytes: Number(bytes),
+    reportedOnly: true,
+    imageVerified: false,
+    imageTransferred: false,
+    verificationTool: "studio_desktop_evidence_image",
+  };
+}
+
+const DESKTOP_BLOCKERS = new Set([
+  "DESKTOP_INTERACTIVE_SESSION_REQUIRED",
+  "DESKTOP_INPUT_UNAVAILABLE",
+  "DESKTOP_NOT_DEFAULT",
+  "DESKTOP_FOREGROUND_REQUIRED",
+  "DESKTOP_FOREGROUND_NOT_APPROVED_TARGET",
+  "DESKTOP_APPROVED_WINDOW_NOT_UNIQUE",
+  "DESKTOP_WINDOW_NOT_VISIBLE",
+  "DESKTOP_UIA_ROOT_UNVERIFIED",
+  "DESKTOP_FOCUS_DENIED",
+  "DESKTOP_CAPTURE_FAILED",
+  "DESKTOP_CAPTURE_TRANSPORT_BUDGET",
+  "DESKTOP_EVIDENCE_ACL",
+  "DESKTOP_EVIDENCE_RETENTION_LIMIT",
+  "DESKTOP_TARGET_CHANGED",
+  "DESKTOP_UIA_UNVERIFIED",
+]);
+
+function desktopBlockerHint(job, output) {
+  if (
+    !/^command:studio_desktop_(?:ui|capture):(?:debug|release):inspect$/.test(
+      job.gate ?? "",
+    ) ||
+    job.state !== "failed" ||
+    job.exitCode !== 1 ||
+    job.truncated === true
+  )
+    return null;
+  const lines = output
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("DESKTOP_BLOCKED="));
+  if (lines.length !== 1) return null;
+  const code = lines[0].slice("DESKTOP_BLOCKED=".length);
+  return DESKTOP_BLOCKERS.has(code)
+    ? { code, reportedOnly: true }
+    : null;
+}
+
 export function compactIdeJobReceipt(job) {
   if (
     !job ||
@@ -151,6 +235,8 @@ export function compactIdeJobReceipt(job) {
   }
   const selected = [...markers.values()].slice(-MAX_MARKERS);
   const testSummaries = compactTestSummaries(output);
+  const desktopEvidence = desktopEvidenceHint(job, output);
+  const desktopBlocker = desktopBlockerHint(job, output);
   const finished = [
     "succeeded",
     "failed",
@@ -204,6 +290,8 @@ export function compactIdeJobReceipt(job) {
     ...(testSummaries.length
       ? { testSummaries, testSummariesVerified: false }
       : {}),
+    ...(desktopEvidence ? { desktopEvidence } : {}),
+    ...(desktopBlocker ? { desktopBlocker } : {}),
     logSha256,
     logTailAvailableVia: "get_job_status",
     // No caller-selected argv, cwd, environment, shell, file path, token,
