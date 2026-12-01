@@ -10,7 +10,10 @@ import {
 } from "./windows-update-journal-storage.js";
 
 const SCRIPT = fileURLToPath(
-  new URL("../scripts/windows/INSTALL-SIGNED-UPDATE-STATE.ps1", import.meta.url),
+  new URL(
+    "../scripts/windows/INSTALL-SIGNED-UPDATE-STATE.ps1",
+    import.meta.url,
+  ),
 );
 const SCRIPT_SHA256 =
   "d8ba27e68b278bc0e22d4dd4a30182dc94d10197fc54b5fd4bbdd0e7b3d5efa3";
@@ -32,7 +35,10 @@ function quote(value) {
 // the fixed release-relative script once inside the native process, hash the
 // exact normalized ASCII bytes, then execute those same bytes in memory.
 // Neither a gateway request nor a config file can choose the script or argv.
-export function buildWindowsNativeJournalFlushCommand(privateRoot, expectedSha) {
+export function buildWindowsNativeJournalFlushCommand(
+  privateRoot,
+  expectedSha,
+) {
   requireDigest(expectedSha);
   if (
     typeof privateRoot !== "string" ||
@@ -47,8 +53,12 @@ export function buildWindowsNativeJournalFlushCommand(privateRoot, expectedSha) 
     "$ErrorActionPreference='Stop'",
     "$ProgressPreference='SilentlyContinue'",
     "$root=[IO.Path]::Combine([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles),'KMJ-CodeBridge-SignedUpdate')",
-    "if($root -cne " + quote(privateRoot) + "){throw 'WINDOWS_NATIVE_JOURNAL_ROOT_MISMATCH'}",
-    "$f=[IO.File]::Open(" + quote(SCRIPT) + ",[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)",
+    "if($root -cne " +
+      quote(privateRoot) +
+      "){throw 'WINDOWS_NATIVE_JOURNAL_ROOT_MISMATCH'}",
+    "$f=[IO.File]::Open(" +
+      quote(SCRIPT) +
+      ",[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)",
     "try{",
     "if($f.Length -lt 1 -or $f.Length -gt 20000){throw 'WINDOWS_NATIVE_JOURNAL_HELPER_SIZE'}",
     "$bytes=New-Object byte[] ([int]$f.Length)",
@@ -58,7 +68,9 @@ export function buildWindowsNativeJournalFlushCommand(privateRoot, expectedSha) 
     "$source=[Text.Encoding]::ASCII.GetString($bytes).Replace([string][char]13+[char]10,[string][char]10)",
     "$sha=[Security.Cryptography.SHA256]::Create()",
     "try{$digest=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($source)))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}",
-    "if($digest -cne '" + SCRIPT_SHA256 + "'){throw 'WINDOWS_NATIVE_JOURNAL_HELPER_HASH'}",
+    "if($digest -cne '" +
+      SCRIPT_SHA256 +
+      "'){throw 'WINDOWS_NATIVE_JOURNAL_HELPER_HASH'}",
     "& ([scriptblock]::Create($source)) -InspectJournal -ExpectedJournalSha256 '" +
       expectedSha +
       "' -FlushJournal -Confirm 'OWNER_APPROVES_PROTECTED_JOURNAL_FLUSH'",
@@ -127,8 +139,7 @@ export function flushWindowsJournalSnapshot(privateRoot, expectedSha) {
       SystemRoot: "C:\\Windows",
       windir: "C:\\Windows",
       PATH: "C:\\Windows\\System32",
-      PSModulePath:
-        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
+      PSModulePath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
     },
   });
   return verifyWindowsNativeJournalFlush(result, expectedSha);
