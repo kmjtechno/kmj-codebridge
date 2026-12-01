@@ -39,6 +39,7 @@ export function createLspNavigationSession({
   const decoder = new LspFrameDecoder();
   const pending = new Map();
   let closed = false;
+  let transportCloseFailed = false;
   let sequence = 0;
 
   function close() {
@@ -50,7 +51,12 @@ export function createLspNavigationSession({
     }
     pending.clear();
     // Closing this session does not attest that an external process exited.
-    closeTransport();
+    try {
+      closeTransport();
+    } catch {
+      // Keep the session closed even if the trusted host cleanup fails.
+      transportCloseFailed = true;
+    }
   }
 
   function scopeFor(key, method) {
@@ -173,7 +179,7 @@ export function createLspNavigationSession({
     receive,
     close,
     status() {
-      return { closed, pending: pending.size };
+      return { closed, pending: pending.size, transportCloseFailed };
     },
   });
 }
