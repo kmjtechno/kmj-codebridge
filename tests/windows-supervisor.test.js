@@ -1073,3 +1073,25 @@ test("prepare and stage reject incomplete matching HEAD before verification", as
     }
   }
 });
+
+test("mutual pipe client rejects forged unsigned health", async (t) => {
+  const sock = listenAddress(t);
+  const server = net.createServer((socket) => {
+    socket.write(JSON.stringify({ nonce: "a".repeat(32) }) + "\n");
+    socket.once("data", () => {
+      socket.end(
+        JSON.stringify({ ok: true, result: { healthy: true } }) + "\n",
+      );
+    });
+  });
+  await new Promise((resolve) => server.listen(sock, resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await assert.rejects(
+    challengeResponseRequest({
+      socketPath: sock,
+      token: TOKEN,
+      request: { op: "device_status" },
+    }),
+    /SUPERVISOR_UNAUTHENTICATED/,
+  );
+});

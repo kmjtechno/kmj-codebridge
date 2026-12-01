@@ -1,7 +1,12 @@
 import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
-import { createHmac } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import {
+  windowsPipeMacMatches,
+  windowsPipeRequestMac,
+  windowsPipeResponseMac,
+} from "./windows-pipe-auth.js";
 import { CodeBridgeError, fail } from "./errors.js";
 
 export const SUPERVISOR_SOCKET = "/run/kmj-codebridge/supervisor.sock";
@@ -130,6 +135,9 @@ export async function challengeResponseRequest({
     let settled = false;
     let received = Buffer.alloc(0);
     let sent = false;
+    const clientNonce = randomBytes(16).toString("hex");
+    let serverNonce;
+    let requestMac;
     const timer = setTimeout(
       () => done(reject, new CodeBridgeError("SUPERVISOR_TIMEOUT")),
       Math.max(100, Math.min(timeoutMs, 10000)),
@@ -166,11 +174,45 @@ export async function challengeResponseRequest({
         }
         sent = true;
         received = received.subarray(newline + 1);
-        const requestJson = JSON.stringify(request);
-        const mac = createHmac("sha256", token)
-          .update(`${body.nonce}\n${requestJson}`)
-          .digest("hex");
-        socket.write(JSON.stringify({ request, mac }) + "\n");
+        serverNonce = body.nonce;
+        requestMac = windowsPipeRequestMac(
+          token,
+          serverNonce,
+          clientNonce,
+          request,
+        );
+        // Reject unsolicited data accompanying the challenge. The response
+        // must be bound to our fresh random challenge and exact request.
+        if (received.length !== 0) {
+          done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE"));
+          return;
+        }
+        socket.write(
+          JSON.stringify({ request, clientNonce, mac: requestMac }) + "\n",
+        );
+        return;
+      }
+      if (
+        newline !== received.length - 1 ||
+        typeof body?.payload !== "string" ||
+        !windowsPipeMacMatches(
+          windowsPipeResponseMac(
+            token,
+            serverNonce,
+            clientNonce,
+            requestMac,
+            body.payload,
+          ),
+          body.mac,
+        )
+      ) {
+        done(reject, new CodeBridgeError("SUPERVISOR_UNAUTHENTICATED"));
+        return;
+      }
+      try {
+        body = JSON.parse(body.payload);
+      } catch {
+        done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE"));
         return;
       }
       if (!body?.ok) {

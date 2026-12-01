@@ -2,11 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   inspectWindowsSignedFeed,
+  stageWindowsNativeSignedOfflineRuntime,
   stageWindowsSignedOfflineRuntime,
   stageWindowsSignedRuntime,
 } from "./windows-signed-feed.js";
 import { withWindowsUpdateLock } from "./windows-update-lock.js";
 import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
+import {
+  flushWindowsJournalSnapshot,
+  inspectWindowsNativeWorkspace,
+  inspectWindowsNativeCandidate,
+} from "./windows-native-journal-flush.js";
 
 function workspaceChild(root, name) {
   const child = path.join(root, name);
@@ -62,10 +68,23 @@ export async function prepareJournalBoundWindowsOfflineStage(
   return prepareJournalBoundStage(privateRoot, loadTrustedContext, true);
 }
 
+// Owner-local native staging entrypoint. The trusted caller still independently
+// admits the installed Node/npm distribution and authenticated process health.
+// Native ACLs are checked before staging and the signed candidate is inspected
+// again while the same exclusive journal lock is held. No process activation.
+export async function prepareNativeJournalBoundWindowsOfflineStage(
+  privateRoot,
+  loadTrustedContext,
+) {
+  inspectWindowsNativeWorkspace(privateRoot);
+  return prepareJournalBoundStage(privateRoot, loadTrustedContext, true, true);
+}
+
 async function prepareJournalBoundStage(
   privateRoot,
   loadTrustedContext,
   offline,
+  native = false,
 ) {
   if (typeof loadTrustedContext !== "function")
     throw new Error("WINDOWS_UPDATE_TRUSTED_STATE_LOADER_REQUIRED");
@@ -77,6 +96,7 @@ async function prepareJournalBoundStage(
     const row = before.row;
     if (row.state !== "READY")
       throw new Error("WINDOWS_UPDATE_JOURNAL_RECONCILIATION_REQUIRED");
+    if (native) inspectWindowsNativeWorkspace(privateRoot);
     const context = await loadTrustedContext();
     const health = context?.health;
     if (
@@ -121,6 +141,10 @@ async function prepareJournalBoundStage(
         activationAttempted: false,
       };
     }
+    if (native) {
+      flushWindowsJournalSnapshot(privateRoot, before.sha256);
+      unchanged();
+    }
     const options = {
       trustedPublicKeyPem: context.trustedPublicKeyPem,
       accepted: row.active,
@@ -130,17 +154,46 @@ async function prepareJournalBoundStage(
     unchanged();
     let staged = plan;
     if (plan.state !== "CURRENT_ACCEPTED_REVISION") {
-      staged = offline
-        ? await stageWindowsSignedOfflineRuntime(options, plan, privateRoot)
-        : await stageWindowsSignedRuntime(options, plan, downloads, stages);
+      if (native) {
+        staged = await stageWindowsNativeSignedOfflineRuntime(
+          options,
+          plan,
+          privateRoot,
+        );
+      } else {
+        staged = offline
+          ? await stageWindowsSignedOfflineRuntime(options, plan, privateRoot)
+          : await stageWindowsSignedRuntime(options, plan, downloads, stages);
+      }
     }
     unchanged();
+    let nativeStage = {};
+    if (native && plan.state === "NEW_SIGNED_RELEASE_CANDIDATE") {
+      const candidateName = path.basename(staged.stage ?? "");
+      if (
+        staged.stage !== path.join(stages, candidateName) ||
+        !candidateName.startsWith("candidate-" + plan.revision + "-") ||
+        staged.revision !== plan.revision ||
+        staged.sequence !== plan.sequence ||
+        staged.archiveVerified !== true ||
+        staged.postInstallSourceVerified !== true ||
+        staged.dependencyInventoryVerified !== true ||
+        staged.dependencyContentVerified !== true ||
+        staged.runtimeImportsVerified !== true ||
+        staged.protectedStageVerified !== true
+      )
+        throw new Error("WINDOWS_NATIVE_STAGE_CONTENT_UNVERIFIED");
+      nativeStage = inspectWindowsNativeCandidate(privateRoot, candidateName);
+      flushWindowsJournalSnapshot(privateRoot, before.sha256);
+      unchanged();
+    }
     return {
       ...staged,
+      ...nativeStage,
       journalSnapshotSha256: before.sha256,
       journalScopeMatched: true,
       journalDurabilityVerified: false,
-      protectedStageVerified: false,
+      protectedStageVerified: nativeStage.stageAclSnapshotVerified === true,
       runtimePreflightVerified: false,
       activationAttempted: false,
     };
