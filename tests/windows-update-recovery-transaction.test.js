@@ -59,7 +59,12 @@ function fixture(activated, overrides = {}) {
     },
     resumeJobs: async () => {
       open = true;
-      return { ...active, ...scope, admissionOpen: true, admissionClosed: false };
+      return {
+        ...active,
+        ...scope,
+        admissionOpen: true,
+        admissionClosed: false,
+      };
     },
     ...overrides,
   };
