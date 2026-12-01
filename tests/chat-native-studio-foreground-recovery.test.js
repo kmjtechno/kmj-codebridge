@@ -38,6 +38,9 @@ test("every selected window validates owner SID, exact path and process lifetime
   );
   assert.match(check, /\$p.SessionId -eq \$Session -and \$p.Path -ieq \$Path/);
   assert.match(check, /GetWindowThreadProcessId\(\$Handle/);
+  // PowerShell variables are case-insensitive. $PID is read-only.
+  assert.doesNotMatch(check, /\$pid\b/i);
+  assert.match(check, /\[uint32\]\$windowProcessId=0/);
   assert.match(check, /GetOwnerSid/);
   assert.match(
     check,
