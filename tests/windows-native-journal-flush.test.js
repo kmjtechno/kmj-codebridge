@@ -8,6 +8,10 @@ import {
   buildWindowsNativeJournalFlushCommand,
   verifyWindowsNativeJournalFlush,
   flushWindowsJournalSnapshot,
+  buildWindowsNativeCandidateInspectionCommand,
+  buildWindowsNativeWorkspaceInspectionCommand,
+  verifyWindowsNativeCandidateInspection,
+  verifyWindowsNativeWorkspaceInspection,
 } from "../src/windows-native-journal-flush.js";
 
 const root = "C:\\Program Files\\KMJ-CodeBridge-SignedUpdate";
@@ -185,6 +189,8 @@ test(
       "[IO.File]::WriteAllBytes($journal,[Text.Encoding]::ASCII.GetBytes('native-fixture'))",
       "$info=[IO.FileInfo]::new($journal)",
       "$expected=FixtureDigest $journal",
+      "$fileAcl=$info.GetAccessControl();$fileAcl.SetOwner($adminSid);$info.SetAccessControl($fileAcl)",
+      "if((Assert-StageTree ([IO.DirectoryInfo]::new($fixture))) -ne 3){throw 'FIXTURE_STAGE_ACL_COUNT'}",
       "$actual=Assert-JournalSnapshot $info $expected $true",
       "if($actual -cne $expected){throw 'FIXTURE_FLUSH_MISMATCH'}",
       "$rejected=$false;try{[void](Assert-JournalSnapshot $info ('0'*64) $true)}catch{if($_.Exception.Message -ceq 'WINDOWS_UPDATE_JOURNAL_SNAPSHOT_MISMATCH'){$rejected=$true}}",
@@ -226,3 +232,82 @@ test(
     assert.match(result.stdout, /WINDOWS_NATIVE_JOURNAL_FIXTURE=PASS/);
   },
 );
+
+test("native candidate and workspace inspection admit only fixed operations", () => {
+  const name = "candidate-" + "a".repeat(40) + "-ABC123";
+  const command = (args) => Buffer.from(args[4], "base64").toString("utf16le");
+  const candidate = command(
+    buildWindowsNativeCandidateInspectionCommand(root, name),
+  );
+  assert.ok(candidate.endsWith("-InspectCandidate '" + name + "'"));
+  assert.ok(candidate.includes("Microsoft.PowerShell.Security.psd1"));
+  assert.ok(!candidate.includes("-Apply"));
+  assert.ok(
+    command(buildWindowsNativeWorkspaceInspectionCommand(root)).endsWith(
+      "-PrepareWorkspace",
+    ),
+  );
+  for (const bad of [name + "\n", "../" + name, name + "'; exit 0", "other"]) {
+    assert.throws(() =>
+      buildWindowsNativeCandidateInspectionCommand(root, bad),
+    );
+  }
+});
+
+test("native ACL receipts reject missing protection and extra output", () => {
+  const name = "candidate-" + "a".repeat(40) + "-ABC123";
+  const unchanged = [
+    "WINDOWS_UPDATE_TASK=NOT_INSTALLED",
+    "WINDOWS_UPDATE_RUNTIME=NOT_CHANGED",
+    "WINDOWS_UPDATE_SIGNING=NOT_ATTEMPTED",
+    "SECRET_OUTPUT=NONE",
+    "",
+  ];
+  const workspace = [
+    "WINDOWS_UPDATE_STATE_ROOT=EXISTING_PROTECTED",
+    "WINDOWS_UPDATE_WORKSPACE_DOWNLOADS=EXISTING_PROTECTED",
+    "WINDOWS_UPDATE_WORKSPACE_STAGES=EXISTING_PROTECTED",
+    "WINDOWS_UPDATE_WORKSPACE_NPM-CACHE=EXISTING_PROTECTED",
+    "WINDOWS_UPDATE_NPM_CACHE_CONTENT=NOT_ATTESTED",
+    ...unchanged,
+  ].join("\r\n");
+  const candidate = [
+    "WINDOWS_UPDATE_STATE_ROOT=EXISTING_PROTECTED",
+    "WINDOWS_UPDATE_STAGE_ACL=PASS_READ_ONLY",
+    "WINDOWS_UPDATE_STAGE_OBJECTS=3",
+    "WINDOWS_UPDATE_STAGE_CONTENT_IDENTITY=NOT_ATTESTED",
+    "WINDOWS_UPDATE_RUNTIME_PREFLIGHT=NOT_ATTEMPTED",
+    ...unchanged,
+  ].join("\r\n");
+  const result = (stdout) => ({ status: 0, stdout, stderr: "" });
+  assert.deepEqual(verifyWindowsNativeWorkspaceInspection(result(workspace)), {
+    workspaceAclSnapshotVerified: true,
+    cacheContentVerified: false,
+    activationAttempted: false,
+  });
+  assert.deepEqual(
+    verifyWindowsNativeCandidateInspection(result(candidate), name),
+    {
+      candidateName: name,
+      stageObjects: 3,
+      stageAclSnapshotVerified: true,
+      runtimePreflightVerified: false,
+      activationAttempted: false,
+    },
+  );
+  assert.throws(() =>
+    verifyWindowsNativeWorkspaceInspection(
+      result(workspace.replace("STAGES=EXISTING_PROTECTED", "STAGES=ABSENT")),
+    ),
+  );
+  for (const bad of [
+    candidate.replace("OBJECTS=3", "OBJECTS=10002"),
+    candidate.replace("ACL=PASS_READ_ONLY", "ACL=FAIL"),
+    candidate.replace("PREFLIGHT=NOT_ATTEMPTED", "PREFLIGHT=PASS"),
+    candidate + "extra\n",
+  ]) {
+    assert.throws(() =>
+      verifyWindowsNativeCandidateInspection(result(bad), name),
+    );
+  }
+});
