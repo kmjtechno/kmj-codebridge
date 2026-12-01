@@ -3,6 +3,7 @@
 // policy, own server lifecycle, and sanitize responses before client delivery.
 // This module grants no server launch, file read, edit, or external access.
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { TextDecoder } from "node:util";
 
 const POSITION_METHODS = new Set([
   "textDocument/definition",
@@ -93,4 +94,86 @@ export function acceptLspReadOnlyReply(ticket, reply, currentDocument) {
   // Raw LSP data can contain private paths and executable-looking edits.
   // Only an internal host response sanitizer may consume this result.
   return reply.result;
+}
+
+// Incremental framing for a dedicated, already-authorized stdio LSP server.
+// Never execute notifications, reverse requests or commands from the server.
+const MAX_HEADER = 1024;
+const MAX_BODY = 256 * 1024;
+const MAX_BATCH = 64;
+const SEPARATOR = Buffer.from("\r\n\r\n");
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+
+export class LspFrameDecoder {
+  #buffer = Buffer.alloc(0);
+  #length = null;
+  #closed = false;
+
+  push(chunk) {
+    if (this.#closed) throw Error("LSP_DECODER_CLOSED");
+    try {
+      if (
+        !Buffer.isBuffer(chunk) ||
+        this.#buffer.length + chunk.length > MAX_HEADER + MAX_BODY
+      )
+        throw Error();
+      this.#buffer = Buffer.concat([this.#buffer, chunk]);
+      const messages = [];
+      while (this.#buffer.length) {
+        if (this.#length === null) {
+          const end = this.#buffer.indexOf(SEPARATOR);
+          if (end < 0) {
+            if (this.#buffer.length > MAX_HEADER) throw Error();
+            break;
+          }
+          if (end > MAX_HEADER) throw Error();
+          const lines = this.#buffer
+            .subarray(0, end)
+            .toString("latin1")
+            .split("\r\n");
+          let length = null;
+          let typeSeen = false;
+          for (const line of lines) {
+            const match = /^Content-Length: ([1-9][0-9]{0,6})$/i.exec(line);
+            if (match && length === null) {
+              length = Number(match[1]);
+            } else if (
+              !typeSeen &&
+              /^Content-Type: application\/vscode-jsonrpc; charset=utf-?8$/i.test(
+                line,
+              )
+            ) {
+              typeSeen = true;
+            } else {
+              throw Error();
+            }
+          }
+          if (length === null || length > MAX_BODY) throw Error();
+          this.#length = length;
+          this.#buffer = this.#buffer.subarray(end + SEPARATOR.length);
+        }
+        if (this.#buffer.length < this.#length) break;
+        const message = JSON.parse(
+          strictUtf8.decode(this.#buffer.subarray(0, this.#length)),
+        );
+        if (
+          !message ||
+          typeof message !== "object" ||
+          Array.isArray(message) ||
+          message.jsonrpc !== "2.0"
+        )
+          throw Error();
+        this.#buffer = this.#buffer.subarray(this.#length);
+        this.#length = null;
+        messages.push(message);
+        if (messages.length > MAX_BATCH) throw Error();
+      }
+      return messages;
+    } catch {
+      this.#closed = true;
+      this.#buffer = Buffer.alloc(0);
+      this.#length = null;
+      throw Error("LSP_FRAME_INVALID");
+    }
+  }
 }
