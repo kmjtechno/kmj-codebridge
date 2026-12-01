@@ -1,4 +1,5 @@
 #include "supervisor_core.hpp"
+#include "owner_control.hpp"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -9,8 +10,6 @@
 
 namespace kmj::supervisor {
 namespace {
-constexpr wchar_t kServiceName[] = L"KMJ-CodeBridge-SupervisorV2";
-constexpr DWORD kManualUpdate = 128;
 UpdateLoop* active_loop = nullptr;
 std::atomic<bool> dispatcher_active{false};
 SERVICE_STATUS_HANDLE status_handle = nullptr;

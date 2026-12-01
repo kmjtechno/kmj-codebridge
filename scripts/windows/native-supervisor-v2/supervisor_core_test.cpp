@@ -1,4 +1,5 @@
 #include "supervisor_core.hpp"
+#include "owner_control.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -125,6 +126,12 @@ void pre_start_stop() {
 
 int main() {
   try {
+    require(parse_owner_command(L"status") == OwnerCommand::status);
+    require(parse_owner_command(L"update") == OwnerCommand::update);
+    require(parse_owner_command(L"") == OwnerCommand::invalid);
+    require(parse_owner_command(L"restart") == OwnerCommand::invalid);
+    require(parse_owner_command(L"update other-service") == OwnerCommand::invalid);
+    require(parse_owner_command(L"UPDATE") == OwnerCommand::invalid);
     manual_single_flight_and_stop();
     timer_and_manual_share_transaction();
     recovery_fences_ticks(false);
