@@ -190,7 +190,11 @@ export async function runWindowsUpdateTransaction(adapter) {
     const pairIdentity = nativePairRequired
       ? { nativePairManifestSha256: nativePairSha }
       : undefined;
-    const reserved = await adapter.reserveSequence(baseline, plan, pairIdentity);
+    const reserved = await adapter.reserveSequence(
+      baseline,
+      plan,
+      pairIdentity,
+    );
     requireEvidence(
       releaseMatches(reserved, plan) &&
         scopeMatches(reserved, baseline) &&
