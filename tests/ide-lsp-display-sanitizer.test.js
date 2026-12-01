@@ -124,7 +124,12 @@ test("symbol locations must match the currently authorized document", () => {
   );
   assert.deepEqual(
     inspect("textDocument/documentSymbol", [
-      { name: "here", kind: 6, location: { uri, range: span }, command: "exec" },
+      {
+        name: "here",
+        kind: 6,
+        location: { uri, range: span },
+        command: "exec",
+      },
     ]),
     [{ name: "here", kind: 6, range: span, selectionRange: span }],
   );
