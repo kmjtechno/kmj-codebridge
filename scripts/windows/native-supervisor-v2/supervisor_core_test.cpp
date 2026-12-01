@@ -68,10 +68,14 @@ struct Fixture {
 };
 
 void manual_single_flight_and_stop() {
-  Fixture f(1h, true);
-  eventually([&] { return f.loop.state() == State::idle; });
+  Fixture f(1h, false);
+  eventually([&] { return f.calls == 1 && f.loop.state() == State::idle; });
+  {
+    std::lock_guard lock(f.mutex);
+    f.blocked = true;
+  }
   require(f.loop.request_update() == Request::accepted);
-  eventually([&] { return f.calls == 1; });
+  eventually([&] { return f.calls == 2; });
   std::atomic<int> coalesced{0};
   std::vector<std::jthread> callers;
   for (int n = 0; n < 16; ++n) {
@@ -80,14 +84,14 @@ void manual_single_flight_and_stop() {
     });
   }
   callers.clear();
-  require(coalesced == 16 && f.calls == 1 && !f.overlap);
+  require(coalesced == 16 && f.calls == 2 && !f.overlap);
   f.loop.request_stop();
   require(f.loop.state() == State::stopping);
   require(f.loop.request_update() == Request::stopping);
   require(f.in_flight == 1);
   f.unblock();
   eventually([&] { return f.loop.state() == State::stopped; });
-  require(f.calls == 1 && f.in_flight == 0);
+  require(f.calls == 2 && f.in_flight == 0);
 }
 
 void timer_and_manual_share_transaction() {
@@ -102,7 +106,8 @@ void timer_and_manual_share_transaction() {
 }
 
 void recovery_fences_ticks(bool raises) {
-  Fixture f(30ms, false, Outcome::recovery_required, raises);
+  // Even with a long timer interval, startup recovery must run immediately.
+  Fixture f(1h, false, Outcome::recovery_required, raises);
   eventually([&] { return f.loop.state() == State::recovery_required; });
   require(f.loop.request_update() == Request::recovery_required);
   std::this_thread::sleep_for(100ms);

@@ -41,7 +41,8 @@ void UpdateLoop::run() {
   if (running_ || state_ == State::stopped)
     throw std::logic_error("SUPERVISOR_ALREADY_STARTED_OR_STOPPED");
   running_ = true;
-  auto due = Clock::now() + interval_;
+  // Reconcile the protected transaction on startup, before sleeping for a tick.
+  auto due = Clock::now();
   while (!stopping_) {
     if (faulted_) {
       state_ = State::recovery_required;
