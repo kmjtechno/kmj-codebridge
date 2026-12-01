@@ -70,3 +70,23 @@ remains the operator's responsibility.
 Current status: native lifecycle and SCM source implemented; production
 signed adapter, installer, interactive worker and physical acceptance
 remain open. No installed runtime has changed.
+
+## P520 existing-task compatibility recovery
+
+The observed P520 legacy Node listener was reachable from the elevated
+owner but denied the same user's non-elevated interactive agent when the
+task used S4U. Reconfiguring only the existing task to Interactive/Limited
+restored remote authenticated status. The reviewed
+`scripts/windows/ONE-CLICK-P520-SUPERVISOR.cmd` is the existing-task
+compatibility entrypoint, run as administrator from an admitted release.
+It is deliberately fixed to the existing P520 task, owner, release and
+binding. It preserves the original task action, adds the owner logon
+trigger only when absent, avoids stopping a running interactive task
+when adding the trigger, and attempts task rollback on failed local
+HMAC. Dry-run is the default of the PowerShell companion.
+
+Local HMAC is not a gateway receipt or mutual authentication. Verify
+the existing agent remotely after any repair. This is login-based
+recovery, not pre-login SCM startup, hidden native service installation
+or signed update activation. Do not distribute it as a signed V2
+installer or execute unsigned/unreviewed copies.
