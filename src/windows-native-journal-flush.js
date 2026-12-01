@@ -41,11 +41,7 @@ function encodedPath(value) {
 // the fixed release-relative script once inside the native process, hash the
 // exact normalized ASCII bytes, then execute those same bytes in memory.
 // Neither a gateway request nor a config file can choose the script or argv.
-export function buildWindowsNativeJournalFlushCommand(
-  privateRoot,
-  expectedSha,
-) {
-  requireDigest(expectedSha);
+function buildNativeStateCommand(privateRoot, operation) {
   if (
     typeof privateRoot !== "string" ||
     privateRoot.length > 260 ||
@@ -77,9 +73,9 @@ export function buildWindowsNativeJournalFlushCommand(
     "if($digest -cne '" +
       SCRIPT_SHA256 +
       "'){throw 'WINDOWS_NATIVE_JOURNAL_HELPER_HASH'}",
-    "& ([scriptblock]::Create($source)) -InspectJournal -ExpectedJournalSha256 '" +
-      expectedSha +
-      "' -FlushJournal -Confirm 'OWNER_APPROVES_PROTECTED_JOURNAL_FLUSH'",
+    "$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')",
+    "Import-Module -Name ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Security','Microsoft.PowerShell.Security.psd1')) -ErrorAction Stop",
+    "& ([scriptblock]::Create($source)) " + operation,
   ].join("\n");
   const encoded = Buffer.from(source, "utf16le").toString("base64");
   if (encoded.length > 16000)
@@ -91,6 +87,108 @@ export function buildWindowsNativeJournalFlushCommand(
     "-EncodedCommand",
     encoded,
   ];
+}
+
+export function buildWindowsNativeJournalFlushCommand(
+  privateRoot,
+  expectedSha,
+) {
+  requireDigest(expectedSha);
+  return buildNativeStateCommand(
+    privateRoot,
+    "-InspectJournal -ExpectedJournalSha256 '" +
+      expectedSha +
+      "' -FlushJournal -Confirm 'OWNER_APPROVES_PROTECTED_JOURNAL_FLUSH'",
+  );
+}
+
+function requireCandidateName(candidateName) {
+  if (
+    typeof candidateName !== "string" ||
+    candidateName.length !== 57 ||
+    !/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/.test(candidateName)
+  )
+    throw new Error("WINDOWS_NATIVE_STAGE_NAME_INVALID");
+}
+
+export function buildWindowsNativeCandidateInspectionCommand(
+  privateRoot,
+  candidateName,
+) {
+  requireCandidateName(candidateName);
+  return buildNativeStateCommand(
+    privateRoot,
+    "-InspectCandidate '" + candidateName + "'",
+  );
+}
+
+export function buildWindowsNativeWorkspaceInspectionCommand(privateRoot) {
+  return buildNativeStateCommand(privateRoot, "-PrepareWorkspace");
+}
+
+function verifiedNativeOutput(result) {
+  if (
+    result?.status !== 0 ||
+    result.error ||
+    result.signal ||
+    typeof result.stdout !== "string" ||
+    result.stdout.length > 4096 ||
+    result.stderr !== ""
+  )
+    throw new Error("WINDOWS_NATIVE_STATE_INSPECTION_UNVERIFIED");
+  return result.stdout.replaceAll("\r\n", "\n").replace(/\n$/, "");
+}
+
+const UNCHANGED = [
+  "WINDOWS_UPDATE_TASK=NOT_INSTALLED",
+  "WINDOWS_UPDATE_RUNTIME=NOT_CHANGED",
+  "WINDOWS_UPDATE_SIGNING=NOT_ATTEMPTED",
+  "SECRET_OUTPUT=NONE",
+];
+
+export function verifyWindowsNativeWorkspaceInspection(result) {
+  const expected = [
+    "WINDOWS_UPDATE_STATE_ROOT=EXISTING_PROTECTED",
+    "WINDOWS_UPDATE_WORKSPACE_DOWNLOADS=EXISTING_PROTECTED",
+    "WINDOWS_UPDATE_WORKSPACE_STAGES=EXISTING_PROTECTED",
+    "WINDOWS_UPDATE_WORKSPACE_NPM-CACHE=EXISTING_PROTECTED",
+    "WINDOWS_UPDATE_NPM_CACHE_CONTENT=NOT_ATTESTED",
+    ...UNCHANGED,
+  ].join("\n");
+  if (verifiedNativeOutput(result) !== expected)
+    throw new Error("WINDOWS_NATIVE_WORKSPACE_UNVERIFIED");
+  return {
+    workspaceAclSnapshotVerified: true,
+    cacheContentVerified: false,
+    activationAttempted: false,
+  };
+}
+
+export function verifyWindowsNativeCandidateInspection(result, candidateName) {
+  requireCandidateName(candidateName);
+  const lines = verifiedNativeOutput(result).split("\n");
+  const count = /^WINDOWS_UPDATE_STAGE_OBJECTS=([1-9][0-9]{0,4})$/.exec(
+    lines[2] ?? "",
+  );
+  if (!count || Number(count[1]) > 10001)
+    throw new Error("WINDOWS_NATIVE_STAGE_UNVERIFIED");
+  const expected = [
+    "WINDOWS_UPDATE_STATE_ROOT=EXISTING_PROTECTED",
+    "WINDOWS_UPDATE_STAGE_ACL=PASS_READ_ONLY",
+    "WINDOWS_UPDATE_STAGE_OBJECTS=" + count[1],
+    "WINDOWS_UPDATE_STAGE_CONTENT_IDENTITY=NOT_ATTESTED",
+    "WINDOWS_UPDATE_RUNTIME_PREFLIGHT=NOT_ATTEMPTED",
+    ...UNCHANGED,
+  ].join("\n");
+  if (lines.join("\n") !== expected)
+    throw new Error("WINDOWS_NATIVE_STAGE_UNVERIFIED");
+  return {
+    candidateName,
+    stageObjects: Number(count[1]),
+    stageAclSnapshotVerified: true,
+    runtimePreflightVerified: false,
+    activationAttempted: false,
+  };
 }
 
 // Only the exact bounded native helper receipt is accepted. No substring
@@ -131,11 +229,10 @@ export function verifyWindowsNativeJournalFlush(result, expectedSha) {
   };
 }
 
-export function flushWindowsJournalSnapshot(privateRoot, expectedSha) {
+function runNativeStateCommand(args) {
   if (process.platform !== "win32")
     throw new Error("WINDOWS_NATIVE_JOURNAL_PLATFORM_REQUIRED");
-  const args = buildWindowsNativeJournalFlushCommand(privateRoot, expectedSha);
-  const result = spawnSync(POWERSHELL, args, {
+  return spawnSync(POWERSHELL, args, {
     shell: false,
     windowsHide: true,
     encoding: "utf8",
@@ -148,7 +245,32 @@ export function flushWindowsJournalSnapshot(privateRoot, expectedSha) {
       PSModulePath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
     },
   });
-  return verifyWindowsNativeJournalFlush(result, expectedSha);
+}
+
+export function flushWindowsJournalSnapshot(privateRoot, expectedSha) {
+  return verifyWindowsNativeJournalFlush(
+    runNativeStateCommand(
+      buildWindowsNativeJournalFlushCommand(privateRoot, expectedSha),
+    ),
+    expectedSha,
+  );
+}
+
+export function inspectWindowsNativeWorkspace(privateRoot) {
+  return verifyWindowsNativeWorkspaceInspection(
+    runNativeStateCommand(
+      buildWindowsNativeWorkspaceInspectionCommand(privateRoot),
+    ),
+  );
+}
+
+export function inspectWindowsNativeCandidate(privateRoot, candidateName) {
+  return verifyWindowsNativeCandidateInspection(
+    runNativeStateCommand(
+      buildWindowsNativeCandidateInspectionCommand(privateRoot, candidateName),
+    ),
+    candidateName,
+  );
 }
 
 // The native owner transaction must already hold its exclusive protected
