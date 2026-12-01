@@ -14,6 +14,10 @@ import { verifyWindowsOfflineCache } from "./windows-offline-cache.js";
 import { verifyWindowsInstalledRuntimeImports } from "./windows-runtime-import-preflight.js";
 import { writeWindowsReservedReleaseMarker } from "./windows-reserved-release-marker.js";
 import {
+  inspectWindowsNativeCandidate,
+  inspectWindowsNativeWorkspace,
+} from "./windows-native-journal-flush.js";
+import {
   materializeWindowsRuntimeArchive,
   verifyWindowsStagedSource,
 } from "./windows-runtime-materialize.js";
@@ -242,6 +246,26 @@ export async function stageWindowsSignedOfflineRuntime(
   expected,
   privateRoot,
 ) {
+  return stageWindowsOfflineRuntime(options, expected, privateRoot, false);
+}
+
+// Local native updater only. The caller still owns the transaction lock
+// and independently admits the running Node/npm distribution. Check ACLs
+// before executing installed code, not merely after its import probe.
+export async function stageWindowsNativeSignedOfflineRuntime(
+  options,
+  expected,
+  privateRoot,
+) {
+  return stageWindowsOfflineRuntime(options, expected, privateRoot, true);
+}
+
+async function stageWindowsOfflineRuntime(
+  options,
+  expected,
+  privateRoot,
+  native,
+) {
   if (
     process.platform !== "win32" ||
     typeof privateRoot !== "string" ||
@@ -249,6 +273,7 @@ export async function stageWindowsSignedOfflineRuntime(
     path.resolve(privateRoot) !== privateRoot
   )
     blocked("WINDOWS_UPDATE_OFFLINE_STAGE_UNAVAILABLE");
+  if (native) inspectWindowsNativeWorkspace(privateRoot);
   const downloads = path.join(privateRoot, "downloads");
   const stages = path.join(privateRoot, "stages");
   return withVerifiedWindowsArchive(
@@ -263,18 +288,24 @@ export async function stageWindowsSignedOfflineRuntime(
         manifest,
         stages,
       );
+      const candidateName = path.basename(staged.stage);
+      if (native) inspectWindowsNativeCandidate(privateRoot, candidateName);
       const dependencies = installWindowsOfflineDependencies(
         archive,
         manifest,
         privateRoot,
-        path.basename(staged.stage),
+        candidateName,
       );
+      if (native) inspectWindowsNativeCandidate(privateRoot, candidateName);
       const imports = verifyWindowsInstalledRuntimeImports(
         archive,
         manifest,
         privateRoot,
-        path.basename(staged.stage),
+        candidateName,
       );
+      const nativeStage = native
+        ? inspectWindowsNativeCandidate(privateRoot, candidateName)
+        : {};
       return {
         ...plan,
         ...syntax,
@@ -282,7 +313,8 @@ export async function stageWindowsSignedOfflineRuntime(
         ...staged,
         ...dependencies,
         ...imports,
-        protectedStageVerified: false,
+        ...nativeStage,
+        protectedStageVerified: nativeStage.stageAclSnapshotVerified === true,
         runtimePreflightVerified: false,
         activationAttempted: false,
       };
