@@ -10,8 +10,8 @@ void require(bool value) {
   if (!value) throw std::runtime_error("SERVICE_DACL_TEST_FAILED");
 }
 void verify_service_config() {
-  wchar_t image[] = L"C:\\Program Files\\KMJ\\kmj-supervisor.exe";
-  wchar_t command[] = L"\"C:\\Program Files\\KMJ\\kmj-supervisor.exe\"";
+  wchar_t image[] = L"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe";
+  wchar_t command[] = L"\"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe\"";
   wchar_t account[] = L"NT SERVICE\\KMJ-CodeBridge-SupervisorV2";
   QUERY_SERVICE_CONFIGW config{};
   config.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
@@ -27,15 +27,15 @@ void verify_service_config() {
   require(!valid_supervisor_service_config(config, image, account));
   config.dwStartType = SERVICE_AUTO_START;
   wchar_t arguments[] =
-      L"\"C:\\Program Files\\KMJ\\kmj-supervisor.exe\" --unexpected";
+      L"\"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe\" --unexpected";
   config.lpBinaryPathName = arguments;
   require(!valid_supervisor_service_config(config, image, account));
   config.lpBinaryPathName = command;
   require(!valid_supervisor_service_config(config, image, L"LocalSystem"));
   require(!valid_supervisor_service_config(config,
-      L"C:\\Program Files\\..\\KMJ\\kmj-supervisor.exe", account));
+      L"C:\\Program Files\\..\\KMJ\\kmj-supervisor-v2.exe", account));
   require(!valid_supervisor_service_config(config,
-      L"\\\\remote\\KMJ\\kmj-supervisor.exe", account));
+      L"\\\\remote\\KMJ\\kmj-supervisor-v2.exe", account));
 }
 void reject(const wchar_t* sddl) {
   PSECURITY_DESCRIPTOR descriptor = nullptr;

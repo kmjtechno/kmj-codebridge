@@ -128,7 +128,7 @@ bool absolute_local_executable(std::wstring_view path) {
       !((path[0] >= L'A' && path[0] <= L'Z') ||
         (path[0] >= L'a' && path[0] <= L'z')) ||
       path[1] != L':' || path[2] != L'\\' ||
-      !path.ends_with(L"\\kmj-supervisor.exe"))
+      !path.ends_with(L"\\kmj-supervisor-v2.exe"))
     return false;
   for (size_t i = 3; i < path.size(); ++i) {
     const auto ch = path[i];
