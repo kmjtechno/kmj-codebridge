@@ -79,7 +79,10 @@ export function verifyWindowsNativePairPublicationCandidate(
   trustedPublicKeyPem,
 ) {
   const prepared = prepareWindowsNativePairManifestForSigning(plan, artifacts);
-  if (!Buffer.isBuffer(rawManifest) || !prepared.rawManifest.equals(rawManifest))
+  if (
+    !Buffer.isBuffer(rawManifest) ||
+    !prepared.rawManifest.equals(rawManifest)
+  )
     reject();
   const verified = verifyWindowsNativeSignedPair(
     rawManifest,
