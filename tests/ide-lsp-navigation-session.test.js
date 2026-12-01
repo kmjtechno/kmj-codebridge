@@ -58,7 +58,11 @@ test("navigation session correlates fragmented replies and strips raw data", asy
   for (const byte of bytes) f.session.receive(Buffer.from([byte]));
   assert.deepEqual(await pending, [{ uri, range }]);
   assert.equal(f.writes.length, 1);
-  assert.deepEqual(f.session.status(), { closed: false, pending: 0 });
+  assert.deepEqual(f.session.status(), {
+    closed: false,
+    pending: 0,
+    transportCloseFailed: false,
+  });
   f.session.close();
   f.session.close();
   assert.equal(f.closedCount(), 1);
@@ -161,4 +165,19 @@ test("server error exposes no raw server error payload", async () => {
   await rejection;
   assert.equal(f.session.status().pending, 0);
   f.session.close();
+});
+
+test("reports host cleanup failure without leaking error or uncaught timeout", async () => {
+  const f = fixture({
+    timeoutMs: 100,
+    closeTransport() {
+      throw Error("private process path");
+    },
+  });
+  await assert.rejects(f.session.request(request), /LSP_REQUEST_TIMEOUT/);
+  assert.deepEqual(f.session.status(), {
+    closed: true,
+    pending: 0,
+    transportCloseFailed: true,
+  });
 });
