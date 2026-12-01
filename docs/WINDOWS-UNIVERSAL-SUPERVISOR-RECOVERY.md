@@ -22,3 +22,14 @@ update in this legacy path. A simultaneous task edit or an unknown
 existing account fails closed. Review ambiguous running jobs before
 changing an active Supervisor. Do not ship an unsigned script as a
 production activation receipt.
+
+## Busy-job safeguard
+
+The compatibility repair never stops an already running Supervisor to alter its
+logon identity or task triggers. A required mutation while the task is
+`Running` fails with `ACTIVE_SUPERVISOR_REQUIRES_IDLE_HANDOFF`, rather
+than interrupting in-flight work. If a task becomes running before rollback,
+the recovery leaves it untouched and returns
+`TASK_ROLLBACK=MANUAL_REVIEW_REQUIRED`; only a separately authorized,
+authenticated idle handoff may continue. A correctly configured running task
+can still be checked without changing its configuration.

@@ -139,6 +139,9 @@ try {
     $confirm.RunFile -ceq $scope.RunFile -and
     $confirm.WorkDir -ceq $scope.WorkDir -and
     $fresh.Principal.LogonType -eq $previous.Principal.LogonType) 'TASK_CHANGED_DURING_CHECK'
+  # Never change the principal or triggers of a running Supervisor: it may
+  # own active sessions, hardware QA or long-running calibration jobs.
+  Need (-not (($needsPrincipal -or $needsTrigger) -and $fresh.State -eq 'Running')) 'ACTIVE_SUPERVISOR_REQUIRES_IDLE_HANDOFF'
   $triggers=@($previous.Triggers)
   if($needsTrigger) {
     $triggers+= @(New-ScheduledTaskTrigger -AtLogOn -User $me.Name)
@@ -146,9 +149,6 @@ try {
   if($needsPrincipal -or $needsTrigger) {
     $principal=New-ScheduledTaskPrincipal -UserId $previous.Principal.UserId -LogonType Interactive -RunLevel Limited
     $changed=$true
-    if($needsPrincipal -and $previous.State -eq 'Running') {
-      Stop-ScheduledTask -TaskPath '\' -TaskName $scope.TaskName -ErrorAction Stop
-    }
     Set-ScheduledTask -TaskPath '\' -TaskName $scope.TaskName -Principal $principal -Trigger $triggers -ErrorAction Stop | Out-Null
   }
   $after=TaskExact $scope.TaskName
@@ -188,12 +188,11 @@ try {
 } catch {
   if($changed -and $null -ne $previous) {
     try {
-      Stop-ScheduledTask -TaskPath '\' -TaskName $previous.TaskName -ErrorAction SilentlyContinue
+      # Do not stop or restart a task that gained live jobs during recovery.
+      $rollbackTarget=TaskExact $previous.TaskName
+      Need ($rollbackTarget.State -ne 'Running') 'ACTIVE_SUPERVISOR_ROLLBACK_REQUIRES_REVIEW'
       Set-ScheduledTask -TaskPath '\' -TaskName $previous.TaskName -Principal $previous.Principal -Trigger $previous.Triggers -ErrorAction Stop | Out-Null
-      if($previous.State -eq 'Running') {
-        Start-ScheduledTask -TaskName $previous.TaskName -TaskPath '\' -ErrorAction Stop
-      }
-      Write-Output 'TASK_ROLLBACK=REQUESTED'
+      Write-Output 'TASK_ROLLBACK=RESTORED'
     } catch { Write-Output 'TASK_ROLLBACK=MANUAL_REVIEW_REQUIRED' }
   }
   $code=[string]$_.Exception.Message
