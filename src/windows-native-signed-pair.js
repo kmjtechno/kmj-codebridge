@@ -15,7 +15,8 @@ function keys(value, expected) {
     value !== null &&
     typeof value === "object" &&
     !Array.isArray(value) &&
-    Object.keys(value).sort().join(",") === [...expected].sort().join(",")
+    Object.keys(value).length === expected.length &&
+    expected.every((name) => Object.hasOwn(value, name))
   );
 }
 
