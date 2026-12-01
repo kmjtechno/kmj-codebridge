@@ -50,7 +50,9 @@ test("native command pins the actual reviewed helper, not caller scripts", () =>
       "ascii",
     )
     .replaceAll("\r\n", "\n");
-  assert.ok(command.includes(createHash("sha256").update(helper).digest("hex")));
+  assert.ok(
+    command.includes(createHash("sha256").update(helper).digest("hex")),
+  );
   assert.match(command, /GetFolderPath/);
   assert.match(command, /\[scriptblock\]::Create\(\$source\)/);
   assert.match(command, /-InspectJournal -ExpectedJournalSha256/);
@@ -101,11 +103,15 @@ test("native flush receipt is exact and does not claim power-loss durability", (
   }
 });
 
-test("native flush refuses non-Windows hosts", {
-  skip: process.platform === "win32",
-}, () => {
-  assert.throws(() => flushWindowsJournalSnapshot(root, digest));
-});
+test(
+  "native flush refuses non-Windows hosts",
+  {
+    skip: process.platform === "win32",
+  },
+  () => {
+    assert.throws(() => flushWindowsJournalSnapshot(root, digest));
+  },
+);
 
 test(
   "Windows PowerShell parses the generated native command without running it",
