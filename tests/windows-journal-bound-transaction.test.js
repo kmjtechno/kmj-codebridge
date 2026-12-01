@@ -203,7 +203,6 @@ test("unverified root or wrong journal scope does not acquire lock", async (t) =
   assert.equal(fs.existsSync(lock), false);
 });
 
-
 test("native pair staging without verified ACL, bytes or exact release cannot drain", async (t) => {
   for (const field of [
     "nativePairManifestSha256",
