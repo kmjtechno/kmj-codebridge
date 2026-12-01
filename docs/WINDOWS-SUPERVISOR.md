@@ -219,3 +219,24 @@ apply a generic "repair". The connected agent, supervisor and
 CineCore remain untouched until identity and task rights have been
 reviewed. Only `REUSABLE_DISABLED` plus the separate idle-gated
 takeover process may proceed to a supervised restart activation.
+
+
+## Universal Windows owner-session compatibility
+
+For the legacy Node named-pipe supervisor, the generic disabled-task
+preparation script accepts the explicit `-InteractiveOwner` switch.
+It verifies that the service account is the current Windows owner SID,
+uses Interactive/Limited with an owner-only logon trigger, and reads
+back the registered principal and trigger. This is independent of
+hardware model, computer name, username and project ID. Existing S4U
+callers retain their original behavior; the switch is not an implicit
+migration of existing tasks.
+
+The generic preparation script does not activate the task, overwrite
+existing enrollment, provide signed runtime installation, or attest
+a gateway connection. The legacy owner-session listener requires login.
+The universal Native Supervisor V2 must use a signed machine-level
+SCM coordinator plus separately enrolled owner-session workers and
+explicit per-owner IPC ACLs. Initial target: Windows 10/11 x64; other
+architectures and Windows Server require separately signed binaries
+and platform acceptance, not a hostname exception.
