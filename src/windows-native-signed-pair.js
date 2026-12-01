@@ -103,7 +103,12 @@ export function verifyWindowsNativePairSignature(raw, signature, publicKey) {
   }
 }
 
-export function verifyWindowsNativeSignedPair(raw, signature, pem, runtimePlan) {
+export function verifyWindowsNativeSignedPair(
+  raw,
+  signature,
+  pem,
+  runtimePlan,
+) {
   if (
     typeof pem !== "string" ||
     pem.length > 8192 ||
