@@ -220,7 +220,6 @@ CineCore remain untouched until identity and task rights have been
 reviewed. Only `REUSABLE_DISABLED` plus the separate idle-gated
 takeover process may proceed to a supervised restart activation.
 
-
 ## Universal Windows owner-session compatibility
 
 For the legacy Node named-pipe supervisor, the generic disabled-task
