@@ -34,6 +34,24 @@ function HasOwnerLogon($task,[string]$ownerSid) {
   }
   return $false
 }
+function ReadBoundedLine([IO.Stream]$stream,[int]$limit) {
+  $deadline=[Diagnostics.Stopwatch]::StartNew()
+  $buffer=New-Object byte[] 1
+  $data=[IO.MemoryStream]::new()
+  try {
+    while($data.Length -lt $limit) {
+      $left=3000-[int]$deadline.ElapsedMilliseconds
+      Need ($left -gt 0) 'HMAC_READ_TIMEOUT'
+      $read=$stream.ReadAsync($buffer,0,1)
+      Need ($read.Wait($left) -and $read.Result -eq 1) 'HMAC_READ_INCOMPLETE'
+      if($buffer[0] -eq 10) {
+        return [Text.UTF8Encoding]::new($false,$true).GetString($data.ToArray())
+      }
+      $data.WriteByte($buffer[0])
+    }
+    throw 'HMAC_RESPONSE_TOO_LARGE'
+  } finally { $data.Dispose() }
+}
 function Probe([string]$pipe,[string]$tokenFile) {
   # Read-only legacy HMAC request. No token or response contents printed.
   # This is local evidence, not independent server authentication or a
@@ -41,27 +59,20 @@ function Probe([string]$pipe,[string]$tokenFile) {
   $client=[IO.Pipes.NamedPipeClientStream]::new('.', $pipe, [IO.Pipes.PipeDirection]::InOut)
   try {
     $client.Connect(3000)
-    $read=[IO.StreamReader]::new($client,[Text.Encoding]::UTF8,$false,1024,$true)
-    $write=[IO.StreamWriter]::new($client,[Text.UTF8Encoding]::new($false),1024,$true)
+    $challenge=(ReadBoundedLine $client 1024) | ConvertFrom-Json
+    Need ([string]$challenge.nonce -cmatch '^[a-f0-9]{32}$') 'HMAC_NONCE_INVALID'
+    $secret=[IO.File]::ReadAllText($tokenFile).Trim()
+    Need ($secret -cmatch '^[a-f0-9]{64}$') 'TOKEN_FORMAT'
+    $request='{"op":"status","service":"agent"}'
+    $hmac=[Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
     try {
-      $line=$read.ReadLineAsync()
-      Need ($line.Wait(3000) -and $null -ne $line.Result -and $line.Result.Length -le 1024) 'HMAC_CHALLENGE_UNVERIFIED'
-      $challenge=$line.Result | ConvertFrom-Json
-      Need ([string]$challenge.nonce -cmatch '^[a-f0-9]{32}$') 'HMAC_NONCE_INVALID'
-      $secret=[IO.File]::ReadAllText($tokenFile).Trim()
-      Need ($secret -cmatch '^[a-f0-9]{64}$') 'TOKEN_FORMAT'
-      $request='{"op":"status","service":"agent"}'
-      $hmac=[Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
-      try {
-        $mac=([BitConverter]::ToString($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($challenge.nonce+[char]10+$request)))).Replace('-','').ToLowerInvariant()
-      } finally { $hmac.Dispose(); $secret=$null }
-      $write.WriteLine('{"request":'+$request+',"mac":"'+$mac+'"}')
-      $write.Flush()
-      $reply=$read.ReadLineAsync()
-      Need ($reply.Wait(3000) -and $null -ne $reply.Result -and $reply.Result.Length -le 65536) 'HMAC_RESPONSE_UNVERIFIED'
-      $result=$reply.Result | ConvertFrom-Json
-      Need ($result.ok -eq $true -and $result.result.supervisor -ceq 'windows-native' -and $result.result.service -ceq 'agent' -and $result.result.platform -ceq 'win32') 'HMAC_STATUS_UNVERIFIED'
-    } finally { $write.Dispose(); $read.Dispose() }
+      $mac=([BitConverter]::ToString($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($challenge.nonce+[char]10+$request)))).Replace('-','').ToLowerInvariant()
+    } finally { $hmac.Dispose(); $secret=$null }
+    $bytes=[Text.Encoding]::UTF8.GetBytes('{"request":'+$request+',"mac":"'+$mac+'"}'+[char]10)
+    $write=$client.WriteAsync($bytes,0,$bytes.Length)
+    Need ($write.Wait(3000)) 'HMAC_WRITE_TIMEOUT'
+    $result=(ReadBoundedLine $client 65536) | ConvertFrom-Json
+    Need ($result.ok -eq $true -and $result.result.supervisor -ceq 'windows-native' -and $result.result.service -ceq 'agent' -and $result.result.platform -ceq 'win32') 'HMAC_STATUS_UNVERIFIED'
   } finally { $client.Dispose() }
 }
 $changed=$false
