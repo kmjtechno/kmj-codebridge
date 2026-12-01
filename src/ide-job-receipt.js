@@ -116,9 +116,10 @@ function desktopEvidenceHint(job, output) {
     return null;
   const fields = new Map();
   for (const line of output.split(/\r?\n/)) {
-    const m = /^(DESKTOP_EVIDENCE_ID|DESKTOP_EVIDENCE_SHA256|DESKTOP_EVIDENCE_BYTES|DESKTOP_CAPTURE|DESKTOP_SCREENSHOT_TRANSFER)=(.*)$/.exec(
-      line,
-    );
+    const m =
+      /^(DESKTOP_EVIDENCE_ID|DESKTOP_EVIDENCE_SHA256|DESKTOP_EVIDENCE_BYTES|DESKTOP_CAPTURE|DESKTOP_SCREENSHOT_TRANSFER)=(.*)$/.exec(
+        line,
+      );
     if (!m) continue;
     if (fields.has(m[1])) return null;
     fields.set(m[1], m[2]);
@@ -180,9 +181,7 @@ function desktopBlockerHint(job, output) {
     .filter((line) => line.startsWith("DESKTOP_BLOCKED="));
   if (lines.length !== 1) return null;
   const code = lines[0].slice("DESKTOP_BLOCKED=".length);
-  return DESKTOP_BLOCKERS.has(code)
-    ? { code, reportedOnly: true }
-    : null;
+  return DESKTOP_BLOCKERS.has(code) ? { code, reportedOnly: true } : null;
 }
 
 export function compactIdeJobReceipt(job) {
