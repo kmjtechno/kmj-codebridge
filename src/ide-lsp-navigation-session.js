@@ -8,10 +8,7 @@ import {
 } from "./ide-lsp-readonly.js";
 import { sanitizeLspNavigationLocations } from "./ide-lsp-navigation-guard.js";
 
-const METHODS = new Set([
-  "textDocument/definition",
-  "textDocument/references",
-]);
+const METHODS = new Set(["textDocument/definition", "textDocument/references"]);
 const NOTIFICATIONS = new Set([
   "textDocument/publishDiagnostics",
   "window/logMessage",
