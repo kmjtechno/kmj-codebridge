@@ -211,7 +211,8 @@ test(
         maxBuffer: 8192,
         env: {
           ...process.env,
-          PSModulePath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
+          PSModulePath:
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
         },
       },
     );
