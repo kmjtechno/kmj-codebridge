@@ -9,6 +9,9 @@ const candidate = release
   .extend({
     archiveSha256: digest,
     manifestSha256: digest,
+    // Native V2 records require this field; legacy runtime-only journals
+    // are kept readable for safe recovery without silently promoting them.
+    nativePairManifestSha256: digest.optional(),
     archiveBytes: sequence.max(64 * 1024 * 1024),
   })
   .strict();
