@@ -433,3 +433,29 @@ test("CI observation cannot enqueue after head, grant or admission changes", asy
     assert.equal(f.journal.state.tasks.length, 0);
   }
 });
+
+test("distinct job IDs with the same exact-head name cannot admit a repair", async (t) => {
+  const failed = {
+    id: 202,
+    head_sha: HEAD,
+    name: "verify (ubuntu-24.04)",
+    status: "completed",
+    conclusion: "failure",
+    steps: [{ name: "Tests", status: "completed", conclusion: "failure" }],
+  };
+  for (const other of [
+    { ...failed, id: 203 },
+    { ...failed, id: 203, conclusion: "success" },
+    { ...failed, id: 203, status: "in_progress", conclusion: null },
+  ]) {
+    const f = fixture(t, { jobCount: 2, jobs: [failed, other] });
+    await f.worker.tick();
+    assert.equal(f.journal.state.tasks.length, 0);
+  }
+  const f = fixture(t, {
+    jobCount: 2,
+    jobs: [failed, { ...failed, id: 203, name: "other job" }],
+  });
+  await f.worker.tick();
+  assert.equal(f.journal.state.tasks.length, 1);
+});
