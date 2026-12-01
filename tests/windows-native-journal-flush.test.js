@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   buildWindowsNativeJournalFlushCommand,
   verifyWindowsNativeJournalFlush,
@@ -130,5 +131,83 @@ test(
       { timeout: 15000, encoding: "utf8" },
     );
     assert.equal(result.status, 0);
+  },
+);
+
+test("native path data cannot alter PowerShell grammar", () => {
+  const special = "C:\\Owner's \u2019 workspace\\KMJ-CodeBridge-SignedUpdate";
+  const command = Buffer.from(
+    buildWindowsNativeJournalFlushCommand(special, digest)[4],
+    "base64",
+  ).toString("utf16le");
+  assert.ok(!command.includes(special));
+  assert.ok(
+    command.includes(Buffer.from(special, "utf16le").toString("base64")),
+  );
+  assert.match(command, /GetString\(\[Convert\]::FromBase64String\('/);
+});
+
+test(
+  "Windows executes real protected journal flush and rejects stale snapshot and missing lock",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const helperPath = fileURLToPath(
+      new URL(
+        "../scripts/windows/INSTALL-SIGNED-UPDATE-STATE.ps1",
+        import.meta.url,
+      ),
+    );
+    const helper64 = Buffer.from(helperPath, "utf16le").toString("base64");
+    // No production state. Dot-source the reviewed helper's in-memory ACL
+    // contract, then exercise its actual native function in a unique fixture.
+    const probe = [
+      "$ErrorActionPreference='Stop'",
+      "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
+      "$principal=[Security.Principal.WindowsPrincipal]::new($me)",
+      "if(-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){exit 77}",
+      "$helper=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" +
+        helper64 +
+        "'))",
+      ". $helper -CheckAclContract",
+      "$temp=[IO.Path]::GetTempPath()",
+      "$fixture=[IO.Path]::Combine($temp,'kmj-native-journal-fixture-'+[guid]::NewGuid().ToString('N'))",
+      "if([IO.Directory]::Exists($fixture) -or [IO.File]::Exists($fixture)){throw 'FIXTURE_COLLISION'}",
+      "$created=$false",
+      "try{",
+      "[void][IO.Directory]::CreateDirectory($fixture,(New-ProtectedAcl));$created=$true",
+      "$lock=[IO.Path]::Combine($fixture,'update-transaction.lock')",
+      "[void][IO.Directory]::CreateDirectory($lock,(New-ProtectedAcl))",
+      "$journal=[IO.Path]::Combine($fixture,'update-journal.jsonl')",
+      "[IO.File]::WriteAllBytes($journal,[Text.Encoding]::ASCII.GetBytes('native-fixture'))",
+      "$info=[IO.FileInfo]::new($journal)",
+      "$expected=(Get-FileHash -LiteralPath $journal -Algorithm SHA256).Hash.ToLowerInvariant()",
+      "$actual=Assert-JournalSnapshot $info $expected $true",
+      "if($actual -cne $expected){throw 'FIXTURE_FLUSH_MISMATCH'}",
+      "$rejected=$false;try{[void](Assert-JournalSnapshot $info ('0'*64) $true)}catch{if($_.Exception.Message -ceq 'WINDOWS_UPDATE_JOURNAL_SNAPSHOT_MISMATCH'){$rejected=$true}}",
+      "if(-not $rejected){throw 'FIXTURE_STALE_DIGEST_ACCEPTED'}",
+      "[IO.Directory]::Delete($lock,$false)",
+      "$rejected=$false;try{[void](Assert-JournalSnapshot $info $expected $true)}catch{if($_.Exception.Message -ceq 'WINDOWS_UPDATE_STATE_PATH_UNTRUSTED'){$rejected=$true}}",
+      "if(-not $rejected){throw 'FIXTURE_MISSING_LOCK_ACCEPTED'}",
+      "if((Get-FileHash -LiteralPath $journal -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected){throw 'FIXTURE_CONTENT_CHANGED'}",
+      "Write-Output 'WINDOWS_NATIVE_JOURNAL_FIXTURE=PASS'",
+      "}finally{if($created){[IO.Directory]::Delete($fixture,$true)}}",
+    ].join("\n");
+    const result = spawnSync(
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        Buffer.from(probe, "utf16le").toString("base64"),
+      ],
+      { timeout: 30000, encoding: "utf8", maxBuffer: 8192 },
+    );
+    if (result.status === 77 && !process.env.CI) {
+      t.skip("Native protected fixture requires an elevated local test session");
+      return;
+    }
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /WINDOWS_NATIVE_JOURNAL_FIXTURE=PASS/);
   },
 );
