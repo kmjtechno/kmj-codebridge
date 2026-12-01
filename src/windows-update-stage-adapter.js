@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   inspectWindowsSignedFeed,
+  prepareWindowsNativeSignedPair,
   stageWindowsNativeSignedOfflineRuntime,
   stageWindowsSignedOfflineRuntime,
   stageWindowsSignedRuntime,
@@ -11,6 +12,7 @@ import {
   withWindowsUpdateLock,
 } from "./windows-update-lock.js";
 import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
+import { stageWindowsNativePairUnderLock } from "./windows-native-pair-stage.js";
 import {
   flushWindowsJournalSnapshot,
   inspectWindowsNativeWorkspace,
@@ -101,6 +103,25 @@ export async function prepareNativeJournalBoundWindowsOfflineStageUnderLock(
   );
 }
 
+// Complete signed component staging for the future native transaction
+// adapter. Keep legacy runtime-only callers unchanged. No activation.
+export async function prepareNativeWindowsPairAndRuntimeUnderLock(
+  privateRoot,
+  loadTrustedContext,
+  capability,
+) {
+  assertWindowsUpdateLockHeld(privateRoot, capability);
+  inspectWindowsNativeWorkspace(privateRoot);
+  return prepareJournalBoundStage(
+    privateRoot,
+    loadTrustedContext,
+    true,
+    true,
+    capability,
+    true,
+  );
+}
+
 // The source-only form is also useful to local callers composing a single
 // transaction. It never asserts native ACL or runtime preflight evidence.
 export async function prepareJournalBoundWindowsStageUnderLock(
@@ -124,6 +145,7 @@ async function prepareJournalBoundStage(
   offline,
   native = false,
   heldCapability,
+  nativePair = false,
 ) {
   if (typeof loadTrustedContext !== "function")
     throw new Error("WINDOWS_UPDATE_TRUSTED_STATE_LOADER_REQUIRED");
@@ -209,6 +231,7 @@ async function prepareJournalBoundStage(
     }
     unchanged();
     let nativeStage = {};
+    let pairStage = {};
     if (native && plan.state === "NEW_SIGNED_RELEASE_CANDIDATE") {
       const candidateName = path.basename(staged.stage ?? "");
       if (
@@ -225,12 +248,29 @@ async function prepareJournalBoundStage(
       )
         throw new Error("WINDOWS_NATIVE_STAGE_CONTENT_UNVERIFIED");
       nativeStage = inspectWindowsNativeCandidate(privateRoot, candidateName);
+      if (nativePair) {
+        const pair = await prepareWindowsNativeSignedPair(
+          options,
+          plan,
+          downloads,
+        );
+        unchanged();
+        pairStage = stageWindowsNativePairUnderLock(
+          privateRoot,
+          capability,
+          plan,
+          pair,
+          options.trustedPublicKeyPem,
+        );
+        unchanged();
+      }
       flushWindowsJournalSnapshot(privateRoot, before.sha256);
       unchanged();
     }
     return {
       ...staged,
       ...nativeStage,
+      ...pairStage,
       journalSnapshotSha256: before.sha256,
       journalScopeMatched: true,
       journalDurabilityVerified: false,

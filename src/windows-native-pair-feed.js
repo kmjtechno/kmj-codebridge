@@ -61,5 +61,11 @@ export async function fetchWindowsNativeSignedPair(
   ]);
   const artifacts = { runtimeArchive, supervisorExe, ownerControlExe };
   const receipt = verifyWindowsNativePairBytes(verified.manifest, artifacts);
-  return { ...verified, ...receipt, artifacts };
+  return {
+    ...verified,
+    ...receipt,
+    rawManifest: raw,
+    detachedSignature: signature.toString("ascii").trim(),
+    artifacts,
+  };
 }
