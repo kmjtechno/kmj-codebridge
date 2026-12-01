@@ -131,6 +131,8 @@ export async function activateOwnerAdmin(
     { fetch: options.fetch, now: options.now },
   );
   if (
+    claims.state !== "ACTIVE" ||
+    claims.owner_unlimited !== true ||
     claims.limits.concurrent_jobs !== 16 ||
     claims.limits.devices !== 2147483647 ||
     !["read", "write", "execute"].every((f) => claims.features.includes(f))
