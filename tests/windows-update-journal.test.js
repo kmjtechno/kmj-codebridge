@@ -106,3 +106,36 @@ test("completion refuses wrong runtime or project and duplicate outcomes", () =>
     /WINDOWS_UPDATE_JOURNAL_INVALID/,
   );
 });
+
+test("native signed pair digest is durable across PENDING and rollback", () => {
+  const native = {
+    ...candidate,
+    nativePairManifestSha256: "f".repeat(64),
+  };
+  const pending = reserveWindowsUpdateJournal(baseline, native);
+  assert.equal(pending.candidate.nativePairManifestSha256, "f".repeat(64));
+  const failed = finishWindowsUpdateJournal(pending, {
+    ...outcome,
+    state: "ROLLED_BACK",
+    active: baseline.active,
+  });
+  assert.equal(failed.candidate.nativePairManifestSha256, "f".repeat(64));
+  assert.equal(failed.highestAcceptedSequence, native.sequence);
+  assert.throws(() => reserveWindowsUpdateJournal(failed, native));
+  const success = finishWindowsUpdateJournal(pending, outcome);
+  assert.equal(success.state, "READY");
+  assert.equal(success.highestAcceptedSequence, native.sequence);
+});
+
+test("malformed native signed pair digest cannot reserve a release", () => {
+  for (const nativePairManifestSha256 of ["", "f".repeat(63), "F".repeat(64)]) {
+    assert.throws(
+      () =>
+        reserveWindowsUpdateJournal(baseline, {
+          ...candidate,
+          nativePairManifestSha256,
+        }),
+      /WINDOWS_UPDATE_JOURNAL_INVALID/,
+    );
+  }
+});
