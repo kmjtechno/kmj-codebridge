@@ -162,6 +162,8 @@ test(
     // contract, then exercise its actual native function in a unique fixture.
     const probe = [
       "$ErrorActionPreference='Stop'",
+      "$ProgressPreference='SilentlyContinue'",
+      "function FixtureDigest([string]$file){$sha=[Security.Cryptography.SHA256]::Create();try{return ([BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($file)))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}}",
       "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
       "$principal=[Security.Principal.WindowsPrincipal]::new($me)",
       "if(-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){exit 77}",
@@ -180,7 +182,7 @@ test(
       "$journal=[IO.Path]::Combine($fixture,'update-journal.jsonl')",
       "[IO.File]::WriteAllBytes($journal,[Text.Encoding]::ASCII.GetBytes('native-fixture'))",
       "$info=[IO.FileInfo]::new($journal)",
-      "$expected=(Get-FileHash -LiteralPath $journal -Algorithm SHA256).Hash.ToLowerInvariant()",
+      "$expected=FixtureDigest $journal",
       "$actual=Assert-JournalSnapshot $info $expected $true",
       "if($actual -cne $expected){throw 'FIXTURE_FLUSH_MISMATCH'}",
       "$rejected=$false;try{[void](Assert-JournalSnapshot $info ('0'*64) $true)}catch{if($_.Exception.Message -ceq 'WINDOWS_UPDATE_JOURNAL_SNAPSHOT_MISMATCH'){$rejected=$true}}",
@@ -188,7 +190,7 @@ test(
       "[IO.Directory]::Delete($lock,$false)",
       "$rejected=$false;try{[void](Assert-JournalSnapshot $info $expected $true)}catch{if($_.Exception.Message -ceq 'WINDOWS_UPDATE_STATE_PATH_UNTRUSTED'){$rejected=$true}}",
       "if(-not $rejected){throw 'FIXTURE_MISSING_LOCK_ACCEPTED'}",
-      "if((Get-FileHash -LiteralPath $journal -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected){throw 'FIXTURE_CONTENT_CHANGED'}",
+      "if((FixtureDigest $journal) -cne $expected){throw 'FIXTURE_CONTENT_CHANGED'}",
       "Write-Output 'WINDOWS_NATIVE_JOURNAL_FIXTURE=PASS'",
       "}finally{if($created){[IO.Directory]::Delete($fixture,$true)}}",
     ].join("\n");
