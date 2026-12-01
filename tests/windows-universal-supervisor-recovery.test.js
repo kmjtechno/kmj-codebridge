@@ -48,3 +48,11 @@ test(
     assert.equal(result.status, 0, result.stdout + result.stderr);
   },
 );
+
+test("a busy Windows owner task is never stopped by universal recovery", () => {
+  assert.match(source, /ACTIVE_SUPERVISOR_REQUIRES_IDLE_HANDOFF/);
+  assert.match(source, /\$fresh\.State -eq 'Running'/);
+  assert.match(source, /ACTIVE_SUPERVISOR_ROLLBACK_REQUIRES_REVIEW/);
+  assert.doesNotMatch(source, /\bStop-ScheduledTask\b/);
+  assert.match(source, /TASK_ROLLBACK=RESTORED/);
+});
