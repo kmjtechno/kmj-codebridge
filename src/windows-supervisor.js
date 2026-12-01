@@ -928,8 +928,7 @@ export async function startWindowsSupervisor({
         );
       };
       try {
-        if (newline !== received.length - 1)
-          fail("SUPERVISOR_UNAUTHENTICATED");
+        if (newline !== received.length - 1) fail("SUPERVISOR_UNAUTHENTICATED");
         const envelope = JSON.parse(
           received.subarray(0, newline).toString("utf8"),
         );
@@ -972,16 +971,13 @@ export async function startWindowsSupervisor({
             requestMac: envelope.mac,
           };
         const { response, afterSend } = await handler(envelope.request);
-        socket.end(
-          encodeResponse({ ok: true, result: response }),
-          () => {
-            if (afterSend)
-              setTimeout(
-                () => Promise.resolve(afterSend()).catch(() => {}),
-                750,
-              ).unref?.();
-          },
-        );
+        socket.end(encodeResponse({ ok: true, result: response }), () => {
+          if (afterSend)
+            setTimeout(
+              () => Promise.resolve(afterSend()).catch(() => {}),
+              750,
+            ).unref?.();
+        });
       } catch (error) {
         const code =
           error instanceof CodeBridgeError

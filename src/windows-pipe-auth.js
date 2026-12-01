@@ -2,7 +2,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 export function windowsPipeRequestMac(token, nonce, clientNonce, request) {
   return createHmac("sha256", token)
-    .update(JSON.stringify(["kmj-pipe-request-v2", nonce, clientNonce, request]))
+    .update(
+      JSON.stringify(["kmj-pipe-request-v2", nonce, clientNonce, request]),
+    )
     .digest("hex");
 }
 
