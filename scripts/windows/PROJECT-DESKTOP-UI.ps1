@@ -79,19 +79,19 @@ function ApprovedAppWindow([string]$Path,[int]$Session) {
 # Read-only Inspect/Capture use this path, never invoke or inject input.
 function VerifyApprovedHandle([IntPtr]$Handle,[string]$Path,[int]$Session) {
     Require ($Handle -ne [IntPtr]::Zero) 'DESKTOP_TARGET_CHANGED'
-    [uint32]$pid=0
-    [void][KMJDesktopNative]::GetWindowThreadProcessId($Handle,[ref]$pid)
-    Require ($pid -gt 0) 'DESKTOP_PID_UNVERIFIED'
-    $p=Get-Process -Id $pid -ErrorAction Stop
+    [uint32]$windowProcessId=0
+    [void][KMJDesktopNative]::GetWindowThreadProcessId($Handle,[ref]$windowProcessId)
+    Require ($windowProcessId -gt 0) 'DESKTOP_PID_UNVERIFIED'
+    $p=Get-Process -Id $windowProcessId -ErrorAction Stop
     Require ($p.SessionId -eq $Session -and $p.Path -ieq $Path) 'DESKTOP_TARGET_CHANGED'
-    $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+$pid)
+    $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+$windowProcessId)
     Require ($null -ne $process) 'DESKTOP_PID_UNVERIFIED'
     $owner=Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid
     Require ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) 'DESKTOP_OWNER_MISMATCH'
     Require ([KMJDesktopNative]::IsWindowVisible($Handle) -and ![KMJDesktopNative]::IsIconic($Handle)) 'DESKTOP_WINDOW_NOT_VISIBLE'
     $ui=[Windows.Automation.AutomationElement]::FromHandle($Handle)
-    Require ($null -ne $ui -and $ui.Current.ProcessId -eq $pid) 'DESKTOP_UIA_ROOT_UNVERIFIED'
-    return @{Handle=$Handle;Pid=$pid;Element=$ui;Started=$p.StartTime.ToUniversalTime().Ticks}
+    Require ($null -ne $ui -and $ui.Current.ProcessId -eq $windowProcessId) 'DESKTOP_UIA_ROOT_UNVERIFIED'
+    return @{Handle=$Handle;Pid=$windowProcessId;Element=$ui;Started=$p.StartTime.ToUniversalTime().Ticks}
 }
 # Opt-in selection of a single, visible, same-owner, same-executable window.
 # No SetForegroundWindow/ShowWindow, foreground stealing or input injection.
