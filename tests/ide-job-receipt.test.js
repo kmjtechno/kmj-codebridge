@@ -189,3 +189,78 @@ test("numeric test summaries are bounded, unverified and do not copy logs", () =
   assert.equal(result.executionSucceeded, false);
   assert.ok(!JSON.stringify(result).includes("not-for-chat"));
 });
+
+const evidenceOutput = [
+  "DESKTOP_EVIDENCE_ID=" + "a".repeat(32),
+  "DESKTOP_EVIDENCE_SHA256=" + "b".repeat(64),
+  "DESKTOP_EVIDENCE_BYTES=400",
+  "DESKTOP_CAPTURE=LOCAL_PNG_ONLY",
+  "DESKTOP_SCREENSHOT_TRANSFER=NOT_ATTEMPTED",
+].join("\n");
+
+test("native capture receipt exposes only a scoped reported image handle", () => {
+  const result = compactIdeJobReceipt(
+    job({
+      gate: "command:studio_desktop_capture:release:inspect",
+      output: evidenceOutput + "\nSECRET=private",
+    }),
+  );
+  assert.deepEqual(result.desktopEvidence, {
+    evidenceId: "a".repeat(32),
+    expectedSha256: "b".repeat(64),
+    bytes: 400,
+    reportedOnly: true,
+    imageVerified: false,
+    imageTransferred: false,
+    verificationTool: "studio_desktop_evidence_image",
+  });
+  assert.equal(result.approvalOrDeploymentProven, false);
+  assert.ok(!JSON.stringify(result).includes("SECRET=private"));
+});
+
+test("native capture metadata cannot be forged by unrelated or failed jobs", () => {
+  const base = {
+    gate: "command:studio_desktop_capture:release:inspect",
+    output: evidenceOutput,
+  };
+  for (const change of [
+    { gate: "command:other:release:inspect" },
+    { gate: "command:studio_desktop_capture:release:inspect@lane" },
+    { state: "failed", exitCode: 1 },
+    { truncated: true },
+    { output: evidenceOutput + "\nDESKTOP_EVIDENCE_BYTES=500" },
+    { output: evidenceOutput.replace("BYTES=400", "BYTES=1200001") },
+    { output: evidenceOutput.replace("LOCAL_PNG_ONLY", "REMOTE_PNG") },
+    { output: evidenceOutput.replace("NOT_ATTEMPTED", "PASS") },
+  ]) {
+    assert.equal(
+      compactIdeJobReceipt(job({ ...base, ...change })).desktopEvidence,
+      undefined,
+    );
+  }
+});
+
+test("approved desktop inspection blocker is bounded and never implies control", () => {
+  const base = {
+    gate: "command:studio_desktop_ui:release:inspect",
+    state: "failed",
+    exitCode: 1,
+    output: "DESKTOP_BLOCKED=DESKTOP_FOREGROUND_NOT_APPROVED_TARGET",
+  };
+  assert.deepEqual(compactIdeJobReceipt(job(base)).desktopBlocker, {
+    code: "DESKTOP_FOREGROUND_NOT_APPROVED_TARGET",
+    reportedOnly: true,
+  });
+  for (const change of [
+    { state: "succeeded", exitCode: 0 },
+    { gate: "command:unrelated:release:inspect" },
+    { truncated: true },
+    { output: "DESKTOP_BLOCKED=DESKTOP_SECRET_TOKEN" },
+    { output: base.output + "\n" + base.output },
+  ]) {
+    assert.equal(
+      compactIdeJobReceipt(job({ ...base, ...change })).desktopBlocker,
+      undefined,
+    );
+  }
+});
