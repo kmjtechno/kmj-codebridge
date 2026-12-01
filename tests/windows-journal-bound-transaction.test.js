@@ -163,7 +163,21 @@ test("transaction commits actual journal before activation and resume", async (t
   assert.deepEqual(calls, ["activate", "resume"]);
   assert.equal(read().row.active.sequence, 43);
   assert.equal(read().row.highestAcceptedSequence, 43);
-  assert.equal(read().row.candidate.nativePairManifestSha256, "f".repeat(64));
+  // READY intentionally omits candidate identity; the immutable PENDING
+  // record retains its SHA while the accepted sequence is active.
+  assert.equal(Object.hasOwn(read().row, "candidate"), false);
+  const journal = fs
+    .readFileSync(path.join(options.privateRoot, "update-journal.jsonl"), "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line) => parseWindowsUpdateJournal(JSON.parse(line)));
+  assert.equal(journal.length, 3);
+  assert.equal(journal[1].state, "PENDING");
+  assert.equal(
+    journal[1].candidate.nativePairManifestSha256,
+    "f".repeat(64),
+  );
+  assert.equal(journal[2].state, "READY");
   assert.equal(fs.existsSync(lock), false);
 });
 
