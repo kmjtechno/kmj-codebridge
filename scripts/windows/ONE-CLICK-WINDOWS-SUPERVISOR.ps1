@@ -130,7 +130,7 @@ try {
     return
   }
   $admin=[Security.Principal.WindowsPrincipal]::new($me)
-  Need $admin.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) 'ADMIN_APPROVAL_REQUIRED'
+  Need ($admin.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'ADMIN_APPROVAL_REQUIRED'
   # Read back once more immediately before modifying this exact task.
   $fresh=TaskExact $previous.TaskName
   $confirm=PrincipalAndAction $fresh $ownerSid

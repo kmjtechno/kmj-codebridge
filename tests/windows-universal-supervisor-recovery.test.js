@@ -5,7 +5,10 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 const source = fs.readFileSync(
-  new URL("../scripts/windows/ONE-CLICK-WINDOWS-SUPERVISOR.ps1", import.meta.url),
+  new URL(
+    "../scripts/windows/ONE-CLICK-WINDOWS-SUPERVISOR.ps1",
+    import.meta.url,
+  ),
   "utf8",
 );
 
@@ -20,19 +23,28 @@ test("universal legacy recovery binds exact owner/task without P520 identifiers"
   assert.doesNotMatch(source, /icacls\.exe|git\s+reset|Remove-ScheduledTask/);
 });
 
-test("Windows PowerShell 5.1 accepts universal recovery syntax", {
-  skip: process.platform !== "win32",
-}, () => {
-  const filename = path.resolve(
-    "scripts/windows/ONE-CLICK-WINDOWS-SUPERVISOR.ps1",
-  );
-  const result = spawnSync(
-    "powershell.exe",
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-      "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" +
-        filename.replace(/'/g, "''") +
-        "',[ref]$t,[ref]$e);if($e.Count -gt 0){exit 1}"],
-    { encoding: "utf8", timeout: 30000, windowsHide: true },
-  );
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-});
+test(
+  "Windows PowerShell 5.1 accepts universal recovery syntax",
+  {
+    skip: process.platform !== "win32",
+  },
+  () => {
+    const filename = path.resolve(
+      "scripts/windows/ONE-CLICK-WINDOWS-SUPERVISOR.ps1",
+    );
+    const result = spawnSync(
+      "powershell.exe",
+      [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" +
+          filename.replace(/'/g, "''") +
+          "',[ref]$t,[ref]$e);if($e.Count -gt 0){exit 1}",
+      ],
+      { encoding: "utf8", timeout: 30000, windowsHide: true },
+    );
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  },
+);
