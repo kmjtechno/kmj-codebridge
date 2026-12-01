@@ -17,7 +17,14 @@ jobs:
         run: |
           set -euo pipefail
           publisher_archive="$RUNNER_TEMP/mcp-publisher_linux_amd64.tar.gz"
-          curl --fail --location --silent --show-error --retry 2 \
+          # GitHub release redirects can transiently fail with HTTP 618.
+          # Retry all download errors within the bounded job budget; the
+          # independently pinned SHA-256 below remains mandatory.
+          curl --fail --location --silent --show-error \
+            --retry 3 --retry-all-errors --retry-max-time 120 \
+            --connect-timeout 10 --max-time 40 \
+            --proto '=https' --proto-redir '=https' \
+            --header 'Cache-Control: no-cache' \
             https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/mcp-publisher_linux_amd64.tar.gz \
             -o "$publisher_archive"
           echo "a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc  $publisher_archive" | sha256sum --check --status
