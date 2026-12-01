@@ -10,36 +10,59 @@ function canonical(v) {
   if (typeof v !== "string" || v.length > 4096) return false;
   try {
     const u = new URL(v);
-    return u.protocol === "file:" && !u.host && !u.search && !u.hash &&
-      pathToFileURL(fileURLToPath(u)).href === v;
-  } catch { return false; }
+    return (
+      u.protocol === "file:" &&
+      !u.host &&
+      !u.search &&
+      !u.hash &&
+      pathToFileURL(fileURLToPath(u)).href === v
+    );
+  } catch {
+    return false;
+  }
 }
 function position(p) {
-  if (!record(p) || !Number.isSafeInteger(p.line) || p.line < 0 ||
-      p.line > MAX_COORD || !Number.isSafeInteger(p.character) ||
-      p.character < 0 || p.character > MAX_COORD)
+  if (
+    !record(p) ||
+    !Number.isSafeInteger(p.line) ||
+    p.line < 0 ||
+    p.line > MAX_COORD ||
+    !Number.isSafeInteger(p.character) ||
+    p.character < 0 ||
+    p.character > MAX_COORD
+  )
     throw Error("LSP_LOCATION_INVALID");
   return { line: p.line, character: p.character };
 }
 function range(r) {
   if (!record(r)) throw Error("LSP_LOCATION_INVALID");
-  const start = position(r.start), end = position(r.end);
-  if (start.line > end.line ||
-      (start.line === end.line && start.character > end.character))
+  const start = position(r.start),
+    end = position(r.end);
+  if (
+    start.line > end.line ||
+    (start.line === end.line && start.character > end.character)
+  )
     throw Error("LSP_LOCATION_INVALID");
   return { start, end };
 }
 // Remove untrusted LSP extras (raw source, edits, command data).
 // No URI can be admitted just because it appears in an LSP response.
 export function sanitizeLspNavigationLocations({
-  method, result, allowedDocumentUris, maxResults = MAX_RESULT,
+  method,
+  result,
+  allowedDocumentUris,
+  maxResults = MAX_RESULT,
 }) {
   if (!METHODS.has(method)) throw Error("LSP_RESULT_METHOD_DENIED");
-  if (!Array.isArray(allowedDocumentUris) || allowedDocumentUris.length < 1 ||
-      allowedDocumentUris.length > 128 ||
-      !allowedDocumentUris.every(canonical) ||
-      !Number.isSafeInteger(maxResults) || maxResults < 1 ||
-      maxResults > MAX_RESULT)
+  if (
+    !Array.isArray(allowedDocumentUris) ||
+    allowedDocumentUris.length < 1 ||
+    allowedDocumentUris.length > 128 ||
+    !allowedDocumentUris.every(canonical) ||
+    !Number.isSafeInteger(maxResults) ||
+    maxResults < 1 ||
+    maxResults > MAX_RESULT
+  )
     throw Error("LSP_RESULT_SCOPE_INVALID");
   const allowed = new Set(allowedDocumentUris);
   if (allowed.size !== allowedDocumentUris.length)
