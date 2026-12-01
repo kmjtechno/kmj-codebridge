@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   inspectWindowsSignedFeed,
+  stageWindowsNativeSignedOfflineRuntime,
   stageWindowsSignedOfflineRuntime,
   stageWindowsSignedRuntime,
 } from "./windows-signed-feed.js";
@@ -95,10 +96,7 @@ async function prepareJournalBoundStage(
     const row = before.row;
     if (row.state !== "READY")
       throw new Error("WINDOWS_UPDATE_JOURNAL_RECONCILIATION_REQUIRED");
-    if (native) {
-      inspectWindowsNativeWorkspace(privateRoot);
-      flushWindowsJournalSnapshot(privateRoot, before.sha256);
-    }
+    if (native) inspectWindowsNativeWorkspace(privateRoot);
     const context = await loadTrustedContext();
     const health = context?.health;
     if (
@@ -143,6 +141,10 @@ async function prepareJournalBoundStage(
         activationAttempted: false,
       };
     }
+    if (native) {
+      flushWindowsJournalSnapshot(privateRoot, before.sha256);
+      unchanged();
+    }
     const options = {
       trustedPublicKeyPem: context.trustedPublicKeyPem,
       accepted: row.active,
@@ -152,9 +154,17 @@ async function prepareJournalBoundStage(
     unchanged();
     let staged = plan;
     if (plan.state !== "CURRENT_ACCEPTED_REVISION") {
-      staged = offline
-        ? await stageWindowsSignedOfflineRuntime(options, plan, privateRoot)
-        : await stageWindowsSignedRuntime(options, plan, downloads, stages);
+      if (native) {
+        staged = await stageWindowsNativeSignedOfflineRuntime(
+          options,
+          plan,
+          privateRoot,
+        );
+      } else {
+        staged = offline
+          ? await stageWindowsSignedOfflineRuntime(options, plan, privateRoot)
+          : await stageWindowsSignedRuntime(options, plan, downloads, stages);
+      }
     }
     unchanged();
     let nativeStage = {};
@@ -169,7 +179,8 @@ async function prepareJournalBoundStage(
         staged.postInstallSourceVerified !== true ||
         staged.dependencyInventoryVerified !== true ||
         staged.dependencyContentVerified !== true ||
-        staged.runtimeImportsVerified !== true
+        staged.runtimeImportsVerified !== true ||
+        staged.protectedStageVerified !== true
       )
         throw new Error("WINDOWS_NATIVE_STAGE_CONTENT_UNVERIFIED");
       nativeStage = inspectWindowsNativeCandidate(privateRoot, candidateName);
