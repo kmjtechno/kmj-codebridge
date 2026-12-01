@@ -121,6 +121,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       assert.equal(records, 2);
       assert.equal(row.state, "PENDING");
       assert.equal(row.highestAcceptedSequence, 43);
+      assert.equal(row.candidate.nativePairManifestSha256, "f".repeat(64));
       if (rollback) throw new Error("fixture activation failure");
       active = plan;
     },
@@ -158,6 +159,7 @@ test("transaction commits actual journal before activation and resume", async (t
   assert.deepEqual(calls, ["activate", "resume"]);
   assert.equal(read().row.active.sequence, 43);
   assert.equal(read().row.highestAcceptedSequence, 43);
+  assert.equal(read().row.candidate.nativePairManifestSha256, "f".repeat(64));
   assert.equal(fs.existsSync(lock), false);
 });
 
