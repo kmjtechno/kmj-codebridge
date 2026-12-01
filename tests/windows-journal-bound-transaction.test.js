@@ -62,6 +62,10 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       catalogVerified: true,
       freshObservationVerified: true,
       signedArtifactIdentityVerified: true,
+      nativePairManifestSha256: "f".repeat(64),
+      nativeSupervisorProcessIdentityVerified: true,
+      nativeRuntimeProcessIdentityVerified: true,
+      nativeOwnerControlFileIdentityVerified: true,
       admissionOpen: !closed,
       admissionClosed: closed,
       activeJobs: 0,
@@ -76,6 +80,11 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       dependencyContentVerified: true,
       runtimePreflightVerified: true,
       protectedStageVerified: true,
+      nativePairManifestSha256: "f".repeat(64),
+      nativePairBytesVerified: true,
+      nativePairAclSnapshotVerified: true,
+      nativePairActivationAttempted: false,
+      nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
     }),
     drainJobs: async () => {
       closed = true;
@@ -192,4 +201,67 @@ test("unverified root or wrong journal scope does not acquire lock", async (t) =
     /WINDOWS_UPDATE_NATIVE_JOURNAL_UNVERIFIED/,
   );
   assert.equal(fs.existsSync(lock), false);
+});
+
+
+test("native pair staging without verified ACL, bytes or exact release cannot drain", async (t) => {
+  for (const field of [
+    "nativePairManifestSha256",
+    "nativePairBytesVerified",
+    "nativePairAclSnapshotVerified",
+    "nativePairCandidateName",
+  ]) {
+    const { options, calls, read } = fixture(t);
+    const original = options.native.prepareVerifiedCandidate;
+    options.native.prepareVerifiedCandidate = async (plan) => {
+      const stage = await original(plan);
+      delete stage[field];
+      return stage;
+    };
+    await assert.rejects(
+      runWindowsJournalBoundTransaction(options),
+      /WINDOWS_NATIVE_PAIR_STAGE_UNVERIFIED/,
+    );
+    assert.deepEqual(calls, []);
+    assert.equal(read().row.state, "READY");
+    assert.equal(read().records, 1);
+  }
+});
+
+test("unverified native Supervisor process after activation rolls back", async (t) => {
+  const { options, calls, read } = fixture(t);
+  const original = options.native.readHealth;
+  let reads = 0;
+  options.native.readHealth = async () => {
+    const health = await original();
+    reads++;
+    return reads >= 3 && reads <= 3
+      ? { ...health, nativeSupervisorProcessIdentityVerified: false }
+      : health;
+  };
+  const result = await runWindowsJournalBoundTransaction(options);
+  assert.equal(result.state, "ROLLED_BACK");
+  assert.deepEqual(calls, ["activate", "restore", "resume"]);
+  assert.equal(read().row.active.sequence, 42);
+  assert.equal(read().row.highestAcceptedSequence, 43);
+});
+
+test("post-resume native pair identity drift never returns LIVE success", async (t) => {
+  const { options, calls, read, lock } = fixture(t);
+  const original = options.native.readHealth;
+  let reads = 0;
+  options.native.readHealth = async () => {
+    const health = await original();
+    reads++;
+    return reads >= 4
+      ? { ...health, nativePairManifestSha256: "e".repeat(64) }
+      : health;
+  };
+  await assert.rejects(
+    runWindowsJournalBoundTransaction(options),
+    /WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED/,
+  );
+  assert.deepEqual(calls, ["activate", "resume"]);
+  assert.equal(read().row.active.sequence, 43);
+  assert.equal(fs.existsSync(lock), true);
 });
