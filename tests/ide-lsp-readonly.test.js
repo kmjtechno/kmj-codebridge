@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  acceptLspReadOnlyReply,
+  buildLspReadOnlyRequest,
+} from "../src/ide-lsp-readonly.js";
+
+const document = {
+  uri: pathToFileURL(path.resolve("fixture ü.js")).href,
+  version: 4,
+};
+const request = {
+  id: 12,
+  method: "textDocument/references",
+  document,
+  position: { line: 2, character: 5 },
+};
+
+test("read-only LSP frame has a byte-accurate header and fixed params", () => {
+  const { frame, ticket } = buildLspReadOnlyRequest(request);
+  const end = frame.indexOf("\r\n\r\n");
+  const body = frame.subarray(end + 4);
+  assert.equal(
+    frame.subarray(0, end).toString(),
+    `Content-Length: ${body.length}`,
+  );
+  assert.deepEqual(JSON.parse(body), {
+    jsonrpc: "2.0",
+    id: 12,
+    method: "textDocument/references",
+    params: {
+      textDocument: { uri: document.uri },
+      position: request.position,
+      context: { includeDeclaration: true },
+    },
+  });
+  assert.deepEqual(ticket, { id: 12, ...document });
+});
+
+test("rejects edit, command, reverse request and non-file document inputs", () => {
+  for (const method of [
+    "workspace/executeCommand",
+    "textDocument/rename",
+    "workspace/applyEdit",
+  ])
+    assert.throws(
+      () => buildLspReadOnlyRequest({ ...request, method }),
+      /LSP_METHOD_DENIED/,
+    );
+  for (const uri of [
+    "https://example.com/file",
+    "file://remote/share",
+    `${document.uri}?x=1`,
+    "file:///tmp/../fixture.js",
+  ])
+    assert.throws(
+      () =>
+        buildLspReadOnlyRequest({ ...request, document: { ...document, uri } }),
+      /LSP_DOCUMENT_UNVERIFIED/,
+    );
+  assert.throws(
+    () =>
+      buildLspReadOnlyRequest({
+        ...request,
+        position: { line: -1, character: 0 },
+      }),
+    /LSP_POSITION_INVALID/,
+  );
+});
+
+test("accepts only correlated replies for the same freshly authorized version", () => {
+  const { ticket } = buildLspReadOnlyRequest(request);
+  const reply = { jsonrpc: "2.0", id: 12, result: [] };
+  assert.deepEqual(acceptLspReadOnlyReply(ticket, reply, document), []);
+  assert.throws(
+    () => acceptLspReadOnlyReply(ticket, reply, { ...document, version: 5 }),
+    /LSP_DOCUMENT_STALE/,
+  );
+  for (const invalid of [
+    { ...reply, id: 13 },
+    { ...reply, method: "workspace/applyEdit" },
+    { ...reply, error: {} },
+  ])
+    assert.throws(
+      () => acceptLspReadOnlyReply(ticket, invalid, document),
+      /LSP_RESPONSE_UNVERIFIED/,
+    );
+});
