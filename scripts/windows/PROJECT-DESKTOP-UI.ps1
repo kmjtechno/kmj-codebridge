@@ -243,7 +243,9 @@ public static class KMJDesktopNative {
         try{$target=ApprovedAppWindow $approved $session}
         catch{
             $reason=$_.Exception.Message
-            if(!$RecoverForeground -or $reason -notin @('DESKTOP_APPROVED_WINDOW_NOT_UNIQUE','DESKTOP_WINDOW_NOT_VISIBLE')){throw}
+            # Recovery is opt-in for Inspect/Capture only. A different foreground
+            # app must not block a uniquely authorized Studio app window.
+            if(!$RecoverForeground -or $reason -notin @('DESKTOP_APPROVED_WINDOW_NOT_UNIQUE','DESKTOP_WINDOW_NOT_VISIBLE','DESKTOP_FOREGROUND_NOT_APPROVED_TARGET')){throw}
             $target=FocusApprovedWindow $approved $session
         }
     }
