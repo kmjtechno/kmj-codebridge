@@ -63,9 +63,12 @@ bool same(const ProcessIdentity& a, const ProcessIdentity& b) {
   return a.pid == b.pid && a.creation_time == b.creation_time &&
          a.creation_time != 0 && a.session == b.session &&
          !a.image.empty() && !b.image.empty() && !a.owner_sid.empty() &&
-         a.owner_sid == b.owner_sid &&
-         CompareStringOrdinal(a.image.c_str(), -1, b.image.c_str(), -1, TRUE)
-             == CSTR_EQUAL;
+         a.owner_sid == b.owner_sid && a.image.size() == b.image.size() &&
+         a.image.size() <= 32768 &&
+         b.image.find(L'\0') == std::wstring::npos &&
+         CompareStringOrdinal(a.image.c_str(), static_cast<int>(a.image.size()),
+                              b.image.c_str(), static_cast<int>(b.image.size()),
+                              TRUE) == CSTR_EQUAL;
 }
 }  // namespace
 
