@@ -26,8 +26,14 @@ function requireDigest(value) {
     throw new Error("WINDOWS_NATIVE_JOURNAL_DIGEST_INVALID");
 }
 
-function quote(value) {
-  return "'" + value.replaceAll("'", "''") + "'";
+// Treat every path as data, including PowerShell's typographic quotes.
+// The ASCII base64 alphabet cannot change the surrounding script grammar.
+function encodedPath(value) {
+  return (
+    "[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" +
+    Buffer.from(value, "utf16le").toString("base64") +
+    "'))"
+  );
 }
 
 // Build a small encoded command, not the full script: UTF-16 base64 of the
@@ -54,10 +60,10 @@ export function buildWindowsNativeJournalFlushCommand(
     "$ProgressPreference='SilentlyContinue'",
     "$root=[IO.Path]::Combine([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles),'KMJ-CodeBridge-SignedUpdate')",
     "if($root -cne " +
-      quote(privateRoot) +
+      encodedPath(privateRoot) +
       "){throw 'WINDOWS_NATIVE_JOURNAL_ROOT_MISMATCH'}",
     "$f=[IO.File]::Open(" +
-      quote(SCRIPT) +
+      encodedPath(SCRIPT) +
       ",[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)",
     "try{",
     "if($f.Length -lt 1 -or $f.Length -gt 20000){throw 'WINDOWS_NATIVE_JOURNAL_HELPER_SIZE'}",
