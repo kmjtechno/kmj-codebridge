@@ -167,7 +167,10 @@ test("transaction commits actual journal before activation and resume", async (t
   // record retains its SHA while the accepted sequence is active.
   assert.equal(Object.hasOwn(read().row, "candidate"), false);
   const journal = fs
-    .readFileSync(path.join(options.privateRoot, "update-journal.jsonl"), "utf8")
+    .readFileSync(
+      path.join(options.privateRoot, "update-journal.jsonl"),
+      "utf8",
+    )
     .trimEnd()
     .split("\n")
     .map((line) => parseWindowsUpdateJournal(JSON.parse(line)));
