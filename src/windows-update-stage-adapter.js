@@ -2,11 +2,22 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   inspectWindowsSignedFeed,
+  prepareWindowsNativeSignedPair,
+  stageWindowsNativeSignedOfflineRuntime,
   stageWindowsSignedOfflineRuntime,
   stageWindowsSignedRuntime,
 } from "./windows-signed-feed.js";
-import { withWindowsUpdateLock } from "./windows-update-lock.js";
+import {
+  assertWindowsUpdateLockHeld,
+  withWindowsUpdateLock,
+} from "./windows-update-lock.js";
 import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
+import { stageWindowsNativePairUnderLock } from "./windows-native-pair-stage.js";
+import {
+  flushWindowsJournalSnapshot,
+  inspectWindowsNativeWorkspace,
+  inspectWindowsNativeCandidate,
+} from "./windows-native-journal-flush.js";
 
 function workspaceChild(root, name) {
   const child = path.join(root, name);
@@ -62,14 +73,84 @@ export async function prepareJournalBoundWindowsOfflineStage(
   return prepareJournalBoundStage(privateRoot, loadTrustedContext, true);
 }
 
+// Owner-local native staging entrypoint. The trusted caller still independently
+// admits the installed Node/npm distribution and authenticated process health.
+// Native ACLs are checked before staging and the signed candidate is inspected
+// again while the same exclusive journal lock is held. No process activation.
+export async function prepareNativeJournalBoundWindowsOfflineStage(
+  privateRoot,
+  loadTrustedContext,
+) {
+  inspectWindowsNativeWorkspace(privateRoot);
+  return prepareJournalBoundStage(privateRoot, loadTrustedContext, true, true);
+}
+
+// Used by the owner-local transaction adapter after taking the SAME lock.
+// A path, a stale directory or a fabricated object cannot authorize staging.
+export async function prepareNativeJournalBoundWindowsOfflineStageUnderLock(
+  privateRoot,
+  loadTrustedContext,
+  capability,
+) {
+  assertWindowsUpdateLockHeld(privateRoot, capability);
+  inspectWindowsNativeWorkspace(privateRoot);
+  return prepareJournalBoundStage(
+    privateRoot,
+    loadTrustedContext,
+    true,
+    true,
+    capability,
+  );
+}
+
+// Complete signed component staging for the future native transaction
+// adapter. Keep legacy runtime-only callers unchanged. No activation.
+export async function prepareNativeWindowsPairAndRuntimeUnderLock(
+  privateRoot,
+  loadTrustedContext,
+  capability,
+) {
+  assertWindowsUpdateLockHeld(privateRoot, capability);
+  inspectWindowsNativeWorkspace(privateRoot);
+  return prepareJournalBoundStage(
+    privateRoot,
+    loadTrustedContext,
+    true,
+    true,
+    capability,
+    true,
+  );
+}
+
+// The source-only form is also useful to local callers composing a single
+// transaction. It never asserts native ACL or runtime preflight evidence.
+export async function prepareJournalBoundWindowsStageUnderLock(
+  privateRoot,
+  loadTrustedContext,
+  capability,
+) {
+  assertWindowsUpdateLockHeld(privateRoot, capability);
+  return prepareJournalBoundStage(
+    privateRoot,
+    loadTrustedContext,
+    false,
+    false,
+    capability,
+  );
+}
+
 async function prepareJournalBoundStage(
   privateRoot,
   loadTrustedContext,
   offline,
+  native = false,
+  heldCapability,
+  nativePair = false,
 ) {
   if (typeof loadTrustedContext !== "function")
     throw new Error("WINDOWS_UPDATE_TRUSTED_STATE_LOADER_REQUIRED");
-  return withWindowsUpdateLock(privateRoot, async () => {
+  const run = async (capability) => {
+    assertWindowsUpdateLockHeld(privateRoot, capability);
     const downloads = workspaceChild(privateRoot, "downloads");
     const stages = workspaceChild(privateRoot, "stages");
     if (offline) workspaceChild(privateRoot, "npm-cache");
@@ -77,6 +158,7 @@ async function prepareJournalBoundStage(
     const row = before.row;
     if (row.state !== "READY")
       throw new Error("WINDOWS_UPDATE_JOURNAL_RECONCILIATION_REQUIRED");
+    if (native) inspectWindowsNativeWorkspace(privateRoot);
     const context = await loadTrustedContext();
     const health = context?.health;
     if (
@@ -97,6 +179,7 @@ async function prepareJournalBoundStage(
     )
       throw new Error("WINDOWS_UPDATE_JOURNAL_HEALTH_MISMATCH");
     const unchanged = () => {
+      assertWindowsUpdateLockHeld(privateRoot, capability);
       const observed = readWindowsUpdateJournalFile(privateRoot);
       if (observed.sha256 !== before.sha256)
         throw new Error("WINDOWS_UPDATE_JOURNAL_CHANGED");
@@ -121,6 +204,10 @@ async function prepareJournalBoundStage(
         activationAttempted: false,
       };
     }
+    if (native) {
+      flushWindowsJournalSnapshot(privateRoot, before.sha256);
+      unchanged();
+    }
     const options = {
       trustedPublicKeyPem: context.trustedPublicKeyPem,
       accepted: row.active,
@@ -130,19 +217,68 @@ async function prepareJournalBoundStage(
     unchanged();
     let staged = plan;
     if (plan.state !== "CURRENT_ACCEPTED_REVISION") {
-      staged = offline
-        ? await stageWindowsSignedOfflineRuntime(options, plan, privateRoot)
-        : await stageWindowsSignedRuntime(options, plan, downloads, stages);
+      if (native) {
+        staged = await stageWindowsNativeSignedOfflineRuntime(
+          options,
+          plan,
+          privateRoot,
+        );
+      } else {
+        staged = offline
+          ? await stageWindowsSignedOfflineRuntime(options, plan, privateRoot)
+          : await stageWindowsSignedRuntime(options, plan, downloads, stages);
+      }
     }
     unchanged();
+    let nativeStage = {};
+    let pairStage = {};
+    if (native && plan.state === "NEW_SIGNED_RELEASE_CANDIDATE") {
+      const candidateName = path.basename(staged.stage ?? "");
+      if (
+        staged.stage !== path.join(stages, candidateName) ||
+        !candidateName.startsWith("candidate-" + plan.revision + "-") ||
+        staged.revision !== plan.revision ||
+        staged.sequence !== plan.sequence ||
+        staged.archiveVerified !== true ||
+        staged.postInstallSourceVerified !== true ||
+        staged.dependencyInventoryVerified !== true ||
+        staged.dependencyContentVerified !== true ||
+        staged.runtimeImportsVerified !== true ||
+        staged.protectedStageVerified !== true
+      )
+        throw new Error("WINDOWS_NATIVE_STAGE_CONTENT_UNVERIFIED");
+      nativeStage = inspectWindowsNativeCandidate(privateRoot, candidateName);
+      if (nativePair) {
+        const pair = await prepareWindowsNativeSignedPair(
+          options,
+          plan,
+          downloads,
+        );
+        unchanged();
+        pairStage = stageWindowsNativePairUnderLock(
+          privateRoot,
+          capability,
+          plan,
+          pair,
+          options.trustedPublicKeyPem,
+        );
+        unchanged();
+      }
+      flushWindowsJournalSnapshot(privateRoot, before.sha256);
+      unchanged();
+    }
     return {
       ...staged,
+      ...nativeStage,
+      ...pairStage,
       journalSnapshotSha256: before.sha256,
       journalScopeMatched: true,
       journalDurabilityVerified: false,
-      protectedStageVerified: false,
+      protectedStageVerified: nativeStage.stageAclSnapshotVerified === true,
       runtimePreflightVerified: false,
       activationAttempted: false,
     };
-  });
+  };
+  if (heldCapability !== undefined) return run(heldCapability);
+  return withWindowsUpdateLock(privateRoot, run);
 }

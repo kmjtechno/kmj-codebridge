@@ -4,9 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { generateKeyPairSync } from "node:crypto";
+import { withWindowsUpdateLock } from "../src/windows-update-lock.js";
 import {
   prepareJournalBoundWindowsOfflineStage,
   prepareJournalBoundWindowsStage,
+  prepareJournalBoundWindowsStageUnderLock,
   prepareLockedWindowsStage,
 } from "../src/windows-update-stage-adapter.js";
 import {
@@ -265,4 +267,30 @@ test("authenticated busy staging defers without a sticky lock or cache mutation"
     assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
     assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
   }
+});
+
+test("staging under outer transaction lock does not acquire or release it twice", async (t) => {
+  const { root, file } = journalFixture(t);
+  const original = fs.readFileSync(file);
+  const lock = path.join(root, "update-transaction.lock");
+  await withWindowsUpdateLock(root, async (capability) => {
+    const result = await prepareJournalBoundWindowsStageUnderLock(
+      root,
+      () => ({ health: { ...health, queuedJobs: 1 } }),
+      capability,
+    );
+    assert.equal(result.state, "DEFERRED_QUEUED_JOBS");
+    assert.equal(result.activationAttempted, false);
+    assert.ok(fs.existsSync(lock));
+    await assert.rejects(
+      prepareJournalBoundWindowsStageUnderLock(
+        root,
+        () => assert.fail("fabricated capability"),
+        {},
+      ),
+      /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+    );
+  });
+  assert.equal(fs.existsSync(lock), false);
+  assert.deepEqual(fs.readFileSync(file), original);
 });

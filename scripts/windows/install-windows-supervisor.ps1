@@ -21,7 +21,10 @@ param(
   [Parameter(Mandatory)][string]$BackupRoot,
   [Parameter(Mandatory)][string]$ServiceAccount,
   [string]$TaskName = 'KMJ-CodeBridge-Supervisor',
-  [switch]$Apply
+  [switch]$Apply,
+  # Universal current-owner legacy listener. Existing explicit service-account
+  # S4U preparation remains compatible with older pinned recovery scripts.
+  [switch]$InteractiveOwner
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -63,6 +66,18 @@ if ($TaskName -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$') { throw 'Invalid Tas
 if ($ServiceAccount.Length -gt 64 -or $ServiceAccount -notmatch '^[A-Za-z0-9_.\\-]+(?: [A-Za-z0-9_.\\-]+)*$') { throw 'Invalid ServiceAccount.' }
 foreach ($required in @($SupervisorConfig, $AgentConfig, (Join-Path $RuntimeDir 'src\cli.js'))) {
   if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing required file: $required" }
+}
+if ($InteractiveOwner) {
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $configuredSid = ([Security.Principal.NTAccount]::new($ServiceAccount)).Translate(
+    [Security.Principal.SecurityIdentifier]
+  ).Value
+  if ($configuredSid -cne $identity.User.Value) {
+    throw 'SUPERVISOR_INTERACTIVE_OWNER_MISMATCH'
+  }
+  if (-not [Environment]::UserInteractive) {
+    throw 'SUPERVISOR_INTERACTIVE_SESSION_REQUIRED'
+  }
 }
 $node = (Get-Command node.exe -ErrorAction Stop).Source
 $nodeMajor = [int]((& $node --version).TrimStart('v').Split('.')[0])
@@ -168,10 +183,18 @@ $manifest.taskExe = $node
 $manifest.taskArgs = $taskArgs
 Write-Manifest $manifestPath $manifest
 $action = New-ScheduledTaskAction -Execute $node -Argument $taskArgs -WorkingDirectory $RuntimeDir
-$principal = New-ScheduledTaskPrincipal -UserId $ServiceAccount -LogonType S4U -RunLevel Limited
-# A persistent agent must recover after reboot and transient failures. This
-# task remains DISABLED after preparation; activation is a distinct step.
-$trigger = New-ScheduledTaskTrigger -AtStartup
+# Node's legacy pipe listener may deny access across logon sessions.
+# InteractiveOwner explicitly binds to the current authenticated owner on
+# any Windows host, never elevates the listener and starts only at sign-in.
+# Keep existing S4U callers compatible; this is not native SCM V2.
+if ($InteractiveOwner) {
+  $principal = New-ScheduledTaskPrincipal -UserId $ServiceAccount -LogonType Interactive -RunLevel Limited
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $ServiceAccount
+} else {
+  $principal = New-ScheduledTaskPrincipal -UserId $ServiceAccount -LogonType S4U -RunLevel Limited
+  $trigger = New-ScheduledTaskTrigger -AtStartup
+}
+# Task remains DISABLED; activation is a distinct guarded step.
 # Register already disabled. Registering an enabled startup task and then
 # calling Disable-ScheduledTask leaves a window in which it can run.
 $settings = New-ScheduledTaskSettingsSet -Disable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval ([TimeSpan]::FromMinutes(1)) -StartWhenAvailable
@@ -184,6 +207,37 @@ $preparedTask = @(Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorActi
 if ($preparedTask.Count -ne 1 -or $preparedTask[0].Settings.Enabled -ne $false -or
     [string]$preparedTask[0].State -cne 'Disabled') {
   throw 'SUPERVISOR_DISABLED_TASK_READBACK_FAILED'
+}
+if ($InteractiveOwner) {
+  $actualPrincipal = $preparedTask[0].Principal
+  $actualSid = if ($actualPrincipal.UserId -match '^S-1-') {
+    ([Security.Principal.SecurityIdentifier]::new($actualPrincipal.UserId)).Value
+  } else {
+    ([Security.Principal.NTAccount]::new($actualPrincipal.UserId)).Translate(
+      [Security.Principal.SecurityIdentifier]
+    ).Value
+  }
+  if ($actualSid -cne $identity.User.Value -or
+      $actualPrincipal.LogonType -ne 'Interactive' -or
+      $actualPrincipal.RunLevel -ne 'Limited') {
+    throw 'SUPERVISOR_INTERACTIVE_PRINCIPAL_READBACK_FAILED'
+  }
+  $logonTriggers = @($preparedTask[0].Triggers)
+  if ($logonTriggers.Count -ne 1 -or
+      $logonTriggers[0].CimClass.CimClassName -ne 'MSFT_TaskLogonTrigger') {
+    throw 'SUPERVISOR_INTERACTIVE_TRIGGER_READBACK_FAILED'
+  }
+  $triggerUser = [string]$logonTriggers[0].UserId
+  $triggerSid = if ($triggerUser -match '^S-1-') {
+    ([Security.Principal.SecurityIdentifier]::new($triggerUser)).Value
+  } else {
+    ([Security.Principal.NTAccount]::new($triggerUser)).Translate(
+      [Security.Principal.SecurityIdentifier]
+    ).Value
+  }
+  if ($triggerSid -cne $identity.User.Value) {
+    throw 'SUPERVISOR_INTERACTIVE_TRIGGER_OWNER_MISMATCH'
+  }
 }
 $preparedActions = @($preparedTask[0].Actions)
 if ($preparedActions.Count -ne 1 -or
