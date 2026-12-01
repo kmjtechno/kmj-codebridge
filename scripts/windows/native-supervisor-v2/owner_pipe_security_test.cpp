@@ -1,4 +1,5 @@
 #include "owner_pipe_security.hpp"
+#include "owner_pipe_transport.hpp"
 #include <sddl.h>
 #include <iostream>
 #include <stdexcept>
@@ -72,6 +73,37 @@ void verify_real_pipe() {
     require(GetNamedPipeServerProcessId(client.get(), &server_pid) != FALSE);
     require(client_pid == GetCurrentProcessId() &&
             server_pid == GetCurrentProcessId());
+    const std::vector<std::uint8_t> request{1, 2, 3, 4};
+    write_owner_frame(client.get(), request, 3000);
+    require(read_owner_frame(server.get(), 3000) == request);
+    DWORD session = 0;
+    require(ProcessIdToSessionId(GetCurrentProcessId(), &session) != FALSE);
+    // Windows hosted CI can run in session 0. Test the pipe framing there
+    // without treating a service session as an admitted interactive owner.
+    if (session != 0) {
+      require_owner_pipe_peer(server.get(), owner, session);
+      bool wrong_owner_rejected = false;
+      try {
+        require_owner_pipe_peer(server.get(), L"S-1-5-21-1-2-3-4", session);
+      } catch (const std::runtime_error&) { wrong_owner_rejected = true; }
+      require(wrong_owner_rejected);
+      HANDLE impersonated = nullptr;
+      require(!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &impersonated));
+      require(GetLastError() == ERROR_NO_TOKEN);
+    }
+    const std::vector<std::uint8_t> response{5, 6, 7};
+    write_owner_frame(server.get(), response, 3000);
+    require(read_owner_frame(client.get(), 3000) == response);
+    Handle stop(CreateEventW(nullptr, TRUE, TRUE, nullptr));
+    require(stop.get() != nullptr);
+    bool stopped = false;
+    try { read_owner_frame(server.get(), 3000, stop.get()); }
+    catch (const std::runtime_error&) { stopped = true; }
+    require(stopped);
+    bool timed_out = false;
+    try { read_owner_frame(server.get(), 50); }
+    catch (const std::runtime_error&) { timed_out = true; }
+    require(timed_out);
     bool duplicate_rejected = false;
     try { Handle duplicate(create_owner_pipe(name, owner)); }
     catch (const std::runtime_error&) { duplicate_rejected = true; }
