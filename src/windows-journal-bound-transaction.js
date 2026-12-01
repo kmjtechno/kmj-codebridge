@@ -78,6 +78,9 @@ export async function runWindowsJournalBoundTransaction({
   // Independently admit the existing protected root before creating a lock.
   const initial = await verify(readWindowsUpdateJournalFile(privateRoot));
   return runWindowsUpdateTransaction({
+    // This journal-bound native entrypoint must never accept a runtime-only
+    // activation as a complete signed Supervisor + runtime V2 release.
+    nativePairRequired: true,
     withExclusiveLock: (operation) =>
       withWindowsUpdateLock(privateRoot, async () => {
         snapshot = await verify(readWindowsUpdateJournalFile(privateRoot));
