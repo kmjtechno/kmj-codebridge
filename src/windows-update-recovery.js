@@ -4,6 +4,20 @@ function sameRelease(left, right) {
   return left?.revision === right.revision && left?.sequence === right.sequence;
 }
 
+// Native V2 recovery may finalize an already-reserved pair only when BOTH
+// actual image identities still bind to the same Elite-signed pair manifest.
+// Old runtime-only journal entries remain recognizable, never upgraded into
+// a native-pair receipt by assumption.
+export function nativePairHealthMatches(evidence, candidate) {
+  if (!candidate?.nativePairManifestSha256) return true;
+  return (
+    evidence?.nativePairManifestSha256 === candidate.nativePairManifestSha256 &&
+    evidence.nativeSupervisorProcessIdentityVerified === true &&
+    evidence.nativeRuntimeProcessIdentityVerified === true &&
+    evidence.nativeOwnerControlFileIdentityVerified === true
+  );
+}
+
 // This local recovery classifier never clears a sticky lock, advances a
 // watermark, resumes jobs, starts a process or writes a journal. A fresh
 // native process/health observation must be supplied independently of the
@@ -52,7 +66,8 @@ export function classifyWindowsUpdateRecovery(value, evidence) {
     evidence.manifestSha256 !== journal.candidate.manifestSha256 ||
     evidence.archiveSha256 !== journal.candidate.archiveSha256 ||
     evidence.archiveBytes !== journal.candidate.archiveBytes ||
-    evidence.signedArtifactIdentityVerified !== true
+    evidence.signedArtifactIdentityVerified !== true ||
+    !nativePairHealthMatches(evidence, journal.candidate)
   )
     return result("PENDING_CANDIDATE_IDENTITY_UNVERIFIED");
   return result("PENDING_CANDIDATE_HEALTH_OBSERVED");
