@@ -1,0 +1,52 @@
+# Windows Supervisor V2 — native replacement
+
+Target P520 Windows 10 build 19045, without requiring Windows 11 or a
+new managed runtime. C++20, MSVC/Win32 Service Control Manager, static
+MSVC runtime, CMake and native tests; no new paid dependency.
+
+The source implements the single-flight manual/timer update loop and
+fixed-name SCM host. A busy signed transaction is never cancelled by
+a duplicate request or normal stop. Ambiguous outcomes fence future
+ticks. SCM status tracks start, stop and shutdown; an accepted custom
+control 128 is only a request, not an activation receipt.
+
+The production transaction adapter must be linked into the executable
+from reviewed fixed source. No caller-selected executable or script
+is admitted. Service registration and executable entry point are not
+provided until that adapter, installation ACL and signed artifacts
+are ready. The existing Windows agent and Supervisor are unchanged.
+
+## Replacement architecture
+
+- Session 0: least-privilege native SCM coordinator, owner-only service
+  control and crash recovery. Separate protected updater identity as
+  needed for machine state. No interactive desktop or generic root
+  terminal.
+- Owner interactive session: enrolled CodeBridge runtime and desktop
+  worker. Same-session screenshot, UI automation and hardware controls,
+  with authenticated, scoped local IPC and explicit enrollment.
+- Signed updater: reuse Elite trust keys, existing signed archive,
+  monotonic journal, cooperative drain and authenticated gateway
+  health. One transaction for manual and automatic triggers.
+- Activation: independently verified immutable runtime and Supervisor
+  slots; close admission, retain known-good pair, verify exact native
+  process handles and launch identity, then activate and verify both.
+  The supervisor must not overwrite its running executable.
+- Recovery: recover the protected pending journal before accepting
+  new work. Never reset the watermark or clear an ambiguous lock.
+  An update is live only after verified reconnect and rollback evidence.
+
+## Acceptance
+
+Build and execute the native unit tests on Windows and Ubuntu in
+existing CI. The Windows build includes actual SCM APIs, but the
+fixture does not register a service or stop any real agent.
+Before replacing the old Supervisor, validate a real signed candidate,
+service/interactive session IPC, owner-only manual control ACL, startup
+after reboot, crash recovery, signed dual-component update, failure
+rollback and P520 device reconnect. Windows 10 OS security servicing
+remains the operator's responsibility.
+
+Current status: native lifecycle and SCM source implemented; production
+signed adapter, installer, interactive worker and physical acceptance
+remain open. No installed runtime has changed.
