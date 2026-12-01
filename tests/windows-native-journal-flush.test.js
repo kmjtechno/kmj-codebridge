@@ -204,7 +204,9 @@ test(
       { timeout: 30000, encoding: "utf8", maxBuffer: 8192 },
     );
     if (result.status === 77 && !process.env.CI) {
-      t.skip("Native protected fixture requires an elevated local test session");
+      t.skip(
+        "Native protected fixture requires an elevated local test session",
+      );
       return;
     }
     assert.equal(result.status, 0, result.stderr);
