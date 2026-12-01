@@ -34,6 +34,7 @@ const health = {
   admissionClosed: true,
   admissionOpen: false,
   activeJobs: 0,
+  queuedJobs: 0,
 };
 
 function assertObservation(row, evidence, state) {
@@ -83,6 +84,13 @@ test("candidate recovery requires exact signed artifact and closed admission", (
     { admissionOpen: null },
     { admissionOpen: 0 },
     { activeJobs: 1 },
+    { activeJobs: undefined },
+    { queuedJobs: 1 },
+    { queuedJobs: undefined },
+    { queuedJobs: null },
+    { queuedJobs: -1 },
+    { queuedJobs: 0.5 },
+    { queuedJobs: "0" },
   ])
     assertObservation(
       pending,
