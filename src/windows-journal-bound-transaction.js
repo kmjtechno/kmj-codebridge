@@ -13,13 +13,16 @@ function reject() {
   throw new Error("WINDOWS_UPDATE_NATIVE_JOURNAL_UNVERIFIED");
 }
 
-function candidateOf(plan) {
+function candidateOf(plan, nativePair) {
   return {
     sequence: plan.sequence,
     revision: plan.revision,
     archiveSha256: plan.archiveSha256,
     manifestSha256: plan.manifestSha256,
     archiveBytes: plan.archiveBytes,
+    ...(nativePair?.nativePairManifestSha256
+      ? { nativePairManifestSha256: nativePair.nativePairManifestSha256 }
+      : {}),
   };
 }
 
@@ -103,7 +106,7 @@ export async function runWindowsJournalBoundTransaction({
     inspectSignedFeed: (baseline) => native.inspectSignedFeed(baseline),
     prepareVerifiedCandidate: (plan) => native.prepareVerifiedCandidate(plan),
     drainJobs: () => native.drainJobs(),
-    reserveSequence: async (baseline, plan) => {
+    reserveSequence: async (baseline, plan, nativePair) => {
       const { row } = await unchanged();
       if (
         baseline.device !== device ||
@@ -112,7 +115,8 @@ export async function runWindowsJournalBoundTransaction({
         baseline.revision !== row.active.revision
       )
         reject();
-      const candidate = candidateOf(plan);
+      const candidate = candidateOf(plan, nativePair);
+      if (!nativePair?.nativePairManifestSha256) reject();
       await append(reserveWindowsUpdateJournal(row, candidate));
       return {
         ...candidate,
@@ -125,10 +129,11 @@ export async function runWindowsJournalBoundTransaction({
     },
     activatePreparedCandidate: (plan) => native.activatePreparedCandidate(plan),
     restoreKnownGood: (baseline) => native.restoreKnownGood(baseline),
-    recordOutcome: async (plan, outcome) => {
+    recordOutcome: async (plan, outcome, nativePair) => {
       const { row } = await unchanged();
-      const candidate = candidateOf(plan);
+      const candidate = candidateOf(plan, nativePair);
       if (
+        !nativePair?.nativePairManifestSha256 ||
         row.state !== "PENDING" ||
         Object.keys(candidate).some(
           (key) => candidate[key] !== row.candidate[key],
