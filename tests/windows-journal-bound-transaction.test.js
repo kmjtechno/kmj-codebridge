@@ -37,6 +37,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
     archiveBytes: 2048,
   };
   const calls = [];
+  let expectedRollback = rollback;
   let active = baseline.active;
   let closed = false;
   const token = "12345678-1234-1234-1234-123456789abc";
@@ -133,7 +134,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       calls.push("resume");
       assert.equal(read().sha256, sha256);
       assert.equal(read().records, 3);
-      assert.equal(row.state, rollback ? "ROLLED_BACK" : "READY");
+      assert.equal(row.state, expectedRollback ? "ROLLED_BACK" : "READY");
       closed = false;
       return {
         ...active,
@@ -149,6 +150,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
     calls,
     read,
     lock: path.join(privateRoot, "update-transaction.lock"),
+    expectRollback: () => { expectedRollback = true; },
   };
 }
 
@@ -230,7 +232,8 @@ test("native pair staging without verified ACL, bytes or exact release cannot dr
 });
 
 test("unverified native Supervisor process after activation rolls back", async (t) => {
-  const { options, calls, read } = fixture(t);
+  const { options, calls, read, expectRollback } = fixture(t);
+  expectRollback();
   const original = options.native.readHealth;
   let reads = 0;
   options.native.readHealth = async () => {
