@@ -28,8 +28,11 @@ test("read-only desktop inspection requires a unique owner-session executable wi
 test("capture retains no-input and private local-only evidence boundaries", () => {
   assert.match(
     source,
-    /\$again=ApprovedAppWindow \$Path \(AssertInteractive\)/,
+    /\$again=VerifyApprovedHandle \$Target.Handle \$Path \(AssertInteractive\)/,
   );
+  assert.match(source, /\$again.Handle -eq \$Target.Handle/);
+  assert.match(source, /\$again.Pid -eq \$Target.Pid/);
+  assert.match(source, /\$again.Started -eq \$Target.Started/);
   assert.match(source, /DESKTOP_CAPTURE=LOCAL_PNG_ONLY/);
   assert.match(source, /DESKTOP_SCREENSHOT_TRANSFER=NOT_ATTEMPTED/);
   assert.match(source, /DESKTOP_EVIDENCE_RETENTION_LIMIT/);
