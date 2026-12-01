@@ -29,8 +29,9 @@ test("Windows PowerShell 5.1 accepts universal recovery syntax", {
   const result = spawnSync(
     "powershell.exe",
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-      "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($args[0],[ref]$t,[ref]$e);if($e.Count -gt 0){exit 1}",
-      filename],
+      "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" +
+        filename.replace(/'/g, "''") +
+        "',[ref]$t,[ref]$e);if($e.Count -gt 0){exit 1}"],
     { encoding: "utf8", timeout: 30000, windowsHide: true },
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);

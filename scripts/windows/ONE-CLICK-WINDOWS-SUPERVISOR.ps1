@@ -166,8 +166,22 @@ try {
   # No secrets are read or printed here. This is only a TCP-free, local
   # named pipe transport check; the connected agent must attest HMAC
   # using its existing enrolled credential.
-  $pipe=[IO.Pipes.NamedPipeClientStream]::new('.',$scope.Pipe,[IO.Pipes.PipeDirection]::InOut)
-  try { $pipe.Connect(3000) } finally { $pipe.Dispose() }
+  $connected=$false
+  for($attempt=0;$attempt -lt 8;$attempt++) {
+    $pipe=[IO.Pipes.NamedPipeClientStream]::new('.',$scope.Pipe,[IO.Pipes.PipeDirection]::InOut)
+    try {
+      $pipe.Connect(1000)
+      $connected=$true
+      break
+    } catch [System.TimeoutException] {
+      Start-Sleep -Milliseconds 500
+    } catch [System.UnauthorizedAccessException] {
+      throw 'OWNER_PIPE_ACL_DENIED'
+    } catch [System.IO.IOException] {
+      Start-Sleep -Milliseconds 500
+    } finally { $pipe.Dispose() }
+  }
+  Need $connected 'OWNER_PIPE_UNAVAILABLE'
   Write-Output 'ONE_CLICK_WINDOWS_SUPERVISOR=LOCAL_PIPE_PASS'
   Write-Output 'AGENT_HMAC_RPC=VERIFY_INDEPENDENTLY'
   Write-Output 'NATIVE_V2_SIGNED_INSTALL=NOT_CLAIMED'
