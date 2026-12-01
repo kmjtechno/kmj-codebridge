@@ -41,7 +41,8 @@ export function classifyWindowsUpdateRecovery(value, evidence) {
   if (
     evidence.admissionClosed !== true ||
     evidence.admissionOpen !== false ||
-    evidence.activeJobs !== 0
+    evidence.activeJobs !== 0 ||
+    evidence.queuedJobs !== 0
   )
     return result("PENDING_ADMISSION_UNVERIFIED");
   if (active) return result("PENDING_PREVIOUS_RUNTIME_OBSERVED");
