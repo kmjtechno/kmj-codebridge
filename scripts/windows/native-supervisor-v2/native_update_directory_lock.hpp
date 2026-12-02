@@ -36,7 +36,20 @@ class NativeUpdateDirectoryLock final {
   // This is only custody/signature evidence, not SCM or activation authority.
   NativeJournalSignedCandidateResult observe_signed_pending_stage(
       std::span<const std::uint8_t,32> owner_public_key) noexcept;
+  // Verify a proposed native-pair reservation BEFORE any journal mutation.
+  // The actual protected journal must equal expected_ready byte-for-byte;
+  // candidate fields must form one canonical, monotonic PENDING row and the
+  // fixed staged files must match the pinned signature. This is observation
+  // only: no append, owner authorization, install authority or activation.
+  NativeJournalSignedCandidateResult observe_signed_reservation(
+      std::string_view expected_ready, std::string_view device,
+      std::string_view project, const NativeJournalReservationCandidate& candidate,
+      std::span<const std::uint8_t,32> owner_public_key) noexcept;
  private:
+  NativeJournalSignedCandidateResult observe_signed_stage_for_ledger(
+      std::string_view expected_disk_journal,
+      const NativeJournalLedgerObservation& proposed_pending,
+      std::span<const std::uint8_t,32> owner_public_key) noexcept;
   friend struct NativeUpdateDirectoryLockTestAccess;
   NativeUpdateDirectoryLock() = default;
   static std::unique_ptr<NativeUpdateDirectoryLock> acquire_root(
