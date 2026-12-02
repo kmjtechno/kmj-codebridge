@@ -190,6 +190,16 @@ bool validate_native_journal_canonical_state(
     result.state=previous.state;
     result.active_sequence=previous.active.sequence;
     result.highest_accepted_sequence=previous.high;
+    if (previous.state!=NativeJournalState::ready) {
+      result.candidate_sequence=previous.candidate.release.sequence;
+      result.candidate_revision=std::string(
+          previous.candidate.release.revision);
+      result.candidate_archive_sha256=std::string(
+          previous.candidate.archive_sha256);
+      result.candidate_manifest_sha256=std::string(
+          previous.candidate.manifest_sha256);
+      result.candidate_archive_bytes=previous.candidate.archive_bytes;
+    }
     result.records=count;
     result.device=std::string(previous.device);
     result.project=std::string(previous.project);
