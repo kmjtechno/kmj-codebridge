@@ -94,6 +94,10 @@ export async function reconcileWindowsPendingUpdate(adapter) {
         final.freshObservationVerified === true &&
         final.admissionOpen === true &&
         final.admissionClosed === false &&
+        // A restored previous signed pair also needs fresh post-resume
+        // native process identity proof; a rollback acknowledgment alone
+        // never authorizes resumed work on an unknown Supervisor image.
+        nativePairHealthMatches(final, active) &&
         (!activated || candidateIdentity(final, row.candidate)),
     );
     return {
