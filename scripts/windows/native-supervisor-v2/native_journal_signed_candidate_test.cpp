@@ -38,15 +38,24 @@ int main() {
     ledger.candidate_revision=std::string(40,'b');
     ledger.candidate_archive_sha256=std::string(64,'a');
     ledger.candidate_archive_bytes=512;
-    ledger.candidate_manifest_sha256=
+    ledger.candidate_manifest_sha256=std::string(64,'f');
+    ledger.candidate_native_pair_slot="candidate-"+std::string(40,'b')+"-Abc123";
+    ledger.candidate_native_runtime_slot="candidate-"+std::string(40,'b')+"-Def456";
+    ledger.candidate_native_pair_manifest_sha256=
         "9847b218997065f47ecd192cb091b02749eb29d3191ef07691e9fa603ed85d59";
     ledger.canonical_state_transitions_verified=true;
     require(matching_native_journal_candidate_bytes(
         ledger,parsed,view(raw)));
-    ledger.candidate_manifest_sha256[0]='1';
+    const auto pair_hash=ledger.candidate_native_pair_manifest_sha256;
+    ledger.candidate_native_pair_manifest_sha256.clear();
+    ledger.candidate_manifest_sha256=pair_hash;
+    require(!matching_native_journal_candidate_bytes(ledger,parsed,view(raw)));
+    ledger.candidate_manifest_sha256=std::string(64,'f');
+    ledger.candidate_native_pair_manifest_sha256=pair_hash;
+    ledger.candidate_native_pair_manifest_sha256[0]='1';
     require(!matching_native_journal_candidate_bytes(
         ledger,parsed,view(raw)));
-    ledger.candidate_manifest_sha256[0]='9';
+    ledger.candidate_native_pair_manifest_sha256[0]='9';
     ledger.candidate_archive_bytes=513;
     require(!matching_native_journal_candidate_bytes(
         ledger,parsed,view(raw)));
