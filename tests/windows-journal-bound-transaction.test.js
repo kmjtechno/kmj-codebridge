@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { runWindowsJournalBoundTransaction } from "../src/windows-journal-bound-transaction.js";
 import { readWindowsUpdateJournalFile } from "../src/windows-update-journal-storage.js";
+import { assertWindowsUpdateLockHeld } from "../src/windows-update-lock.js";
 import { parseWindowsUpdateJournal } from "../src/windows-update-journal.js";
 
 function fixture(t, { rejectPending = false, rollback = false } = {}) {
@@ -298,4 +299,36 @@ test("post-resume native pair identity drift never returns LIVE success", async 
   assert.deepEqual(calls, ["activate", "resume"]);
   assert.equal(read().row.active.sequence, 43);
   assert.equal(fs.existsSync(lock), true);
+});
+
+test("native pair staging and activation share one real exclusive lock", async (t) => {
+  const { options, calls } = fixture(t);
+  let stagingCapability;
+  const stage = options.native.prepareVerifiedCandidate;
+  options.native.prepareVerifiedCandidate = async (plan, capability) => {
+    assertWindowsUpdateLockHeld(options.privateRoot, capability);
+    stagingCapability = capability;
+    return stage(plan);
+  };
+  const activate = options.native.activatePreparedCandidate;
+  options.native.activatePreparedCandidate = async (
+    plan,
+    pairIdentity,
+    capability,
+  ) => {
+    assert.equal(capability, stagingCapability);
+    assertWindowsUpdateLockHeld(options.privateRoot, capability);
+    assert.deepEqual(pairIdentity, {
+      nativePairManifestSha256: "f".repeat(64),
+      nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
+    });
+    return activate(plan, pairIdentity);
+  };
+  const result = await runWindowsJournalBoundTransaction(options);
+  assert.equal(result.state, "ACTIVATED");
+  assert.deepEqual(calls, ["activate", "resume"]);
+  assert.throws(
+    () => assertWindowsUpdateLockHeld(options.privateRoot, stagingCapability),
+    /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+  );
 });
