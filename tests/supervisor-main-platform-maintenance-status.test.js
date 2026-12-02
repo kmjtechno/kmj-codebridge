@@ -7,9 +7,11 @@ const SERVICE_NAMES = [
   "kmj-elite-health-check.service",
   "kmj-elite-offsite-backup.timer",
   "kmj-elite-health-check.timer",
+  "kmj-v3-dual-local-health.service",
+  "kmj-v3-dual-local-health.timer",
 ];
 
-function harness({ failOne = false } = {}) {
+function harness({ failOne = false, failV3 = false } = {}) {
   const calls = [];
   const started = [];
   const handle = createSupervisorHandler({
@@ -19,7 +21,8 @@ function harness({ failOne = false } = {}) {
       assert.equal(args[0], "show");
       assert.ok(SERVICE_NAMES.includes(args[1]));
       assert.equal(args.at(-1), "--no-pager");
-      if (failOne && args[1] === SERVICE_NAMES[0]) {
+      if ((failOne && args[1] === SERVICE_NAMES[0]) ||
+          (failV3 && args[1] === "kmj-v3-dual-local-health.timer")) {
         throw Error("unavailable");
       }
       const result = args[1] === SERVICE_NAMES[0] ? "exit-code" : "success";
@@ -48,19 +51,34 @@ test("pinned production maintenance inventory is read-only, categorical and not 
     "healthCheck",
     "offsiteBackupTimer",
     "healthCheckTimer",
+    "v3DualLocalBackupService",
+    "v3DualLocalBackupTimer",
   ]);
   assert.equal(response.services.offsiteBackup.result, "exit-code");
   assert.equal(response.services.offsiteBackup.execMainStatus, "255");
   assert.equal(response.services.healthCheck.result, "success");
+  assert.equal(response.services.v3DualLocalBackupService.installed, true);
+  assert.equal(response.services.v3DualLocalBackupTimer.installed, true);
   assert.equal(response.recentBackupVerified, false);
   assert.equal(response.restoreVerified, false);
   assert.equal(response.productionReleaseApprovedByThisCheck, false);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 6);
   assert.deepEqual(started, []);
   assert.doesNotMatch(
     JSON.stringify(response),
     /\/etc\/|\/root\/|\.env|privateKey|PASSWORD|token/i,
   );
+});
+
+test("missing V3 backup timer stays unverified, never inferred from service status", async () => {
+  const { handle, started } = harness({ failV3: true });
+  const { response } = await handle({ op: "main_platform_maintenance_status" });
+  assert.equal(response.services.v3DualLocalBackupService.installed, true);
+  assert.equal(response.services.v3DualLocalBackupTimer.installed, false);
+  assert.equal(response.services.v3DualLocalBackupTimer.result, "unknown");
+  assert.equal(response.recentBackupVerified, false);
+  assert.equal(response.restoreVerified, false);
+  assert.deepEqual(started, []);
 });
 
 test("maintenance status rejects caller-supplied shell, path, unit, variants or approval", async () => {
