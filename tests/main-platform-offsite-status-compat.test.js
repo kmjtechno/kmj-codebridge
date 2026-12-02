@@ -15,6 +15,7 @@ function fixture(
     project = PROJECT,
     writable = true,
     supervisor = true,
+    v3TimerPresent = true,
   } = {},
 ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cb-offsite-status-"));
@@ -57,6 +58,23 @@ function fixture(
                   result: "success",
                   execMainStatus: "0",
                 },
+                v3DualLocalBackupService: {
+                  installed: true,
+                  activeState: "inactive",
+                  result: "success",
+                  execMainStatus: "0",
+                  secretToken: "never-disclose",
+                },
+                ...(v3TimerPresent
+                  ? {
+                      v3DualLocalBackupTimer: {
+                        installed: true,
+                        activeState: "active",
+                        result: "success",
+                        execMainStatus: "0",
+                      },
+                    }
+                  : {}),
               },
               privateKey: "never-disclose",
               recentBackupVerified: true,
@@ -116,6 +134,8 @@ test("existing client lists fixed read-only offsite status on authorized product
   assert.equal(response.backupTimer.activeState, "active");
   assert.equal(response.backupService.result, "success");
   assert.equal(response.healthCheck.installed, true);
+  assert.equal(response.v3BackupService.installed, true);
+  assert.equal(response.v3BackupTimer.activeState, "active");
   assert.equal(response.candidateEncryptedOffsiteVerified, false);
   assert.equal(response.independentRestoreVerified, false);
   assert.equal(response.rollbackVerified, false);
@@ -124,6 +144,21 @@ test("existing client lists fixed read-only offsite status on authorized product
     JSON.stringify(response),
     /never-disclose|privateKey|secretToken|remoteName|\/root\/|\.env/,
   );
+});
+
+test("missing V3 timer on a prior supervisor cannot be promoted to backup proof", async (t) => {
+  const f = fixture(t, { v3TimerPresent: false });
+  const response = await f.dispatch(
+    "run_project_command",
+    f.input({ requestKey: "offsite-v3-readonly-missing-20261202" }),
+    ["execute"],
+  );
+  assert.equal(response.v3BackupTimer.installed, false);
+  assert.equal(response.v3BackupTimer.activeState, "unknown");
+  assert.equal(response.v3BackupTimer.result, "unknown");
+  assert.equal(response.candidateEncryptedOffsiteVerified, false);
+  assert.equal(response.independentRestoreVerified, false);
+  assert.equal(response.productionApprovalChanged, false);
 });
 
 test("offsite compatibility inventory rejects execution overrides and requires execute capability", async (t) => {

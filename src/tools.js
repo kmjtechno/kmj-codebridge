@@ -5127,6 +5127,8 @@ export function createDispatcher(
         const service = state?.services?.offsiteBackup;
         const timer = state?.services?.offsiteBackupTimer;
         const health = state?.services?.healthCheck;
+        const v3Service = state?.services?.v3DualLocalBackupService;
+        const v3Timer = state?.services?.v3DualLocalBackupTimer;
         const safe = (unit) => ({
           installed: unit?.installed === true,
           activeState: ["active", "inactive", "failed"].includes(
@@ -5151,6 +5153,10 @@ export function createDispatcher(
           backupService: safe(service),
           backupTimer: safe(timer),
           healthCheck: safe(health),
+          // Fixed V3 schedule is separate from the legacy offsite timer.
+          // Unknown/missing fields are explicitly unverified, never healthy.
+          v3BackupService: safe(v3Service),
+          v3BackupTimer: safe(v3Timer),
           // Always explicitly distinguish service success from independent
           // proof of the current candidate's encrypted remote recovery.
           candidateEncryptedOffsiteVerified: false,
