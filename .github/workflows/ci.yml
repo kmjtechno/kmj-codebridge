@@ -39,7 +39,10 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    # Windows compiles both native C++ projects and runs the full Node suite.
+    # Hosted runner variance exhausted the 10-minute budget with zero test failures.
+    # Preserve every required test, artifact and failure gate; keep Ubuntu at 10.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 20 || 10 }}
     steps:
       - uses: actions/checkout@v5
         with:
