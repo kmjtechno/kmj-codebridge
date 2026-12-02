@@ -189,6 +189,10 @@ bool valid_native_service_image_acl(
   return seen_admin && seen_system && seen_rx;
 }
 
+bool matches_elevated_native_owner_token(std::wstring_view enrolled) noexcept {
+  return elevated_enrolled_token(enrolled);
+}
+
 // The OS does not promise a trailing separator for FOLDERID_ProgramFiles.
 // Canonicalize the trusted known-folder result, never a caller-selected path,
 // before composing the service image path.
@@ -256,7 +260,7 @@ NativeServiceProvisionResult provision_native_service(
     if (image.empty() || authority.owner_sid_ != enrolled_owner_sid ||
         authority.image_.bytes == 0 ||
         authority.image_.bytes > 1024 * 1024 ||
-        !elevated_enrolled_token(enrolled_owner_sid))
+        !matches_elevated_native_owner_token(enrolled_owner_sid))
       return NativeServiceProvisionResult::admission_unverified;
     // The owner SID is independently compared to TokenUser before building
     // the fixed protected 3-ACE SCM descriptor.
