@@ -55,6 +55,18 @@ NativeJournalAppendResult append_native_journal_record(
     combined.append(record);
     if(!validate_native_journal_canonical_state(combined,next) ||
         next.records!=prior.records+1)return Result::rejected_before_write;
+    // Never consume a sequence when either possible terminal record cannot
+    // fit. This must happen before the first write, just as in JS storage.
+    if(next.state==NativeJournalState::pending) {
+      std::string terminal;
+      if(!plan_native_journal_finalization(combined,
+          NativeJournalFinalization::activated,next.device,next.project,
+          next.candidate_sequence,next.candidate_revision,terminal) ||
+         !plan_native_journal_finalization(combined,
+          NativeJournalFinalization::rolled_back,next.device,next.project,
+          next.active_sequence,next.active_revision,terminal))
+        return Result::rejected_before_write;
+    }
     BY_HANDLE_FILE_INFORMATION original{},prewrite{},after{};
     if(!regular(h,original) || !matches_bytes(h,before) ||
         !regular(h,prewrite) || !same_identity(original,prewrite) ||
