@@ -116,6 +116,9 @@ bool pinned_owner_public_key(
 bool parse_canonical_native_pair(
     std::span<const std::uint8_t> raw,
     ParsedNativePairManifest& output) noexcept {
+  // Never retain a previously verified manifest after a malformed refresh.
+  // A caller inspecting output despite a false return sees no old release.
+  output = ParsedNativePairManifest{};
   try {
     if (raw.empty() || raw.size() > 16384) return false;
     std::string_view text(
@@ -153,6 +156,8 @@ bool NativeSignedPairVerifier::verify(
     std::span<const std::uint8_t, 64> detached_signature,
     std::span<const std::uint8_t, 32> public_key,
     ParsedNativePairManifest& output) noexcept {
+  // Do not let an invalid signature leave a prior accepted release behind.
+  output = ParsedNativePairManifest{};
   ParsedNativePairManifest parsed{};
   if (!parse_canonical_native_pair(raw, parsed) ||
       !pinned_owner_public_key(public_key) ||
