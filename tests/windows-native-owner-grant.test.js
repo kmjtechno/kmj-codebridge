@@ -52,6 +52,9 @@ test("owner grant canonical bytes match native fixture", () => {
 test("reject malformed grant, scope, account, time and encodings", () => {
   for (const changed of [
     { device: "../p520" },
+    { device: "p520\n" },
+    { ownerSid: "S-1-5-21-1-2-3-1001\n" },
+    { revision: "b".repeat(40) + "\n" },
     { project: "" },
     { ownerSid: "S-1-5-32-544" },
     { ownerSid: "S-1-5-21-01-2-3-1001" },
