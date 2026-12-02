@@ -570,7 +570,6 @@ test("cleanup doctor reports ignored owner data without exposing or removing it"
   assert.equal(fs.readFileSync(file, "utf8"), "preserve\n");
 });
 
-
 function remoteMainFixture(t) {
   const x = fixture(t);
   git(x.repo, "branch", "-M", "main");
@@ -590,10 +589,21 @@ function remoteMainFixture(t) {
   const expected = git(builder, "rev-parse", "HEAD");
   // Both tracked and untracked owner work must survive a refresh unchanged.
   fs.writeFileSync(path.join(x.repo, "README.md"), "OWNER UNSAVED EDIT\n");
-  fs.writeFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "PRESERVE OWNER DATA\n");
+  fs.writeFileSync(
+    path.join(x.repo, "OWNER-NOTES.txt"),
+    "PRESERVE OWNER DATA\n",
+  );
   const fetchLocalOnly = (root, remote, ref) =>
-    git(root, "-c", "protocol.file.allow=always", "fetch", "--no-tags",
-        "--no-write-fetch-head", remote, "refs/heads/main:" + ref);
+    git(
+      root,
+      "-c",
+      "protocol.file.allow=always",
+      "fetch",
+      "--no-tags",
+      "--no-write-fetch-head",
+      remote,
+      "refs/heads/main:" + ref,
+    );
   return { ...x, bare, builder, expected, fetchLocalOnly };
 }
 
@@ -603,39 +613,68 @@ test("pinned ref refresh preserves every owner file and enables exact detached Q
   const oldRef = git(x.repo, "rev-parse", "refs/remotes/origin/main");
   assert.equal(oldRef, x.head);
   const result = lanes.refreshPinnedRemoteMain(
-    "project1", x.repo, x.expected, x.bare, x.fetchLocalOnly
+    "project1",
+    x.repo,
+    x.expected,
+    x.bare,
+    x.fetchLocalOnly,
   );
   assert.equal(result.previousCachedHead, x.head);
   assert.equal(result.verifiedRemoteHead, x.expected);
   assert.equal(result.checkoutPreserved, true);
   assert.equal(git(x.repo, "rev-parse", "HEAD"), x.head);
-  assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.expected);
-  assert.equal(fs.readFileSync(path.join(x.repo, "README.md"), "utf8"),
-               "OWNER UNSAVED EDIT\n");
-  assert.equal(fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
-               "PRESERVE OWNER DATA\n");
-  assert.equal(git(x.repo, "for-each-ref", "--format=%(refname)",
-                   "refs/kmj-codebridge/"), "");
-  const lane = lanes.prepareCachedRemoteMain("project1", x.repo, "qaNew", x.expected);
+  assert.equal(
+    git(x.repo, "rev-parse", "refs/remotes/origin/main"),
+    x.expected,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "README.md"), "utf8"),
+    "OWNER UNSAVED EDIT\n",
+  );
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
+    "PRESERVE OWNER DATA\n",
+  );
+  assert.equal(
+    git(x.repo, "for-each-ref", "--format=%(refname)", "refs/kmj-codebridge/"),
+    "",
+  );
+  const lane = lanes.prepareCachedRemoteMain(
+    "project1",
+    x.repo,
+    "qaNew",
+    x.expected,
+  );
   assert.equal(lane.head, x.expected);
-  assert.equal(fs.readFileSync(path.join(lane.path, "README.md"), "utf8"),
-               "new main revision\n");
+  assert.equal(
+    fs.readFileSync(path.join(lane.path, "README.md"), "utf8"),
+    "new main revision\n",
+  );
 });
 
 test("wrong exact expected head refuses ref mutation and clears unique temporary ref", (t) => {
   const x = remoteMainFixture(t);
   const lanes = new WorktreeLanes(x.state);
   assert.throws(
-    () => lanes.refreshPinnedRemoteMain(
-      "project1", x.repo, x.head, x.bare, x.fetchLocalOnly
-    ),
-    /WORKTREE_FETCHED_HEAD_MISMATCH/
+    () =>
+      lanes.refreshPinnedRemoteMain(
+        "project1",
+        x.repo,
+        x.head,
+        x.bare,
+        x.fetchLocalOnly,
+      ),
+    /WORKTREE_FETCHED_HEAD_MISMATCH/,
   );
   assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
-  assert.equal(git(x.repo, "for-each-ref", "--format=%(refname)",
-                   "refs/kmj-codebridge/"), "");
-  assert.equal(fs.readFileSync(path.join(x.repo, "README.md"), "utf8"),
-               "OWNER UNSAVED EDIT\n");
+  assert.equal(
+    git(x.repo, "for-each-ref", "--format=%(refname)", "refs/kmj-codebridge/"),
+    "",
+  );
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "README.md"), "utf8"),
+    "OWNER UNSAVED EDIT\n",
+  );
 });
 
 test("remote rebased to unrelated history cannot advance cached origin/main", (t) => {
@@ -643,37 +682,52 @@ test("remote rebased to unrelated history cannot advance cached origin/main", (t
   const lanes = new WorktreeLanes(x.state);
   git(x.builder, "checkout", "--orphan", "independent");
   git(x.builder, "rm", "-rf", ".");
-  fs.writeFileSync(path.join(x.builder, "README.md"), "new unrelated history\n");
+  fs.writeFileSync(
+    path.join(x.builder, "README.md"),
+    "new unrelated history\n",
+  );
   git(x.builder, "add", "README.md");
   git(x.builder, "commit", "-qm", "unrelated");
   git(x.builder, "push", "--force", "origin", "HEAD:main");
   const unrelated = git(x.builder, "rev-parse", "HEAD");
   assert.throws(
-    () => lanes.refreshPinnedRemoteMain(
-      "project1", x.repo, unrelated, x.bare, x.fetchLocalOnly
-    ),
-    /WORKTREE_REMOTE_NON_FAST_FORWARD/
+    () =>
+      lanes.refreshPinnedRemoteMain(
+        "project1",
+        x.repo,
+        unrelated,
+        x.bare,
+        x.fetchLocalOnly,
+      ),
+    /WORKTREE_REMOTE_NON_FAST_FORWARD/,
   );
   assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
-  assert.equal(fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
-               "PRESERVE OWNER DATA\n");
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
+    "PRESERVE OWNER DATA\n",
+  );
 });
 
 test("pinned main fetch is separately opted in and rejects untrusted configured origin", (t) => {
   const x = remoteMainFixture(t);
   const lanes = new WorktreeLanes(x.state);
   assert.throws(
-    () => lanes.refreshPinnedRemoteMain(
-      "project1", x.repo, x.expected, x.bare + ".other", x.fetchLocalOnly
-    ),
-    /WORKTREE_REMOTE_IDENTITY_MISMATCH/
+    () =>
+      lanes.refreshPinnedRemoteMain(
+        "project1",
+        x.repo,
+        x.expected,
+        x.bare + ".other",
+        x.fetchLocalOnly,
+      ),
+    /WORKTREE_REMOTE_IDENTITY_MISMATCH/,
   );
   assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
   assert.equal(definitions.worktree_lane_refresh_pinned_main.access, "execute");
   assert.equal(
-    definitions.worktree_lane_refresh_pinned_main.input.approveNetworkFetch
-      .safeParse(undefined).success,
-    false
+    definitions.worktree_lane_refresh_pinned_main.input.approveNetworkFetch.safeParse(
+      undefined,
+    ).success,
+    false,
   );
 });
-
