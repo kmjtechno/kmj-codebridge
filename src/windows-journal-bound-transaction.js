@@ -27,6 +27,7 @@ function candidateOf(plan, nativePair) {
       ? {
           nativePairManifestSha256: nativePair.nativePairManifestSha256,
           nativePairCandidateName: nativePair.nativePairCandidateName,
+          nativeRuntimeCandidateName: nativePair.nativeRuntimeCandidateName,
         }
       : {}),
   };
@@ -138,7 +139,8 @@ export async function runWindowsJournalBoundTransaction({
       const candidate = candidateOf(plan, nativePair);
       if (
         !nativePair?.nativePairManifestSha256 ||
-        !nativePair.nativePairCandidateName
+        !nativePair.nativePairCandidateName ||
+        !nativePair.nativeRuntimeCandidateName
       )
         reject();
       await append(reserveWindowsUpdateJournal(row, candidate));
@@ -161,6 +163,7 @@ export async function runWindowsJournalBoundTransaction({
       if (
         !nativePair?.nativePairManifestSha256 ||
         !nativePair.nativePairCandidateName ||
+        !nativePair.nativeRuntimeCandidateName ||
         row.state !== "PENDING" ||
         Object.keys(candidate).some(
           (key) => candidate[key] !== row.candidate[key],
