@@ -84,6 +84,13 @@ std::wstring fixed_native_service_image_path();
 std::wstring native_image_path_from_known_program_files(
     std::wstring_view os_known_folder);
 
+// Native service image custody: only administrators and SYSTEM may mutate
+// the fixed install directory or image; authenticated principals get RX.
+// A protected directory DACL is mandatory, and file inheritance may only
+// preserve that exact policy. This validator is read-only and pure.
+bool valid_native_service_image_acl(
+    PSECURITY_DESCRIPTOR descriptor, bool directory) noexcept;
+
 // Never start, stop, overwrite or change an existing service. Requires an
 // admitted signed-pair authority, the enrolled elevated interactive owner,
 // fixed signed image custody, exact DACL and SCM readback. A service creation
