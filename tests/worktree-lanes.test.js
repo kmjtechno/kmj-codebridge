@@ -733,7 +733,7 @@ test("configured Git URL rewrite is denied before any external fetch", (t) => {
   );
   assert.equal(fetchAttempted, false);
   assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
-  assert.equal(fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"), "PRESERVE OWNER DATA\\n");
+  assert.equal(fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"), "PRESERVE OWNER DATA\n");
 });
 
 test("pinned main fetch is separately opted in and rejects untrusted configured origin", (t) => {
