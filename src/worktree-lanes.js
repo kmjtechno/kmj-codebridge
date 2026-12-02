@@ -434,9 +434,19 @@ export class WorktreeLanes {
   // A private unique ref is the fetch destination; only if its exact SHA
   // matches the independent witness and is a fast-forward may origin/main
   // advance by compare-and-swap. prepareCachedRemoteMain remains no-fetch.
-  refreshPinnedRemoteMain(project, root, expectedRemoteHead, reviewedUrl, fetchForTest = null) {
-    if (!PROJECT.test(project) || !SHA.test(expectedRemoteHead) ||
-        typeof reviewedUrl !== "string" || reviewedUrl.length > 256)
+  refreshPinnedRemoteMain(
+    project,
+    root,
+    expectedRemoteHead,
+    reviewedUrl,
+    fetchForTest = null,
+  ) {
+    if (
+      !PROJECT.test(project) ||
+      !SHA.test(expectedRemoteHead) ||
+      typeof reviewedUrl !== "string" ||
+      reviewedUrl.length > 256
+    )
       fail("WORKTREE_INPUT_INVALID");
     const repo = source(root);
     // Fail closed if this checkout is tracking a different repository.
@@ -445,9 +455,12 @@ export class WorktreeLanes {
       fail("WORKTREE_REMOTE_IDENTITY_MISMATCH");
     const checkoutHead = git(repo, ["rev-parse", "--verify", "HEAD"]);
     const old = git(repo, [
-      "rev-parse", "--verify", "refs/remotes/origin/main^{commit}",
+      "rev-parse",
+      "--verify",
+      "refs/remotes/origin/main^{commit}",
     ]);
-    const temporary = "refs/kmj-codebridge/fetch-main-" + randomUUID().replace(/-/g, "");
+    const temporary =
+      "refs/kmj-codebridge/fetch-main-" + randomUUID().replace(/-/g, "");
     let fetched = "";
     try {
       try {
@@ -456,22 +469,38 @@ export class WorktreeLanes {
           // dispatcher never accepts or supplies arbitrary fetch functions.
           fetchForTest(repo, reviewedUrl, temporary);
         } else {
-          execFileSync("git", [
-            "--no-optional-locks",
-            "-c", "core.hooksPath=/dev/null",
-            "-c", "protocol.ext.allow=never",
-            "-c", "protocol.file.allow=never",
-            "-c", "credential.helper=",
-            "-c", "http.extraHeader=",
-            "fetch", "--no-tags", "--no-recurse-submodules",
-            "--no-auto-gc", "--no-write-fetch-head",
-            reviewedUrl, "refs/heads/main:" + temporary,
-          ], {
-            cwd: repo, encoding: "utf8", timeout: 120000,
-            maxBuffer: 1024 * 1024, windowsHide: true,
-            stdio: ["ignore", "pipe", "pipe"],
-            env: gitChildEnvironment(),
-          });
+          execFileSync(
+            "git",
+            [
+              "--no-optional-locks",
+              "-c",
+              "core.hooksPath=/dev/null",
+              "-c",
+              "protocol.ext.allow=never",
+              "-c",
+              "protocol.file.allow=never",
+              "-c",
+              "credential.helper=",
+              "-c",
+              "http.extraHeader=",
+              "fetch",
+              "--no-tags",
+              "--no-recurse-submodules",
+              "--no-auto-gc",
+              "--no-write-fetch-head",
+              reviewedUrl,
+              "refs/heads/main:" + temporary,
+            ],
+            {
+              cwd: repo,
+              encoding: "utf8",
+              timeout: 120000,
+              maxBuffer: 1024 * 1024,
+              windowsHide: true,
+              stdio: ["ignore", "pipe", "pipe"],
+              env: gitChildEnvironment(),
+            },
+          );
         }
       } catch {
         fail("WORKTREE_PINNED_FETCH_FAILED");
@@ -482,11 +511,24 @@ export class WorktreeLanes {
       // Reject force-pushes/rebases; no new main candidate can replace a
       // cached main with unrelated history, even if independently expected.
       try {
-        execFileSync("git", [
-          "--no-optional-locks", "-c", "core.hooksPath=/dev/null",
-          "merge-base", "--is-ancestor", old, fetched,
-        ], { cwd: repo, stdio: ["ignore", "pipe", "pipe"],
-             timeout: 20000, env: gitChildEnvironment() });
+        execFileSync(
+          "git",
+          [
+            "--no-optional-locks",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "merge-base",
+            "--is-ancestor",
+            old,
+            fetched,
+          ],
+          {
+            cwd: repo,
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 20000,
+            env: gitChildEnvironment(),
+          },
+        );
       } catch {
         fail("WORKTREE_REMOTE_NON_FAST_FORWARD");
       }
@@ -496,16 +538,23 @@ export class WorktreeLanes {
       if (old !== fetched)
         // Atomic old-SHA compare-and-swap protects concurrent agent fetches.
         git(repo, ["update-ref", "refs/remotes/origin/main", fetched, old]);
-      return { previousCachedHead: old, verifiedRemoteHead: fetched,
-               checkoutPreserved: true, fetchedVerified: true };
+      return {
+        previousCachedHead: old,
+        verifiedRemoteHead: fetched,
+        checkoutPreserved: true,
+        fetchedVerified: true,
+      };
     } finally {
       // A failed/partial fetch may still have written its unique temporary
       // ref. Reinspect it, delete only that exact object by CAS, never other
       // refs or a caller-named path. No git prune, reset, clean or checkout.
       const temporarySha = git(repo, [
-        "for-each-ref", "--format=%(objectname)", temporary,
+        "for-each-ref",
+        "--format=%(objectname)",
+        temporary,
       ]);
-      if (temporarySha) git(repo, ["update-ref", "-d", temporary, temporarySha]);
+      if (temporarySha)
+        git(repo, ["update-ref", "-d", temporary, temporarySha]);
     }
   }
   cleanup(project, root, laneId, expectedHead) {
