@@ -6,6 +6,9 @@
 #include <sddl.h>
 #include <string>
 #include <vector>
+#ifdef KMJ_NATIVE_LOCK_DISPOSABLE_TEST
+#include <iostream>
+#endif
 
 namespace kmj::supervisor {
 namespace {
@@ -52,18 +55,27 @@ constexpr DWORD kOpenDirectory=
 std::unique_ptr<NativeUpdateDirectoryLock>
 NativeUpdateDirectoryLock::acquire_root(std::wstring_view root) noexcept {
   try {
-    if(root.empty() || root.size()>1024 || root.back()==L'\\')return {};
+    auto rejected=[](int stage) -> std::unique_ptr<NativeUpdateDirectoryLock> {
+#ifdef KMJ_NATIVE_LOCK_DISPOSABLE_TEST
+      std::cerr<<"NATIVE_LOCK_REJECT_STAGE="<<stage
+               <<" WIN32="<<GetLastError()<<"\n";
+#else
+      (void)stage;
+#endif
+      return {};
+    };
+    if(root.empty() || root.size()>1024 || root.back()==L'\\')return rejected(1);
     const std::wstring path(root);
-    if(!local_ntfs(path))return {};
+    if(!local_ntfs(path))return rejected(2);
     auto result=std::unique_ptr<NativeUpdateDirectoryLock>(
         new NativeUpdateDirectoryLock);
     // Keep the verified parent pinned for the ENTIRE transaction lifetime.
     result->root_=CreateFileW(path.c_str(),
         FILE_READ_ATTRIBUTES|READ_CONTROL,FILE_SHARE_READ,nullptr,
         OPEN_EXISTING,kOpenDirectory,nullptr);
-    if(result->root_==INVALID_HANDLE_VALUE ||
-       !trusted_directory(result->root_,true) ||
-       !held_path(result->root_,path))return {};
+    if(result->root_==INVALID_HANDLE_VALUE)return rejected(3);
+    if(!trusted_directory(result->root_,true))return rejected(4);
+    if(!held_path(result->root_,path))return rejected(5);
     const std::wstring lock_path=path+L"\\update-transaction.lock";
     // Atomic acquisition interoperates with the existing directory lock.
     // Existing, abandoned and ambiguous directories all fail closed.
@@ -74,15 +86,15 @@ NativeUpdateDirectoryLock::acquire_root(std::wstring_view root) noexcept {
     SECURITY_ATTRIBUTES attributes{sizeof(attributes),security,FALSE};
     const bool created=CreateDirectoryW(lock_path.c_str(),&attributes)!=FALSE;
     LocalFree(security);
-    if(!created)return {};
+    if(!created)return rejected(6);
     result->lock_=CreateFileW(lock_path.c_str(),
         FILE_READ_ATTRIBUTES|READ_CONTROL|DELETE,0,nullptr,
         OPEN_EXISTING,kOpenDirectory,nullptr);
-    if(result->lock_==INVALID_HANDLE_VALUE ||
-       !trusted_directory(result->lock_,false) ||
-       !held_path(result->lock_,lock_path) ||
-       !trusted_directory(result->root_,true) ||
-       !held_path(result->root_,path))return {};
+    if(result->lock_==INVALID_HANDLE_VALUE)return rejected(7);
+    if(!trusted_directory(result->lock_,false))return rejected(8);
+    if(!held_path(result->lock_,lock_path))return rejected(9);
+    if(!trusted_directory(result->root_,true))return rejected(10);
+    if(!held_path(result->root_,path))return rejected(11);
     result->owned_=true;
     return result;
   } catch (...) { return {}; }

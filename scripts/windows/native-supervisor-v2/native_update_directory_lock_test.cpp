@@ -1,5 +1,7 @@
 #include "native_update_directory_lock.hpp"
 #include <sddl.h>
+#include <shlobj.h>
+#include <vector>
 #include <string>
 #include <iostream>
 #include <stdexcept>
@@ -14,7 +16,19 @@ struct Fixture {
   Fixture() {
     wchar_t temp[MAX_PATH]{};
     require(GetTempPathW(MAX_PATH,temp)>0);
-    root=std::wstring(temp)+L"kmj-native-lock-"+std::to_wstring(GetCurrentProcessId())
+    // Hosted Windows CI may put TEMP on a ReFS Dev Drive. Keep the
+    // production NTFS requirement and select a disposable NTFS fixture.
+    std::wstring base(temp);
+    wchar_t volume[MAX_PATH]{},fs[32]{};
+    require(GetVolumePathNameW(base.c_str(),volume,MAX_PATH)!=FALSE);
+    require(GetVolumeInformationW(volume,nullptr,0,nullptr,nullptr,nullptr,fs,32)!=FALSE);
+    if(CompareStringOrdinal(fs,-1,L"NTFS",-1,TRUE)!=CSTR_EQUAL) {
+      PWSTR appdata=nullptr;
+      require(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&appdata)));
+      base=std::wstring(appdata)+L"\\Temp\\";
+      CoTaskMemFree(appdata);
+    }
+    root=base+L"kmj-native-lock-"+std::to_wstring(GetCurrentProcessId())
          +L"-"+std::to_wstring(GetTickCount64());
     PSECURITY_DESCRIPTOR sd=nullptr;
     require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -24,6 +38,19 @@ struct Fixture {
     const bool created=CreateDirectoryW(root.c_str(),&sa)!=FALSE;
     LocalFree(sd);
     require(created);
+    // GetTempPath can contain a short-name alias; the held-handle gate
+    // intentionally accepts only the normalized final path.
+    HANDLE dir=CreateFileW(root.c_str(),FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
+        OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+    require(dir!=INVALID_HANDLE_VALUE);
+    std::vector<wchar_t> normalized(32768);
+    DWORD count=GetFinalPathNameByHandleW(dir,normalized.data(),
+        static_cast<DWORD>(normalized.size()),FILE_NAME_NORMALIZED);
+    CloseHandle(dir);
+    require(count>0 && count<normalized.size());
+    root.assign(normalized.data(),count);
+    if(root.starts_with(L"\\\\?\\"))root.erase(0,4);
   }
   ~Fixture() {
     // Only our freshly created, empty fixture paths; no recursive cleanup.
