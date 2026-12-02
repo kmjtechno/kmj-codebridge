@@ -27,6 +27,16 @@ std::span<const std::uint8_t> view(const std::string& value) {
 }  // namespace
 int main() {
   try {
+    std::array<std::uint8_t,64> decoded{};
+    require(decode_native_pair_signature(std::string(86,'A'),decoded));
+    require(decoded==std::array<std::uint8_t,64>{});
+    require(decode_native_pair_signature(std::string(85,'_')+"w",decoded));
+    for(const auto byte:decoded)require(byte==255);
+    require(!decode_native_pair_signature(std::string(85,'A')+"B",decoded));
+    require(decoded==std::array<std::uint8_t,64>{});
+    require(!decode_native_pair_signature(std::string(85,'A')+"=",decoded));
+    require(!decode_native_pair_signature(std::string(87,'A'),decoded));
+    require(!decode_native_pair_signature(std::string(85,'A')+"+",decoded));
     const std::string raw=manifest();
     ParsedNativePairManifest parsed{};
     require(parse_canonical_native_pair(view(raw),parsed));
