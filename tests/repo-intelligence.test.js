@@ -253,3 +253,45 @@ test("metadata cache is bounded, content-keyed and returns independent copies", 
   assert.ok(cache.status().entries <= 1000);
   assert.ok(cache.status().metadataBytes <= 2 * 1024 * 1024);
 });
+
+test("graph map includes unique extensionless dependencies beyond initial rank", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-graph-rank-"));
+  try {
+    fs.writeFileSync(
+      path.join(root, "api.ts"),
+      'import { work } from "./z-worker";\nfunction api() {}\n',
+    );
+    fs.writeFileSync(path.join(root, "aaa.ts"), "function unrelated() {}\n");
+    fs.writeFileSync(path.join(root, "z-worker.ts"), "function work() {}\n");
+    const files = new ProjectFiles(root);
+    const result = files.repoMap("api", 2, 8);
+    assert.deepEqual(
+      result.files.map((file) => file.path),
+      ["api.ts", "z-worker.ts"],
+    );
+    assert.deepEqual(result.dependencyGraph.edges, [
+      { from: "api.ts", to: "z-worker.ts" },
+    ]);
+    // The competing candidate is outside the returned two-file map.
+    // Ambiguity must still suppress the edge, rather than guess.
+    fs.writeFileSync(path.join(root, "z-worker.js"), "function work() {}\n");
+    const ambiguous = files.repoMap("api", 2, 8);
+    assert.deepEqual(ambiguous.dependencyGraph.edges, []);
+    assert.deepEqual(
+      ambiguous.files.map((file) => file.path),
+      ["api.ts", "aaa.ts"],
+    );
+    fs.unlinkSync(path.join(root, "z-worker.js"));
+    fs.unlinkSync(path.join(root, "z-worker.ts"));
+    fs.mkdirSync(path.join(root, "z-worker"));
+    fs.writeFileSync(
+      path.join(root, "z-worker", "index.ts"),
+      "function work() {}\n",
+    );
+    assert.deepEqual(files.repoMap("api", 2, 8).dependencyGraph.edges, [
+      { from: "api.ts", to: "z-worker/index.ts" },
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
