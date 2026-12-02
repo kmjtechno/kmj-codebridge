@@ -125,6 +125,13 @@ test("native signed pair digest is durable across PENDING and rollback", () => {
   const success = finishWindowsUpdateJournal(pending, outcome);
   assert.equal(success.state, "READY");
   assert.equal(success.highestAcceptedSequence, native.sequence);
+  assert.equal(success.active.nativePairManifestSha256, "f".repeat(64));
+  const next = reserveWindowsUpdateJournal(success, {
+    ...candidate,
+    sequence: native.sequence + 1,
+    revision: "e".repeat(40),
+  });
+  assert.equal(next.active.nativePairManifestSha256, "f".repeat(64));
 });
 
 test("malformed native signed pair digest cannot reserve a release", () => {
