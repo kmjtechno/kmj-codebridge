@@ -115,7 +115,10 @@ test("native signed pair digest is durable across PENDING and rollback", () => {
   };
   const pending = reserveWindowsUpdateJournal(baseline, native);
   assert.equal(pending.candidate.nativePairManifestSha256, "f".repeat(64));
-  assert.equal(pending.candidate.nativePairCandidateName, native.nativePairCandidateName);
+  assert.equal(
+    pending.candidate.nativePairCandidateName,
+    native.nativePairCandidateName,
+  );
   const failed = finishWindowsUpdateJournal(pending, {
     ...outcome,
     state: "ROLLED_BACK",
@@ -173,7 +176,8 @@ test("native stage name must bind the signed pair and exact revision", () => {
     { nativePairCandidateName: validName },
   ]) {
     assert.throws(
-      () => reserveWindowsUpdateJournal(baseline, { ...candidate, ...incomplete }),
+      () =>
+        reserveWindowsUpdateJournal(baseline, { ...candidate, ...incomplete }),
       /WINDOWS_UPDATE_JOURNAL_INVALID/,
     );
   }
