@@ -221,6 +221,84 @@ test("task parser requires configured recipe and full immutable SHA", () => {
   );
 });
 
+test("Mission Control admits only explicit approved recipe and immutable SHA", () => {
+  const prefix = "mission:" + "a".repeat(12) + ":";
+  const recipes = { feature: {} };
+  const key = prefix + "code.feature." + HEAD;
+  assert.deepEqual(parseCodingTask(key, recipes), {
+    recipe: "feature",
+    expectedHead: HEAD,
+  });
+  for (const invalid of [
+    key + "\n",
+    prefix + "code.unknown." + HEAD,
+    prefix + "code.feature.main",
+    prefix + "native-adapter",
+    "mission:invalid:code.feature." + HEAD,
+    "auto-code:feature:" + HEAD + "\n",
+  ]) {
+    assert.equal(parseCodingTask(invalid, recipes), null);
+  }
+});
+
+test("mission dependency gates actual coding and keeps downstream blocked until review", async (t) => {
+  const f = fixture(t);
+  const codeKey = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "coding-dag",
+    objective: "Implement reviewed patch",
+    tasks: [
+      { key: "baseline", objective: "Verify baseline", dependsOn: [] },
+      {
+        key: codeKey,
+        objective: "Change existing value from 1 to 2",
+        dependsOn: ["baseline"],
+      },
+      {
+        key: "release",
+        objective: "Review and accept patch",
+        dependsOn: [codeKey],
+      },
+    ],
+    definitionOfDone: "Independent patch review",
+  });
+  const taskId = mission.tasks.find((task) => task.key === codeKey).taskId;
+  await f.worker.tick();
+  assert.equal(f.generated(), 0);
+  const baseline = f.journal.claim("repo", { holder: "fixture" });
+  assert.equal(baseline.id, mission.tasks[0].taskId);
+  f.journal.complete(baseline.id, "repo", {
+    state: "succeeded",
+    result: "Fixture baseline",
+    leaseToken: baseline.leaseToken,
+  });
+  await f.worker.tick();
+  assert.equal(f.generated(), 1);
+  assert.equal(f.starts.length, 1);
+  f.jobs.get("job-1").state = "succeeded";
+  f.jobs.get("job-1").exitCode = 0;
+  await f.worker.tick();
+  assert.equal(f.journal.get(taskId, "repo").state, "waiting");
+  assert.equal(
+    f.journal.get(taskId, "repo").lastReason,
+    "VERIFIED_PATCH_AWAITING_REVIEW",
+  );
+  assert.equal(f.journal.claim("repo"), null);
+  assert.equal(
+    f.journal.missionStatus(mission.id, "repo").tasks[2].state,
+    "queued",
+  );
+  const review = reviewRepairCandidate({
+    project: f.project,
+    journal: f.journal,
+    lanes: f.lanes,
+    taskId,
+  });
+  assert.equal(review.expectedHead, f.head);
+  assert.equal(review.publishStatus, "NOT_PUBLISHED");
+});
+
 test("coding worker applies a local patch only in a fresh exact-SHA lane and pauses for review after the approved gate", async (t) => {
   const f = fixture(t);
   const dirty = path.join(f.root, "other-agent-untracked.txt");
