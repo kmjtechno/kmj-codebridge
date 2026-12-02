@@ -1,9 +1,19 @@
 #pragma once
 #ifdef _WIN32
+#include <winsvc.h>
 #include <string>
 #include <string_view>
 
 namespace kmj::supervisor {
+// Permissions for the one-time *dormant* registration handle. WRITE_DAC is
+// necessary for protected ACL installation; SERVICE_START is deliberately
+// absent and no caller-controlled SCM action can be selected.
+inline constexpr DWORD kNativeServiceProvisionAccess =
+    SERVICE_CHANGE_CONFIG | SERVICE_QUERY_STATUS |
+    SERVICE_QUERY_CONFIG | READ_CONTROL | WRITE_DAC | DELETE;
+inline constexpr DWORD kNativeServiceProvisionStartType = SERVICE_DEMAND_START;
+static_assert((kNativeServiceProvisionAccess & WRITE_DAC) != 0);
+static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
 // Intentionally non-constructible by RPC, CLI or ordinary service callers.
 // The future in-process, pinned Elite Ed25519 signed-pair verifier alone may
 // create an admission after matching exact installed immutable file bytes.
