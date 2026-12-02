@@ -54,10 +54,59 @@ struct Fixture {
   }
   ~Fixture() {
     // Only our freshly created, empty fixture paths; no recursive cleanup.
+    DeleteFileW((root+L"\\update-journal.jsonl").c_str());
     RemoveDirectoryW((root+L"\\update-transaction.lock").c_str());
     RemoveDirectoryW(root.c_str());
   }
 };
+void make_journal(const std::wstring& root,std::string_view bytes) {
+  const auto path=root+L"\\update-journal.jsonl";
+  PSECURITY_DESCRIPTOR sd=nullptr;
+  require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+      L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)",
+      SDDL_REVISION_1,&sd,nullptr)!=FALSE);
+  SECURITY_ATTRIBUTES sa{sizeof(sa),sd,FALSE};
+  HANDLE h=CreateFileW(path.c_str(),GENERIC_WRITE,0,&sa,
+      CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+  LocalFree(sd);
+  require(h!=INVALID_HANDLE_VALUE);
+  DWORD n=0;
+  const bool ok=WriteFile(h,bytes.data(),static_cast<DWORD>(bytes.size()),
+      &n,nullptr)!=FALSE && n==bytes.size() && FlushFileBuffers(h)!=FALSE;
+  const bool closed=CloseHandle(h)!=FALSE;
+  require(ok && closed);
+}
+void exercise_journal_lifetime() {
+  using R=NativeJournalAppendResult;
+  const auto a=std::string(40,'a'),b=std::string(40,'b');
+  const auto prefix="{\"schema\":1,\"device\":\"p520\",\"project\":\"codebridge\",\"active\":{\"sequence\":61,\"revision\":\""+a+"\"},\"highestAcceptedSequence\":";
+  const auto ready=prefix+"61,\"state\":\"READY\"}\n";
+  const auto pending=prefix+"62,\"state\":\"PENDING\",\"candidate\":{\"sequence\":62,\"revision\":\""+b+"\",\"archiveSha256\":\""+std::string(64,'c')+"\",\"manifestSha256\":\""+std::string(64,'d')+"\",\"archiveBytes\":512}}\n";
+  const auto terminal="{\"schema\":1,\"device\":\"p520\",\"project\":\"codebridge\",\"active\":{\"sequence\":62,\"revision\":\""+b+"\"},\"highestAcceptedSequence\":62,\"state\":\"READY\"}\n";
+  for(int mode=0;mode<4;++mode) {
+    Fixture f;
+    make_journal(f.root,ready);
+    auto lock=NativeUpdateDirectoryLockTestAccess::acquire_disposable(f.root);
+    require(lock!=nullptr);
+    auto append=[&](std::string_view before,std::string_view row) {
+      return NativeUpdateDirectoryLockTestAccess::append_disposable(
+          *lock,f.root,before,row);
+    };
+    require(append(ready,pending)==R::flushed_readback_matches);
+    require(append(ready,pending)==R::rejected_before_write);
+    if(mode>=2) {
+      require(append(ready+pending,terminal)==R::flushed_readback_matches);
+      require(append(ready+pending,terminal)==R::rejected_before_write);
+    }
+    if(mode==1)require(!lock->release()); // pending explicit release refused
+    if(mode==3)require(lock->release()); // terminal, explicit success
+    lock.reset(); // pending or abandoned terminal retains the recovery fence
+    const bool present=GetFileAttributesW(
+        (f.root+L"\\update-transaction.lock").c_str())!=INVALID_FILE_ATTRIBUTES;
+    require(present==(mode!=3));
+    if(present)require(!NativeUpdateDirectoryLockTestAccess::acquire_disposable(f.root));
+  }
+}
 void crash_child(const std::wstring& root) {
   wchar_t image[32768]{};
   require(GetModuleFileNameW(nullptr,image,32768)>0);
@@ -85,6 +134,7 @@ int wmain(int argc,wchar_t** argv) {
     ExitProcess(lock?0:2);
   }
   try {
+    exercise_journal_lifetime();
     Fixture fixture;
     const std::wstring name=fixture.root+L"\\update-transaction.lock";
     auto first=NativeUpdateDirectoryLockTestAccess::acquire_disposable(fixture.root);
