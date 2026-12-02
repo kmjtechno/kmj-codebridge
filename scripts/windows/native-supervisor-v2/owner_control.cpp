@@ -4,6 +4,8 @@
 #include <winsvc.h>
 #include <iostream>
 #include "owner_control.hpp"
+#include "native_process_identity.hpp"
+#include "native_service_install.hpp"
 
 namespace {
 using namespace kmj::supervisor;
@@ -78,7 +80,22 @@ int wmain(int argc, wchar_t** argv) {
     return blocked("SERVICE_TYPE_MISMATCH");
 
   if (command == OwnerCommand::status) {
+    // Independent read-only PID/path observation; do not conflate a
+    // matching executable name with the signed process, token, release,
+    // immutable file identity or update/rollback health.
+    const std::wstring expected_image = fixed_native_service_image_path();
+    const NativeImageReadback observed = expected_image.empty()
+        ? NativeImageReadback{}
+        : observe_native_supervisor_scm_image(expected_image);
+    const bool path_only = status.dwCurrentState == SERVICE_RUNNING &&
+        observed.state == NativeImageObservation::path_correlated_only &&
+        observed.correlated_pid != 0 &&
+        observed.correlated_pid == status.dwProcessId;
     std::cout << "SUPERVISOR_V2_SCM_STATE=" << state_name(status.dwCurrentState)
+              << "\nSUPERVISOR_V2_PATH_CORRELATED_READ_ONLY="
+              << (path_only ? "YES" : "NO")
+              << "\nSUPERVISOR_V2_PID_CORRELATED="
+              << (path_only ? observed.correlated_pid : 0)
               << "\nACTIVATION_VERIFIED=NO\n";
     return 0;
   }
