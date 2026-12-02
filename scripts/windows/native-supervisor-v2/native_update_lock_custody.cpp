@@ -134,4 +134,81 @@ NativeUpdateLockObservation observe_native_update_lock_directory() noexcept {
     return Observation::unavailable_or_untrusted;
   }
 }
+
+NativeExclusiveUpdateLease::~NativeExclusiveUpdateLease() {
+  if (lease_ != INVALID_HANDLE_VALUE) CloseHandle(lease_);
+  if (root_ != INVALID_HANDLE_VALUE) CloseHandle(root_);
+}
+std::unique_ptr<NativeExclusiveUpdateLease>
+NativeExclusiveUpdateLease::try_acquire() noexcept {
+  try {
+    using Root = NativeUpdateRootAclObservation;
+    if (observe_native_update_root_acl() != Root::existing_protected_acl_only)
+      return {};
+    std::wstring root = fixed_lock_path();
+    constexpr std::wstring_view suffix = L"\\update-transaction.lock";
+    if (root.size() <= suffix.size() || !root.ends_with(suffix)) return {};
+    root.resize(root.size() - suffix.size());
+    const std::wstring path = root + L"\\native-update-exclusive.lease";
+    auto result = std::unique_ptr<NativeExclusiveUpdateLease>(
+        new NativeExclusiveUpdateLease());
+    // Pin the root against replacement for the full lease lifetime.
+    result->root_ = CreateFileW(root.c_str(),
+        FILE_READ_ATTRIBUTES | READ_CONTROL, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS |
+        FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    BY_HANDLE_FILE_INFORMATION root_info{};
+    if (result->root_ == INVALID_HANDLE_VALUE ||
+        GetFileType(result->root_) != FILE_TYPE_DISK ||
+        !GetFileInformationByHandle(result->root_, &root_info) ||
+        !valid_native_update_lock_metadata(root_info) ||
+        !same_held_path(result->root_, root)) return {};
+    auto protected_root = [&]() noexcept {
+      PSECURITY_DESCRIPTOR raw = nullptr;
+      PSID owner = nullptr;
+      PACL acl = nullptr;
+      const DWORD error = GetSecurityInfo(result->root_, SE_FILE_OBJECT,
+          OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+          &owner, nullptr, &acl, nullptr, &raw);
+      Descriptor sd(raw);
+      return error == ERROR_SUCCESS && valid_native_update_root_acl(sd.get());
+    };
+    if (!protected_root()) return {};
+    // OPEN_EXISTING intentionally refuses missing/unprovisioned sentinels.
+    // No-share kernel handle lifetime (not path existence or PID age)
+    // provides native exclusivity; process death releases the handle.
+    result->lease_ = CreateFileW(path.c_str(), kNativeLeaseAccess,
+        kNativeLeaseShare, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    BY_HANDLE_FILE_INFORMATION before{}, after{}, root_after{};
+    auto regular_empty = [](const BY_HANDLE_FILE_INFORMATION& f) noexcept {
+      return f.nNumberOfLinks == 1 && f.nFileSizeHigh == 0 &&
+          f.nFileSizeLow == 0 &&
+          !(f.dwFileAttributes &
+            (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+    };
+    if (result->lease_ == INVALID_HANDLE_VALUE ||
+        GetFileType(result->lease_) != FILE_TYPE_DISK ||
+        !GetFileInformationByHandle(result->lease_, &before) ||
+        !regular_empty(before) ||
+        before.dwVolumeSerialNumber != root_info.dwVolumeSerialNumber ||
+        !same_held_path(result->lease_, path) ||
+        !held_directory_acl(result->lease_) ||
+        !protected_root() ||
+        !GetFileInformationByHandle(result->root_, &root_after) ||
+        !unchanged_native_update_lock_metadata(root_info, root_after) ||
+        !same_held_path(result->root_, root) ||
+        !GetFileInformationByHandle(result->lease_, &after) ||
+        !regular_empty(after) ||
+        before.dwVolumeSerialNumber != after.dwVolumeSerialNumber ||
+        before.nFileIndexHigh != after.nFileIndexHigh ||
+        before.nFileIndexLow != after.nFileIndexLow ||
+        before.dwFileAttributes != after.dwFileAttributes ||
+        !same_held_path(result->lease_, path) ||
+        !held_directory_acl(result->lease_)) return {};
+    return result;
+  } catch (...) {
+    return {};
+  }
+}
 }  // namespace kmj::supervisor
