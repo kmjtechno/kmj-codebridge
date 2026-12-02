@@ -68,6 +68,10 @@ NativeServiceRemovalState observe_native_service_removal() noexcept;
 // Returns one fixed OS-known Program Files path, with no caller-controlled
 // executable path, service name, command arguments or environment lookup.
 std::wstring fixed_native_service_image_path();
+// Pure path-validator used to regression-test OS known-folder formatting.
+// Production calls it ONLY with SHGetKnownFolderPath(FOLDERID_ProgramFiles).
+std::wstring native_image_path_from_known_program_files(
+    std::wstring_view os_known_folder);
 
 // Never start, stop, overwrite or change an existing service. Requires an
 // admitted signed-pair authority, the enrolled elevated interactive owner,

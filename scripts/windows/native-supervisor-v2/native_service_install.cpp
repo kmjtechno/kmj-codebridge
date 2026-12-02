@@ -126,6 +126,39 @@ bool protected_local_image(HANDLE file, std::wstring_view expected) noexcept {
 }
 }  // namespace
 
+// The OS does not promise a trailing separator for FOLDERID_ProgramFiles.
+// Canonicalize the trusted known-folder result, never a caller-selected path,
+// before composing the service image path.
+std::wstring native_image_path_from_known_program_files(
+    std::wstring_view folder) {
+  if (folder.size() < 4 || folder.size() > 900 ||
+      !((folder[0] >= L'A' && folder[0] <= L'Z') ||
+        (folder[0] >= L'a' && folder[0] <= L'z')) ||
+      folder[1] != L':' || folder[2] != L'\\' ||
+      folder.find(L'\0') != std::wstring_view::npos)
+    return {};
+  if (folder.back() == L'\\') folder.remove_suffix(1);
+  if (folder.size() < 4) return {};
+  size_t start = 3;
+  while (start < folder.size()) {
+    const auto end = folder.find(L'\\', start);
+    const auto part = folder.substr(start, end == std::wstring_view::npos
+        ? folder.size() - start : end - start);
+    if (part.empty() || part == L"." || part == L".." ||
+        part.back() == L'.' || part.back() == L' ')
+      return {};
+    for (const wchar_t ch : part) {
+      if (ch < 32 || ch == L':' || ch == L'"' || ch == L'/' ||
+          ch == L'<' || ch == L'>' || ch == L'|' ||
+          ch == L'?' || ch == L'*')
+        return {};
+    }
+    if (end == std::wstring_view::npos) break;
+    start = end + 1;
+  }
+  return std::wstring(folder) + kRelativeImage;
+}
+
 std::wstring fixed_native_service_image_path() {
   PWSTR raw = nullptr;
   if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT,
@@ -133,14 +166,7 @@ std::wstring fixed_native_service_image_path() {
     return {};
   const std::wstring program_files(raw);
   CoTaskMemFree(raw);
-  if (program_files.size() < 3 || program_files.size() > 900 ||
-      program_files.find(L'\0') != std::wstring::npos ||
-      !((program_files[0] >= L'A' && program_files[0] <= L'Z') ||
-        (program_files[0] >= L'a' && program_files[0] <= L'z')) ||
-      program_files[1] != L':' || program_files[2] != L'\\' ||
-      program_files.back() == L'\\')
-    return {};
-  return program_files + kRelativeImage;
+  return native_image_path_from_known_program_files(program_files);
 }
 
 NativeServiceRemovalState observe_native_service_removal() noexcept {

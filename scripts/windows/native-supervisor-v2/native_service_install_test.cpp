@@ -44,6 +44,22 @@ int main() {
     static_assert(classify_native_service_lookup(
         false, ERROR_SUCCESS) == NativeServiceRemovalState::unavailable);
 
+    // Windows commonly returns "C:\Program Files" without a trailing
+    // separator. Both OS-valid formats must resolve to the SAME fixed image.
+    const std::wstring canonical = L"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe";
+    require(native_image_path_from_known_program_files(L"C:\\Program Files") == canonical);
+    require(native_image_path_from_known_program_files(L"C:\\Program Files\\") == canonical);
+    require(native_image_path_from_known_program_files(L"D:\\Programs") ==
+            L"D:\\Programs\\KMJ\\kmj-supervisor-v2.exe");
+    require(native_image_path_from_known_program_files(L"C:\\").empty());
+    require(native_image_path_from_known_program_files(L"\\\\server\\share").empty());
+    require(native_image_path_from_known_program_files(L"C:\\Program Files\\\\").empty());
+    require(native_image_path_from_known_program_files(L"C:\\Program Files\\..\\Temp").empty());
+    require(native_image_path_from_known_program_files(L"C:\\Program Files.").empty());
+    require(native_image_path_from_known_program_files(L"C:\\Program Files:alt").empty());
+    require(native_image_path_from_known_program_files(L"C:\\Program Files\"").empty());
+    require(native_image_path_from_known_program_files(L"C:/Program Files").empty());
+
     // Pure Win32 known-folder path observation only. The installer itself
     // is never called by CI: no SCM object may be created, started or
     // modified as a side effect of these regression tests.
