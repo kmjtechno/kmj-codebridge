@@ -3,6 +3,7 @@
 #include "native_update_lock_custody.hpp"
 #include "native_service_install.hpp"
 #include "native_journal_file_custody.hpp"
+#include "native_journal_state_machine.hpp"
 #include <aclapi.h>
 #include <sddl.h>
 #include <string>
@@ -114,6 +115,11 @@ NativeUpdateDirectoryLock::acquire() noexcept {
 }
 bool NativeUpdateDirectoryLock::release() noexcept {
   bool ok=release_ok_;
+  // Do not clear a lock after a pending reservation without a terminal row.
+  if(owned_ && journal_started_ && !journal_terminal_) {
+    owned_=false;
+    ok=false;
+  }
   if(owned_) {
     // Delete ONLY the exact directory handle we acquired, never any child.
     FILE_DISPOSITION_INFO disposition{};
@@ -141,13 +147,32 @@ bool NativeUpdateDirectoryLock::retain_for_recovery() noexcept {
   return release();
 }
 NativeUpdateDirectoryLock::~NativeUpdateDirectoryLock() {
-  // A crash or failed cleanup leaves a blocking directory for recovery.
-  release();
+  // After reservation, only the explicit successful caller may release.
+  // Exceptions or abandonment (even after terminal write) retain the fence.
+  if(journal_started_ && owned_)retain_for_recovery();
+  else release();
 }
 
 NativeJournalAppendResult NativeUpdateDirectoryLock::append_protected_journal(
     const TrustedNativeInstallAuthority&,
     std::string_view before,std::string_view record) noexcept {
+  using R=NativeJournalAppendResult;
+  try {
+    // Never use a path or lock name supplied by a caller. The held root and
+    // lock must still be the exact fixed production objects.
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    std::wstring root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))
+      return R::rejected_before_write;
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    return append_journal_under_lock(root,before,record);
+  } catch (...) { return R::rejected_before_write; }
+}
+
+NativeJournalAppendResult NativeUpdateDirectoryLock::append_journal_under_lock(
+    std::wstring_view root_path,std::string_view before,
+    std::string_view record) noexcept {
   using R=NativeJournalAppendResult;
   struct JournalHandle {
     HANDLE h=INVALID_HANDLE_VALUE;
@@ -166,14 +191,20 @@ NativeJournalAppendResult NativeUpdateDirectoryLock::append_protected_journal(
     return R::recovery_required;
   };
   try {
-    // Never use a path or lock name supplied by a caller. The held root and
-    // lock must still be the exact fixed production objects.
-    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
-    std::wstring root=fixed_native_service_image_path();
-    if(root.size()<=suffix.size() || !root.ends_with(suffix))
+    const std::wstring root(root_path);
+    if(!owned_ || journal_terminal_)return R::rejected_before_write;
+    NativeJournalLedgerObservation prior{},next{};
+    if(!validate_native_journal_canonical_state(before,prior) ||
+       (journal_started_ ? (prior.state!=NativeJournalState::pending ||
+                            before!=pending_bytes_) :
+                           prior.state!=NativeJournalState::ready) ||
+       before.size()>1024*1024 || record.size()>1024*1024-before.size())
       return R::rejected_before_write;
-    root.resize(root.size()-suffix.size());
-    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    std::string combined(before);
+    combined.append(record);
+    if(!validate_native_journal_canonical_state(combined,next) ||
+       next.records!=prior.records+1)
+      return R::rejected_before_write;
     const auto lock_path=root+L"\\update-transaction.lock";
     const auto journal_path=root+L"\\update-journal.jsonl";
     const auto lock_trusted=[&]() {
@@ -212,6 +243,12 @@ NativeJournalAppendResult NativeUpdateDirectoryLock::append_protected_journal(
         (!journal_trusted() || !lock_trusted()))return uncertain();
     if(result==R::flushed_readback_matches && !journal.close())
       return uncertain();
+    if(result==R::flushed_readback_matches) {
+      journal_started_=true;
+      journal_terminal_=next.state!=NativeJournalState::pending;
+      if(journal_terminal_)pending_bytes_.clear();
+      else pending_bytes_=std::move(combined);
+    }
     return result;
   } catch (...) {
     return entered_append?uncertain():R::rejected_before_write;
