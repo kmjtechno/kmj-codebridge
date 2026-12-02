@@ -453,6 +453,36 @@ export class WorktreeLanes {
     const remote = git(repo, ["config", "--get", "remote.origin.url"]);
     if (remote !== reviewedUrl && remote !== reviewedUrl.replace(/\.git$/, ""))
       fail("WORKTREE_REMOTE_IDENTITY_MISMATCH");
+    // Git URL rewrites are applied AFTER an origin's configured URL is read.
+    // An owner checkout with url.<other-host>.insteadOf=https://github.com/
+    // must never silently reroute our reviewed fixed public fetch. Detect all
+    // effective local/global/system rewrite rules and reject before network.
+    let urlRewrites = "";
+    try {
+      urlRewrites = execFileSync(
+        "git",
+        [
+          "--no-optional-locks",
+          "-c",
+          "core.hooksPath=/dev/null",
+          "config",
+          "--get-regexp",
+          "^url\\..*\\.insteadof$",
+        ],
+        {
+          cwd: repo,
+          encoding: "utf8",
+          timeout: 20000,
+          maxBuffer: 1024 * 1024,
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: gitChildEnvironment(),
+        },
+      );
+    } catch (error) {
+      if (error?.status !== 1) fail("WORKTREE_REMOTE_CONFIG_UNAVAILABLE");
+    }
+    if (urlRewrites.trim()) fail("WORKTREE_REMOTE_REWRITE_UNSAFE");
     const checkoutHead = git(repo, ["rev-parse", "--verify", "HEAD"]);
     const old = git(repo, [
       "rev-parse",
