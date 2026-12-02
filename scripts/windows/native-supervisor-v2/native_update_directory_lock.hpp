@@ -1,0 +1,63 @@
+#pragma once
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <memory>
+#include "native_journal_append.hpp"
+#include <string>
+#include <string_view>
+
+namespace kmj::supervisor {
+class TrustedNativeInstallAuthority;
+// Owning a lock is only serialization, never signed installation authority.
+// No RPC/CLI entrypoint or stale-lock reclamation is provided.
+class NativeUpdateDirectoryLock final {
+ public:
+  static std::unique_ptr<NativeUpdateDirectoryLock> acquire() noexcept;
+  ~NativeUpdateDirectoryLock();
+  NativeUpdateDirectoryLock(const NativeUpdateDirectoryLock&) = delete;
+  NativeUpdateDirectoryLock& operator=(const NativeUpdateDirectoryLock&) = delete;
+  // Explicit successful transaction completion only; a pending journal
+  // or failed close retains the fence. Never unlink via a re-resolved path.
+  bool release() noexcept;
+  // Pending/failed transactions retain the blocking directory for recovery.
+  bool retain_for_recovery() noexcept;
+  // Fixed protected journal; requires this live lock AND in-process signed
+  // install authority. Never expose to RPC. Ambiguous writes retain the lock.
+  NativeJournalAppendResult append_protected_journal(
+      const TrustedNativeInstallAuthority& authority,
+      std::string_view expected_before,
+      std::string_view intended_record) noexcept;
+ private:
+  friend struct NativeUpdateDirectoryLockTestAccess;
+  NativeUpdateDirectoryLock() = default;
+  static std::unique_ptr<NativeUpdateDirectoryLock> acquire_root(
+      std::wstring_view root) noexcept;
+  NativeJournalAppendResult append_journal_under_lock(
+      std::wstring_view root, std::string_view expected_before,
+      std::string_view intended_record) noexcept;
+  std::string pending_bytes_;
+  bool journal_started_ = false;
+  bool journal_terminal_ = false;
+  HANDLE root_ = INVALID_HANDLE_VALUE;
+  HANDLE lock_ = INVALID_HANDLE_VALUE;
+  bool owned_ = false;
+  bool release_ok_ = true;
+};
+#ifdef KMJ_NATIVE_LOCK_DISPOSABLE_TEST
+struct NativeUpdateDirectoryLockTestAccess {
+  static std::unique_ptr<NativeUpdateDirectoryLock> acquire_disposable(
+      std::wstring_view root) noexcept {
+    return NativeUpdateDirectoryLock::acquire_root(root);
+  }
+  // Disposable fixture ONLY; production entrypoint requires signed authority.
+  static NativeJournalAppendResult append_disposable(
+      NativeUpdateDirectoryLock& lock, std::wstring_view root,
+      std::string_view before, std::string_view record) noexcept {
+    return lock.append_journal_under_lock(root,before,record);
+  }
+};
+#endif
+} // namespace kmj::supervisor
+#endif

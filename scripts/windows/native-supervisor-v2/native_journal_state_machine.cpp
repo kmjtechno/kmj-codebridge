@@ -14,20 +14,25 @@ constexpr std::uint64_t kMaxArchiveBytes = 64 * 1024 * 1024;
 struct Release {
   std::uint64_t sequence = 0;
   std::string_view revision;
+  std::string_view native_pair_sha256;
 };
 bool same(Release a, Release b) noexcept {
-  return a.sequence == b.sequence && a.revision == b.revision;
+  return a.sequence == b.sequence && a.revision == b.revision &&
+      a.native_pair_sha256 == b.native_pair_sha256;
 }
 struct Candidate {
   Release release;
   std::string_view archive_sha256;
   std::string_view manifest_sha256;
+  std::string_view native_pair_slot, native_runtime_slot;
   std::uint64_t archive_bytes = 0;
 };
 bool same(Candidate a, Candidate b) noexcept {
   return same(a.release,b.release) &&
       a.archive_sha256 == b.archive_sha256 &&
       a.manifest_sha256 == b.manifest_sha256 &&
+      a.native_pair_slot == b.native_pair_slot &&
+      a.native_runtime_slot == b.native_runtime_slot &&
       a.archive_bytes == b.archive_bytes;
 }
 struct Row {
@@ -92,25 +97,48 @@ class Reader {
  private:
   std::string_view rest_;
 };
+bool slot_char(char c) noexcept {
+  return (c>='a' && c<='z') || (c>='A' && c<='Z') ||
+      (c>='0' && c<='9');
+}
+bool same_slot_windows(std::string_view a,std::string_view b) noexcept {
+  const auto fold=[](char v){return v>='A' && v<='Z' ? static_cast<char>(v-'A'+'a') : v;};
+  return a.size()==b.size() && std::equal(a.begin(),a.end(),b.begin(),
+      [&](char x,char y){return fold(x)==fold(y);});
+}
+bool parse_release_prefix(Reader& r, Release& out) noexcept {
+  if (!r.take("{\"sequence\":") ||
+      !r.number(kMaxSafeInteger,out.sequence) ||
+      !r.take(",\"revision\":\"") ||
+      !r.token(40,hex_char,out.revision) || !r.take("\"")) return false;
+  if (r.take(",\"nativePairManifestSha256\":\""))
+    return r.token(64,hex_char,out.native_pair_sha256) && r.take("\"");
+  return true;
+}
 bool parse_release(Reader& r, Release& out) noexcept {
-  return r.take("{\"sequence\":") &&
-      r.number(kMaxSafeInteger,out.sequence) &&
-      r.take(",\"revision\":\"") &&
-      r.token(40,hex_char,out.revision) &&
-      r.take("\"}");
+  return parse_release_prefix(r,out) && r.take("}");
+}
+bool parse_slot(Reader& r,std::string_view revision,std::string_view& suffix) noexcept {
+  return r.take("candidate-") && r.take(revision) && r.take("-") &&
+      r.token(6,slot_char,suffix) && r.take("\"");
 }
 bool parse_candidate(Reader& r,Candidate& out) noexcept {
-  return r.take("{\"sequence\":") &&
-      r.number(kMaxSafeInteger,out.release.sequence) &&
-      r.take(",\"revision\":\"") &&
-      r.token(40,hex_char,out.release.revision) &&
-      r.take("\",\"archiveSha256\":\"") &&
-      r.token(64,hex_char,out.archive_sha256) &&
-      r.take("\",\"manifestSha256\":\"") &&
-      r.token(64,hex_char,out.manifest_sha256) &&
-      r.take("\",\"archiveBytes\":") &&
-      r.number(kMaxArchiveBytes,out.archive_bytes) &&
-      r.take("}");
+  if (!parse_release_prefix(r,out.release) ||
+      !r.take(",\"archiveSha256\":\"") ||
+      !r.token(64,hex_char,out.archive_sha256) ||
+      !r.take("\",\"manifestSha256\":\"") ||
+      !r.token(64,hex_char,out.manifest_sha256) || !r.take("\""))
+    return false;
+  if (!out.release.native_pair_sha256.empty()) {
+    if (!r.take(",\"nativePairCandidateName\":\"") ||
+        !parse_slot(r,out.release.revision,out.native_pair_slot) ||
+        !r.take(",\"nativeRuntimeCandidateName\":\"") ||
+        !parse_slot(r,out.release.revision,out.native_runtime_slot) ||
+        same_slot_windows(out.native_pair_slot,out.native_runtime_slot))
+      return false;
+  }
+  return r.take(",\"archiveBytes\":") &&
+      r.number(kMaxArchiveBytes,out.archive_bytes) && r.take("}");
 }
 bool parse_row(std::string_view line, Row& out) noexcept {
   Reader r(line);
@@ -140,7 +168,9 @@ bool parse_row(std::string_view line, Row& out) noexcept {
       r.take("}") && r.finished() &&
       out.high==out.candidate.release.sequence &&
       out.high>out.active.sequence &&
-      out.candidate.release.revision!=out.active.revision;
+      out.candidate.release.revision!=out.active.revision &&
+      (out.active.native_pair_sha256.empty() ||
+       !out.candidate.release.native_pair_sha256.empty());
 }
 bool transition(const Row& a,const Row& b) noexcept {
   if (a.device!=b.device || a.project!=b.project) return false;
@@ -189,6 +219,8 @@ bool validate_native_journal_canonical_state(
     NativeJournalLedgerObservation result{};
     result.state=previous.state;
     result.active_sequence=previous.active.sequence;
+    result.active_revision=std::string(previous.active.revision);
+    result.active_native_pair_manifest_sha256=std::string(previous.active.native_pair_sha256);
     result.highest_accepted_sequence=previous.high;
     if (previous.state!=NativeJournalState::ready) {
       result.candidate_sequence=previous.candidate.release.sequence;
@@ -199,6 +231,12 @@ bool validate_native_journal_canonical_state(
       result.candidate_manifest_sha256=std::string(
           previous.candidate.manifest_sha256);
       result.candidate_archive_bytes=previous.candidate.archive_bytes;
+      result.candidate_native_pair_manifest_sha256=std::string(previous.candidate.release.native_pair_sha256);
+      if(!previous.candidate.release.native_pair_sha256.empty()) {
+        const auto prefix="candidate-"+result.candidate_revision+"-";
+        result.candidate_native_pair_slot=prefix+std::string(previous.candidate.native_pair_slot);
+        result.candidate_native_runtime_slot=prefix+std::string(previous.candidate.native_runtime_slot);
+      }
     }
     result.records=count;
     result.device=std::string(previous.device);
@@ -208,6 +246,83 @@ bool validate_native_journal_canonical_state(
     return true;
   } catch (...) {
     output=NativeJournalLedgerObservation{};
+    return false;
+  }
+}
+bool plan_native_journal_finalization(
+    std::string_view raw, NativeJournalFinalization outcome,
+    std::string_view device, std::string_view project,
+    std::uint64_t sequence, std::string_view revision,
+    std::string& proposed_append) noexcept {
+  // Build a local proposal first. Never publish bytes on partial validation.
+  try {
+    NativeJournalLedgerObservation prior{};
+    if (!validate_native_journal_canonical_state(raw,prior) ||
+        prior.state!=NativeJournalState::pending ||
+        prior.device!=device || prior.project!=project ||
+        prior.records>=kMaxRecords) {
+      proposed_append.clear(); return false;
+    }
+    // Extract the final record only after the full journal has been verified.
+    const auto start=raw.rfind('\n',raw.size()-2);
+    if (start==std::string_view::npos) {
+      proposed_append.clear(); return false;
+    }
+    Row pending{};
+    if (!parse_row(raw.substr(start+1,raw.size()-start-2),pending) ||
+        pending.state!=NativeJournalState::pending) {
+      proposed_append.clear(); return false;
+    }
+    std::string row;
+    if (outcome==NativeJournalFinalization::activated) {
+      if (sequence!=pending.candidate.release.sequence ||
+          revision!=pending.candidate.release.revision) {
+        proposed_append.clear(); return false;
+      }
+      row="{\"schema\":1,\"device\":\""+prior.device+
+          "\",\"project\":\""+prior.project+
+          "\",\"active\":{\"sequence\":"+std::to_string(sequence)+
+          ",\"revision\":\""+std::string(pending.candidate.release.revision)+"\"";
+      if(!pending.candidate.release.native_pair_sha256.empty())
+        row+=",\"nativePairManifestSha256\":\""+
+            std::string(pending.candidate.release.native_pair_sha256)+"\"";
+      row+="},\"highestAcceptedSequence\":"+
+          std::to_string(prior.highest_accepted_sequence)+
+          ",\"state\":\"READY\"}\n";
+    } else if (outcome==NativeJournalFinalization::rolled_back) {
+      if (sequence!=prior.active_sequence || revision!=prior.active_revision) {
+        proposed_append.clear(); return false;
+      }
+      // The previously validated canonical pending row contains the full
+      // reserved candidate identity. Preserve it byte-for-byte.
+      row=std::string(raw.substr(start+1));
+      constexpr std::string_view from="\"state\":\"PENDING\"";
+      const auto at=row.find(from);
+      if (at==std::string::npos) {
+        proposed_append.clear(); return false;
+      }
+      row.replace(at,from.size(),"\"state\":\"ROLLED_BACK\"");
+    } else {
+      proposed_append.clear(); return false;
+    }
+    if (row.size()>kMaxBytes-raw.size()) {
+      proposed_append.clear(); return false;
+    }
+    std::string combined(raw);
+    combined+=row;
+    NativeJournalLedgerObservation after{};
+    if (!validate_native_journal_canonical_state(combined,after) ||
+        after.records!=prior.records+1 ||
+        after.highest_accepted_sequence!=prior.highest_accepted_sequence ||
+        after.active_sequence!=sequence || after.active_revision!=revision ||
+        after.state!=(outcome==NativeJournalFinalization::activated ?
+          NativeJournalState::ready : NativeJournalState::rolled_back)) {
+      proposed_append.clear(); return false;
+    }
+    proposed_append=std::move(row);
+    return true;
+  } catch (...) {
+    proposed_append.clear();
     return false;
   }
 }

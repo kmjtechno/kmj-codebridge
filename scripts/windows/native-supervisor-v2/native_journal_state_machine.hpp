@@ -17,6 +17,8 @@ enum class NativeJournalState {
 struct NativeJournalLedgerObservation {
   NativeJournalState state = NativeJournalState::ready;
   std::uint64_t active_sequence = 0;
+  std::string active_revision;
+  std::string active_native_pair_manifest_sha256;
   std::uint64_t highest_accepted_sequence = 0;
   // Exact candidate identity is copied from the last pending/rollback
   // canonical record, never reconstructed from a filename or latest feed.
@@ -25,6 +27,9 @@ struct NativeJournalLedgerObservation {
   std::string candidate_revision;
   std::string candidate_archive_sha256;
   std::string candidate_manifest_sha256;
+  std::string candidate_native_pair_manifest_sha256;
+  std::string candidate_native_pair_slot;
+  std::string candidate_native_runtime_slot;
   std::uint64_t candidate_archive_bytes = 0;
   std::uint32_t records = 0;
   std::string device;
@@ -40,5 +45,21 @@ struct NativeJournalLedgerObservation {
 bool validate_native_journal_canonical_state(
     std::string_view exact_file_bytes,
     NativeJournalLedgerObservation& output) noexcept;
+// Pure proposal only. A caller must separately acquire the real transaction
+// lock, prove durable journal custody, bind a pinned signature and attest
+// exact running component identity and health before writing any bytes.
+// This API never writes a file, restarts a service, or authorizes an action.
+enum class NativeJournalFinalization {
+  activated,
+  rolled_back,
+};
+bool plan_native_journal_finalization(
+    std::string_view exact_file_bytes,
+    NativeJournalFinalization outcome,
+    std::string_view observed_device,
+    std::string_view observed_project,
+    std::uint64_t observed_sequence,
+    std::string_view observed_revision,
+    std::string& proposed_append) noexcept;
 }  // namespace kmj::supervisor
 #endif

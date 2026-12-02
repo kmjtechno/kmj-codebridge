@@ -232,6 +232,7 @@ async function prepareJournalBoundStage(
     unchanged();
     let nativeStage = {};
     let pairStage = {};
+    let nativeRuntimeCandidateName;
     if (native && plan.state === "NEW_SIGNED_RELEASE_CANDIDATE") {
       const candidateName = path.basename(staged.stage ?? "");
       if (
@@ -248,6 +249,7 @@ async function prepareJournalBoundStage(
       )
         throw new Error("WINDOWS_NATIVE_STAGE_CONTENT_UNVERIFIED");
       nativeStage = inspectWindowsNativeCandidate(privateRoot, candidateName);
+      if (nativePair) nativeRuntimeCandidateName = candidateName;
       if (nativePair) {
         const pair = await prepareWindowsNativeSignedPair(
           options,
@@ -271,6 +273,7 @@ async function prepareJournalBoundStage(
       ...staged,
       ...nativeStage,
       ...pairStage,
+      ...(nativeRuntimeCandidateName ? { nativeRuntimeCandidateName } : {}),
       journalSnapshotSha256: before.sha256,
       journalScopeMatched: true,
       journalDurabilityVerified: false,

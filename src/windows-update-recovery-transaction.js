@@ -1,4 +1,7 @@
-import { classifyWindowsUpdateRecovery } from "./windows-update-recovery.js";
+import {
+  classifyWindowsUpdateRecovery,
+  nativePairHealthMatches,
+} from "./windows-update-recovery.js";
 import { parseWindowsUpdateJournal } from "./windows-update-journal.js";
 
 function requireEvidence(ok) {
@@ -19,7 +22,8 @@ function candidateIdentity(receipt, candidate) {
     receipt.signedArtifactIdentityVerified === true &&
     receipt.archiveSha256 === candidate.archiveSha256 &&
     receipt.manifestSha256 === candidate.manifestSha256 &&
-    receipt.archiveBytes === candidate.archiveBytes
+    receipt.archiveBytes === candidate.archiveBytes &&
+    nativePairHealthMatches(receipt, candidate)
   );
 }
 
@@ -63,7 +67,14 @@ export async function reconcileWindowsPendingUpdate(adapter) {
         recorded.highestAcceptedSequence === row.highestAcceptedSequence &&
         recorded.archiveSha256 === row.candidate.archiveSha256 &&
         recorded.manifestSha256 === row.candidate.manifestSha256 &&
-        recorded.archiveBytes === row.candidate.archiveBytes,
+        recorded.archiveBytes === row.candidate.archiveBytes &&
+        (row.candidate.nativePairManifestSha256 === undefined ||
+          (recorded.nativePairManifestSha256 ===
+            row.candidate.nativePairManifestSha256 &&
+            recorded.nativePairCandidateName ===
+              row.candidate.nativePairCandidateName &&
+            recorded.nativeRuntimeCandidateName ===
+              row.candidate.nativeRuntimeCandidateName)),
     );
     const closed = await adapter.readHealth();
     const closedObservation = classifyWindowsUpdateRecovery(row, closed);
@@ -83,6 +94,10 @@ export async function reconcileWindowsPendingUpdate(adapter) {
         final.freshObservationVerified === true &&
         final.admissionOpen === true &&
         final.admissionClosed === false &&
+        // A restored previous signed pair also needs fresh post-resume
+        // native process identity proof; a rollback acknowledgment alone
+        // never authorizes resumed work on an unknown Supervisor image.
+        nativePairHealthMatches(final, active) &&
         (!activated || candidateIdentity(final, row.candidate)),
     );
     return {

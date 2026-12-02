@@ -4,11 +4,25 @@ const sequence = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const revision = z.string().regex(/^[a-f0-9]{40}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const scope = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
-const release = z.object({ sequence, revision }).strict();
+const release = z
+  .object({ sequence, revision, nativePairManifestSha256: digest.optional() })
+  .strict();
 const candidate = release
   .extend({
     archiveSha256: digest,
     manifestSha256: digest,
+    // Exact random staging directory is an immutable part of a native V2
+    // reservation. Legacy runtime-only records may omit it.
+    nativePairCandidateName: z
+      .string()
+      .regex(/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/)
+      .optional(),
+    // Runtime source/dependency slot and native binary slot are distinct.
+    // Both must be pinned to the same signed release before reservation.
+    nativeRuntimeCandidateName: z
+      .string()
+      .regex(/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/)
+      .optional(),
     archiveBytes: sequence.max(64 * 1024 * 1024),
   })
   .strict();
@@ -39,6 +53,25 @@ export function parseWindowsUpdateJournal(value) {
   const parsed = journal.safeParse(value);
   if (!parsed.success) reject();
   const row = parsed.data;
+  if (row.state !== "READY") {
+    const pair = row.candidate.nativePairManifestSha256;
+    const name = row.candidate.nativePairCandidateName;
+    const runtimeName = row.candidate.nativeRuntimeCandidateName;
+    const prefix = `candidate-${row.candidate.revision}-`;
+    // The runtime and native binary must occupy separately attested,
+    // immutable slots of the SAME signed revision. Neither may be omitted,
+    // aliased, or redirected to a different revision after a crash.
+    if (
+      (row.active.nativePairManifestSha256 && !pair) ||
+      Boolean(pair) !== Boolean(name) ||
+      Boolean(pair) !== Boolean(runtimeName) ||
+      (name !== undefined &&
+        (!name.startsWith(prefix) ||
+          !runtimeName.startsWith(prefix) ||
+          runtimeName.toLowerCase() === name.toLowerCase()))
+    )
+      reject();
+  }
   if (row.state === "READY") {
     if (row.highestAcceptedSequence !== row.active.sequence) reject();
   } else if (
@@ -93,6 +126,12 @@ export function finishWindowsUpdateJournal(value, outcome) {
   return parseWindowsUpdateJournal({
     ...rest,
     state: "READY",
-    active: { sequence: accepted.sequence, revision: accepted.revision },
+    active: {
+      sequence: accepted.sequence,
+      revision: accepted.revision,
+      ...(accepted.nativePairManifestSha256
+        ? { nativePairManifestSha256: accepted.nativePairManifestSha256 }
+        : {}),
+    },
   });
 }
