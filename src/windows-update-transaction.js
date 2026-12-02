@@ -74,6 +74,12 @@ export async function runWindowsUpdateTransaction(adapter) {
         baseline.project.length > 0,
       "WINDOWS_UPDATE_BASELINE_UNVERIFIED",
     );
+    // Once a native signed Supervisor/runtime pair is active, a legacy
+    // runtime-only updater cannot silently perform a partial cutover.
+    requireEvidence(
+      !baseline.nativePairManifestSha256 || nativePairRequired,
+      "WINDOWS_UPDATE_NATIVE_PAIR_REQUIRED",
+    );
     const before = await adapter.readHealth();
     requireEvidence(
       healthy(before, baseline, baseline),
