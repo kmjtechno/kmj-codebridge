@@ -168,16 +168,31 @@ NativeUpdateRootAclObservation observe_native_update_root_acl() noexcept {
     if (!equal_name(resolved, root))
       return State::unavailable_or_untrusted;
 
-    PSECURITY_DESCRIPTOR raw = nullptr;
-    PSID owner = nullptr;
-    PACL dacl = nullptr;
-    const DWORD error = GetNamedSecurityInfoW(
-        root.data(), SE_FILE_OBJECT,
+    // Query the DACL/owner via the SAME verified directory handle, not
+    // its pathname: this prevents checking security on a different object
+    // after a path resolution race. Query twice and fail closed if either
+    // observation is untrusted; no ACL writes are performed.
+    PSECURITY_DESCRIPTOR first_raw = nullptr;
+    PSID first_owner = nullptr;
+    PACL first_dacl = nullptr;
+    const DWORD first_error = GetSecurityInfo(
+        opened.get(), SE_FILE_OBJECT,
         OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-        &owner, nullptr, &dacl, nullptr, &raw);
-    Descriptor security(raw);
-    if (error != ERROR_SUCCESS ||
-        !valid_native_update_root_acl(security.get()) ||
+        &first_owner, nullptr, &first_dacl, nullptr, &first_raw);
+    Descriptor first_security(first_raw);
+    if (first_error != ERROR_SUCCESS ||
+        !valid_native_update_root_acl(first_security.get()))
+      return State::unavailable_or_untrusted;
+    PSECURITY_DESCRIPTOR second_raw = nullptr;
+    PSID second_owner = nullptr;
+    PACL second_dacl = nullptr;
+    const DWORD second_error = GetSecurityInfo(
+        opened.get(), SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        &second_owner, nullptr, &second_dacl, nullptr, &second_raw);
+    Descriptor second_security(second_raw);
+    if (second_error != ERROR_SUCCESS ||
+        !valid_native_update_root_acl(second_security.get()) ||
         !GetFileInformationByHandle(opened.get(), &after) ||
         !same_file(before, after))
       return State::unavailable_or_untrusted;
