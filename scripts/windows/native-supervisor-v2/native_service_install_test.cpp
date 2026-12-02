@@ -2,11 +2,20 @@
 #include <iostream>
 #include <stdexcept>
 #include <type_traits>
+#include <sddl.h>
 
 using namespace kmj::supervisor;
 namespace {
 void require(bool ok) {
   if (!ok) throw std::runtime_error("NATIVE_SERVICE_INSTALL_TEST_FAILED");
+}
+void acl_case(const wchar_t* text,bool directory,bool expected) {
+  PSECURITY_DESCRIPTOR descriptor=nullptr;
+  require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+      text,SDDL_REVISION_1,&descriptor,nullptr)!=FALSE);
+  const bool actual=valid_native_service_image_acl(descriptor,directory);
+  LocalFree(descriptor);
+  require(actual==expected);
 }
 }  // namespace
 
@@ -45,6 +54,18 @@ int main() {
         false, ERROR_ACCESS_DENIED) == NativeServiceRemovalState::unavailable);
     static_assert(classify_native_service_lookup(
         false, ERROR_SUCCESS) == NativeServiceRemovalState::unavailable);
+
+    // The executable's authenticated users can read/execute but cannot
+    // replace it or modify its directory; no real ACL or SCM mutation in CI.
+    acl_case(L"O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;AU)",true,true);
+    acl_case(L"O:SYG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;AU)",false,true);
+    acl_case(L"O:BAG:BAD:(A;ID;FA;;;BA)(A;ID;FA;;;SY)(A;ID;0x1200a9;;;AU)",false,true);
+    acl_case(L"O:BAG:BAD:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;AU)",true,false);
+    acl_case(L"O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;AU)",true,false);
+    acl_case(L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200ab;;;AU)",false,false);
+    acl_case(L"O:AUG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;AU)",false,false);
+    acl_case(L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;AU)(A;;FA;;;WD)",false,false);
+    require(!valid_native_service_image_acl(nullptr,false));
 
     // Windows commonly returns "C:\Program Files" without a trailing
     // separator. Both OS-valid formats must resolve to the SAME fixed image.
