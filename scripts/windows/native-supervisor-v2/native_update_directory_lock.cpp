@@ -242,6 +242,69 @@ NativeUpdateDirectoryLock::observe_signed_reservation(
   } catch (...) {return R::signature_manifest_or_file_mismatch;}
 }
 
+bool NativeUpdateDirectoryLock::observe_owner_signed_reservation(
+    std::string_view expected_ready,std::string_view device,
+    std::string_view project,const NativeJournalReservationCandidate& candidate,
+    std::span<const std::uint8_t,32> owner_public_key) noexcept {
+  const auto reject=[&]() noexcept {clear_stage_custody();return false;};
+  try {
+    if(observe_signed_reservation(expected_ready,device,project,candidate,
+          owner_public_key)!=
+       NativeJournalSignedCandidateResult::matched_signature_and_open_component_bytes_only)
+      return reject();
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    std::wstring root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))return reject();
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    BY_HANDLE_FILE_INFORMATION root_info{};
+    if(!owned_ || !release_ok_ || !trusted_directory(root_,true) ||
+       !trusted_directory(lock_,false) || !held_path(root_,root) ||
+       !held_path(lock_,root+L"\\update-transaction.lock") ||
+       !GetFileInformationByHandle(root_,&root_info))return reject();
+    const auto grant_path=root+L"\\owner-enrollment.json";
+    const auto signature_path=root+L"\\owner-enrollment.sig";
+    StageHandle grant,signature;
+    const auto open=[&](StageHandle& file,const std::wstring& path) {
+      file.h=CreateFileW(path.c_str(),
+          READ_CONTROL|FILE_READ_ATTRIBUTES|FILE_READ_DATA,
+          FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+      return stage_object_trusted(file.h,path,root_info.dwVolumeSerialNumber,false);
+    };
+    if(!open(grant,grant_path) || !open(signature,signature_path))return reject();
+    std::string raw,encoded;
+    std::array<std::uint8_t,64> sig{};
+    NativeOwnerEnrollmentGrant parsed{};
+    if(!read_stage_small(grant.h,2048,raw) ||
+       !read_stage_small(signature.h,86,encoded) ||
+       !decode_native_pair_signature(encoded,sig) ||
+       !verify_native_owner_enrollment(
+           {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
+           sig,owner_public_key,parsed))return reject();
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER ticks{};
+    ticks.LowPart=ft.dwLowDateTime;ticks.HighPart=ft.dwHighDateTime;
+    constexpr std::uint64_t epoch=116444736000000000ULL;
+    if(ticks.QuadPart<epoch)return reject();
+    const auto now=(ticks.QuadPart-epoch)/10000000ULL;
+    if(!native_owner_enrollment_matches(parsed,device,project,
+          candidate.sequence,candidate.revision,now) ||
+       !matches_elevated_native_owner_token(
+          std::wstring(parsed.owner_sid.begin(),parsed.owner_sid.end())) ||
+       !stage_object_trusted(grant.h,grant_path,root_info.dwVolumeSerialNumber,false) ||
+       !stage_object_trusted(signature.h,signature_path,root_info.dwVolumeSerialNumber,false) ||
+       !trusted_directory(root_,true) || !trusted_directory(lock_,false) ||
+       !held_path(root_,root) || !held_path(lock_,root+L"\\update-transaction.lock"))
+      return reject();
+    stage_custody_[8]=grant.take();
+    stage_custody_[9]=signature.take();
+    // Grant + local token + held stage only, no verified running health,
+    // drain receipt, durable reservation, or SCM activation authority.
+    return true;
+  } catch (...) {return reject();}
+}
+
 NativeJournalSignedCandidateResult
 NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     std::string_view expected_disk_journal,
@@ -338,7 +401,8 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     // Runtime directory identity alone is not a verified extracted tree.
     stage_custody_={stages.take(),slot.take(),runtime_slot.take(),
         manifest.take(),signature.take(),archive.take(),
-        supervisor.take(),control.take()};
+        supervisor.take(),control.take(),INVALID_HANDLE_VALUE,
+        INVALID_HANDLE_VALUE};
     return observed;
   } catch (...) {return R::signature_manifest_or_file_mismatch;}
 }
