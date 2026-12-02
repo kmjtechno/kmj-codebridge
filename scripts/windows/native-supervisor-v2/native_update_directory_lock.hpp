@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <memory>
 #include "native_journal_append.hpp"
+#include <string>
 #include <string_view>
 
 namespace kmj::supervisor {
@@ -17,7 +18,8 @@ class NativeUpdateDirectoryLock final {
   ~NativeUpdateDirectoryLock();
   NativeUpdateDirectoryLock(const NativeUpdateDirectoryLock&) = delete;
   NativeUpdateDirectoryLock& operator=(const NativeUpdateDirectoryLock&) = delete;
-  // Failure requires recovery; never unlink through a re-resolved pathname.
+  // Explicit successful transaction completion only; a pending journal
+  // or failed close retains the fence. Never unlink via a re-resolved path.
   bool release() noexcept;
   // Pending/failed transactions retain the blocking directory for recovery.
   bool retain_for_recovery() noexcept;
@@ -32,6 +34,12 @@ class NativeUpdateDirectoryLock final {
   NativeUpdateDirectoryLock() = default;
   static std::unique_ptr<NativeUpdateDirectoryLock> acquire_root(
       std::wstring_view root) noexcept;
+  NativeJournalAppendResult append_journal_under_lock(
+      std::wstring_view root, std::string_view expected_before,
+      std::string_view intended_record) noexcept;
+  std::string pending_bytes_;
+  bool journal_started_ = false;
+  bool journal_terminal_ = false;
   HANDLE root_ = INVALID_HANDLE_VALUE;
   HANDLE lock_ = INVALID_HANDLE_VALUE;
   bool owned_ = false;
@@ -42,6 +50,12 @@ struct NativeUpdateDirectoryLockTestAccess {
   static std::unique_ptr<NativeUpdateDirectoryLock> acquire_disposable(
       std::wstring_view root) noexcept {
     return NativeUpdateDirectoryLock::acquire_root(root);
+  }
+  // Disposable fixture ONLY; production entrypoint requires signed authority.
+  static NativeJournalAppendResult append_disposable(
+      NativeUpdateDirectoryLock& lock, std::wstring_view root,
+      std::string_view before, std::string_view record) noexcept {
+    return lock.append_journal_under_lock(root,before,record);
   }
 };
 #endif
