@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <memory>
+#include <array>
 #include "native_journal_append.hpp"
 #include "native_journal_signed_candidate.hpp"
 #include <string>
@@ -33,7 +34,9 @@ class NativeUpdateDirectoryLock final {
   // Read the exact pending candidate from the protected, held transaction.
   // The public key must still match the pinned Elite SPKI in the verifier.
   // No caller path, slot, journal bytes, file handles or signature supplied.
-  // This is only custody/signature evidence, not SCM or activation authority.
+  // On success the pair files and both stage directories remain held until
+  // the next observation or lock release. Runtime tree content, installed
+  // image, owner identity and activation are NOT attested.
   NativeJournalSignedCandidateResult observe_signed_pending_stage(
       std::span<const std::uint8_t,32> owner_public_key) noexcept;
   // Verify a proposed native-pair reservation BEFORE any journal mutation.
@@ -57,6 +60,14 @@ class NativeUpdateDirectoryLock final {
   NativeJournalAppendResult append_journal_under_lock(
       std::wstring_view root, std::string_view expected_before,
       std::string_view intended_record) noexcept;
+  // Keep all signed-pair objects pinned against write/delete sharing
+  // until the lock is released or custody is explicitly invalidated.
+  // No raw file handle is exported to a caller.
+  void clear_stage_custody() noexcept;
+  std::array<HANDLE,8> stage_custody_{
+      INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
+      INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
+      INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE};
   std::string pending_bytes_;
   bool journal_started_ = false;
   bool journal_terminal_ = false;
