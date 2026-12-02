@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <memory>
 
 namespace kmj::supervisor {
 // The existence of a lock directory is NOT proof that the current process
@@ -28,5 +29,24 @@ bool valid_native_update_lock_directory_acl(
 // Never create/remove/repair/take ownership of a stale or unknown lock.
 // No caller-supplied path, token, service, PID or cleanup permission.
 NativeUpdateLockObservation observe_native_update_lock_directory() noexcept;
+
+// Native-only kernel lease. The fixed empty sentinel must already have
+// been provisioned by an independently approved installer. No creation,
+// truncation, deletion, stale takeover or legacy-directory ownership.
+// A lease only excludes competing native openers; it never authorizes
+// journal writes, signed activation or rollback.
+inline constexpr DWORD kNativeLeaseAccess = GENERIC_READ;
+inline constexpr DWORD kNativeLeaseShare = 0;
+class NativeExclusiveUpdateLease final {
+ public:
+  static std::unique_ptr<NativeExclusiveUpdateLease> try_acquire() noexcept;
+  ~NativeExclusiveUpdateLease();
+  NativeExclusiveUpdateLease(const NativeExclusiveUpdateLease&) = delete;
+  NativeExclusiveUpdateLease& operator=(const NativeExclusiveUpdateLease&) = delete;
+ private:
+  NativeExclusiveUpdateLease() = default;
+  HANDLE root_ = INVALID_HANDLE_VALUE;
+  HANDLE lease_ = INVALID_HANDLE_VALUE;
+};
 }  // namespace kmj::supervisor
 #endif
