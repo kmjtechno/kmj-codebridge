@@ -628,7 +628,8 @@ function toolRisk(name, definition) {
   if (name === "run_quality_gate") return "TEST";
   if (
     name === "worktree_lane_prepare" ||
-    name === "worktree_lane_prepare_cached_main"
+    name === "worktree_lane_prepare_cached_main" ||
+    name === "worktree_lane_refresh_pinned_main"
   )
     return "GIT_WRITE";
   if (name === "worktree_lane_cleanup") return "DESTRUCTIVE";
@@ -1135,6 +1136,17 @@ export const definitions = {
       laneId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/),
       expectedRemoteHead: z.string().regex(/^[a-f0-9]{40}$/),
       approveLocalGitCheckout: z.literal(true),
+    },
+    access: "execute",
+  },
+  worktree_lane_refresh_pinned_main: {
+    title: "Safely refresh KMJ Main Platform's cached origin/main",
+    description:
+      "Fetch only the fixed reviewed public KMJ Main Platform main ref into a private temporary Git ref. Verify the caller-independently-witnessed SHA, insist on fast-forward history and atomically advance only origin/main. Never resets, cleans, checks out, or modifies the owner worktree; this does not run tests, approve a release, or bypass branch protection.",
+    input: {
+      ...scoped,
+      expectedRemoteHead: z.string().regex(/^[a-f0-9]{40}$/),
+      approveNetworkFetch: z.literal(true),
     },
     access: "execute",
   },
@@ -2850,6 +2862,24 @@ export function createDispatcher(
           p.files.root,
           a.laneId,
           a.expectedRemoteHead,
+        ),
+      };
+    }
+    if (name === "worktree_lane_refresh_pinned_main") {
+      if (!p.writable) fail("READ_ONLY_PROJECT");
+      if (p.id !== "kmj-main-platform")
+        fail("WORKTREE_FETCH_PROJECT_NOT_ALLOWLISTED");
+      const capacity = runner.capacity(p.files.root);
+      if (capacity.blocked || capacity.effectiveMaxConcurrent < 1)
+        fail("WORKTREE_CAPACITY_BLOCKED");
+      return {
+        device: config.id,
+        project: p.id,
+        ...worktreeLanes().refreshPinnedRemoteMain(
+          p.id,
+          p.files.root,
+          a.expectedRemoteHead,
+          "https://github.com/kmjtechno/kmj-main-platform.git",
         ),
       };
     }
