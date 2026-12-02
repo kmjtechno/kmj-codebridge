@@ -92,7 +92,26 @@ void exercise_journal_lifetime() {
       return NativeUpdateDirectoryLockTestAccess::append_disposable(
           *lock,f.root,before,row);
     };
+    // The read-only proposed-stage gate cannot use a disposable lock as
+    // production custody, and cannot turn legacy rows into signed pairs.
+    using S=NativeJournalSignedCandidateResult;
+    const std::array<std::uint8_t,32> unknown_key{};
+    const auto pair_hash=std::string(64,'e');
+    const auto archive_hash=std::string(64,'c');
+    const auto manifest_hash=std::string(64,'d');
+    const auto stage="candidate-"+b+"-Abc123";
+    const auto runtime="candidate-"+b+"-Def456";
+    const NativeJournalReservationCandidate candidate{
+        62,b,archive_hash,manifest_hash,pair_hash,stage,runtime,512};
+    require(lock->observe_signed_reservation(ready,"p520","codebridge",
+        candidate,unknown_key)==S::signature_manifest_or_file_mismatch);
+    require(lock->observe_signed_reservation(ready,"other","codebridge",
+        candidate,unknown_key)==S::no_eligible_pending_candidate);
+    require(lock->observe_signed_pending_stage(unknown_key)==
+        S::no_eligible_pending_candidate);
     require(append(ready,pending)==R::flushed_readback_matches);
+    require(lock->observe_signed_reservation(ready,"p520","codebridge",
+        candidate,unknown_key)==S::no_eligible_pending_candidate);
     require(append(ready,pending)==R::rejected_before_write);
     if(mode>=2) {
       require(append(ready+pending,terminal)==R::flushed_readback_matches);
