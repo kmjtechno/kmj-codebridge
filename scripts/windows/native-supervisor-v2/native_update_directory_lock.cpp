@@ -2,6 +2,7 @@
 #include "native_update_root_acl.hpp"
 #include "native_update_lock_custody.hpp"
 #include "native_service_install.hpp"
+#include "native_journal_file_custody.hpp"
 #include <aclapi.h>
 #include <sddl.h>
 #include <string>
@@ -142,5 +143,73 @@ bool NativeUpdateDirectoryLock::retain_for_recovery() noexcept {
 NativeUpdateDirectoryLock::~NativeUpdateDirectoryLock() {
   // A crash or failed cleanup leaves a blocking directory for recovery.
   release();
+}
+
+NativeJournalAppendResult NativeUpdateDirectoryLock::append_protected_journal(
+    const TrustedNativeInstallAuthority&,
+    std::string_view before,std::string_view record) noexcept {
+  using R=NativeJournalAppendResult;
+  struct JournalHandle {
+    HANDLE h=INVALID_HANDLE_VALUE;
+    ~JournalHandle(){close();}
+    void close() noexcept {
+      if(h!=INVALID_HANDLE_VALUE){CloseHandle(h);h=INVALID_HANDLE_VALUE;}
+    }
+  } journal;
+  bool entered_append=false;
+  const auto uncertain=[&]() noexcept {
+    journal.close();
+    retain_for_recovery();
+    return R::recovery_required;
+  };
+  try {
+    // Never use a path or lock name supplied by a caller. The held root and
+    // lock must still be the exact fixed production objects.
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    std::wstring root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))
+      return R::rejected_before_write;
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    const auto lock_path=root+L"\\update-transaction.lock";
+    const auto journal_path=root+L"\\update-journal.jsonl";
+    const auto lock_trusted=[&]() {
+      return owned_ && root_!=INVALID_HANDLE_VALUE &&
+          lock_!=INVALID_HANDLE_VALUE && trusted_directory(root_,true) &&
+          trusted_directory(lock_,false) && held_path(root_,root) &&
+          held_path(lock_,lock_path);
+    };
+    if(!lock_trusted())return R::rejected_before_write;
+    journal.h=CreateFileW(journal_path.c_str(),GENERIC_READ|GENERIC_WRITE,
+        0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|
+        FILE_FLAG_WRITE_THROUGH,nullptr);
+    if(journal.h==INVALID_HANDLE_VALUE)return R::rejected_before_write;
+    const auto journal_trusted=[&]() {
+      BY_HANDLE_FILE_INFORMATION file{},parent{};
+      if(GetFileType(journal.h)!=FILE_TYPE_DISK ||
+         !GetFileInformationByHandle(journal.h,&file) ||
+         !GetFileInformationByHandle(root_,&parent) ||
+         file.dwVolumeSerialNumber!=parent.dwVolumeSerialNumber ||
+         file.nNumberOfLinks!=1 ||
+         (file.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)) ||
+         !held_path(journal.h,journal_path))return false;
+      PSECURITY_DESCRIPTOR sd=nullptr;
+      const DWORD e=GetSecurityInfo(journal.h,SE_FILE_OBJECT,
+          OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,
+          nullptr,nullptr,nullptr,nullptr,&sd);
+      const bool valid=e==ERROR_SUCCESS && valid_native_journal_file_acl(sd);
+      if(sd)LocalFree(sd);
+      return valid;
+    };
+    if(!journal_trusted() || !lock_trusted())return R::rejected_before_write;
+    entered_append=true;
+    const auto result=append_native_journal_record(journal.h,before,record);
+    if(result==R::recovery_required)return uncertain();
+    if(result==R::flushed_readback_matches &&
+        (!journal_trusted() || !lock_trusted()))return uncertain();
+    return result;
+  } catch (...) {
+    return entered_append?uncertain():R::rejected_before_write;
+  }
 }
 } // namespace kmj::supervisor
