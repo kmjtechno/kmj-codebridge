@@ -74,7 +74,12 @@ bool matching_native_journal_candidate_bytes(
       return false;
     std::array<std::uint8_t,32> hashed{};
     if(!hash_exact_manifest(exact_manifest_bytes,hashed))return false;
-    return journal.candidate_manifest_sha256==to_hex(hashed);
+    // Runtime-feed manifest and native-pair manifest are different signed objects.
+    // A legacy runtime-only record can never authorize a native pair.
+    return !journal.candidate_native_pair_manifest_sha256.empty() &&
+        !journal.candidate_native_pair_slot.empty() &&
+        !journal.candidate_native_runtime_slot.empty() &&
+        journal.candidate_native_pair_manifest_sha256==to_hex(hashed);
   } catch (...) {
     return false;
   }
