@@ -11,6 +11,12 @@ if(WIN32)
   target_sources(kmj_supervisor_core PRIVATE scm_host.cpp owner_pipe_security.cpp owner_pipe_transport.cpp)
   target_compile_definitions(kmj_supervisor_core PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj_supervisor_core PUBLIC Advapi32)
+  # Compile a real fixed-name SCM executable (not just the core library).
+  # Until the independently signed transaction adapter is bound, the
+  # executable reports recovery-required and never activates a release.
+  add_executable(kmj-supervisor-v2 native_supervisor_entry.cpp)
+  target_compile_definitions(kmj-supervisor-v2 PRIVATE _WIN32_WINNT=0x0A00)
+  target_link_libraries(kmj-supervisor-v2 PRIVATE kmj_supervisor_core)
   add_executable(kmj-supervisorctl owner_control.cpp)
   target_compile_definitions(kmj-supervisorctl PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj-supervisorctl PRIVATE Advapi32)
@@ -48,4 +54,10 @@ if(WIN32)
   target_link_libraries(kmj_native_service_install_test PRIVATE kmj_supervisor_core)
   add_test(NAME native_service_owner_admission COMMAND kmj_native_service_install_test)
   set_tests_properties(native_service_owner_admission PROPERTIES TIMEOUT 20)
+  # Direct interactive execution cannot register a service or request update.
+  # SCM startup is a separate owner-gated operation, not a CI side effect.
+  add_test(NAME native_service_rejects_interactive
+    COMMAND ${CMAKE_COMMAND} -DENTRY_EXE=$<TARGET_FILE:kmj-supervisor-v2>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/native_service_entry_test.cmake)
+  set_tests_properties(native_service_rejects_interactive PROPERTIES TIMEOUT 20)
 endif()

@@ -1,0 +1,19 @@
+# Native Windows V2 source acceptance
+
+This CMake project builds `kmj-supervisor-v2.exe` (fixed SCM service image)
+and `kmj-supervisorctl.exe` (fixed owner-only status/update control).
+It also runs unit tests for lifecycle, owner ACLs, service provisioning,
+and invalid interactive entry. The separate `process-custody` CMake project
+supplies native PID/creation-time/session/token/path correlation tests.
+
+**Source-only: NOT a deployable signed native updater.** This checkout does
+not yet bind a verified Elite Ed25519 signed-pair verifier, protected single
+transaction/journal, activation and rollback adapter to the SCM host.
+Consequently its service entry deliberately enters RECOVERY_REQUIRED at
+startup, and SCM reports stopped/error rather than a healthy update service.
+
+CI only builds/tests; it must not register, start, sign, or deploy this
+executable. A build or passing CTest does not prove owner-signed release,
+protected installation, running identity or Windows production readiness.
+The install admission remains owner-elevated and protected by native SCM
+security gates. Signing is permitted only by the Elite release authority.
