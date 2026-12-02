@@ -111,9 +111,11 @@ test("native signed pair digest is durable across PENDING and rollback", () => {
   const native = {
     ...candidate,
     nativePairManifestSha256: "f".repeat(64),
+    nativePairCandidateName: `candidate-${candidate.revision}-A1b2C3`,
   };
   const pending = reserveWindowsUpdateJournal(baseline, native);
   assert.equal(pending.candidate.nativePairManifestSha256, "f".repeat(64));
+  assert.equal(pending.candidate.nativePairCandidateName, native.nativePairCandidateName);
   const failed = finishWindowsUpdateJournal(pending, {
     ...outcome,
     state: "ROLLED_BACK",
@@ -144,5 +146,26 @@ test("malformed native signed pair digest cannot reserve a release", () => {
         }),
       /WINDOWS_UPDATE_JOURNAL_INVALID/,
     );
+  }
+});
+
+test("a native stage name must be an exact local candidate for its revision", () => {
+  for (const nativePairCandidateName of [
+    "../candidate-" + candidate.revision + "-A1b2C3",
+    "candidate-" + candidate.revision + "-A1b2C3/other",
+    "candidate-" + "e".repeat(40) + "-A1b2C3",
+    "candidate-" + candidate.revision + "-A1b2C",
+    "candidate-" + candidate.revision + "-A1b2C3 ",
+  ]) {
+    const value = { ...candidate, nativePairCandidateName };
+    if (nativePairCandidateName.includes("../") ||
+        nativePairCandidateName.includes("/") ||
+        nativePairCandidateName.endsWith(" ") ||
+        nativePairCandidateName.length !== 57) {
+      assert.throws(
+        () => reserveWindowsUpdateJournal(baseline, value),
+        /WINDOWS_UPDATE_JOURNAL_INVALID/,
+      );
+    }
   }
 });
