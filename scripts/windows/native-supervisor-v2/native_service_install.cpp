@@ -1,6 +1,7 @@
 #include "native_service_install.hpp"
 #include "owner_control.hpp"
 #include "owner_service_security.hpp"
+#include "native_component_digest.hpp"
 #include <windows.h>
 #include <winsvc.h>
 #include <shlobj.h>
@@ -187,20 +188,26 @@ NativeServiceRemovalState observe_native_service_removal() noexcept {
 NativeServiceProvisionResult provision_native_service(
     const TrustedNativeInstallAuthority& authority,
     std::wstring_view enrolled_owner_sid) noexcept {
-  static_cast<void>(authority);
   try {
     // No remote path, user-provided command, or mutable environment override.
     const std::wstring image = fixed_native_service_image_path();
-    if (image.empty() || !elevated_enrolled_token(enrolled_owner_sid))
+    if (image.empty() || authority.owner_sid_ != enrolled_owner_sid ||
+        authority.image_.bytes == 0 ||
+        authority.image_.bytes > 1024 * 1024 ||
+        !elevated_enrolled_token(enrolled_owner_sid))
       return NativeServiceProvisionResult::admission_unverified;
     // The owner SID is independently compared to TokenUser before building
     // the fixed protected 3-ACE SCM descriptor.
     OwnerServiceSecurity security(enrolled_owner_sid);
-    Handle binary(CreateFileW(image.c_str(), FILE_READ_ATTRIBUTES,
+    Handle binary(CreateFileW(image.c_str(),
+           FILE_READ_DATA | FILE_READ_ATTRIBUTES,
            FILE_SHARE_READ, nullptr, OPEN_EXISTING,
            FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     if (binary.get() == INVALID_HANDLE_VALUE ||
-        !protected_local_image(binary.get(), image))
+        !protected_local_image(binary.get(), image) ||
+        verify_native_component_sha256(
+            binary.get(), authority.image_.sha256, authority.image_.bytes,
+            1024 * 1024) != NativeComponentDigestResult::bytes_match_only)
       return NativeServiceProvisionResult::admission_unverified;
 
     ServiceHandle manager(OpenSCManagerW(nullptr, nullptr,
