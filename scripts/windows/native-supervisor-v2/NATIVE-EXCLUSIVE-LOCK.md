@@ -24,3 +24,7 @@ This library is not yet bound to native activation. It cannot mint signed
 installation authority, write the journal, start/stop a service or attest P520.
 Remaining P0 work includes durable journal append/recovery, owner-pinned signed
 authority, rollback integration and physical P520 activation acceptance.
+
+## Protected journal binding
+
+The owned native directory lock now exposes an internal append method requiring the in-process TrustedNativeInstallAuthority reference. It revalidates the held fixed root and lock, opens only the existing fixed journal with exclusive read/write and write-through, checks handle path, local volume, link count and Admin/SYSTEM ACL, then invokes the canonical append/flush/readback primitive. Uncertain writes or failed post-write custody/close retain the blocking lock. This method never creates the journal or reclaims stale locks. The current authority is intentionally not constructible by ordinary callers and no minting implementation is present; a future exact signed transaction must bind its candidate identity, journal and authenticated live health before invoking it. The SCM entrypoint remains fail-closed until that complete adapter is wired. No live activation is claimed.
