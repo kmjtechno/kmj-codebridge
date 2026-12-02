@@ -149,23 +149,32 @@ test("malformed native signed pair digest cannot reserve a release", () => {
   }
 });
 
-test("a native stage name must be an exact local candidate for its revision", () => {
+test("native stage name must bind the signed pair and exact revision", () => {
+  const validName = `candidate-${candidate.revision}-A1b2C3`;
   for (const nativePairCandidateName of [
-    "../candidate-" + candidate.revision + "-A1b2C3",
-    "candidate-" + candidate.revision + "-A1b2C3/other",
+    "../" + validName,
+    validName + "/other",
     "candidate-" + "e".repeat(40) + "-A1b2C3",
-    "candidate-" + candidate.revision + "-A1b2C",
-    "candidate-" + candidate.revision + "-A1b2C3 ",
+    validName.slice(0, -1),
+    validName + " ",
   ]) {
-    const value = { ...candidate, nativePairCandidateName };
-    if (nativePairCandidateName.includes("../") ||
-        nativePairCandidateName.includes("/") ||
-        nativePairCandidateName.endsWith(" ") ||
-        nativePairCandidateName.length !== 57) {
-      assert.throws(
-        () => reserveWindowsUpdateJournal(baseline, value),
-        /WINDOWS_UPDATE_JOURNAL_INVALID/,
-      );
-    }
+    assert.throws(
+      () =>
+        reserveWindowsUpdateJournal(baseline, {
+          ...candidate,
+          nativePairManifestSha256: "f".repeat(64),
+          nativePairCandidateName,
+        }),
+      /WINDOWS_UPDATE_JOURNAL_INVALID/,
+    );
+  }
+  for (const incomplete of [
+    { nativePairManifestSha256: "f".repeat(64) },
+    { nativePairCandidateName: validName },
+  ]) {
+    assert.throws(
+      () => reserveWindowsUpdateJournal(baseline, { ...candidate, ...incomplete }),
+      /WINDOWS_UPDATE_JOURNAL_INVALID/,
+    );
   }
 });
