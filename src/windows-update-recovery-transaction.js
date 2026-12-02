@@ -69,8 +69,10 @@ export async function reconcileWindowsPendingUpdate(adapter) {
         recorded.manifestSha256 === row.candidate.manifestSha256 &&
         recorded.archiveBytes === row.candidate.archiveBytes &&
         (row.candidate.nativePairManifestSha256 === undefined ||
-          recorded.nativePairManifestSha256 ===
-            row.candidate.nativePairManifestSha256),
+          (recorded.nativePairManifestSha256 ===
+            row.candidate.nativePairManifestSha256 &&
+            recorded.nativePairCandidateName ===
+              row.candidate.nativePairCandidateName)),
     );
     const closed = await adapter.readHealth();
     const closedObservation = classifyWindowsUpdateRecovery(row, closed);
