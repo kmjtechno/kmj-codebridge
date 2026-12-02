@@ -17,6 +17,8 @@ int main() {
     static_assert(!std::is_default_constructible_v<TrustedNativeInstallAuthority>);
     static_assert(!std::is_copy_constructible_v<TrustedNativeInstallAuthority>);
     static_assert(!std::is_move_constructible_v<TrustedNativeInstallAuthority>);
+    static_assert(!std::is_constructible_v<TrustedNativeInstallAuthority,
+                  NativePairComponent, std::wstring>);
     // Prevent a later refactor from accidentally adding SERVICE_START or
     // registering as AUTO_START before the signed transaction has committed.
     static_assert((kNativeServiceProvisionAccess & WRITE_DAC) != 0);

@@ -4,6 +4,8 @@
 #include <winsvc.h>
 #include <string>
 #include <string_view>
+#include <utility>
+#include "native_signed_pair_verifier.hpp"
 
 namespace kmj::supervisor {
 // Permissions for the one-time *dormant* registration handle. WRITE_DAC is
@@ -28,9 +30,18 @@ static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
 // There is no signer, key-selection API or production installation entrypoint
 // in this source change.
 class NativeSignedPairVerifier;
+enum class NativeServiceProvisionResult;
 class TrustedNativeInstallAuthority final {
   friend class NativeSignedPairVerifier;
-  TrustedNativeInstallAuthority() = default;
+  // Bind the exact signed installed component and enrolled owner, rather
+  // than mint a content-independent capability.
+  TrustedNativeInstallAuthority(NativePairComponent image,
+                                std::wstring owner_sid)
+      : image_(image), owner_sid_(std::move(owner_sid)) {}
+  const NativePairComponent image_;
+  const std::wstring owner_sid_;
+  friend NativeServiceProvisionResult provision_native_service(
+      const TrustedNativeInstallAuthority&, std::wstring_view) noexcept;
  public:
   TrustedNativeInstallAuthority(const TrustedNativeInstallAuthority&) = delete;
   TrustedNativeInstallAuthority& operator=(const TrustedNativeInstallAuthority&) = delete;
