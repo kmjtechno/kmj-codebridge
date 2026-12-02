@@ -121,12 +121,11 @@ export async function runWindowsJournalBoundTransaction({
         highestAcceptedSequence: row.highestAcceptedSequence,
       };
     },
-    readHealth: () => native.readHealth(heldCapability()),
-    inspectSignedFeed: (baseline) =>
-      native.inspectSignedFeed(baseline, heldCapability()),
+    readHealth: () => native.readHealth(),
+    inspectSignedFeed: (baseline) => native.inspectSignedFeed(baseline),
     prepareVerifiedCandidate: (plan) =>
       native.prepareVerifiedCandidate(plan, heldCapability()),
-    drainJobs: () => native.drainJobs(heldCapability()),
+    drainJobs: () => native.drainJobs(),
     reserveSequence: async (baseline, plan, nativePair) => {
       const { row } = await unchanged();
       if (
