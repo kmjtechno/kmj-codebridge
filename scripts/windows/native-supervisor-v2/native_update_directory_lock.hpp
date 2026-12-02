@@ -4,9 +4,11 @@
 #define NOMINMAX
 #include <windows.h>
 #include <memory>
+#include "native_journal_append.hpp"
 #include <string_view>
 
 namespace kmj::supervisor {
+class TrustedNativeInstallAuthority;
 // Owning a lock is only serialization, never signed installation authority.
 // No RPC/CLI entrypoint or stale-lock reclamation is provided.
 class NativeUpdateDirectoryLock final {
@@ -19,6 +21,12 @@ class NativeUpdateDirectoryLock final {
   bool release() noexcept;
   // Pending/failed transactions retain the blocking directory for recovery.
   bool retain_for_recovery() noexcept;
+  // Fixed protected journal; requires this live lock AND in-process signed
+  // install authority. Never expose to RPC. Ambiguous writes retain the lock.
+  NativeJournalAppendResult append_protected_journal(
+      const TrustedNativeInstallAuthority& authority,
+      std::string_view expected_before,
+      std::string_view intended_record) noexcept;
  private:
   friend struct NativeUpdateDirectoryLockTestAccess;
   NativeUpdateDirectoryLock() = default;
