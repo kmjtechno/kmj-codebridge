@@ -1,8 +1,7 @@
 import { createHash, createPublicKey } from "node:crypto";
 import { verifyWindowsNativePairSignature } from "./windows-native-signed-pair.js";
 
-const PIN =
-  "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
+const PIN = "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
 const SCOPE = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA = /^[a-f0-9]{40}$/;
 const ID = /^[a-f0-9]{32}$/;
@@ -49,10 +48,13 @@ function accountSid(value) {
     )
   )
     return false;
-  return parts.slice(4).every(
-    (part) =>
-      stringMatches(part, /^(0|[1-9][0-9]{0,9})$/) && Number(part) <= 0xffffffff,
-  );
+  return parts
+    .slice(4)
+    .every(
+      (part) =>
+        stringMatches(part, /^(0|[1-9][0-9]{0,9})$/) &&
+        Number(part) <= 0xffffffff,
+    );
 }
 
 function time(value) {
