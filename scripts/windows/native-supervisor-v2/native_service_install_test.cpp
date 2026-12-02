@@ -23,6 +23,12 @@ int main() {
     static_assert((kNativeServiceProvisionAccess & DELETE) != 0);
     static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
     static_assert(kNativeServiceProvisionStartType == SERVICE_DEMAND_START);
+    static_assert(valid_native_install_session(1, 1));
+    static_assert(valid_native_install_session(42, 42));
+    static_assert(!valid_native_install_session(0, 0));
+    static_assert(!valid_native_install_session(0xffffffff, 0xffffffff));
+    static_assert(!valid_native_install_session(1, 2));
+    static_assert(!valid_native_install_session(1, 0));
     // Deletion is asynchronous. A successful DeleteService call must never
     // be confused with an independently observed missing SCM object.
     static_assert(classify_native_service_lookup(
