@@ -1,5 +1,8 @@
 import { runWindowsUpdateTransaction } from "./windows-update-transaction.js";
-import { withWindowsUpdateLock } from "./windows-update-lock.js";
+import {
+  assertWindowsUpdateLockHeld,
+  withWindowsUpdateLock,
+} from "./windows-update-lock.js";
 import {
   appendWindowsUpdateJournalFile,
   readWindowsUpdateJournalFile,
@@ -40,6 +43,14 @@ export async function runWindowsJournalBoundTransaction({
   native,
 }) {
   let snapshot;
+  let nativeCapability;
+  // The staging/activation adapter must inherit the same unforgeable local
+  // lock capability as the journal writer. Never serialize it or derive it
+  // from a remote path/request. Missing or stale ownership fails closed.
+  const heldCapability = () => {
+    assertWindowsUpdateLockHeld(privateRoot, nativeCapability);
+    return nativeCapability;
+  };
   const verify = async (observed) => {
     const { row, sha256, records } = observed;
     if (row.device !== device || row.project !== project) reject();
@@ -88,10 +99,15 @@ export async function runWindowsJournalBoundTransaction({
     // activation as a complete signed Supervisor + runtime V2 release.
     nativePairRequired: true,
     withExclusiveLock: (operation) =>
-      withWindowsUpdateLock(privateRoot, async () => {
-        snapshot = await verify(readWindowsUpdateJournalFile(privateRoot));
-        if (snapshot.sha256 !== initial.sha256) reject();
-        return operation();
+      withWindowsUpdateLock(privateRoot, async (capability) => {
+        nativeCapability = capability;
+        try {
+          snapshot = await verify(readWindowsUpdateJournalFile(privateRoot));
+          if (snapshot.sha256 !== initial.sha256) reject();
+          return await operation();
+        } finally {
+          nativeCapability = undefined;
+        }
       }),
     readProtectedBaseline: async () => {
       const { row } = await unchanged();
@@ -105,10 +121,12 @@ export async function runWindowsJournalBoundTransaction({
         highestAcceptedSequence: row.highestAcceptedSequence,
       };
     },
-    readHealth: () => native.readHealth(),
-    inspectSignedFeed: (baseline) => native.inspectSignedFeed(baseline),
-    prepareVerifiedCandidate: (plan) => native.prepareVerifiedCandidate(plan),
-    drainJobs: () => native.drainJobs(),
+    readHealth: () => native.readHealth(heldCapability()),
+    inspectSignedFeed: (baseline) =>
+      native.inspectSignedFeed(baseline, heldCapability()),
+    prepareVerifiedCandidate: (plan) =>
+      native.prepareVerifiedCandidate(plan, heldCapability()),
+    drainJobs: () => native.drainJobs(heldCapability()),
     reserveSequence: async (baseline, plan, nativePair) => {
       const { row } = await unchanged();
       if (
@@ -135,8 +153,9 @@ export async function runWindowsJournalBoundTransaction({
       };
     },
     activatePreparedCandidate: (plan, pairIdentity) =>
-      native.activatePreparedCandidate(plan, pairIdentity),
-    restoreKnownGood: (baseline) => native.restoreKnownGood(baseline),
+      native.activatePreparedCandidate(plan, pairIdentity, heldCapability()),
+    restoreKnownGood: (baseline) =>
+      native.restoreKnownGood(baseline, heldCapability()),
     recordOutcome: async (plan, outcome, nativePair) => {
       const { row } = await unchanged();
       const candidate = candidateOf(plan, nativePair);
@@ -171,10 +190,10 @@ export async function runWindowsJournalBoundTransaction({
     resumeJobs: async () => {
       const terminal = await unchanged();
       if (terminal.row.state === "PENDING") reject();
-      return native.resumeJobs({
-        row: terminal.row,
-        sha256: terminal.sha256,
-      });
+      return native.resumeJobs(
+        { row: terminal.row, sha256: terminal.sha256 },
+        heldCapability(),
+      );
     },
   });
 }
