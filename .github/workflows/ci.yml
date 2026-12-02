@@ -63,6 +63,22 @@ jobs:
       - name: Verify bounded owner policy renewal (no host mutation)
         if: matrix.os == 'ubuntu-24.04'
         run: python3 -B -m unittest discover -s tests -p 'test_elite_owner_cap100.py' -v
+      # Native C++ was previously absent from CI: green Node jobs did not
+      # establish that the Windows 10 V2 binaries even compile. Build and
+      # run only isolated unit tests; never register/start an SCM service.
+      - name: Compile and CTest native Windows Supervisor V2
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $build = Join-Path $env:RUNNER_TEMP 'kmj-native-supervisor-v2'
+          cmake -S scripts/windows/native-supervisor-v2 -B $build -G "Visual Studio 17 2022" -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CMAKE_CONFIGURE_FAILED' }
+          cmake --build $build --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CMAKE_BUILD_FAILED' }
+          ctest --test-dir $build -C Release --output-on-failure --timeout 25
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CTEST_FAILED' }
+          Write-Output 'NATIVE_WINDOWS_V2_BUILD_CTEST=PASS'
       # The Node/Prettier suites cannot parse Windows PowerShell source. The
       # reviewed P520 ZIP must pass the actual Windows PowerShell 5.1 parser
       # before its installer is ever described as verified.
