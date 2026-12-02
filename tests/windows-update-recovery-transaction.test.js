@@ -173,7 +173,11 @@ test("native V2 pending recovery requires exact pair identity after reconnect", 
     ...(await journal()),
     row: {
       ...row,
-      candidate: { ...row.candidate, nativePairManifestSha256, nativePairCandidateName },
+      candidate: {
+        ...row.candidate,
+        nativePairManifestSha256,
+        nativePairCandidateName,
+      },
     },
   });
   adapter.readHealth = async () => {
@@ -210,12 +214,17 @@ test("native V2 recovery of real matching pair has explicit health proof", async
     ...(await journal()),
     row: {
       ...row,
-      candidate: { ...row.candidate, nativePairManifestSha256, nativePairCandidateName },
+      candidate: {
+        ...row.candidate,
+        nativePairManifestSha256,
+        nativePairCandidateName,
+      },
     },
   });
   adapter.readHealth = async () => ({
     ...(await health()),
     nativePairManifestSha256,
+    nativePairCandidateName,
     nativeSupervisorProcessIdentityVerified: true,
     nativeRuntimeProcessIdentityVerified: true,
     nativeOwnerControlFileIdentityVerified: true,
