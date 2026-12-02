@@ -101,6 +101,11 @@ bool slot_char(char c) noexcept {
   return (c>='a' && c<='z') || (c>='A' && c<='Z') ||
       (c>='0' && c<='9');
 }
+bool same_slot_windows(std::string_view a,std::string_view b) noexcept {
+  const auto fold=[](char v){return v>='A' && v<='Z' ? static_cast<char>(v-'A'+'a') : v;};
+  return a.size()==b.size() && std::equal(a.begin(),a.end(),b.begin(),
+      [&](char x,char y){return fold(x)==fold(y);});
+}
 bool parse_release_prefix(Reader& r, Release& out) noexcept {
   if (!r.take("{\"sequence\":") ||
       !r.number(kMaxSafeInteger,out.sequence) ||
@@ -129,7 +134,7 @@ bool parse_candidate(Reader& r,Candidate& out) noexcept {
         !parse_slot(r,out.release.revision,out.native_pair_slot) ||
         !r.take(",\"nativeRuntimeCandidateName\":\"") ||
         !parse_slot(r,out.release.revision,out.native_runtime_slot) ||
-        out.native_pair_slot==out.native_runtime_slot)
+        same_slot_windows(out.native_pair_slot,out.native_runtime_slot))
       return false;
   }
   return r.take(",\"archiveBytes\":") &&
