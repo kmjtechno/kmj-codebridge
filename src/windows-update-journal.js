@@ -47,6 +47,18 @@ export function parseWindowsUpdateJournal(value) {
   const parsed = journal.safeParse(value);
   if (!parsed.success) reject();
   const row = parsed.data;
+  if (row.state !== "READY") {
+    const pair = row.candidate.nativePairManifestSha256;
+    const name = row.candidate.nativePairCandidateName;
+    // A native signed pair may never lose its exact staged slot identity,
+    // and the random stage suffix cannot point to a different revision.
+    if (
+      Boolean(pair) !== Boolean(name) ||
+      (name !== undefined &&
+        !name.startsWith(`candidate-${row.candidate.revision}-`))
+    )
+      reject();
+  }
   if (row.state === "READY") {
     if (row.highestAcceptedSequence !== row.active.sequence) reject();
   } else if (
