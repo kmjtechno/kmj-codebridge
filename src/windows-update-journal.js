@@ -17,6 +17,12 @@ const candidate = release
       .string()
       .regex(/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/)
       .optional(),
+    // Runtime source/dependency slot and native binary slot are distinct.
+    // Both must be pinned to the same signed release before reservation.
+    nativeRuntimeCandidateName: z
+      .string()
+      .regex(/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/)
+      .optional(),
     archiveBytes: sequence.max(64 * 1024 * 1024),
   })
   .strict();
@@ -50,12 +56,18 @@ export function parseWindowsUpdateJournal(value) {
   if (row.state !== "READY") {
     const pair = row.candidate.nativePairManifestSha256;
     const name = row.candidate.nativePairCandidateName;
-    // A native signed pair may never lose its exact staged slot identity,
-    // and the random stage suffix cannot point to a different revision.
+    const runtimeName = row.candidate.nativeRuntimeCandidateName;
+    const prefix = `candidate-${row.candidate.revision}-`;
+    // The runtime and native binary must occupy separately attested,
+    // immutable slots of the SAME signed revision. Neither may be omitted,
+    // aliased, or redirected to a different revision after a crash.
     if (
       Boolean(pair) !== Boolean(name) ||
+      Boolean(pair) !== Boolean(runtimeName) ||
       (name !== undefined &&
-        !name.startsWith(`candidate-${row.candidate.revision}-`))
+        (!name.startsWith(prefix) ||
+          !runtimeName.startsWith(prefix) ||
+          runtimeName === name))
     )
       reject();
   }
