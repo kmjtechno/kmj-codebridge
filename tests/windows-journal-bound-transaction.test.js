@@ -64,6 +64,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       freshObservationVerified: true,
       signedArtifactIdentityVerified: true,
       nativePairManifestSha256: "f".repeat(64),
+      nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
       nativeSupervisorProcessIdentityVerified: true,
       nativeRuntimeProcessIdentityVerified: true,
       nativeOwnerControlFileIdentityVerified: true,
@@ -123,6 +124,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       assert.equal(row.state, "PENDING");
       assert.equal(row.highestAcceptedSequence, 43);
       assert.equal(row.candidate.nativePairManifestSha256, "f".repeat(64));
+      assert.equal(row.candidate.nativePairCandidateName, `candidate-${plan.revision}-A1b2C3`);
       if (rollback) throw new Error("fixture activation failure");
       active = plan;
     },
@@ -178,6 +180,7 @@ test("transaction commits actual journal before activation and resume", async (t
   assert.equal(journal.length, 3);
   assert.equal(journal[1].state, "PENDING");
   assert.equal(journal[1].candidate.nativePairManifestSha256, "f".repeat(64));
+  assert.equal(journal[1].candidate.nativePairCandidateName, `candidate-${"b".repeat(40)}-A1b2C3`);
   assert.equal(journal[2].state, "READY");
   assert.equal(fs.existsSync(lock), false);
 });
