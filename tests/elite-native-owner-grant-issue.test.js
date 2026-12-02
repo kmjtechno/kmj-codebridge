@@ -16,7 +16,10 @@ const approval = {
 };
 
 test("owner grant approval pins all three exact byte streams", () => {
-  assert.equal(validateNativeGrantApproval(approval, grant, runtime, pair, 1000), true);
+  assert.equal(
+    validateNativeGrantApproval(approval, grant, runtime, pair, 1000),
+    true,
+  );
   for (const altered of [
     { consent: "AUTO_SIGN_REVIEWED_MAIN_ONLY" },
     { schema: 2 },
@@ -26,11 +29,23 @@ test("owner grant approval pins all three exact byte streams", () => {
     { extra: true },
   ]) {
     assert.throws(() =>
-      validateNativeGrantApproval({ ...approval, ...altered }, grant, runtime, pair, 1000),
+      validateNativeGrantApproval(
+        { ...approval, ...altered },
+        grant,
+        runtime,
+        pair,
+        1000,
+      ),
     );
   }
   assert.throws(() =>
-    validateNativeGrantApproval(approval, Buffer.concat([grant, Buffer.from("\n")]), runtime, pair, 1000),
+    validateNativeGrantApproval(
+      approval,
+      Buffer.concat([grant, Buffer.from("\n")]),
+      runtime,
+      pair,
+      1000,
+    ),
   );
   assert.throws(() =>
     validateNativeGrantApproval(approval, grant, runtime, pair, NaN),
