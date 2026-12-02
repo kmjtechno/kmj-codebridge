@@ -33,7 +33,7 @@ function exactKeys(value, fields) {
 }
 
 function stringMatches(value, pattern) {
-  return typeof value === "string" && pattern.test(value);
+  return typeof value === "string" && pattern.exec(value)?.[0] === value;
 }
 
 function accountSid(value) {
@@ -51,8 +51,7 @@ function accountSid(value) {
     return false;
   return parts.slice(4).every(
     (part) =>
-      /^(0|[1-9][0-9]{0,9})$/.test(part) &&
-      Number(part) <= 0xffffffff,
+      stringMatches(part, /^(0|[1-9][0-9]{0,9})$/) && Number(part) <= 0xffffffff,
   );
 }
 
