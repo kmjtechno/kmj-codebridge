@@ -13,6 +13,13 @@ inline constexpr DWORD kNativeServiceProvisionAccess =
     SERVICE_CHANGE_CONFIG | SERVICE_QUERY_STATUS |
     SERVICE_QUERY_CONFIG | READ_CONTROL | WRITE_DAC | DELETE;
 inline constexpr DWORD kNativeServiceProvisionStartType = SERVICE_DEMAND_START;
+// Only a real enrolled interactive owner token in the current process's
+// session can initiate provisioning; never a SYSTEM/session-0 service.
+constexpr bool valid_native_install_session(
+    DWORD token_session, DWORD process_session) noexcept {
+  return token_session > 0 && token_session != 0xffffffff &&
+         process_session == token_session;
+}
 static_assert((kNativeServiceProvisionAccess & WRITE_DAC) != 0);
 static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
 // Intentionally non-constructible by RPC, CLI or ordinary service callers.
