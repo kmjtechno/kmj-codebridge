@@ -708,6 +708,34 @@ test("remote rebased to unrelated history cannot advance cached origin/main", (t
   );
 });
 
+test("configured Git URL rewrite is denied before any external fetch", (t) => {
+  const x = remoteMainFixture(t);
+  git(
+    x.repo,
+    "config",
+    "url.https://untrusted.example.invalid/.insteadOf",
+    "https://github.com/",
+  );
+  const lanes = new WorktreeLanes(x.state);
+  let fetchAttempted = false;
+  assert.throws(
+    () =>
+      lanes.refreshPinnedRemoteMain(
+        "project1",
+        x.repo,
+        x.expected,
+        x.bare,
+        () => {
+          fetchAttempted = true;
+        },
+      ),
+    /WORKTREE_REMOTE_REWRITE_UNSAFE/,
+  );
+  assert.equal(fetchAttempted, false);
+  assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
+  assert.equal(fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"), "PRESERVE OWNER DATA\\n");
+});
+
 test("pinned main fetch is separately opted in and rejects untrusted configured origin", (t) => {
   const x = remoteMainFixture(t);
   const lanes = new WorktreeLanes(x.state);
