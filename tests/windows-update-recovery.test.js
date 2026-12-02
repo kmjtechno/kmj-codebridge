@@ -140,6 +140,7 @@ test("accepted native V2 READY requires matching live supervisor pair", () => {
     ...candidate,
     nativePairManifestSha256: "f".repeat(64),
     nativePairCandidateName: `candidate-${candidate.revision}-A1b2C3`,
+    nativeRuntimeCandidateName: `candidate-${candidate.revision}-B2c3D4`,
   };
   const journal = finishWindowsUpdateJournal(
     reserveWindowsUpdateJournal(baseline, native),
@@ -154,6 +155,8 @@ test("accepted native V2 READY requires matching live supervisor pair", () => {
   const ready = {
     ...health,
     nativePairManifestSha256: "f".repeat(64),
+    nativePairCandidateName: `candidate-${candidate.revision}-A1b2C3`,
+    nativeRuntimeCandidateName: `candidate-${candidate.revision}-B2c3D4`,
     nativeSupervisorProcessIdentityVerified: true,
     nativeRuntimeProcessIdentityVerified: true,
     nativeOwnerControlFileIdentityVerified: true,
@@ -181,6 +184,7 @@ test("PENDING previous signed pair refuses mismatch despite correct revision", (
     ...candidate,
     nativePairManifestSha256: "e".repeat(64),
     nativePairCandidateName: `candidate-${candidate.revision}-A1b2C3`,
+    nativeRuntimeCandidateName: `candidate-${candidate.revision}-B2c3D4`,
   });
   const previous = {
     ...health,
