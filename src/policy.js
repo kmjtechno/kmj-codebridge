@@ -3,7 +3,9 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { fail } from "./errors.js";
 import {
+  buildRelativeDependencyGraph,
   extractLexicalSymbols,
+  relativeDependencyHints,
   findIdentifierLocations,
   languageForExtension,
   REPO_INTELLIGENCE_ADAPTER,
@@ -1084,17 +1086,19 @@ export class ProjectFiles {
         }
         scannedBytes += file.bytes;
 
-        const allSymbols = extractLexicalSymbols(file.content, 100);
-        const definitions =
-          operation === "references"
-            ? []
-            : allSymbols.filter((symbol) => symbol.name === identifier);
+        // Most files cannot contain the requested symbol. Avoid expensive
+        // per-line regular expressions on those files, without skipping reads
+        // or weakening path authorization.
+        if (!file.content.includes(identifier)) continue;
+        const allSymbols = extractLexicalSymbols(file.content, 1, identifier);
+        const definitions = operation === "references" ? [] : allSymbols;
         const definitionLines = new Set(
-          allSymbols
-            .filter((symbol) => symbol.name === identifier)
-            .map((symbol) => symbol.line),
+          allSymbols.map((symbol) => symbol.line),
         );
-        const remaining = Math.max(0, maxResults - resultCount);
+        const remaining = Math.max(
+          0,
+          maxResults - resultCount - definitions.length,
+        );
         const references =
           operation === "definitions" || remaining === 0
             ? []
@@ -1148,31 +1152,6 @@ export class ProjectFiles {
     )
       fail("INVALID_REPO_MAP");
 
-    const languages = new Map([
-      [".js", "javascript"],
-      [".jsx", "javascript"],
-      [".mjs", "javascript"],
-      [".cjs", "javascript"],
-      [".ts", "typescript"],
-      [".tsx", "typescript"],
-      [".py", "python"],
-      [".php", "php"],
-      [".go", "go"],
-      [".rs", "rust"],
-      [".java", "java"],
-      [".kt", "kotlin"],
-      [".kts", "kotlin"],
-      [".cs", "csharp"],
-      [".c", "c"],
-      [".h", "c"],
-      [".cc", "cpp"],
-      [".cpp", "cpp"],
-      [".cxx", "cpp"],
-      [".hpp", "cpp"],
-      [".hh", "cpp"],
-      [".rb", "ruby"],
-      [".swift", "swift"],
-    ]);
     const manifests = new Set([
       "package.json",
       "composer.json",
@@ -1187,38 +1166,6 @@ export class ProjectFiles {
       "README.md",
       "tsconfig.json",
     ]);
-    const symbolPatterns = [
-      [
-        "function",
-        /(?:^|\s)(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/,
-      ],
-      [
-        "function",
-        /^\s*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/,
-      ],
-      [
-        "class",
-        /(?:^|\s)(?:export\s+)?(?:default\s+)?class\s+([A-Za-z_$][\w$]*)/,
-      ],
-      [
-        "type",
-        /(?:^|\s)(?:export\s+)?(?:interface|type|enum)\s+([A-Za-z_$][\w$]*)/,
-      ],
-      ["function", /^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/],
-      ["class", /^\s*class\s+([A-Za-z_]\w*)\b/],
-      ["function", /\bfunction\s+([A-Za-z_]\w*)\s*\(/],
-      ["function", /^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/],
-      ["type", /^\s*type\s+([A-Za-z_]\w*)\s+(?:struct|interface)\b/],
-      [
-        "function",
-        /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)\s*\(/,
-      ],
-      [
-        "type",
-        /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z_]\w*)\b/,
-      ],
-    ];
-
     const q = query.trim().toLowerCase();
     const candidates = [];
     let visited = 0;
@@ -1259,7 +1206,7 @@ export class ProjectFiles {
         if (!item.isFile()) continue;
 
         const ext = path.extname(item.name).toLowerCase();
-        const language = languages.get(ext) ?? null;
+        const language = languageForExtension(ext);
         const manifest = manifests.has(item.name);
         if (!language && !manifest) continue;
 
@@ -1271,19 +1218,11 @@ export class ProjectFiles {
         }
         scannedBytes += file.bytes;
 
-        const symbols = [];
-        const seen = new Set();
-        for (const [index, line] of file.content.split("\n").entries()) {
-          for (const [kind, pattern] of symbolPatterns) {
-            const match = line.match(pattern);
-            const name = match?.[1];
-            if (!name || seen.has(name)) continue;
-            seen.add(name);
-            symbols.push({ kind, name, line: index + 1 });
-            if (symbols.length >= maxSymbolsPerFile) break;
-          }
-          if (symbols.length >= maxSymbolsPerFile) break;
-        }
+        const symbols = extractLexicalSymbols(
+          file.content,
+          maxSymbolsPerFile,
+        );
+        const dependencyHints = relativeDependencyHints(file.content, language);
 
         let score = manifest ? 40 : 10;
         const lowerPath = rel.toLowerCase();
@@ -1300,6 +1239,7 @@ export class ProjectFiles {
           language: language ?? "manifest",
           manifest,
           symbols,
+          dependencyHints,
           score,
         });
         if (candidates.length >= 1000) {
@@ -1313,12 +1253,12 @@ export class ProjectFiles {
     candidates.sort(
       (a, b) => b.score - a.score || a.path.localeCompare(b.path),
     );
-    const selected = candidates
-      .slice(0, maxFiles)
-      .map(({ score, ...file }) => file);
+    const selected = candidates.slice(0, maxFiles);
+    const dependencyGraph = buildRelativeDependencyGraph(selected);
     return {
       query,
-      files: selected,
+      files: selected.map(({ score, dependencyHints, ...file }) => file),
+      dependencyGraph,
       count: selected.length,
       candidateFiles: candidates.length,
       visitedEntries: visited,

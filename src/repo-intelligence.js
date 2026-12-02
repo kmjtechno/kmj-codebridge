@@ -1,3 +1,5 @@
+import path from "node:path";
+
 const CODE_LANGUAGES = new Map([
   [".js", "javascript"],
   [".jsx", "javascript"],
@@ -63,14 +65,20 @@ export function languageForExtension(extension) {
   return CODE_LANGUAGES.get(extension.toLowerCase()) ?? null;
 }
 
-export function extractLexicalSymbols(content, maxSymbols = 50) {
+export function extractLexicalSymbols(
+  content,
+  maxSymbols = 50,
+  identifier = null,
+) {
   const symbols = [];
   const seen = new Set();
   for (const [index, line] of content.split("\n").entries()) {
+    if (identifier !== null && !line.includes(identifier)) continue;
     for (const [kind, pattern] of SYMBOL_PATTERNS) {
       const match = line.match(pattern);
       const name = match?.[1];
-      if (!name || seen.has(name)) continue;
+      if (!name || seen.has(name) || (identifier !== null && name !== identifier))
+        continue;
       seen.add(name);
       symbols.push({ kind, name, line: index + 1 });
       if (symbols.length >= maxSymbols) return symbols;
@@ -97,4 +105,58 @@ export function findIdentifierLocations(content, identifier, maxResults = 200) {
     }
   }
   return results;
+}
+
+// Read-only, bounded lexical edges. No module resolution code is executed.
+// A hint is not proof of runtime calls; the selected file set is the scope.
+export function relativeDependencyHints(content, language) {
+  const js = language === "javascript" || language === "typescript";
+  const cpp = language === "c" || language === "cpp";
+  if (!js && !cpp) return [];
+  if (js && !content.includes("import") && !content.includes("export"))
+    return [];
+  if (cpp && !content.includes("#")) return [];
+  const pattern = js
+    ? /^\s*(?:import\s+(?:[^;\r\n"']+\s+from\s+)?|export\s+[^;\r\n"']+\s+from\s+)["'](\.\.?\/[A-Za-z0-9_./-]+)["']/gm
+    : /^\s*#\s*include\s*"([A-Za-z0-9_./-]+)"/gm;
+  const hints = new Set();
+  for (const match of content.matchAll(pattern)) {
+    hints.add(match[1]);
+    if (hints.size >= 32) break;
+  }
+  return [...hints];
+}
+
+export function buildRelativeDependencyGraph(files) {
+  const visible = new Set(files.map((file) => file.path));
+  const edges = [];
+  let truncated = false;
+  for (const file of files) {
+    const targets = new Set();
+    if (file.dependencyHints.length === 32) truncated = true;
+    for (const hint of file.dependencyHints) {
+      const target = path.posix.normalize(
+        path.posix.join(path.posix.dirname(file.path), hint),
+      );
+      if (target === file.path || !visible.has(target) || targets.has(target))
+        continue;
+      if (edges.length === 64) {
+        truncated = true;
+        break;
+      }
+      targets.add(target);
+      edges.push({ from: file.path, to: target });
+    }
+    if (edges.length === 64) {
+      truncated = true;
+      break;
+    }
+  }
+  return {
+    adapter: "bounded-relative-dependency-hints-v1",
+    scope: "selected_files_only",
+    verifiedRuntimeCalls: false,
+    edges,
+    truncated,
+  };
 }

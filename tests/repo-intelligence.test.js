@@ -95,3 +95,57 @@ test("project repo intelligence fails closed on unsafe identifiers and caps resu
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("targeted definition lookup reaches past the first hundred symbols", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-intel-target-"));
+  try {
+    const content =
+      Array.from({ length: 150 }, (_, i) => "function fn" + i + "() {}").join(
+        "\n",
+      ) + "\nfunction target() {}\ntarget();\n";
+    fs.writeFileSync(path.join(root, "a.js"), content);
+    const files = new ProjectFiles(root);
+    const result = files.repoIntelligence("target", "both", 10, 1);
+    assert.equal(result.resultCount, 1);
+    assert.equal(result.files[0].definitions[0].line, 151);
+    assert.equal(result.files[0].references.length, 0);
+    assert.equal(result.truncated, true);
+    const refs = files.repoIntelligence("target", "references", 10, 2);
+    assert.equal(refs.files[0].references[0].isDefinition, true);
+    assert.equal(refs.files[0].references[1].isDefinition, false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("repository graph contains only bounded policy-visible relative dependencies", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-intel-graph-"));
+  try {
+    fs.mkdirSync(path.join(root, "src"));
+    fs.mkdirSync(path.join(root, "node_modules"));
+    fs.writeFileSync(path.join(root, "src", "api.js"), [
+      'import { run } from "./worker.js";',
+      'import "./worker.js";',
+      'import "../.env";',
+      'import "../node_modules/ignored.js";',
+      'import "../../outside.js";',
+      "",
+    ].join("\n"));
+    fs.writeFileSync(path.join(root, "src", "worker.js"), "export function run() {}\n");
+    fs.writeFileSync(path.join(root, "src", "native.cpp"), '#include "native.hpp"\n');
+    fs.writeFileSync(path.join(root, "src", "native.hpp"), "class Native {};\n");
+    fs.writeFileSync(path.join(root, ".env"), "secret=test-value\n");
+    fs.writeFileSync(path.join(root, "node_modules", "ignored.js"), "export {};\n");
+    const result = new ProjectFiles(root).repoMap("", 20, 10);
+    assert.deepEqual(result.dependencyGraph.edges, [
+      { from: "src/api.js", to: "src/worker.js" },
+      { from: "src/native.cpp", to: "src/native.hpp" },
+    ]);
+    assert.equal(result.dependencyGraph.verifiedRuntimeCalls, false);
+    assert.ok(!JSON.stringify(result).includes("node_modules"));
+    assert.ok(!JSON.stringify(result).includes("test-value"));
+    assert.ok(!JSON.stringify(result).includes("outside.js"));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

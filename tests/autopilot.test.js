@@ -479,3 +479,38 @@ test("exhausted task cascades failure to its dependents", (t) => {
   assert.equal(journal.get(parent.id, "p1").state, "failed");
   assert.equal(journal.get(child.id, "p1").state, "failed");
 });
+
+test("mission readiness exposes blocking dependencies and keeps project isolation", (t) => {
+  const { journal } = fixture(t);
+  const mission = journal.compileMission({
+    project: "p1",
+    key: "readiness",
+    objective: "Run dependency-ready work",
+    tasks: [
+      { key: "first", objective: "first", dependsOn: [] },
+      { key: "second", objective: "second", dependsOn: ["first"], priority: 100 },
+    ],
+    definitionOfDone: "both complete",
+  });
+  const unrelated = journal.enqueue({
+    project: "p2",
+    key: "unrelated",
+    objective: "unrelated",
+    priority: 100,
+  });
+  assert.equal(mission.tasks[0].ready, true);
+  assert.equal(mission.tasks[1].ready, false);
+  assert.deepEqual(mission.tasks[1].blockingDependencies, ["first"]);
+  assert.equal(journal.status("p1").next.id, mission.tasks[0].taskId);
+  assert.equal(journal.status("p2").next.id, unrelated.id);
+  const first = journal.claim("p1");
+  journal.complete(first.id, "p1", {
+    state: "succeeded",
+    result: "verified",
+    leaseToken: first.leaseToken,
+  });
+  const after = journal.missionStatus(mission.id, "p1");
+  assert.equal(after.tasks[1].ready, true);
+  assert.deepEqual(after.tasks[1].blockingDependencies, []);
+  assert.equal(journal.claim("p1").id, after.tasks[1].taskId);
+});
