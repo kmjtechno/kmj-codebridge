@@ -12,6 +12,11 @@
 #include <string_view>
 
 namespace kmj::supervisor {
+// Exact canonical unpadded base64url used by native-pair.sig. Clears output
+// on malformed input, including nonzero unused tail bits.
+bool decode_native_pair_signature(
+    std::string_view encoded, std::array<std::uint8_t,64>& output) noexcept;
+
 // Pure ledger↔manifest matching. Caller MUST verify a pinned Elite signature
 // separately. A matching candidate cannot mint native install authority.
 bool matching_native_journal_candidate_bytes(
