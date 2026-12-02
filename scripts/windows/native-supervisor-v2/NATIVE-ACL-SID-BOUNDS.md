@@ -1,7 +1,7 @@
 # Native ACL ACE SID bounds
 
 Both the fixed Windows updater root ACL preflight and journal file ACL
-preflight now call a single *pure, inline, bounded* ordinary allow-ACE
+preflight now call a single _pure, inline, bounded_ ordinary allow-ACE
 SID validator. It checks the ACE header and complete variable-length
 SID fields (revision, subauthority count, byte length and exact ACE
 boundary) **before** `IsValidSid`, `GetLengthSid` or `EqualSid`.
