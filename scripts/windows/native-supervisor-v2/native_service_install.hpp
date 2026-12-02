@@ -91,6 +91,10 @@ std::wstring native_image_path_from_known_program_files(
 bool valid_native_service_image_acl(
     PSECURITY_DESCRIPTOR descriptor, bool directory) noexcept;
 
+// Read-only comparison against actual non-impersonating elevated interactive
+// TokenUser. The claimed SID MUST already be independently Elite-admitted.
+bool matches_elevated_native_owner_token(std::wstring_view enrolled) noexcept;
+
 // Never start, stop, overwrite or change an existing service. Requires an
 // admitted signed-pair authority, the enrolled elevated interactive owner,
 // fixed signed image custody, exact DACL and SCM readback. A service creation
