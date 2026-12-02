@@ -12,8 +12,10 @@ const files = Array.from({ length: 300 }, (_, i) => {
   const content =
     'import "./shared.js";\n' +
     "// a deliberately long ordinary source comment\n".repeat(300) +
-    Array.from({ length: 15 }, (_, n) => "function fn" + i + "_" + n + "() {}")
-      .join("\n");
+    Array.from(
+      { length: 15 },
+      (_, n) => "function fn" + i + "_" + n + "() {}",
+    ).join("\n");
   return {
     content,
     sha256: createHash("sha256").update(content).digest("hex"),
