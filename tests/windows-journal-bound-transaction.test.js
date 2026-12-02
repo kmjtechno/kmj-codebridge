@@ -66,6 +66,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       signedArtifactIdentityVerified: true,
       nativePairManifestSha256: "f".repeat(64),
       nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
+      nativeRuntimeCandidateName: `candidate-${plan.revision}-B2c3D4`,
       nativeSupervisorProcessIdentityVerified: true,
       nativeRuntimeProcessIdentityVerified: true,
       nativeOwnerControlFileIdentityVerified: true,
@@ -88,6 +89,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       nativePairAclSnapshotVerified: true,
       nativePairActivationAttempted: false,
       nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
+      nativeRuntimeCandidateName: `candidate-${plan.revision}-B2c3D4`,
     }),
     drainJobs: async () => {
       closed = true;
@@ -132,6 +134,10 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       assert.equal(
         row.candidate.nativePairCandidateName,
         `candidate-${plan.revision}-A1b2C3`,
+      );
+      assert.equal(
+        row.candidate.nativeRuntimeCandidateName,
+        `candidate-${plan.revision}-B2c3D4`,
       );
       if (rollback) throw new Error("fixture activation failure");
       active = plan;
@@ -244,6 +250,7 @@ test("native pair staging without verified ACL, bytes or exact release cannot dr
     "nativePairBytesVerified",
     "nativePairAclSnapshotVerified",
     "nativePairCandidateName",
+    "nativeRuntimeCandidateName",
   ]) {
     const { options, calls, read } = fixture(t);
     const original = options.native.prepareVerifiedCandidate;
@@ -321,6 +328,7 @@ test("native pair staging and activation share one real exclusive lock", async (
     assert.deepEqual(pairIdentity, {
       nativePairManifestSha256: "f".repeat(64),
       nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
+      nativeRuntimeCandidateName: `candidate-${plan.revision}-B2c3D4`,
     });
     return activate(plan, pairIdentity);
   };
