@@ -735,9 +735,7 @@ export class AutopilotJournal {
     const tasks = this.state.tasks
       .filter((task) => task.project === project)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const counts = Object.fromEntries(
-      [...STATES].map((state) => [state, 0]),
-    );
+    const counts = Object.fromEntries([...STATES].map((state) => [state, 0]));
     for (const task of tasks) counts[task.state]++;
     const next = this.nextReady(project);
     return {

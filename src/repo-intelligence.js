@@ -147,11 +147,7 @@ export function buildRelativeDependencyGraph(files) {
       const target = path.posix.normalize(
         path.posix.join(path.posix.dirname(file.path), hint),
       );
-      if (
-        target === file.path ||
-        !visible.has(target) ||
-        targets.has(target)
-      )
+      if (target === file.path || !visible.has(target) || targets.has(target))
         continue;
       if (edges.length === 64) {
         truncated = true;

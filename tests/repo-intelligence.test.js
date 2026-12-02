@@ -181,13 +181,10 @@ test("context ranking keeps changed files first, then direct graph neighbors", (
       ],
     },
   };
-  assert.deepEqual(prioritizeGraphContext(map, ["changed.js"], "authenticate"), [
-    "changed.js",
-    "a.js",
-    "dependency.js",
-    "caller.js",
-    "unrelated.js",
-  ]);
+  assert.deepEqual(
+    prioritizeGraphContext(map, ["changed.js"], "authenticate"),
+    ["changed.js", "a.js", "dependency.js", "caller.js", "unrelated.js"],
+  );
   assert.deepEqual(prioritizeGraphContext(map, [], ""), [
     "a.js",
     "unrelated.js",
