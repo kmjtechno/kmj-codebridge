@@ -102,7 +102,7 @@ export function parseCodingTask(key, recipes) {
     typeof key === "string"
       ? (TASK.exec(key) ?? MISSION_CODING_TASK.exec(key))
       : null;
-  return match && Object.hasOwn(recipes ?? {}, match[1])
+  return match && match[0] === key && Object.hasOwn(recipes ?? {}, match[1])
     ? { recipe: match[1], expectedHead: match[2] }
     : null;
 }
