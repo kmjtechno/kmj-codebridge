@@ -1,3 +1,5 @@
+import path from "node:path";
+
 const CODE_LANGUAGES = new Map([
   [".js", "javascript"],
   [".jsx", "javascript"],
@@ -63,14 +65,24 @@ export function languageForExtension(extension) {
   return CODE_LANGUAGES.get(extension.toLowerCase()) ?? null;
 }
 
-export function extractLexicalSymbols(content, maxSymbols = 50) {
+export function extractLexicalSymbols(
+  content,
+  maxSymbols = 50,
+  identifier = null,
+) {
   const symbols = [];
   const seen = new Set();
   for (const [index, line] of content.split("\n").entries()) {
+    if (identifier !== null && !line.includes(identifier)) continue;
     for (const [kind, pattern] of SYMBOL_PATTERNS) {
       const match = line.match(pattern);
       const name = match?.[1];
-      if (!name || seen.has(name)) continue;
+      if (
+        !name ||
+        seen.has(name) ||
+        (identifier !== null && name !== identifier)
+      )
+        continue;
       seen.add(name);
       symbols.push({ kind, name, line: index + 1 });
       if (symbols.length >= maxSymbols) return symbols;
@@ -97,4 +109,101 @@ export function findIdentifierLocations(content, identifier, maxResults = 200) {
     }
   }
   return results;
+}
+
+// Read-only, bounded lexical edges. No module resolution code is executed.
+// A hint is not proof of runtime calls; the selected file set is the scope.
+export function relativeDependencyHints(content, language) {
+  const js = language === "javascript" || language === "typescript";
+  const cpp = language === "c" || language === "cpp";
+  if (!js && !cpp) return [];
+  if (js && !content.includes("import") && !content.includes("export"))
+    return [];
+  if (cpp && !content.includes("#")) return [];
+  // Restrict matching to bounded individual lines. Large/generated lines
+  // never trigger unbounded regex backtracking or multiline parsing.
+  const pattern = js
+    ? /^(?:import[ \t]+(?:[^;"']+[ \t]+from[ \t]+)?|export[ \t]+[^;"']+[ \t]+from[ \t]+)["'](\.\.?\/[A-Za-z0-9_./-]+)["']/
+    : /^#[ \t]*include[ \t]*"([A-Za-z0-9_./-]+)"/;
+  const hints = new Set();
+  for (const line of content.split("\n")) {
+    if (line.length > 2048) continue;
+    const match = pattern.exec(line.trimStart());
+    if (!match) continue;
+    hints.add(match[1]);
+    if (hints.size >= 32) break;
+  }
+  return [...hints];
+}
+
+export function buildRelativeDependencyGraph(files) {
+  const visible = new Set(files.map((file) => file.path));
+  const edges = [];
+  let truncated = false;
+  for (const file of files) {
+    const targets = new Set();
+    if (file.dependencyHints.length === 32) truncated = true;
+    for (const hint of file.dependencyHints) {
+      const target = path.posix.normalize(
+        path.posix.join(path.posix.dirname(file.path), hint),
+      );
+      if (target === file.path || !visible.has(target) || targets.has(target))
+        continue;
+      if (edges.length === 64) {
+        truncated = true;
+        break;
+      }
+      targets.add(target);
+      edges.push({ from: file.path, to: target });
+    }
+    if (edges.length === 64) {
+      truncated = true;
+      break;
+    }
+  }
+  return {
+    adapter: "bounded-relative-dependency-hints-v1",
+    scope: "selected_files_only",
+    verifiedRuntimeCalls: false,
+    edges,
+    truncated,
+  };
+}
+
+// Keep the existing delta-first guarantee. A small number of strong query
+// matches and their direct neighbors precede unrelated files, without
+// another repository scan. All excerpts are still reread by ProjectFiles.
+export function prioritizeGraphContext(map, changedFiles, query) {
+  const ordered = new Set(changedFiles);
+  const q = query.trim().toLowerCase();
+  const matches = q
+    ? map.files
+        .filter(
+          (file) =>
+            file.path.toLowerCase().includes(q) ||
+            file.symbols.some((symbol) =>
+              symbol.name.toLowerCase().includes(q),
+            ),
+        )
+        .slice(0, 4)
+    : [];
+  for (const file of matches) ordered.add(file.path);
+  const anchors = new Set([
+    ...changedFiles.slice(0, 4),
+    ...matches.map((file) => file.path),
+  ]);
+  const adjacent = new Set();
+  for (const edge of map.dependencyGraph?.edges ?? []) {
+    if (anchors.has(edge.from)) adjacent.add(edge.to);
+    if (anchors.has(edge.to)) adjacent.add(edge.from);
+  }
+  let added = 0;
+  for (const file of map.files) {
+    if (added >= 8) break;
+    if (!adjacent.has(file.path) || ordered.has(file.path)) continue;
+    ordered.add(file.path);
+    added++;
+  }
+  for (const file of map.files) ordered.add(file.path);
+  return [...ordered];
 }

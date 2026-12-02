@@ -302,15 +302,41 @@ export class AutopilotJournal {
     return this.public(task);
   }
 
-  isReady(task) {
-    if (task.state !== "queued") return false;
-    return task.dependsOn.every((id) => {
-      const dependency = this.state.tasks.find(
-        (candidate) =>
-          candidate.id === id && candidate.project === task.project,
-      );
-      return dependency?.state === "succeeded";
-    });
+  projectTaskIndex(project) {
+    const byId = new Map();
+    for (const task of this.state.tasks) {
+      if (task.project === project && !byId.has(task.id))
+        byId.set(task.id, task);
+    }
+    return byId;
+  }
+
+  isReady(task, byId = this.projectTaskIndex(task.project)) {
+    return (
+      task.state === "queued" &&
+      task.dependsOn.every((id) => byId.get(id)?.state === "succeeded")
+    );
+  }
+
+  nextReady(project, eligible = null) {
+    const byId = this.projectTaskIndex(project);
+    let best = null;
+    for (const task of this.state.tasks) {
+      if (
+        task.project !== project ||
+        !this.isReady(task, byId) ||
+        (eligible !== null && !eligible(this.public(task)))
+      )
+        continue;
+      if (
+        !best ||
+        (best.priority - task.priority ||
+          task.createdAt.localeCompare(best.createdAt) ||
+          task.id.localeCompare(best.id)) < 0
+      )
+        best = task;
+    }
+    return best;
   }
 
   hasReady(project, eligible) {
@@ -320,12 +346,15 @@ export class AutopilotJournal {
     // never becomes ready and the unattended worker can remain idle forever.
     // Existing checkpoint/fencing safeguards still prevent mutation replay.
     if (this.expireLeases(project)) this.persist();
-    return this.state.tasks.some(
-      (task) =>
+    const byId = this.projectTaskIndex(project);
+    for (const task of this.state.tasks)
+      if (
         task.project === project &&
-        this.isReady(task) &&
-        eligible(this.public(task)),
-    );
+        this.isReady(task, byId) &&
+        eligible(this.public(task))
+      )
+        return true;
+    return false;
   }
 
   claim(project, { holder, eligible = null } = {}) {
@@ -337,20 +366,7 @@ export class AutopilotJournal {
     )
       fail("INVALID_AUTOPILOT_HOLDER");
     const expired = this.expireLeases(project);
-    const candidates = this.state.tasks
-      .filter(
-        (task) =>
-          task.project === project &&
-          this.isReady(task) &&
-          (eligible === null || eligible(this.public(task))),
-      )
-      .sort(
-        (a, b) =>
-          b.priority - a.priority ||
-          a.createdAt.localeCompare(b.createdAt) ||
-          a.id.localeCompare(b.id),
-      );
-    const task = candidates[0];
+    const task = this.nextReady(project, eligible);
     if (!task) {
       if (expired) this.persist();
       return null;
@@ -644,14 +660,10 @@ export class AutopilotJournal {
 
   missionStatus(id, project) {
     const mission = this.getMission(id, project);
+    const byId = this.projectTaskIndex(project);
     const tasks = mission.taskSpecs.map((spec) => {
       const taskId = mission.taskIds[spec.key] ?? null;
-      const task = taskId
-        ? this.state.tasks.find(
-            (candidate) =>
-              candidate.id === taskId && candidate.project === project,
-          )
-        : null;
+      const task = taskId ? byId.get(taskId) : null;
       return {
         key: spec.key,
         taskId,
@@ -659,6 +671,10 @@ export class AutopilotJournal {
         priority: spec.priority,
         dependsOn: [...spec.dependsOn],
         state: task?.state ?? "pending_materialization",
+        ready: task ? this.isReady(task, byId) : false,
+        blockingDependencies: spec.dependsOn.filter(
+          (key) => byId.get(mission.taskIds[key])?.state !== "succeeded",
+        ),
         result: task?.result ?? null,
         checkpoint: task?.checkpoint ?? null,
       };
@@ -719,20 +735,9 @@ export class AutopilotJournal {
     const tasks = this.state.tasks
       .filter((task) => task.project === project)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const counts = Object.fromEntries(
-      [...STATES].map((state) => [
-        state,
-        tasks.filter((task) => task.state === state).length,
-      ]),
-    );
-    const next = this.state.tasks
-      .filter((task) => task.project === project && this.isReady(task))
-      .sort(
-        (a, b) =>
-          b.priority - a.priority ||
-          a.createdAt.localeCompare(b.createdAt) ||
-          a.id.localeCompare(b.id),
-      )[0];
+    const counts = Object.fromEntries([...STATES].map((state) => [state, 0]));
+    for (const task of tasks) counts[task.state]++;
+    const next = this.nextReady(project);
     return {
       counts,
       expiredRunningLeases: tasks.filter((task) => this.leaseExpired(task))

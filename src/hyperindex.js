@@ -124,20 +124,22 @@ export class HyperIndex {
       removed = 0;
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      const deleteFile = this.db.prepare("DELETE FROM files WHERE path=?");
+      const deleteSearch = this.db.prepare("DELETE FROM search WHERE path=?");
+      const insertFile = this.db.prepare("INSERT INTO files VALUES (?,?,?)");
+      const insertSearch = this.db.prepare("INSERT INTO search VALUES (?,?)");
       for (const row of this.db.prepare("SELECT path,sha FROM files").all()) {
         const file = accepted.get(row.path);
         if (!file || file.sha256 !== row.sha) {
-          this.db.prepare("DELETE FROM files WHERE path=?").run(row.path);
-          this.db.prepare("DELETE FROM search WHERE path=?").run(row.path);
+          deleteFile.run(row.path);
+          deleteSearch.run(row.path);
           removed++;
         } else accepted.delete(row.path);
       }
       for (const [name, file] of accepted) {
         const content = safeIndexContent(file.content);
-        this.db
-          .prepare("INSERT INTO files VALUES (?,?,?)")
-          .run(name, file.sha256, content);
-        this.db.prepare("INSERT INTO search VALUES (?,?)").run(name, content);
+        insertFile.run(name, file.sha256, content);
+        insertSearch.run(name, content);
         updated++;
       }
       this.db.exec("COMMIT");
@@ -166,6 +168,7 @@ export class HyperIndex {
         : this.db.prepare("SELECT path FROM files ORDER BY path").all();
     const matches = [];
     let truncated = coverage.truncated;
+    const readSha = this.db.prepare("SELECT sha FROM files WHERE path=?");
     for (const row of rows) {
       let file;
       try {
@@ -174,9 +177,7 @@ export class HyperIndex {
         truncated = true;
         continue;
       }
-      const cached = this.db
-        .prepare("SELECT sha FROM files WHERE path=?")
-        .get(row.path);
+      const cached = readSha.get(row.path);
       if (cached?.sha !== file.sha256) {
         truncated = true;
         continue;
