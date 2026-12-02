@@ -17,7 +17,9 @@ export function nativePairHealthMatches(evidence, candidate) {
     (!candidate.archiveSha256 ||
       (typeof candidate.nativePairCandidateName === "string" &&
         evidence.nativePairCandidateName ===
-          candidate.nativePairCandidateName)) &&
+          candidate.nativePairCandidateName &&
+        evidence.nativeRuntimeCandidateName ===
+          candidate.nativeRuntimeCandidateName)) &&
     evidence.nativeSupervisorProcessIdentityVerified === true &&
     evidence.nativeRuntimeProcessIdentityVerified === true &&
     evidence.nativeOwnerControlFileIdentityVerified === true
