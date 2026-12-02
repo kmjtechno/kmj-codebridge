@@ -49,6 +49,21 @@ bool validate_native_journal_canonical_state(
 // lock, prove durable journal custody, bind a pinned signature and attest
 // exact running component identity and health before writing any bytes.
 // This API never writes a file, restarts a service, or authorizes an action.
+// A bounded, pure proposal for a native-pair reservation. The caller must
+// independently verify the pinned signature, held stage bytes, enrolled owner,
+// scope and protected journal under the transaction lock before appending.
+// The returned row is NOT installation or journal-write authority.
+struct NativeJournalReservationCandidate {
+  std::uint64_t sequence = 0;
+  std::string_view revision, archive_sha256, manifest_sha256,
+      native_pair_manifest_sha256, native_pair_slot, native_runtime_slot;
+  std::uint64_t archive_bytes = 0;
+};
+bool plan_native_journal_reservation(
+    std::string_view exact_file_bytes, std::string_view device,
+    std::string_view project, const NativeJournalReservationCandidate& candidate,
+    std::string& proposed_append) noexcept;
+
 enum class NativeJournalFinalization {
   activated,
   rolled_back,
