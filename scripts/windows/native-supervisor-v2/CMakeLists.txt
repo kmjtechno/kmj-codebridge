@@ -14,6 +14,12 @@ if(WIN32)
   add_executable(kmj-supervisorctl owner_control.cpp)
   target_compile_definitions(kmj-supervisorctl PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj-supervisorctl PRIVATE Advapi32)
+  # Source-only SCM host linkage test. This distinct binary cannot satisfy
+  # the signed native-pair publication or installed service image contract.
+  # The actual production executable is gated on a reviewed native adapter.
+  add_executable(kmj_supervisor_scm_link_smoke native_service_link_smoke.cpp)
+  target_link_libraries(kmj_supervisor_scm_link_smoke PRIVATE kmj_supervisor_core)
+  target_compile_definitions(kmj_supervisor_scm_link_smoke PRIVATE _WIN32_WINNT=0x0A00)
   if(MSVC)
     target_compile_options(kmj-supervisorctl PRIVATE /W4 /permissive-)
   endif()
@@ -42,4 +48,9 @@ if(WIN32)
   target_link_libraries(kmj_owner_service_security_test PRIVATE kmj_supervisor_core)
   add_test(NAME native_owner_service_security COMMAND kmj_owner_service_security_test)
   set_tests_properties(native_owner_service_security PROPERTIES TIMEOUT 20)
+  # In CI there is no registered SCM service. A direct console invocation
+  # must fail, never report that an update or native activation succeeded.
+  add_test(NAME native_service_linkage_refuses_console COMMAND kmj_supervisor_scm_link_smoke)
+  set_tests_properties(native_service_linkage_refuses_console
+                       PROPERTIES WILL_FAIL TRUE TIMEOUT 20)
 endif()

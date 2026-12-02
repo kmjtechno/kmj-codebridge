@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { runWindowsJournalBoundTransaction } from "../src/windows-journal-bound-transaction.js";
 import { readWindowsUpdateJournalFile } from "../src/windows-update-journal-storage.js";
+import { assertWindowsUpdateLockHeld } from "../src/windows-update-lock.js";
 import { parseWindowsUpdateJournal } from "../src/windows-update-journal.js";
 
 function fixture(t, { rejectPending = false, rollback = false } = {}) {
@@ -37,6 +38,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
     archiveBytes: 2048,
   };
   const calls = [];
+  let expectedRollback = rollback;
   let active = baseline.active;
   let closed = false;
   const token = "12345678-1234-1234-1234-123456789abc";
@@ -62,6 +64,12 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       catalogVerified: true,
       freshObservationVerified: true,
       signedArtifactIdentityVerified: true,
+      nativePairManifestSha256: "f".repeat(64),
+      nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
+      nativeRuntimeCandidateName: `candidate-${plan.revision}-B2c3D4`,
+      nativeSupervisorProcessIdentityVerified: true,
+      nativeRuntimeProcessIdentityVerified: true,
+      nativeOwnerControlFileIdentityVerified: true,
       admissionOpen: !closed,
       admissionClosed: closed,
       activeJobs: 0,
@@ -76,6 +84,12 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       dependencyContentVerified: true,
       runtimePreflightVerified: true,
       protectedStageVerified: true,
+      nativePairManifestSha256: "f".repeat(64),
+      nativePairBytesVerified: true,
+      nativePairAclSnapshotVerified: true,
+      nativePairActivationAttempted: false,
+      nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
+      nativeRuntimeCandidateName: `candidate-${plan.revision}-B2c3D4`,
     }),
     drainJobs: async () => {
       closed = true;
@@ -106,12 +120,26 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
         },
       };
     },
-    activatePreparedCandidate: async () => {
+    activatePreparedCandidate: async (_candidate, trustedPair) => {
       calls.push("activate");
+      assert.deepEqual(trustedPair, {
+        nativePairManifestSha256: "f".repeat(64),
+        nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
+        nativeRuntimeCandidateName: `candidate-${plan.revision}-B2c3D4`,
+      });
       const { row, records } = read();
       assert.equal(records, 2);
       assert.equal(row.state, "PENDING");
       assert.equal(row.highestAcceptedSequence, 43);
+      assert.equal(row.candidate.nativePairManifestSha256, "f".repeat(64));
+      assert.equal(
+        row.candidate.nativePairCandidateName,
+        `candidate-${plan.revision}-A1b2C3`,
+      );
+      assert.equal(
+        row.candidate.nativeRuntimeCandidateName,
+        `candidate-${plan.revision}-B2c3D4`,
+      );
       if (rollback) throw new Error("fixture activation failure");
       active = plan;
     },
@@ -123,7 +151,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       calls.push("resume");
       assert.equal(read().sha256, sha256);
       assert.equal(read().records, 3);
-      assert.equal(row.state, rollback ? "ROLLED_BACK" : "READY");
+      assert.equal(row.state, expectedRollback ? "ROLLED_BACK" : "READY");
       closed = false;
       return {
         ...active,
@@ -139,6 +167,9 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
     calls,
     read,
     lock: path.join(privateRoot, "update-transaction.lock"),
+    expectRollback: () => {
+      expectedRollback = true;
+    },
   };
 }
 
@@ -148,7 +179,27 @@ test("transaction commits actual journal before activation and resume", async (t
   assert.equal(result.state, "ACTIVATED");
   assert.deepEqual(calls, ["activate", "resume"]);
   assert.equal(read().row.active.sequence, 43);
+  assert.equal(read().row.active.nativePairManifestSha256, "f".repeat(64));
   assert.equal(read().row.highestAcceptedSequence, 43);
+  // READY intentionally omits candidate identity; the immutable PENDING
+  // record retains its SHA while the accepted sequence is active.
+  assert.equal(Object.hasOwn(read().row, "candidate"), false);
+  const journal = fs
+    .readFileSync(
+      path.join(options.privateRoot, "update-journal.jsonl"),
+      "utf8",
+    )
+    .trimEnd()
+    .split("\n")
+    .map((line) => parseWindowsUpdateJournal(JSON.parse(line)));
+  assert.equal(journal.length, 3);
+  assert.equal(journal[1].state, "PENDING");
+  assert.equal(journal[1].candidate.nativePairManifestSha256, "f".repeat(64));
+  assert.equal(
+    journal[1].candidate.nativePairCandidateName,
+    `candidate-${"b".repeat(40)}-A1b2C3`,
+  );
+  assert.equal(journal[2].state, "READY");
   assert.equal(fs.existsSync(lock), false);
 });
 
@@ -192,4 +243,101 @@ test("unverified root or wrong journal scope does not acquire lock", async (t) =
     /WINDOWS_UPDATE_NATIVE_JOURNAL_UNVERIFIED/,
   );
   assert.equal(fs.existsSync(lock), false);
+});
+
+test("native pair staging without verified ACL, bytes or exact release cannot drain", async (t) => {
+  for (const field of [
+    "nativePairManifestSha256",
+    "nativePairBytesVerified",
+    "nativePairAclSnapshotVerified",
+    "nativePairCandidateName",
+    "nativeRuntimeCandidateName",
+  ]) {
+    const { options, calls, read } = fixture(t);
+    const original = options.native.prepareVerifiedCandidate;
+    options.native.prepareVerifiedCandidate = async (plan) => {
+      const stage = await original(plan);
+      delete stage[field];
+      return stage;
+    };
+    await assert.rejects(
+      runWindowsJournalBoundTransaction(options),
+      /WINDOWS_NATIVE_PAIR_STAGE_UNVERIFIED/,
+    );
+    assert.deepEqual(calls, []);
+    assert.equal(read().row.state, "READY");
+    assert.equal(read().records, 1);
+  }
+});
+
+test("unverified native Supervisor process after activation rolls back", async (t) => {
+  const { options, calls, read, expectRollback } = fixture(t);
+  expectRollback();
+  const original = options.native.readHealth;
+  let reads = 0;
+  options.native.readHealth = async () => {
+    const health = await original();
+    reads++;
+    return reads >= 3 && reads <= 3
+      ? { ...health, nativeSupervisorProcessIdentityVerified: false }
+      : health;
+  };
+  const result = await runWindowsJournalBoundTransaction(options);
+  assert.equal(result.state, "ROLLED_BACK");
+  assert.deepEqual(calls, ["activate", "restore", "resume"]);
+  assert.equal(read().row.active.sequence, 42);
+  assert.equal(read().row.highestAcceptedSequence, 43);
+});
+
+test("post-resume native pair identity drift never returns LIVE success", async (t) => {
+  const { options, calls, read, lock } = fixture(t);
+  const original = options.native.readHealth;
+  let reads = 0;
+  options.native.readHealth = async () => {
+    const health = await original();
+    reads++;
+    return reads >= 4
+      ? { ...health, nativePairManifestSha256: "e".repeat(64) }
+      : health;
+  };
+  await assert.rejects(
+    runWindowsJournalBoundTransaction(options),
+    /WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED/,
+  );
+  assert.deepEqual(calls, ["activate", "resume"]);
+  assert.equal(read().row.active.sequence, 43);
+  assert.equal(fs.existsSync(lock), true);
+});
+
+test("native pair staging and activation share one real exclusive lock", async (t) => {
+  const { options, calls } = fixture(t);
+  let stagingCapability;
+  const stage = options.native.prepareVerifiedCandidate;
+  options.native.prepareVerifiedCandidate = async (plan, capability) => {
+    assertWindowsUpdateLockHeld(options.privateRoot, capability);
+    stagingCapability = capability;
+    return stage(plan);
+  };
+  const activate = options.native.activatePreparedCandidate;
+  options.native.activatePreparedCandidate = async (
+    plan,
+    pairIdentity,
+    capability,
+  ) => {
+    assert.equal(capability, stagingCapability);
+    assertWindowsUpdateLockHeld(options.privateRoot, capability);
+    assert.deepEqual(pairIdentity, {
+      nativePairManifestSha256: "f".repeat(64),
+      nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
+      nativeRuntimeCandidateName: `candidate-${plan.revision}-B2c3D4`,
+    });
+    return activate(plan, pairIdentity);
+  };
+  const result = await runWindowsJournalBoundTransaction(options);
+  assert.equal(result.state, "ACTIVATED");
+  assert.deepEqual(calls, ["activate", "resume"]);
+  assert.throws(
+    () => assertWindowsUpdateLockHeld(options.privateRoot, stagingCapability),
+    /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+  );
 });

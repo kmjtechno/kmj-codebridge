@@ -1106,3 +1106,17 @@ test("uncorrelated drain evidence prevents sequence reservation", async () => {
     assert.equal(calls.includes("activatePreparedCandidate"), false);
   }
 });
+
+test("legacy runtime-only path refuses signed native pair baseline", async () => {
+  const { adapter, calls } = fixture({
+    readProtectedBaseline: async () => ({
+      ...baseline,
+      nativePairManifestSha256: "f".repeat(64),
+    }),
+  });
+  await assert.rejects(
+    runWindowsUpdateTransaction(adapter),
+    /WINDOWS_UPDATE_NATIVE_PAIR_REQUIRED/,
+  );
+  assert.deepEqual(calls, ["withExclusiveLock", "readProtectedBaseline"]);
+});

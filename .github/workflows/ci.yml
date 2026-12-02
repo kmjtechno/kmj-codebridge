@@ -2,6 +2,12 @@ name: CodeBridge CI
 on:
   push:
   pull_request:
+# Preserve independently required push and PR checks for the exact HEAD,
+# while preventing earlier superseded heads from exhausting hosted runners.
+# Event-name separates push from PR so neither required gate cancels the other.
+concurrency:
+  group: codebridge-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
