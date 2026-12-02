@@ -63,7 +63,6 @@ bool elevated_enrolled_token(std::wstring_view enrolled) noexcept {
     PSID raw_sid = nullptr;
     if (!ConvertStringSidToSidW(canonical.c_str(), &raw_sid)) return false;
     LocalSid claimed(raw_sid);
-    Handle token;
     // A separate owner-elevated installation invocation is required.
     HANDLE raw = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw))
