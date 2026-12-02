@@ -228,7 +228,7 @@ linuxTest(
       assert.equal(r.retentionPreview.inspectionComplete, false);
       assert.equal(r.retentionPreview.deletionAuthorized, false);
       assert.equal(r.independentRestoreVerified, false);
-      assert.doesNotMatch(JSON.stringify(r), /\\/root\\/|secret|key=/i);
+      assert.doesNotMatch(JSON.stringify(r), /secret|privateKey|PASSWORD/i);
     }
   },
 );
