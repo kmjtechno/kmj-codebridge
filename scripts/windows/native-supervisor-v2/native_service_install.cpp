@@ -2,6 +2,8 @@
 #include "owner_control.hpp"
 #include "owner_service_security.hpp"
 #include "native_component_digest.hpp"
+#include "native_bounded_ace_sid.hpp"
+#include <aclapi.h>
 #include <windows.h>
 #include <winsvc.h>
 #include <shlobj.h>
@@ -109,11 +111,14 @@ bool elevated_enrolled_token(std::wstring_view enrolled) noexcept {
 // Keep the exact installed binary locked against concurrent write/delete
 // during SCM registration. This does NOT replace the Elite-signed pair
 // admission performed before TrustedNativeInstallAuthority can exist.
-bool protected_local_image(HANDLE file, std::wstring_view expected) noexcept {
+bool protected_local_object(HANDLE file, std::wstring_view expected,
+                            bool directory) {
+  if(file==INVALID_HANDLE_VALUE || !file || GetFileType(file)!=FILE_TYPE_DISK)
+    return false;
   BY_HANDLE_FILE_INFORMATION attributes{};
   if (!GetFileInformationByHandle(file, &attributes) ||
-      (attributes.dwFileAttributes &
-       (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+      (attributes.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+      bool(attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)!=directory ||
       attributes.nNumberOfLinks != 1)
     return false;
   std::vector<wchar_t> buffer(32768);
@@ -123,9 +128,66 @@ bool protected_local_image(HANDLE file, std::wstring_view expected) noexcept {
   if (length == 0 || length >= buffer.size()) return false;
   std::wstring_view actual(buffer.data(), length);
   if (actual.starts_with(L"\\\\?\\")) actual.remove_prefix(4);
-  return equal_casefold(actual, expected);
+  if(!equal_casefold(actual, expected))return false;
+  PSECURITY_DESCRIPTOR descriptor=nullptr;
+  const DWORD error=GetSecurityInfo(file,SE_FILE_OBJECT,
+      OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,
+      nullptr,nullptr,nullptr,nullptr,&descriptor);
+  const bool valid=error==ERROR_SUCCESS &&
+      valid_native_service_image_acl(descriptor,directory);
+  if(descriptor)LocalFree(descriptor);
+  return valid;
 }
 }  // namespace
+
+bool valid_native_service_image_acl(
+    PSECURITY_DESCRIPTOR descriptor, bool directory) noexcept {
+  if(!descriptor || !IsValidSecurityDescriptor(descriptor))return false;
+  SECURITY_DESCRIPTOR_CONTROL control{};
+  DWORD revision=0;
+  if(!GetSecurityDescriptorControl(descriptor,&control,&revision) ||
+     !(control&SE_DACL_PRESENT) ||
+     (directory && !(control&SE_DACL_PROTECTED)))return false;
+  BYTE admin[SECURITY_MAX_SID_SIZE]{},system[SECURITY_MAX_SID_SIZE]{},
+       authenticated[SECURITY_MAX_SID_SIZE]{};
+  DWORD a=sizeof(admin),s=sizeof(system),u=sizeof(authenticated);
+  if(!CreateWellKnownSid(WinBuiltinAdministratorsSid,nullptr,admin,&a) ||
+     !CreateWellKnownSid(WinLocalSystemSid,nullptr,system,&s) ||
+     !CreateWellKnownSid(WinAuthenticatedUserSid,nullptr,authenticated,&u))
+    return false;
+  PSID owner=nullptr;
+  BOOL defaulted=FALSE,present=FALSE;
+  PACL acl=nullptr;
+  if(!GetSecurityDescriptorOwner(descriptor,&owner,&defaulted) ||
+     !owner || !IsValidSid(owner) ||
+     (!EqualSid(owner,admin) && !EqualSid(owner,system)) ||
+     !GetSecurityDescriptorDacl(descriptor,&present,&acl,&defaulted) ||
+     !present || !acl || !IsValidAcl(acl) || acl->AceCount!=3)
+    return false;
+  bool seen_admin=false,seen_system=false,seen_rx=false;
+  constexpr DWORD rx=FILE_GENERIC_READ|FILE_GENERIC_EXECUTE;
+  for(DWORD i=0;i<3;++i) {
+    void* raw=nullptr;
+    if(!GetAce(acl,i,&raw) || !raw)return false;
+    const auto* header=static_cast<const ACE_HEADER*>(raw);
+    if(directory ? header->AceFlags!=(OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE)
+                 : (header->AceFlags&~INHERITED_ACE)!=0)return false;
+    PSID sid=nullptr;
+    if(!bounded_native_allow_ace_sid(header,sid))return false;
+    const DWORD access=static_cast<const ACCESS_ALLOWED_ACE*>(raw)->Mask;
+    if(EqualSid(sid,admin)) {
+      if(seen_admin || access!=FILE_ALL_ACCESS)return false;
+      seen_admin=true;
+    } else if(EqualSid(sid,system)) {
+      if(seen_system || access!=FILE_ALL_ACCESS)return false;
+      seen_system=true;
+    } else if(EqualSid(sid,authenticated)) {
+      if(seen_rx || access!=rx)return false;
+      seen_rx=true;
+    } else return false;
+  }
+  return seen_admin && seen_system && seen_rx;
+}
 
 // The OS does not promise a trailing separator for FOLDERID_ProgramFiles.
 // Canonicalize the trusted known-folder result, never a caller-selected path,
@@ -199,12 +261,26 @@ NativeServiceProvisionResult provision_native_service(
     // The owner SID is independently compared to TokenUser before building
     // the fixed protected 3-ACE SCM descriptor.
     OwnerServiceSecurity security(enrolled_owner_sid);
+    const auto parent=image.substr(0,image.find_last_of(L'\\'));
+    // Hold the exact protected directory and file against rename/write
+    // during SCM registration. No ACL mutation or broad grant is performed.
+    Handle directory(CreateFileW(parent.c_str(),
+           FILE_READ_ATTRIBUTES | READ_CONTROL, FILE_SHARE_READ, nullptr,
+           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS |
+           FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     Handle binary(CreateFileW(image.c_str(),
-           FILE_READ_DATA | FILE_READ_ATTRIBUTES,
+           FILE_READ_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL,
            FILE_SHARE_READ, nullptr, OPEN_EXISTING,
            FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    if (binary.get() == INVALID_HANDLE_VALUE ||
-        !protected_local_image(binary.get(), image) ||
+    const auto image_custody=[&]() {
+      BY_HANDLE_FILE_INFORMATION d{},f{};
+      return protected_local_object(directory.get(),parent,true) &&
+          protected_local_object(binary.get(),image,false) &&
+          GetFileInformationByHandle(directory.get(),&d) &&
+          GetFileInformationByHandle(binary.get(),&f) &&
+          d.dwVolumeSerialNumber==f.dwVolumeSerialNumber;
+    };
+    if (!image_custody() ||
         verify_native_component_sha256(
             binary.get(), authority.image_.sha256, authority.image_.bytes,
             1024 * 1024) != NativeComponentDigestResult::bytes_match_only)
@@ -265,6 +341,7 @@ NativeServiceProvisionResult provision_native_service(
           status.dwCurrentState == SERVICE_STOPPED &&
           status.dwProcessId == 0;
     }
+    if (complete && !image_custody()) complete=false;
     if (!complete) {
       // DeleteService only MARKS the service for deletion until every
       // service handle has closed. Even ERROR_SUCCESS is not durable proof
