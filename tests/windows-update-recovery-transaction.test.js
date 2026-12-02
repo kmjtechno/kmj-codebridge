@@ -19,6 +19,7 @@ const row = {
 };
 
 const nativePairCandidateName = `candidate-${row.candidate.revision}-A1b2C3`;
+const nativeRuntimeCandidateName = `candidate-${row.candidate.revision}-B2c3D4`;
 
 function fixture(activated, overrides = {}) {
   const calls = [];
@@ -151,6 +152,7 @@ test("native V2 pending recovery refuses runtime-only health", async () => {
         ...row.candidate,
         nativePairManifestSha256: "f".repeat(64),
         nativePairCandidateName,
+        nativeRuntimeCandidateName,
       },
     },
   });
@@ -177,6 +179,7 @@ test("native V2 pending recovery requires exact pair identity after reconnect", 
         ...row.candidate,
         nativePairManifestSha256,
         nativePairCandidateName,
+        nativeRuntimeCandidateName,
       },
     },
   });
@@ -188,6 +191,7 @@ test("native V2 pending recovery requires exact pair identity after reconnect", 
       nativePairManifestSha256:
         reads === 3 ? "e".repeat(64) : nativePairManifestSha256,
       nativePairCandidateName,
+      nativeRuntimeCandidateName,
       nativeSupervisorProcessIdentityVerified: true,
       nativeRuntimeProcessIdentityVerified: true,
       nativeOwnerControlFileIdentityVerified: true,
@@ -197,6 +201,7 @@ test("native V2 pending recovery requires exact pair identity after reconnect", 
     ...(await finished(...args)),
     nativePairManifestSha256,
     nativePairCandidateName,
+    nativeRuntimeCandidateName,
   });
   await assert.rejects(
     reconcileWindowsPendingUpdate(adapter),
@@ -218,6 +223,7 @@ test("native V2 recovery of real matching pair has explicit health proof", async
         ...row.candidate,
         nativePairManifestSha256,
         nativePairCandidateName,
+        nativeRuntimeCandidateName,
       },
     },
   });
@@ -225,6 +231,7 @@ test("native V2 recovery of real matching pair has explicit health proof", async
     ...(await health()),
     nativePairManifestSha256,
     nativePairCandidateName,
+    nativeRuntimeCandidateName,
     nativeSupervisorProcessIdentityVerified: true,
     nativeRuntimeProcessIdentityVerified: true,
     nativeOwnerControlFileIdentityVerified: true,
@@ -233,6 +240,7 @@ test("native V2 recovery of real matching pair has explicit health proof", async
     ...(await finished(...args)),
     nativePairManifestSha256,
     nativePairCandidateName,
+    nativeRuntimeCandidateName,
   });
   const result = await reconcileWindowsPendingUpdate(adapter);
   assert.equal(result.state, "ACTIVATED");
