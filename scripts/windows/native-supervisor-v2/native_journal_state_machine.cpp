@@ -1,0 +1,204 @@
+#include "native_journal_state_machine.hpp"
+#include <algorithm>
+#include <cstdint>
+#include <string_view>
+#include <utility>
+
+namespace kmj::supervisor {
+namespace {
+constexpr std::uint64_t kMaxSafeInteger = 9007199254740991ull;
+constexpr std::uint32_t kMaxRecords = 4096;
+constexpr std::size_t kMaxBytes = 1024 * 1024;
+constexpr std::uint64_t kMaxArchiveBytes = 64 * 1024 * 1024;
+
+struct Release {
+  std::uint64_t sequence = 0;
+  std::string_view revision;
+};
+bool same(Release a, Release b) noexcept {
+  return a.sequence == b.sequence && a.revision == b.revision;
+}
+struct Candidate {
+  Release release;
+  std::string_view archive_sha256;
+  std::string_view manifest_sha256;
+  std::uint64_t archive_bytes = 0;
+};
+bool same(Candidate a, Candidate b) noexcept {
+  return same(a.release,b.release) &&
+      a.archive_sha256 == b.archive_sha256 &&
+      a.manifest_sha256 == b.manifest_sha256 &&
+      a.archive_bytes == b.archive_bytes;
+}
+struct Row {
+  NativeJournalState state = NativeJournalState::ready;
+  std::string_view device, project;
+  Release active;
+  Candidate candidate;
+  std::uint64_t high = 0;
+};
+
+bool scope_char(char c) noexcept {
+  return (c >= 'a' && c <= 'z') ||
+         (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+bool hex_char(char c) noexcept {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+}
+class Reader {
+ public:
+  explicit Reader(std::string_view raw) : rest_(raw) {}
+  bool take(std::string_view prefix) noexcept {
+    if (!rest_.starts_with(prefix)) return false;
+    rest_.remove_prefix(prefix.size());
+    return true;
+  }
+  bool number(std::uint64_t max, std::uint64_t& out) noexcept {
+    if (rest_.empty() || rest_.front() < '1' || rest_.front() > '9')
+      return false;
+    std::size_t n=0;
+    std::uint64_t value=0;
+    for (; n<rest_.size(); ++n) {
+      const char c=rest_[n];
+      if (c<'0' || c>'9') break;
+      const auto digit=static_cast<std::uint64_t>(c-'0');
+      if (digit>max || value>(max-digit)/10) return false;
+      value=value*10+digit;
+    }
+    if (!n || value==0) return false;
+    out=value;
+    rest_.remove_prefix(n);
+    return true;
+  }
+  bool token(std::size_t exact, bool (*valid)(char),
+             std::string_view& out) noexcept {
+    if (rest_.size()<exact) return false;
+    auto value=rest_.substr(0,exact);
+    if (!std::all_of(value.begin(),value.end(),valid)) return false;
+    out=value;
+    rest_.remove_prefix(exact);
+    return true;
+  }
+  bool scope(std::string_view& out) noexcept {
+    std::size_t n=0;
+    while (n<rest_.size() && scope_char(rest_[n]) && n<65) ++n;
+    if (n==0 || n>64) return false;
+    out=rest_.substr(0,n);
+    rest_.remove_prefix(n);
+    return true;
+  }
+  bool finished() const noexcept { return rest_.empty(); }
+ private:
+  std::string_view rest_;
+};
+bool parse_release(Reader& r, Release& out) noexcept {
+  return r.take("{\"sequence\":") &&
+      r.number(kMaxSafeInteger,out.sequence) &&
+      r.take(",\"revision\":\"") &&
+      r.token(40,hex_char,out.revision) &&
+      r.take("\"}");
+}
+bool parse_candidate(Reader& r,Candidate& out) noexcept {
+  return r.take("{\"sequence\":") &&
+      r.number(kMaxSafeInteger,out.release.sequence) &&
+      r.take(",\"revision\":\"") &&
+      r.token(40,hex_char,out.release.revision) &&
+      r.take("\",\"archiveSha256\":\"") &&
+      r.token(64,hex_char,out.archive_sha256) &&
+      r.take("\",\"manifestSha256\":\"") &&
+      r.token(64,hex_char,out.manifest_sha256) &&
+      r.take("\",\"archiveBytes\":") &&
+      r.number(kMaxArchiveBytes,out.archive_bytes) &&
+      r.take("}");
+}
+bool parse_row(std::string_view line, Row& out) noexcept {
+  Reader r(line);
+  if (!r.take("{\"schema\":1,\"device\":\"") ||
+      !r.scope(out.device) ||
+      !r.take("\",\"project\":\"") ||
+      !r.scope(out.project) ||
+      !r.take("\",\"active\":") ||
+      !parse_release(r,out.active) ||
+      !r.take(",\"highestAcceptedSequence\":") ||
+      !r.number(kMaxSafeInteger,out.high) ||
+      !r.take(",\"state\":\""))
+    return false;
+  if (r.take("READY\"")) {
+    out.state=NativeJournalState::ready;
+    if (!r.take("}") || !r.finished() ||
+        out.high!=out.active.sequence)
+      return false;
+    return true;
+  }
+  if (r.take("PENDING\"")) out.state=NativeJournalState::pending;
+  else if (r.take("ROLLED_BACK\""))
+    out.state=NativeJournalState::rolled_back;
+  else return false;
+  return r.take(",\"candidate\":") &&
+      parse_candidate(r,out.candidate) &&
+      r.take("}") && r.finished() &&
+      out.high==out.candidate.release.sequence &&
+      out.high>out.active.sequence &&
+      out.candidate.release.revision!=out.active.revision;
+}
+bool transition(const Row& a,const Row& b) noexcept {
+  if (a.device!=b.device || a.project!=b.project) return false;
+  if (a.state==NativeJournalState::ready &&
+      b.state==NativeJournalState::pending)
+    return same(a.active,b.active) && a.high==a.active.sequence &&
+        b.candidate.release.sequence>a.high;
+  if (a.state==NativeJournalState::pending &&
+      b.state==NativeJournalState::ready)
+    return same(a.candidate.release,b.active) &&
+        b.high==a.high;
+  if (a.state==NativeJournalState::pending &&
+      b.state==NativeJournalState::rolled_back)
+    return same(a.active,b.active) && same(a.candidate,b.candidate) &&
+        a.high==b.high;
+  // A rollback is terminal; no sequence retry, silent reset or append.
+  return false;
+}
+}  // namespace
+
+bool validate_native_journal_canonical_state(
+    std::string_view raw,
+    NativeJournalLedgerObservation& output) noexcept {
+  output = NativeJournalLedgerObservation{};
+  try {
+    if (raw.empty() || raw.size()>kMaxBytes || raw.back()!='\n')
+      return false;
+    Row previous{};
+    bool has_previous=false;
+    std::uint32_t count=0;
+    while (!raw.empty()) {
+      const auto end=raw.find('\n');
+      if (end==std::string_view::npos || end==0 || ++count>kMaxRecords)
+        return false;
+      const auto line=raw.substr(0,end);
+      Row current{};
+      if (!parse_row(line,current) ||
+          (has_previous ? !transition(previous,current) :
+            current.state!=NativeJournalState::ready))
+        return false;
+      previous=current;
+      has_previous=true;
+      raw.remove_prefix(end+1);
+    }
+    if (!count) return false;
+    NativeJournalLedgerObservation result{};
+    result.state=previous.state;
+    result.active_sequence=previous.active.sequence;
+    result.highest_accepted_sequence=previous.high;
+    result.records=count;
+    result.device=std::string(previous.device);
+    result.project=std::string(previous.project);
+    result.canonical_state_transitions_verified=true;
+    output=std::move(result);
+    return true;
+  } catch (...) {
+    output=NativeJournalLedgerObservation{};
+    return false;
+  }
+}
+}  // namespace kmj::supervisor

@@ -1,9 +1,12 @@
 #include "native_journal_snapshot.hpp"
+#include "native_journal_state_machine.hpp"
 #include <windows.h>
 #include <bcrypt.h>
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace kmj::supervisor {
@@ -74,9 +77,11 @@ bool framed_jsonl(const std::vector<BYTE>& bytes,
 }
 }  // namespace
 
-NativeJournalSnapshotState read_native_journal_snapshot(
-    HANDLE journal, NativeJournalSnapshot& output) noexcept {
+static NativeJournalSnapshotState inspect_native_journal_snapshot(
+    HANDLE journal, NativeJournalSnapshot& output,
+    NativeJournalLedgerObservation* ledger) noexcept {
   output = NativeJournalSnapshot{};
+  if (ledger) *ledger = NativeJournalLedgerObservation{};
   using State = NativeJournalSnapshotState;
   try {
     if (!journal || journal == INVALID_HANDLE_VALUE ||
@@ -136,14 +141,40 @@ NativeJournalSnapshotState read_native_journal_snapshot(
         !GetFileInformationByHandle(journal, &after) ||
         !valid_file(after) || !unchanged(before, after))
       return State::unavailable_or_untrusted;
+    NativeJournalLedgerObservation parsed{};
+    if (ledger) {
+      // Validate the bytes ALREADY hashed from the same open handle.
+      // Never parse a fresh pathname readback and trust it as this digest.
+      const std::string_view text(
+          reinterpret_cast<const char*>(bytes.data()), bytes.size());
+      if (!validate_native_journal_canonical_state(text, parsed) ||
+          parsed.records != count)
+        return State::unavailable_or_untrusted;
+    }
     output.bytes = length;
     output.records = count;
     output.sha256 = digest_bytes;
+    output.schema_verified = (ledger != nullptr);
+    if (ledger) {
+      *ledger = std::move(parsed);
+      return State::canonical_state_transitions_only;
+    }
     // Neither the signed release nor durable journal can be inferred here.
     return State::framing_and_hash_only;
   } catch (...) {
     output = NativeJournalSnapshot{};
+    if (ledger) *ledger = NativeJournalLedgerObservation{};
     return State::unavailable_or_untrusted;
   }
+}
+
+NativeJournalSnapshotState read_native_journal_snapshot(
+    HANDLE journal, NativeJournalSnapshot& output) noexcept {
+  return inspect_native_journal_snapshot(journal, output, nullptr);
+}
+NativeJournalSnapshotState read_native_journal_canonical_snapshot(
+    HANDLE journal, NativeJournalSnapshot& output,
+    NativeJournalLedgerObservation& ledger) noexcept {
+  return inspect_native_journal_snapshot(journal, output, &ledger);
 }
 }  // namespace kmj::supervisor
