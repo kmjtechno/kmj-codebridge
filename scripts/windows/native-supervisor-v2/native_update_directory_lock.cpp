@@ -115,6 +115,10 @@ bool NativeUpdateDirectoryLock::release() noexcept {
   release_ok_=ok;
   return ok;
 }
+bool NativeUpdateDirectoryLock::retain_for_recovery() noexcept {
+  owned_=false;
+  return release();
+}
 NativeUpdateDirectoryLock::~NativeUpdateDirectoryLock() {
   // A crash or failed cleanup leaves a blocking directory for recovery.
   release();

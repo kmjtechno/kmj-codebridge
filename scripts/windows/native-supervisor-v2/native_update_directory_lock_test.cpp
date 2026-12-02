@@ -3,10 +3,11 @@
 #include <string>
 #include <iostream>
 #include <stdexcept>
+#include <source_location>
 using namespace kmj::supervisor;
 namespace {
-void require(bool value) {
-  if(!value)throw std::runtime_error("NATIVE_EXCLUSIVE_LOCK_TEST_FAILED");
+void require(bool value, std::source_location where=std::source_location::current()) {
+  if(!value)throw std::runtime_error("NATIVE_EXCLUSIVE_LOCK_TEST_FAILED_LINE_"+std::to_string(where.line())+"_WIN32_"+std::to_string(GetLastError()));
 }
 struct Fixture {
   std::wstring root;
@@ -84,6 +85,30 @@ int wmain(int argc,wchar_t** argv) {
     CloseHandle(file);
     require(!NativeUpdateDirectoryLockTestAccess::acquire_disposable(fixture.root));
     require(DeleteFileW(name.c_str())!=FALSE);
+    // A transaction that cannot commit keeps a recovery fence.
+    {
+      auto pending=NativeUpdateDirectoryLockTestAccess::acquire_disposable(fixture.root);
+      require(pending!=nullptr);
+      require(pending->retain_for_recovery());
+    }
+    require(!NativeUpdateDirectoryLockTestAccess::acquire_disposable(fixture.root));
+    require(RemoveDirectoryW(name.c_str())!=FALSE);
+    // Release must not recursively erase unexpected child evidence.
+    {
+      auto blocked=NativeUpdateDirectoryLockTestAccess::acquire_disposable(fixture.root);
+      require(blocked!=nullptr);
+      const std::wstring evidence=name+L"\\evidence";
+      HANDLE child=CreateFileW(evidence.c_str(),GENERIC_WRITE,0,nullptr,
+          CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+      require(child!=INVALID_HANDLE_VALUE);
+      CloseHandle(child);
+      require(!blocked->release());
+      require(!blocked->release()); // cleanup failure stays sticky
+      require(GetFileAttributesW(evidence.c_str())!=INVALID_FILE_ATTRIBUTES);
+      require(DeleteFileW(evidence.c_str())!=FALSE);
+    }
+    require(!NativeUpdateDirectoryLockTestAccess::acquire_disposable(fixture.root));
+    require(RemoveDirectoryW(name.c_str())!=FALSE);
     crash_child(fixture.root);
     require(!NativeUpdateDirectoryLockTestAccess::acquire_disposable(fixture.root));
     require(GetFileAttributesW(name.c_str())!=INVALID_FILE_ATTRIBUTES);
@@ -101,7 +126,8 @@ int wmain(int argc,wchar_t** argv) {
     require(GetFileAttributesW(name.c_str())==INVALID_FILE_ATTRIBUTES);
     std::cout<<"NATIVE_EXCLUSIVE_LOCK_CONTENTION_RELEASE_CRASH=PASS\n";
     return 0;
-  } catch(...) {
+  } catch(const std::exception& error) {
+    std::cerr<<error.what()<<"\n";
     std::cerr<<"NATIVE_EXCLUSIVE_LOCK_CONTENTION_RELEASE_CRASH=FAIL\n";
     return 1;
   }

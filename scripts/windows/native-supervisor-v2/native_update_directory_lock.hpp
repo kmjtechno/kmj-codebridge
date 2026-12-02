@@ -17,6 +17,8 @@ class NativeUpdateDirectoryLock final {
   NativeUpdateDirectoryLock& operator=(const NativeUpdateDirectoryLock&) = delete;
   // Failure requires recovery; never unlink through a re-resolved pathname.
   bool release() noexcept;
+  // Pending/failed transactions retain the blocking directory for recovery.
+  bool retain_for_recovery() noexcept;
  private:
   friend struct NativeUpdateDirectoryLockTestAccess;
   NativeUpdateDirectoryLock() = default;
