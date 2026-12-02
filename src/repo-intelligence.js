@@ -207,3 +207,55 @@ export function prioritizeGraphContext(map, changedFiles, query) {
   for (const file of map.files) ordered.add(file.path);
   return [...ordered];
 }
+
+// Reuse only metadata derived from currently read, SHA-256-verified bytes.
+// No raw source, persisted database, watcher, or mtime-based freshness guess.
+// Each ProjectFiles instance owns its own bounded cache.
+export class GraphMetadataCache {
+  #entries = new Map();
+  #bytes = 0;
+  #hits = 0;
+  #misses = 0;
+
+  summarize(file, language, maxSymbols) {
+    const key = JSON.stringify([file.sha256, language, maxSymbols]);
+    const cached = this.#entries.get(key);
+    if (cached) {
+      this.#hits++;
+      this.#entries.delete(key);
+      this.#entries.set(key, cached);
+      return structuredClone(cached.value);
+    }
+    this.#misses++;
+    const value = {
+      symbols: extractLexicalSymbols(file.content, maxSymbols),
+      dependencyHints: relativeDependencyHints(file.content, language),
+    };
+    // Bound both entry count and retained metadata size. Oversized entries
+    // remain usable for this request but are not cached.
+    const bytes =
+      Buffer.byteLength(key) + Buffer.byteLength(JSON.stringify(value));
+    if (bytes <= 8192) {
+      while (
+        this.#entries.size >= 1000 ||
+        this.#bytes + bytes > 2 * 1024 * 1024
+      ) {
+        const oldest = this.#entries.keys().next().value;
+        this.#bytes -= this.#entries.get(oldest).bytes;
+        this.#entries.delete(oldest);
+      }
+      this.#entries.set(key, { value: structuredClone(value), bytes });
+      this.#bytes += bytes;
+    }
+    return value;
+  }
+
+  status() {
+    return {
+      entries: this.#entries.size,
+      metadataBytes: this.#bytes,
+      hits: this.#hits,
+      misses: this.#misses,
+    };
+  }
+}
