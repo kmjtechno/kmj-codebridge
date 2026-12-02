@@ -65,12 +65,16 @@ function fixture(
                   execMainStatus: "0",
                   secretToken: "never-disclose",
                 },
-                ...(v3TimerPresent ? { v3DualLocalBackupTimer: {
-                  installed: true,
-                  activeState: "active",
-                  result: "success",
-                  execMainStatus: "0",
-                } } : {}),
+                ...(v3TimerPresent
+                  ? {
+                      v3DualLocalBackupTimer: {
+                        installed: true,
+                        activeState: "active",
+                        result: "success",
+                        execMainStatus: "0",
+                      },
+                    }
+                  : {}),
               },
               privateKey: "never-disclose",
               recentBackupVerified: true,
