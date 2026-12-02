@@ -59,6 +59,15 @@ bool elevated_enrolled_token(std::wstring_view enrolled) noexcept {
     if (enrolled.empty() || enrolled.size() > 184 ||
         enrolled.find(L'\0') != std::wstring_view::npos)
       return false;
+    // Reject thread impersonation: an elevated process token does not
+    // establish the actual caller when a thread is impersonating.
+    HANDLE thread_token = nullptr;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE,
+                        &thread_token)) {
+      CloseHandle(thread_token);
+      return false;
+    }
+    if (GetLastError() != ERROR_NO_TOKEN) return false;
     const std::wstring canonical(enrolled);
     PSID raw_sid = nullptr;
     if (!ConvertStringSidToSidW(canonical.c_str(), &raw_sid)) return false;
@@ -73,6 +82,14 @@ bool elevated_enrolled_token(std::wstring_view enrolled) noexcept {
     if (!GetTokenInformation(owned.get(), TokenElevation, &elevation,
                              sizeof(elevation), &length) ||
         elevation.TokenIsElevated == 0)
+      return false;
+    DWORD token_session = 0, process_session = 0;
+    length = 0;
+    if (!GetTokenInformation(owned.get(), TokenSessionId, &token_session,
+                             sizeof(token_session), &length) ||
+        length != sizeof(token_session) ||
+        !ProcessIdToSessionId(GetCurrentProcessId(), &process_session) ||
+        !valid_native_install_session(token_session, process_session))
       return false;
     length = 0;
     GetTokenInformation(owned.get(), TokenUser, nullptr, 0, &length);
