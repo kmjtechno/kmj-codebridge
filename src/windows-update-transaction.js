@@ -233,6 +233,7 @@ export async function runWindowsUpdateTransaction(adapter) {
           after.archiveBytes === plan.archiveBytes &&
           (!nativePairRequired ||
             (after.nativePairManifestSha256 === nativePairSha &&
+              after.nativePairCandidateName === stage.nativePairCandidateName &&
               after.nativeSupervisorProcessIdentityVerified === true &&
               after.nativeRuntimeProcessIdentityVerified === true &&
               after.nativeOwnerControlFileIdentityVerified === true)),
@@ -308,6 +309,8 @@ export async function runWindowsUpdateTransaction(adapter) {
             finalHealth.archiveBytes === plan.archiveBytes &&
             (!nativePairRequired ||
               (finalHealth.nativePairManifestSha256 === nativePairSha &&
+                finalHealth.nativePairCandidateName ===
+                  stage.nativePairCandidateName &&
                 finalHealth.nativeSupervisorProcessIdentityVerified === true &&
                 finalHealth.nativeRuntimeProcessIdentityVerified === true &&
                 finalHealth.nativeOwnerControlFileIdentityVerified === true)))),
