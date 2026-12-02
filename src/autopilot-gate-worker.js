@@ -22,8 +22,20 @@ export function canQueueAutopilotGate(key, permissions) {
     ((!key.startsWith("auto-gate:") &&
       !key.startsWith("auto-draft:") &&
       !key.startsWith("auto-repair:") &&
-      !key.startsWith("auto-code:")) ||
+      !key.startsWith("auto-code:") &&
+      !/^mission:[a-f0-9]{12}:code\./.test(key)) ||
       permissions.includes("execute"))
+  );
+}
+
+// Reserve the executable mission namespace even when no recipe is currently
+// configured. Future recipe enrollment must not activate write-only requests.
+export function canQueueMissionTasks(tasks, permissions) {
+  return (
+    Array.isArray(tasks) &&
+    Array.isArray(permissions) &&
+    (permissions.includes("execute") ||
+      tasks.every((task) => !task.key.startsWith("code.")))
   );
 }
 

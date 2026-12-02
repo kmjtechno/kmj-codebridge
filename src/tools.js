@@ -62,7 +62,10 @@ import { createLocalModelClient } from "./local-model.js";
 import { createConfiguredFreeLlmApiClient } from "./freellmapi-runtime.js";
 import { localModelReceipt, unknownModelReceipt } from "./model-attribution.js";
 import { WorktreeLanes } from "./worktree-lanes.js";
-import { canQueueAutopilotGate } from "./autopilot-gate-worker.js";
+import {
+  canQueueAutopilotGate,
+  canQueueMissionTasks,
+} from "./autopilot-gate-worker.js";
 import { reviewRepairCandidate } from "./autopilot-repair-review.js";
 import { codingRouteApproved } from "./autopilot-coding-worker.js";
 import {
@@ -3759,7 +3762,8 @@ export function createDispatcher(
       };
     if (name.startsWith("mission_") && !autopilot)
       fail("AUTOPILOT_UNAVAILABLE");
-    if (name === "mission_compile")
+    if (name === "mission_compile") {
+      if (!canQueueMissionTasks(a.tasks, permissions)) fail("ACCESS_DENIED");
       return autopilot.compileMission({
         project: p.id,
         key: a.key,
@@ -3771,6 +3775,7 @@ export function createDispatcher(
         definitionOfDone: a.definitionOfDone,
         aiBudget: a.aiBudget,
       });
+    }
     if (name === "mission_status")
       return autopilot.missionStatus(a.mission, p.id);
     if (name === "mission_evidence")
@@ -4024,7 +4029,11 @@ export function createDispatcher(
         };
       }
     }
-    if (name === "autopilot_resume") return autopilot.resume(a.task, p.id);
+    if (name === "autopilot_resume") {
+      const task = autopilot.get(a.task, p.id);
+      if (!canQueueAutopilotGate(task.key, permissions)) fail("ACCESS_DENIED");
+      return autopilot.resume(a.task, p.id);
+    }
     if (name === "autopilot_complete")
       return autopilot.complete(a.task, p.id, {
         state: a.state,
