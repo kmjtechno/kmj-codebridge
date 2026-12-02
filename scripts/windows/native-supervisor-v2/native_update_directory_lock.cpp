@@ -58,6 +58,7 @@ struct StageHandle {
   StageHandle()=default;
   StageHandle(const StageHandle&)=delete;
   StageHandle& operator=(const StageHandle&)=delete;
+  HANDLE take() noexcept { const auto value=h; h=INVALID_HANDLE_VALUE; return value; }
 };
 bool stage_object_trusted(HANDLE object,std::wstring_view expected,
                           DWORD volume,bool directory) {
@@ -154,7 +155,17 @@ NativeUpdateDirectoryLock::acquire() noexcept {
     return acquire_root(root);
   } catch (...) { return {}; }
 }
+void NativeUpdateDirectoryLock::clear_stage_custody() noexcept {
+  // Children close before parents; invalidation never unlinks stage data.
+  for(auto it=stage_custody_.rbegin();it!=stage_custody_.rend();++it) {
+    if(*it!=INVALID_HANDLE_VALUE) {
+      if(!CloseHandle(*it))release_ok_=false;
+      *it=INVALID_HANDLE_VALUE;
+    }
+  }
+}
 bool NativeUpdateDirectoryLock::release() noexcept {
+  clear_stage_custody();
   bool ok=release_ok_;
   // Do not clear a lock after a pending reservation without a terminal row.
   if(owned_ && journal_started_ && !journal_terminal_) {
@@ -198,6 +209,7 @@ NativeJournalSignedCandidateResult
 NativeUpdateDirectoryLock::observe_signed_pending_stage(
     std::span<const std::uint8_t,32> owner_public_key) noexcept {
   using R=NativeJournalSignedCandidateResult;
+  clear_stage_custody();
   try {
     if(!owned_ || !journal_started_ || journal_terminal_ ||
        pending_bytes_.empty())return R::no_eligible_pending_candidate;
@@ -214,6 +226,7 @@ NativeUpdateDirectoryLock::observe_signed_reservation(
     std::string_view project,const NativeJournalReservationCandidate& candidate,
     std::span<const std::uint8_t,32> owner_public_key) noexcept {
   using R=NativeJournalSignedCandidateResult;
+  clear_stage_custody();
   try {
     if(!owned_ || journal_started_ || journal_terminal_)
       return R::no_eligible_pending_candidate;
@@ -261,6 +274,9 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     const auto slot_path=stages_path+L"\\"+std::wstring(
         ledger.candidate_native_pair_slot.begin(),
         ledger.candidate_native_pair_slot.end());
+    const auto runtime_slot_path=stages_path+L"\\"+std::wstring(
+        ledger.candidate_native_runtime_slot.begin(),
+        ledger.candidate_native_runtime_slot.end());
     const auto open=[&](StageHandle& handle,const std::wstring& name,
                         bool directory) {
       handle.h=CreateFileW(name.c_str(),
@@ -269,18 +285,26 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
           directory?kOpenDirectory:FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
       return stage_object_trusted(handle.h,name,volume,directory);
     };
-    StageHandle journal,stages,slot,manifest,signature,archive,supervisor,control;
+    StageHandle journal,stages,slot,runtime_slot,manifest,signature,archive,supervisor,control;
     const auto manifest_path=slot_path+L"\\native-pair.json";
     const auto signature_path=slot_path+L"\\native-pair.sig";
     const auto archive_path=slot_path+L"\\runtime-archive.bin";
     const auto supervisor_path=slot_path+L"\\kmj-supervisor-v2.exe";
     const auto control_path=slot_path+L"\\kmj-supervisorctl.exe";
     if(!open(journal,journal_path,false) || !open(stages,stages_path,true) ||
-       !open(slot,slot_path,true) || !open(manifest,manifest_path,false) ||
+       !open(slot,slot_path,true) || !open(runtime_slot,runtime_slot_path,true) ||
+       !open(manifest,manifest_path,false) ||
        !open(signature,signature_path,false) ||
        !open(archive,archive_path,false) ||
        !open(supervisor,supervisor_path,false) ||
        !open(control,control_path,false))
+      return R::signature_manifest_or_file_mismatch;
+    // Different stage names must resolve to independently held directory IDs.
+    BY_HANDLE_FILE_INFORMATION native_info{},runtime_info{};
+    if(!GetFileInformationByHandle(slot.h,&native_info) ||
+       !GetFileInformationByHandle(runtime_slot.h,&runtime_info) ||
+       (native_info.nFileIndexHigh==runtime_info.nFileIndexHigh &&
+        native_info.nFileIndexLow==runtime_info.nFileIndexLow))
       return R::signature_manifest_or_file_mismatch;
     std::string journal_bytes,raw,encoded;
     std::array<std::uint8_t,64> sig{};
@@ -300,6 +324,7 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
        !stage_object_trusted(journal.h,journal_path,volume,false) ||
        !stage_object_trusted(stages.h,stages_path,volume,true) ||
        !stage_object_trusted(slot.h,slot_path,volume,true) ||
+       !stage_object_trusted(runtime_slot.h,runtime_slot_path,volume,true) ||
        !stage_object_trusted(manifest.h,manifest_path,volume,false) ||
        !stage_object_trusted(signature.h,signature_path,volume,false) ||
        !stage_object_trusted(archive.h,archive_path,volume,false) ||
@@ -308,6 +333,12 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
        !read_stage_small(journal.h,1024*1024,journal_bytes) ||
        journal_bytes!=expected_disk_journal)
       return R::signature_manifest_or_file_mismatch;
+    // Release the read-only journal handle so a later exclusive writer can
+    // compare its exact preimage, but preserve every signed stage object.
+    // Runtime directory identity alone is not a verified extracted tree.
+    stage_custody_={stages.take(),slot.take(),runtime_slot.take(),
+        manifest.take(),signature.take(),archive.take(),
+        supervisor.take(),control.take()};
     return observed;
   } catch (...) {return R::signature_manifest_or_file_mismatch;}
 }

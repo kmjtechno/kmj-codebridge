@@ -109,6 +109,12 @@ void exercise_journal_lifetime() {
         candidate,unknown_key)==S::no_eligible_pending_candidate);
     require(lock->observe_signed_pending_stage(unknown_key)==
         S::no_eligible_pending_candidate);
+    require(lock->observe_signed_reservation(ready,"p520","codebridge",
+        candidate,unknown_key)==S::signature_manifest_or_file_mismatch);
+    // Invalid observations must not manufacture any persistent stage
+    // handles or change the exact READY journal/lock lifetime.
+    require(lock->observe_signed_reservation(ready,"p520","codebridge",
+        candidate,unknown_key)==S::signature_manifest_or_file_mismatch);
     require(append(ready,pending)==R::flushed_readback_matches);
     require(lock->observe_signed_reservation(ready,"p520","codebridge",
         candidate,unknown_key)==S::no_eligible_pending_candidate);
