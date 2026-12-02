@@ -117,8 +117,12 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
         },
       };
     },
-    activatePreparedCandidate: async () => {
+    activatePreparedCandidate: async (_candidate, trustedPair) => {
       calls.push("activate");
+      assert.deepEqual(trustedPair, {
+        nativePairManifestSha256: "f".repeat(64),
+        nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
+      });
       const { row, records } = read();
       assert.equal(records, 2);
       assert.equal(row.state, "PENDING");
