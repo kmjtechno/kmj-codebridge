@@ -202,7 +202,42 @@ NativeUpdateDirectoryLock::observe_signed_pending_stage(
     if(!owned_ || !journal_started_ || journal_terminal_ ||
        pending_bytes_.empty())return R::no_eligible_pending_candidate;
     NativeJournalLedgerObservation ledger{};
-    if(!validate_native_journal_canonical_state(pending_bytes_,ledger) ||
+    if(!validate_native_journal_canonical_state(pending_bytes_,ledger))
+      return R::no_eligible_pending_candidate;
+    return observe_signed_stage_for_ledger(pending_bytes_,ledger,owner_public_key);
+  } catch (...) {return R::signature_manifest_or_file_mismatch;}
+}
+
+NativeJournalSignedCandidateResult
+NativeUpdateDirectoryLock::observe_signed_reservation(
+    std::string_view expected_ready,std::string_view device,
+    std::string_view project,const NativeJournalReservationCandidate& candidate,
+    std::span<const std::uint8_t,32> owner_public_key) noexcept {
+  using R=NativeJournalSignedCandidateResult;
+  try {
+    if(!owned_ || journal_started_ || journal_terminal_)
+      return R::no_eligible_pending_candidate;
+    std::string row;
+    if(!plan_native_journal_reservation(expected_ready,device,project,candidate,row))
+      return R::no_eligible_pending_candidate;
+    std::string combined(expected_ready);
+    combined+=row;
+    NativeJournalLedgerObservation ledger{};
+    if(!validate_native_journal_canonical_state(combined,ledger))
+      return R::no_eligible_pending_candidate;
+    return observe_signed_stage_for_ledger(expected_ready,ledger,owner_public_key);
+  } catch (...) {return R::signature_manifest_or_file_mismatch;}
+}
+
+NativeJournalSignedCandidateResult
+NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
+    std::string_view expected_disk_journal,
+    const NativeJournalLedgerObservation& ledger,
+    std::span<const std::uint8_t,32> owner_public_key) noexcept {
+  using R=NativeJournalSignedCandidateResult;
+  try {
+    if(!owned_ || expected_disk_journal.empty() ||
+       !ledger.canonical_state_transitions_verified ||
        ledger.state!=NativeJournalState::pending ||
        ledger.candidate_native_pair_slot.empty())
       return R::no_eligible_pending_candidate;
@@ -250,7 +285,7 @@ NativeUpdateDirectoryLock::observe_signed_pending_stage(
     std::string journal_bytes,raw,encoded;
     std::array<std::uint8_t,64> sig{};
     if(!read_stage_small(journal.h,1024*1024,journal_bytes) ||
-       journal_bytes!=pending_bytes_ ||
+       journal_bytes!=expected_disk_journal ||
        !read_stage_small(manifest.h,16384,raw) ||
        !read_stage_small(signature.h,86,encoded) ||
        !decode_native_pair_signature(encoded,sig))
@@ -271,7 +306,7 @@ NativeUpdateDirectoryLock::observe_signed_pending_stage(
        !stage_object_trusted(supervisor.h,supervisor_path,volume,false) ||
        !stage_object_trusted(control.h,control_path,volume,false) ||
        !read_stage_small(journal.h,1024*1024,journal_bytes) ||
-       journal_bytes!=pending_bytes_)
+       journal_bytes!=expected_disk_journal)
       return R::signature_manifest_or_file_mismatch;
     return observed;
   } catch (...) {return R::signature_manifest_or_file_mismatch;}
