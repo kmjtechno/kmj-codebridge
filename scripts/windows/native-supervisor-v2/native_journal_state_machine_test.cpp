@@ -151,6 +151,37 @@ int main() {
     bad=reservation; bad.archive_sha256=std::string_view(archive_digest).substr(1);
     require(!reserve(first,bad) && append.empty());
 
+    // A legal, nearly full journal whose next PENDING alone fits but
+    // whose rollback record would overflow 1 MiB. Never consume that
+    // sequence. Build an actual history, not invalid padding.
+    std::string crowded=ready(1,'a');
+    for(std::uint64_t seq=2;seq<=1667;++seq) {
+      const char next_rev=seq%2?'a':'b';
+      const char old_rev=seq%2?'b':'a';
+      crowded+=pending(seq-1,old_rev,seq,next_rev);
+      crowded+=ready(seq,next_rev);
+    }
+    require(validate_native_journal_canonical_state(crowded,out));
+    require(out.active_sequence==1667 && out.state==NativeJournalState::ready);
+    auto crowded_row=native;
+    // Substitute only the exact sequence strings, preserving canonical
+    // fields, hashes and distinct slots. The final active rev is 'a'.
+    const auto active61=release(61,'a');
+    crowded_row.replace(crowded_row.find(active61),active61.size(),release(1667,'a'));
+    const std::string high62="\"highestAcceptedSequence\":62";
+    crowded_row.replace(crowded_row.find(high62),high62.size(),
+        "\"highestAcceptedSequence\":1668");
+    const std::string seq62="\"sequence\":62";
+    crowded_row.replace(crowded_row.find(seq62),seq62.size(),"\"sequence\":1668");
+    require(validate_native_journal_canonical_state(crowded+crowded_row,out));
+    require(out.state==NativeJournalState::pending);
+    require(!plan(crowded+crowded_row,Final::rolled_back,1667,'a') && append.empty());
+    auto crowded_candidate=reservation;
+    crowded_candidate.sequence=1668;
+    require(!reserve(crowded,crowded_candidate) && append.empty());
+    require(validate_native_journal_canonical_state(crowded,out));
+    require(out.active_sequence==1667 && out.highest_accepted_sequence==1667);
+
     auto accepted=r62;
     accepted.insert(accepted.find(revision_field)+revision_field.size(),pair_field);
     require(plan(first+native,Final::activated,62,'b') && append==accepted);
