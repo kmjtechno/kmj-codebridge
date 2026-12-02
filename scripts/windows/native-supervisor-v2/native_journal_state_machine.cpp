@@ -189,6 +189,7 @@ bool validate_native_journal_canonical_state(
     NativeJournalLedgerObservation result{};
     result.state=previous.state;
     result.active_sequence=previous.active.sequence;
+    result.active_revision=std::string(previous.active.revision);
     result.highest_accepted_sequence=previous.high;
     if (previous.state!=NativeJournalState::ready) {
       result.candidate_sequence=previous.candidate.release.sequence;
@@ -208,6 +209,80 @@ bool validate_native_journal_canonical_state(
     return true;
   } catch (...) {
     output=NativeJournalLedgerObservation{};
+    return false;
+  }
+}
+bool plan_native_journal_finalization(
+    std::string_view raw, NativeJournalFinalization outcome,
+    std::string_view device, std::string_view project,
+    std::uint64_t sequence, std::string_view revision,
+    std::string& proposed_append) noexcept {
+  // Build a local proposal first. Never publish bytes on partial validation.
+  try {
+    NativeJournalLedgerObservation prior{};
+    if (!validate_native_journal_canonical_state(raw,prior) ||
+        prior.state!=NativeJournalState::pending ||
+        prior.device!=device || prior.project!=project ||
+        prior.records>=kMaxRecords) {
+      proposed_append.clear(); return false;
+    }
+    // Extract the final record only after the full journal has been verified.
+    const auto start=raw.rfind('\n',raw.size()-2);
+    if (start==std::string_view::npos) {
+      proposed_append.clear(); return false;
+    }
+    Row pending{};
+    if (!parse_row(raw.substr(start+1,raw.size()-start-2),pending) ||
+        pending.state!=NativeJournalState::pending) {
+      proposed_append.clear(); return false;
+    }
+    std::string row;
+    if (outcome==NativeJournalFinalization::activated) {
+      if (sequence!=pending.candidate.release.sequence ||
+          revision!=pending.candidate.release.revision) {
+        proposed_append.clear(); return false;
+      }
+      row="{\"schema\":1,\"device\":\""+prior.device+
+          "\",\"project\":\""+prior.project+
+          "\",\"active\":{\"sequence\":"+std::to_string(sequence)+
+          ",\"revision\":\""+std::string(pending.candidate.release.revision)+
+          "\"},\"highestAcceptedSequence\":"+
+          std::to_string(prior.highest_accepted_sequence)+
+          ",\"state\":\"READY\"}\n";
+    } else if (outcome==NativeJournalFinalization::rolled_back) {
+      if (sequence!=prior.active_sequence || revision!=prior.active_revision) {
+        proposed_append.clear(); return false;
+      }
+      // The previously validated canonical pending row contains the full
+      // reserved candidate identity. Preserve it byte-for-byte.
+      row=std::string(raw.substr(start+1));
+      constexpr std::string_view from="\"state\":\"PENDING\"";
+      const auto at=row.find(from);
+      if (at==std::string::npos) {
+        proposed_append.clear(); return false;
+      }
+      row.replace(at,from.size(),"\"state\":\"ROLLED_BACK\"");
+    } else {
+      proposed_append.clear(); return false;
+    }
+    if (row.size()>kMaxBytes-raw.size()) {
+      proposed_append.clear(); return false;
+    }
+    std::string combined(raw);
+    combined+=row;
+    NativeJournalLedgerObservation after{};
+    if (!validate_native_journal_canonical_state(combined,after) ||
+        after.records!=prior.records+1 ||
+        after.highest_accepted_sequence!=prior.highest_accepted_sequence ||
+        after.active_sequence!=sequence || after.active_revision!=revision ||
+        after.state!=(outcome==NativeJournalFinalization::activated ?
+          NativeJournalState::ready : NativeJournalState::rolled_back)) {
+      proposed_append.clear(); return false;
+    }
+    proposed_append=std::move(row);
+    return true;
+  } catch (...) {
+    proposed_append.clear();
     return false;
   }
 }
