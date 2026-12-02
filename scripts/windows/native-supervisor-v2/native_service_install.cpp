@@ -162,9 +162,8 @@ NativeServiceProvisionResult provision_native_service(
     // Demand-start prevents Windows boot from executing an unactivated
     // candidate before signed transaction and rollback acceptance.
     ServiceHandle created(CreateServiceW(manager.get(), kServiceName,
-        kServiceName, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_STATUS |
-        SERVICE_QUERY_CONFIG | READ_CONTROL | WRITE_DAC | DELETE,
-        SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START,
+        kServiceName, kNativeServiceProvisionAccess,
+        SERVICE_WIN32_OWN_PROCESS, kNativeServiceProvisionStartType,
         SERVICE_ERROR_NORMAL, command.c_str(), nullptr, nullptr,
         nullptr, kServiceAccount, nullptr));
     if (!created.get())
