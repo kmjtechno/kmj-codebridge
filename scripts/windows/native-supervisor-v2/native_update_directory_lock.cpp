@@ -1,0 +1,122 @@
+#include "native_update_directory_lock.hpp"
+#include "native_update_root_acl.hpp"
+#include "native_update_lock_custody.hpp"
+#include "native_service_install.hpp"
+#include <aclapi.h>
+#include <string>
+#include <vector>
+
+namespace kmj::supervisor {
+namespace {
+bool same_path(std::wstring_view a, std::wstring_view b) noexcept {
+  return a.size()==b.size() && CompareStringOrdinal(
+      a.data(),static_cast<int>(a.size()),b.data(),
+      static_cast<int>(b.size()),TRUE)==CSTR_EQUAL;
+}
+bool held_path(HANDLE h,std::wstring_view expected) {
+  std::vector<wchar_t> buf(32768);
+  DWORD n=GetFinalPathNameByHandleW(h,buf.data(),
+      static_cast<DWORD>(buf.size()),FILE_NAME_NORMALIZED);
+  if(!n || n>=buf.size())return false;
+  std::wstring_view actual(buf.data(),n);
+  if(actual.starts_with(L"\\\\?\\"))actual.remove_prefix(4);
+  return same_path(actual,expected);
+}
+bool trusted_directory(HANDLE h,bool root) noexcept {
+  BY_HANDLE_FILE_INFORMATION info{};
+  if(GetFileType(h)!=FILE_TYPE_DISK ||
+     !GetFileInformationByHandle(h,&info) ||
+     !valid_native_update_lock_metadata(info))return false;
+  PSECURITY_DESCRIPTOR sd=nullptr;
+  DWORD error=GetSecurityInfo(h,SE_FILE_OBJECT,
+      OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,
+      nullptr,nullptr,nullptr,nullptr,&sd);
+  const bool ok=error==ERROR_SUCCESS &&
+      (root?valid_native_update_root_acl(sd):
+            valid_native_update_lock_directory_acl(sd));
+  if(sd)LocalFree(sd);
+  return ok;
+}
+bool local_ntfs(const std::wstring& root) noexcept {
+  wchar_t volume[MAX_PATH]{},fs[32]{};
+  return GetVolumePathNameW(root.c_str(),volume,MAX_PATH) &&
+      GetDriveTypeW(volume)==DRIVE_FIXED &&
+      GetVolumeInformationW(volume,nullptr,0,nullptr,nullptr,nullptr,fs,32) &&
+      same_path(fs,L"NTFS");
+}
+constexpr DWORD kOpenDirectory=
+    FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT;
+} // namespace
+
+std::unique_ptr<NativeUpdateDirectoryLock>
+NativeUpdateDirectoryLock::acquire_root(std::wstring_view root) noexcept {
+  try {
+    if(root.empty() || root.size()>1024 || root.back()==L'\\')return {};
+    const std::wstring path(root);
+    if(!local_ntfs(path))return {};
+    auto result=std::unique_ptr<NativeUpdateDirectoryLock>(
+        new NativeUpdateDirectoryLock);
+    // Keep the verified parent pinned for the ENTIRE transaction lifetime.
+    result->root_=CreateFileW(path.c_str(),
+        FILE_READ_ATTRIBUTES|READ_CONTROL,FILE_SHARE_READ,nullptr,
+        OPEN_EXISTING,kOpenDirectory,nullptr);
+    if(result->root_==INVALID_HANDLE_VALUE ||
+       !trusted_directory(result->root_,true) ||
+       !held_path(result->root_,path))return {};
+    const std::wstring lock_path=path+L"\\update-transaction.lock";
+    // Atomic acquisition interoperates with the existing directory lock.
+    // Existing, abandoned and ambiguous directories all fail closed.
+    if(!CreateDirectoryW(lock_path.c_str(),nullptr))return {};
+    result->lock_=CreateFileW(lock_path.c_str(),
+        FILE_READ_ATTRIBUTES|READ_CONTROL|DELETE,0,nullptr,
+        OPEN_EXISTING,kOpenDirectory,nullptr);
+    if(result->lock_==INVALID_HANDLE_VALUE ||
+       !trusted_directory(result->lock_,false) ||
+       !held_path(result->lock_,lock_path) ||
+       !trusted_directory(result->root_,true) ||
+       !held_path(result->root_,path))return {};
+    result->owned_=true;
+    return result;
+  } catch (...) { return {}; }
+}
+
+std::unique_ptr<NativeUpdateDirectoryLock>
+NativeUpdateDirectoryLock::acquire() noexcept {
+  try {
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    std::wstring root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))return {};
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    return acquire_root(root);
+  } catch (...) { return {}; }
+}
+bool NativeUpdateDirectoryLock::release() noexcept {
+  bool ok=release_ok_;
+  if(owned_) {
+    // Delete ONLY the exact directory handle we acquired, never any child.
+    FILE_DISPOSITION_INFO disposition{};
+    disposition.DeleteFile=TRUE;
+    ok=ok && lock_!=INVALID_HANDLE_VALUE &&
+        SetFileInformationByHandle(lock_,FileDispositionInfo,
+            &disposition,sizeof(disposition))!=FALSE;
+    owned_=false;
+  }
+  if(lock_!=INVALID_HANDLE_VALUE) {
+    const bool closed=CloseHandle(lock_)!=FALSE;
+    lock_=INVALID_HANDLE_VALUE;
+    ok=closed && ok;
+  }
+  if(root_!=INVALID_HANDLE_VALUE) {
+    const bool closed=CloseHandle(root_)!=FALSE;
+    root_=INVALID_HANDLE_VALUE;
+    ok=closed && ok;
+  }
+  release_ok_=ok;
+  return ok;
+}
+NativeUpdateDirectoryLock::~NativeUpdateDirectoryLock() {
+  // A crash or failed cleanup leaves a blocking directory for recovery.
+  release();
+}
+} // namespace kmj::supervisor
