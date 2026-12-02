@@ -114,6 +114,43 @@ int main() {
         out.candidate_native_pair_manifest_sha256==pair_digest &&
         out.candidate_native_pair_slot==pair_slot &&
         out.candidate_native_runtime_slot==runtime_slot);
+
+    // The planner must emit the exact existing JS-compatible row, and cannot
+    // reserve an unsigned, malformed, stale, aliased or wrong-scope candidate.
+    const auto revision62=std::string(40,'b');
+    const auto archive_digest=std::string(64,'a');
+    const auto feed_digest=std::string(64,'b');
+    NativeJournalReservationCandidate reservation{
+        62,revision62,archive_digest,feed_digest,pair_digest,pair_slot,
+        runtime_slot,512};
+    auto reserve=[&](std::string_view bytes, const NativeJournalReservationCandidate& c,
+                     std::string_view device="p520", std::string_view project="codebridge") {
+      return plan_native_journal_reservation(bytes,device,project,c,append);
+    };
+    require(reserve(first,reservation) && append==native);
+    require(!reserve(first+native,reservation) && append.empty());
+    require(!reserve(first+p62+rollback(61,'a',62,'b'),reservation) && append.empty());
+    require(!reserve(first,reservation,"other") && append.empty());
+    require(!reserve(first,reservation,"p520","other") && append.empty());
+    auto bad=reservation;
+    bad.sequence=61;
+    require(!reserve(first,bad) && append.empty());
+    bad=reservation; bad.native_pair_manifest_sha256="";
+    require(!reserve(first,bad) && append.empty());
+    bad=reservation; bad.native_runtime_slot=pair_slot;
+    require(!reserve(first,bad) && append.empty());
+    const auto folded="candidate-"+revision62+"-aBC123";
+    bad.native_runtime_slot=folded;
+    require(!reserve(first,bad) && append.empty());
+    bad=reservation; bad.archive_bytes=0;
+    require(!reserve(first,bad) && append.empty());
+    bad=reservation; bad.archive_bytes=64ull*1024*1024+1;
+    require(!reserve(first,bad) && append.empty());
+    bad=reservation; bad.revision="not-a-sha";
+    require(!reserve(first,bad) && append.empty());
+    bad=reservation; bad.archive_sha256=std::string_view(archive_digest).substr(1);
+    require(!reserve(first,bad) && append.empty());
+
     auto accepted=r62;
     accepted.insert(accepted.find(revision_field)+revision_field.size(),pair_field);
     require(plan(first+native,Final::activated,62,'b') && append==accepted);
