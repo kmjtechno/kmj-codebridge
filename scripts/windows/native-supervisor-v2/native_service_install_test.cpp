@@ -1,0 +1,35 @@
+#include "native_service_install.hpp"
+#include <iostream>
+#include <stdexcept>
+#include <type_traits>
+
+using namespace kmj::supervisor;
+namespace {
+void require(bool ok) {
+  if (!ok) throw std::runtime_error("NATIVE_SERVICE_INSTALL_TEST_FAILED");
+}
+}  // namespace
+
+int main() {
+  try {
+    // There is deliberately NO way for a CLI, RPC request or test to forge
+    // the authority issued only by the future signed native-pair verifier.
+    static_assert(!std::is_default_constructible_v<TrustedNativeInstallAuthority>);
+    static_assert(!std::is_copy_constructible_v<TrustedNativeInstallAuthority>);
+    static_assert(!std::is_move_constructible_v<TrustedNativeInstallAuthority>);
+
+    // Pure Win32 known-folder path observation only. The installer itself
+    // is never called by CI: no SCM object may be created, started or
+    // modified as a side effect of these regression tests.
+    const auto image = fixed_native_service_image_path();
+    require(!image.empty());
+    require(image.size() < 1024);
+    require(image.ends_with(L"\\KMJ\\kmj-supervisor-v2.exe"));
+    require(image.find(L'"') == std::wstring::npos);
+    require(image.find(L"\\..\\") == std::wstring::npos);
+    std::cout << "NATIVE_SERVICE_OWNER_ADMISSION_TEST=PASS\n";
+    return 0;
+  } catch (...) {
+    return 1;
+  }
+}
