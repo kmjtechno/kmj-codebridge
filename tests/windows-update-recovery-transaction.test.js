@@ -246,3 +246,33 @@ test("native V2 recovery of real matching pair has explicit health proof", async
   assert.equal(result.state, "ACTIVATED");
   assert.equal(result.recoveryHealthVerified, true);
 });
+
+test("signed previous pair drift after rollback resume fails closed", async () => {
+  const { adapter, calls } = fixture(false);
+  const journal = adapter.readProtectedRecoveryJournal;
+  const health = adapter.readHealth;
+  let observations = 0;
+  adapter.readProtectedRecoveryJournal = async () => ({
+    ...(await journal()),
+    row: {
+      ...row,
+      active: {
+        ...row.active,
+        nativePairManifestSha256: "f".repeat(64),
+      },
+    },
+  });
+  adapter.readHealth = async () => ({
+    ...(await health()),
+    nativePairManifestSha256:
+      ++observations === 3 ? "e".repeat(64) : "f".repeat(64),
+    nativeSupervisorProcessIdentityVerified: true,
+    nativeRuntimeProcessIdentityVerified: true,
+    nativeOwnerControlFileIdentityVerified: true,
+  });
+  await assert.rejects(
+    reconcileWindowsPendingUpdate(adapter),
+    /WINDOWS_PENDING_RECOVERY_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("resumeJobs"), true);
+});
