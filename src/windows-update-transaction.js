@@ -196,7 +196,10 @@ export async function runWindowsUpdateTransaction(adapter) {
       "WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED",
     );
     const pairIdentity = nativePairRequired
-      ? { nativePairManifestSha256: nativePairSha }
+      ? {
+          nativePairManifestSha256: nativePairSha,
+          nativePairCandidateName: stage.nativePairCandidateName,
+        }
       : undefined;
     const reserved = await adapter.reserveSequence(
       baseline,
@@ -213,12 +216,14 @@ export async function runWindowsUpdateTransaction(adapter) {
         reserved.protected === true &&
         reserved.pending === true &&
         (!nativePairRequired ||
-          reserved.nativePairManifestSha256 === nativePairSha),
+          (reserved.nativePairManifestSha256 === nativePairSha &&
+            reserved.nativePairCandidateName ===
+              stage.nativePairCandidateName)),
       "WINDOWS_UPDATE_RESERVATION_UNVERIFIED",
     );
     let result;
     try {
-      await adapter.activatePreparedCandidate(plan);
+      await adapter.activatePreparedCandidate(plan, pairIdentity);
       const after = await adapter.readHealth();
       requireEvidence(
         healthy(after, plan, baseline) &&
@@ -276,7 +281,9 @@ export async function runWindowsUpdateTransaction(adapter) {
         recorded.highestAcceptedSequence === plan.sequence &&
         recorded.state === result.state &&
         (!nativePairRequired ||
-          recorded.nativePairManifestSha256 === nativePairSha),
+          (recorded.nativePairManifestSha256 === nativePairSha &&
+            recorded.nativePairCandidateName ===
+              stage.nativePairCandidateName)),
       "WINDOWS_UPDATE_OUTCOME_UNVERIFIED",
     );
     const resumed = await adapter.resumeJobs();
