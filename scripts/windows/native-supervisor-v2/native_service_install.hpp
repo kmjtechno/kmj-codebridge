@@ -1,0 +1,84 @@
+#pragma once
+#ifdef _WIN32
+#include <windows.h>
+#include <winsvc.h>
+#include <string>
+#include <string_view>
+
+namespace kmj::supervisor {
+// Permissions for the one-time *dormant* registration handle. WRITE_DAC is
+// necessary for protected ACL installation; SERVICE_START is deliberately
+// absent and no caller-controlled SCM action can be selected.
+inline constexpr DWORD kNativeServiceProvisionAccess =
+    SERVICE_CHANGE_CONFIG | SERVICE_QUERY_STATUS |
+    SERVICE_QUERY_CONFIG | READ_CONTROL | WRITE_DAC | DELETE;
+inline constexpr DWORD kNativeServiceProvisionStartType = SERVICE_DEMAND_START;
+// Only a real enrolled interactive owner token in the current process's
+// session can initiate provisioning; never a SYSTEM/session-0 service.
+constexpr bool valid_native_install_session(
+    DWORD token_session, DWORD process_session) noexcept {
+  return token_session > 0 && token_session != 0xffffffff &&
+         process_session == token_session;
+}
+static_assert((kNativeServiceProvisionAccess & WRITE_DAC) != 0);
+static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
+// Intentionally non-constructible by RPC, CLI or ordinary service callers.
+// The future in-process, pinned Elite Ed25519 signed-pair verifier alone may
+// create an admission after matching exact installed immutable file bytes.
+// There is no signer, key-selection API or production installation entrypoint
+// in this source change.
+class NativeSignedPairVerifier;
+class TrustedNativeInstallAuthority final {
+  friend class NativeSignedPairVerifier;
+  TrustedNativeInstallAuthority() = default;
+ public:
+  TrustedNativeInstallAuthority(const TrustedNativeInstallAuthority&) = delete;
+  TrustedNativeInstallAuthority& operator=(const TrustedNativeInstallAuthority&) = delete;
+};
+
+enum class NativeServiceProvisionResult {
+  registration_verified_not_started,
+  admission_unverified,
+  already_present,
+  access_denied_or_unavailable,
+  registration_failed,
+  rollback_required
+};
+
+// A successful DeleteService call is only a deletion REQUEST. This bounded,
+// read-only SCM status never replaces protected journal reconciliation or
+// authorizes another installation.
+enum class NativeServiceRemovalState {
+  absent_read_only,
+  still_present,
+  deletion_pending,
+  unavailable,
+};
+constexpr NativeServiceRemovalState classify_native_service_lookup(
+    bool service_opened, DWORD last_error) noexcept {
+  if (service_opened) return NativeServiceRemovalState::still_present;
+  if (last_error == ERROR_SERVICE_DOES_NOT_EXIST)
+    return NativeServiceRemovalState::absent_read_only;
+  if (last_error == ERROR_SERVICE_MARKED_FOR_DELETE)
+    return NativeServiceRemovalState::deletion_pending;
+  return NativeServiceRemovalState::unavailable;
+}
+NativeServiceRemovalState observe_native_service_removal() noexcept;
+
+// Returns one fixed OS-known Program Files path, with no caller-controlled
+// executable path, service name, command arguments or environment lookup.
+std::wstring fixed_native_service_image_path();
+// Pure path-validator used to regression-test OS known-folder formatting.
+// Production calls it ONLY with SHGetKnownFolderPath(FOLDERID_ProgramFiles).
+std::wstring native_image_path_from_known_program_files(
+    std::wstring_view os_known_folder);
+
+// Never start, stop, overwrite or change an existing service. Requires an
+// admitted signed-pair authority, the enrolled elevated interactive owner,
+// fixed signed image custody, exact DACL and SCM readback. A service creation
+// receipt does NOT prove signed activation, runtime health or rollback.
+NativeServiceProvisionResult provision_native_service(
+    const TrustedNativeInstallAuthority& authority,
+    std::wstring_view enrolled_owner_sid) noexcept;
+}  // namespace kmj::supervisor
+#endif

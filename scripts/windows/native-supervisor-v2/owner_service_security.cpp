@@ -156,7 +156,8 @@ ServiceReadback access_error() {
 
 bool valid_supervisor_service_config(const QUERY_SERVICE_CONFIGW& config,
                                      std::wstring_view expected_image,
-                                     std::wstring_view expected_account) noexcept {
+                                     std::wstring_view expected_account,
+                                     NativeServiceStartExpectation mode) noexcept {
   try {
     if (!absolute_local_executable(expected_image) ||
         expected_account.empty() || expected_account.size() > 256 ||
@@ -166,8 +167,12 @@ bool valid_supervisor_service_config(const QUERY_SERVICE_CONFIGW& config,
     // Exact quoted executable and NO arguments. The caller supplies an
     // independently verified image and account; no SCM-discovered trust.
     const std::wstring command = L"\"" + std::wstring(expected_image) + L"\"";
+    const DWORD required_start =
+        mode == NativeServiceStartExpectation::provisioned_dormant
+            ? SERVICE_DEMAND_START
+            : SERVICE_AUTO_START;
     return config.dwServiceType == SERVICE_WIN32_OWN_PROCESS &&
-        config.dwStartType == SERVICE_AUTO_START &&
+        config.dwStartType == required_start &&
         config.dwErrorControl == SERVICE_ERROR_NORMAL &&
         command == config.lpBinaryPathName &&
         expected_account == config.lpServiceStartName;
@@ -178,7 +183,8 @@ bool valid_supervisor_service_config(const QUERY_SERVICE_CONFIGW& config,
 
 ServiceReadback readback_supervisor_service(
     std::wstring_view owner_sid, std::wstring_view expected_image,
-    std::wstring_view expected_account) noexcept {
+    std::wstring_view expected_account,
+    NativeServiceStartExpectation mode) noexcept {
   try {
     const auto owner = canonical_owner(owner_sid);
     ScmHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
@@ -198,7 +204,7 @@ ServiceReadback readback_supervisor_service(
       return access_error();
     if (!valid_supervisor_service_config(
           *reinterpret_cast<QUERY_SERVICE_CONFIGW*>(bytes.data()),
-          expected_image, expected_account))
+          expected_image, expected_account, mode))
       return ServiceReadback::config_mismatch;
     needed = 0;
     if (QueryServiceObjectSecurity(service.get(), DACL_SECURITY_INFORMATION,
