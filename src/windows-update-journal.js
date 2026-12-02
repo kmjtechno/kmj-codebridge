@@ -11,6 +11,12 @@ const candidate = release
   .extend({
     archiveSha256: digest,
     manifestSha256: digest,
+    // Exact random staging directory is an immutable part of a native V2
+    // reservation. Legacy runtime-only records may omit it.
+    nativePairCandidateName: z
+      .string()
+      .regex(/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/)
+      .optional(),
     archiveBytes: sequence.max(64 * 1024 * 1024),
   })
   .strict();
