@@ -12,6 +12,12 @@ export function nativePairHealthMatches(evidence, candidate) {
   if (!candidate?.nativePairManifestSha256) return true;
   return (
     evidence?.nativePairManifestSha256 === candidate.nativePairManifestSha256 &&
+    // Pending native releases must bind to the exact protected slot; active
+    // READY records carry the manifest digest, not an ephemeral stage path.
+    (!candidate.archiveSha256 ||
+      (typeof candidate.nativePairCandidateName === "string" &&
+        evidence.nativePairCandidateName ===
+          candidate.nativePairCandidateName)) &&
     evidence.nativeSupervisorProcessIdentityVerified === true &&
     evidence.nativeRuntimeProcessIdentityVerified === true &&
     evidence.nativeOwnerControlFileIdentityVerified === true
