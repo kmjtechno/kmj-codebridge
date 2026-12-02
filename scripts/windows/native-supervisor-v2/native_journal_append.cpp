@@ -80,4 +80,58 @@ NativeJournalAppendResult append_native_journal_record(
     return attempted?Result::recovery_required:Result::rejected_before_write;
   }
 }
+
+NativeJournalCrashObservation classify_native_journal_crash_bytes(
+    std::string_view actual,std::string_view before,
+    std::string_view record) noexcept {
+  using R=NativeJournalCrashObservation;
+  try {
+    if(before.empty() || before.size()>kMaxBytes || record.empty() ||
+        record.size()>kMaxBytes-before.size() || record.back()!='\n' ||
+        record.find('\n')!=record.size()-1 ||
+        actual.size()>kMaxBytes)return R::unavailable_or_untrusted;
+    NativeJournalLedgerObservation a{},b{};
+    if(!validate_native_journal_canonical_state(before,a))
+      return R::unavailable_or_untrusted;
+    std::string after(before);
+    after.append(record);
+    if(!validate_native_journal_canonical_state(after,b) ||
+        b.records!=a.records+1 ||
+        !actual.starts_with(before))return R::unavailable_or_untrusted;
+    const auto tail=actual.substr(before.size());
+    if(tail.empty())return R::exact_prior_bytes_only;
+    if(tail==record)return R::exact_complete_record_only;
+    if(tail.size()<record.size() && record.starts_with(tail))
+      return R::exact_partial_record_prefix_only;
+    return R::unavailable_or_untrusted;
+  }catch(...){return R::unavailable_or_untrusted;}
+}
+NativeJournalCrashObservation observe_native_journal_crash_bytes(
+    HANDLE h,std::string_view before,std::string_view record) noexcept {
+  using R=NativeJournalCrashObservation;
+  try {
+    BY_HANDLE_FILE_INFORMATION initial{},final{};
+    if(!regular(h,initial) || !size_of(initial) ||
+        size_of(initial)>kMaxBytes)return R::unavailable_or_untrusted;
+    LARGE_INTEGER zero{};
+    if(!SetFilePointerEx(h,zero,nullptr,FILE_BEGIN))
+      return R::unavailable_or_untrusted;
+    std::string actual(static_cast<std::size_t>(size_of(initial)),'\0');
+    std::size_t offset=0;
+    while(offset<actual.size()){
+      const auto left=actual.size()-offset;
+      const DWORD wanted=static_cast<DWORD>(left>65536?65536:left);
+      DWORD got=0;
+      if(!ReadFile(h,actual.data()+offset,wanted,&got,nullptr) ||
+          !got || got>wanted)return R::unavailable_or_untrusted;
+      offset+=got;
+    }
+    if(!regular(h,final) || !same_identity(initial,final) ||
+        size_of(initial)!=size_of(final) ||
+        initial.ftLastWriteTime.dwHighDateTime!=final.ftLastWriteTime.dwHighDateTime ||
+        initial.ftLastWriteTime.dwLowDateTime!=final.ftLastWriteTime.dwLowDateTime)
+      return R::unavailable_or_untrusted;
+    return classify_native_journal_crash_bytes(actual,before,record);
+  }catch(...){return R::unavailable_or_untrusted;}
+}
 } // namespace kmj::supervisor
