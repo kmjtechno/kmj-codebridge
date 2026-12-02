@@ -125,6 +125,7 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       assert.deepEqual(trustedPair, {
         nativePairManifestSha256: "f".repeat(64),
         nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
+        nativeRuntimeCandidateName: `candidate-${plan.revision}-B2c3D4`,
       });
       const { row, records } = read();
       assert.equal(records, 2);
