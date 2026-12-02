@@ -259,7 +259,7 @@ bool plan_native_journal_reservation(
     if (!validate_native_journal_canonical_state(raw,prior) ||
         prior.state!=NativeJournalState::ready ||
         prior.device!=device || prior.project!=project ||
-        prior.records>=kMaxRecords ||
+        prior.records>kMaxRecords-2 ||
         c.sequence<=prior.highest_accepted_sequence ||
         c.sequence>kMaxSafeInteger || c.revision.size()!=40 ||
         c.revision==prior.active_revision ||
@@ -306,6 +306,18 @@ bool plan_native_journal_reservation(
        after.candidate_native_pair_slot!=c.native_pair_slot ||
        after.candidate_native_runtime_slot!=c.native_runtime_slot ||
        after.candidate_archive_bytes!=c.archive_bytes) {
+      proposed_append.clear(); return false;
+    }
+    // Match the JS storage contract: never consume a sequence unless
+    // BOTH possible terminal records fit the bounded journal. In particular,
+    // ROLLED_BACK retains the larger complete reserved candidate identity.
+    std::string terminal;
+    if(!plan_native_journal_finalization(combined,
+          NativeJournalFinalization::activated,device,project,
+          c.sequence,c.revision,terminal) ||
+       !plan_native_journal_finalization(combined,
+          NativeJournalFinalization::rolled_back,device,project,
+          prior.active_sequence,prior.active_revision,terminal)) {
       proposed_append.clear(); return false;
     }
     proposed_append=std::move(row);
