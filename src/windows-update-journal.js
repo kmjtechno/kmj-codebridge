@@ -62,12 +62,13 @@ export function parseWindowsUpdateJournal(value) {
     // immutable slots of the SAME signed revision. Neither may be omitted,
     // aliased, or redirected to a different revision after a crash.
     if (
+      (row.active.nativePairManifestSha256 && !pair) ||
       Boolean(pair) !== Boolean(name) ||
       Boolean(pair) !== Boolean(runtimeName) ||
       (name !== undefined &&
         (!name.startsWith(prefix) ||
           !runtimeName.startsWith(prefix) ||
-          runtimeName === name))
+          runtimeName.toLowerCase() === name.toLowerCase()))
     )
       reject();
   }
