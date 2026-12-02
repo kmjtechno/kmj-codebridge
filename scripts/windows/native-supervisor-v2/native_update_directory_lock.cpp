@@ -3,6 +3,7 @@
 #include "native_update_lock_custody.hpp"
 #include "native_service_install.hpp"
 #include <aclapi.h>
+#include <sddl.h>
 #include <string>
 #include <vector>
 
@@ -66,7 +67,14 @@ NativeUpdateDirectoryLock::acquire_root(std::wstring_view root) noexcept {
     const std::wstring lock_path=path+L"\\update-transaction.lock";
     // Atomic acquisition interoperates with the existing directory lock.
     // Existing, abandoned and ambiguous directories all fail closed.
-    if(!CreateDirectoryW(lock_path.c_str(),nullptr))return {};
+    PSECURITY_DESCRIPTOR security=nullptr;
+    if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)",
+        SDDL_REVISION_1,&security,nullptr))return {};
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes),security,FALSE};
+    const bool created=CreateDirectoryW(lock_path.c_str(),&attributes)!=FALSE;
+    LocalFree(security);
+    if(!created)return {};
     result->lock_=CreateFileW(lock_path.c_str(),
         FILE_READ_ATTRIBUTES|READ_CONTROL|DELETE,0,nullptr,
         OPEN_EXISTING,kOpenDirectory,nullptr);
