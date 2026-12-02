@@ -7,6 +7,11 @@ import { localModelReceipt } from "./model-attribution.js";
 import { verifyRepairCandidate } from "./autopilot-repair-worker.js";
 
 const TASK = /^auto-code:([A-Za-z0-9_-]{1,40}):([a-f0-9]{40})$/;
+// Mission task keys are deliberately bounded to 64 characters. Only an
+// explicit coding recipe plus immutable revision may be executed; generic
+// roadmap items remain manual. The existing worker admission still applies.
+const MISSION_CODING_TASK =
+  /^mission:[a-f0-9]{12}:code\.([A-Za-z0-9_-]{1,18})\.([a-f0-9]{40})$/;
 const TERMINAL = new Set([
   "succeeded",
   "failed",
@@ -93,7 +98,10 @@ function allowedPath(file, paths) {
 }
 
 export function parseCodingTask(key, recipes) {
-  const match = typeof key === "string" ? TASK.exec(key) : null;
+  const match =
+    typeof key === "string"
+      ? (TASK.exec(key) ?? MISSION_CODING_TASK.exec(key))
+      : null;
   return match && Object.hasOwn(recipes ?? {}, match[1])
     ? { recipe: match[1], expectedHead: match[2] }
     : null;
