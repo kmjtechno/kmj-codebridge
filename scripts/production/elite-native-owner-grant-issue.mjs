@@ -185,7 +185,10 @@ async function issue() {
     revision: parsed.revision,
   });
   const runtimeRow = JSON.parse(runtime.toString("utf8"));
-  if (release.sequence !== parsed.sequence || runtimeRow.bytes > 64 * 1024 * 1024)
+  if (
+    release.sequence !== parsed.sequence ||
+    runtimeRow.bytes > 64 * 1024 * 1024
+  )
     fail();
   const plan = {
     state: "NEW_SIGNED_RELEASE_CANDIDATE",
@@ -264,7 +267,8 @@ async function issue() {
   }
   if (
     privateKey.asymmetricKeyType !== "ed25519" ||
-    sha256(createPublicKey(privateKey).export({ type: "spki", format: "der" })) !== PIN
+    sha256(createPublicKey(privateKey).export({ type: "spki", format: "der" })) !==
+      PIN
   )
     fail();
   const signature = sign(null, grant, privateKey).toString("base64url");
@@ -273,8 +277,12 @@ async function issue() {
   writeNew(slot + "/owner-enrollment.sig", Buffer.from(signature, "ascii"));
   syncDirectory(slot);
   if (
-    !readProtected(slot + "/owner-enrollment.json", uid, 2048, true).equals(grant) ||
-    readProtected(slot + "/owner-enrollment.sig", uid, 86, true).toString("ascii") !== signature
+    !readProtected(slot + "/owner-enrollment.json", uid, 2048, true).equals(
+      grant,
+    ) ||
+    readProtected(slot + "/owner-enrollment.sig", uid, 86, true).toString(
+      "ascii",
+    ) !== signature
   )
     fail();
   console.log("ELITE_NATIVE_OWNER_GRANT=ISSUED_LOCAL");
