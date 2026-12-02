@@ -19,5 +19,23 @@ enum class NativeJournalAppendResult {
 NativeJournalAppendResult append_native_journal_record(
     HANDLE exclusive_journal, std::string_view expected_before,
     std::string_view proposed_record) noexcept;
+
+// Compare only against an independently retained exact pre-write journal
+// and exact intended single canonical record. None of these observations
+// authorizes a retry, truncation, lock removal or release activation.
+enum class NativeJournalCrashObservation {
+  exact_prior_bytes_only,
+  exact_complete_record_only,
+  exact_partial_record_prefix_only,
+  unavailable_or_untrusted,
+};
+NativeJournalCrashObservation classify_native_journal_crash_bytes(
+    std::string_view actual, std::string_view expected_before,
+    std::string_view intended_record) noexcept;
+// Read-only held-handle adapter. Caller must independently establish
+// fixed-path ACL custody and exclusivity; never reopen a path here.
+NativeJournalCrashObservation observe_native_journal_crash_bytes(
+    HANDLE exclusive_journal, std::string_view expected_before,
+    std::string_view intended_record) noexcept;
 } // namespace kmj::supervisor
 #endif
