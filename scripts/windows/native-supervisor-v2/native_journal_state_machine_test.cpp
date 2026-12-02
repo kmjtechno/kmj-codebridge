@@ -68,6 +68,35 @@ int main() {
     require(out.records==5 && out.active_sequence==62 &&
         out.highest_accepted_sequence==63 &&
         out.state==NativeJournalState::rolled_back);
+    require(out.active_revision==std::string(40,'b'));
+    using Final=NativeJournalFinalization;
+    std::string append="stale";
+    const auto raw=first+p62;
+    auto plan=[&](std::string_view bytes,Final action,
+                  std::uint64_t seq,char rev,
+                  std::string_view device="p520",
+                  std::string_view project="codebridge") {
+      return plan_native_journal_finalization(bytes,action,device,project,
+          seq,std::string(40,rev),append);
+    };
+    require(plan(raw,Final::activated,62,'b') && append==r62);
+    require(plan(raw,Final::rolled_back,61,'a') &&
+        append==rollback(61,'a',62,'b'));
+    require(!plan(raw,Final::rolled_back,61,'b') && append.empty());
+    require(!plan(raw,Final::activated,62,'a') && append.empty());
+    require(!plan(raw,Final::activated,61,'a') && append.empty());
+    require(!plan(raw,Final::activated,62,'b',"other") && append.empty());
+    require(!plan(raw,Final::activated,62,'b',"p520","other") &&
+        append.empty());
+    require(!plan(first,Final::activated,62,'b') && append.empty());
+    require(!plan(raw+r62,Final::activated,62,'b') && append.empty());
+    require(!plan(raw+rollback(61,'a',62,'b'),Final::rolled_back,61,'a') &&
+        append.empty());
+    require(!plan(raw.substr(0,raw.size()-1),Final::activated,62,'b') &&
+        append.empty());
+    require(!plan(raw,static_cast<Final>(99),62,'b') && append.empty());
+    require(plan(first+p62+r62+p63,Final::rolled_back,62,'b') &&
+        append==rollback63);
     invalid(first+p62+r62+p63+rollback63+ready(63,'c'),out);
     invalid(first+ready(61,'a'),out); // duplicate record/replay
     invalid(first+pending(61,'a',61,'b'),out); // replay sequence
