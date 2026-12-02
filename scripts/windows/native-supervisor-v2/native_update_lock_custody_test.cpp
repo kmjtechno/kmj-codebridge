@@ -39,6 +39,38 @@ bool fixture(bool extra_world=false,bool weaker=false,
   require(SetSecurityDescriptorDacl(&sd,TRUE,acl,FALSE));
   return valid_native_update_lock_directory_acl(&sd);
 }
+
+// A disposable local fixture proves the actual Windows sharing contract.
+// Never open the production updater root or install a service in CI.
+void exclusive_handle_fixture() {
+  wchar_t dir[MAX_PATH]{}, path[MAX_PATH]{};
+  DWORD n=GetTempPathW(MAX_PATH,dir);
+  require(n>0 && n<MAX_PATH);
+  require(GetTempFileNameW(dir,L"kmj",0,path)!=0);
+  struct Fixture {
+    wchar_t* path;
+    HANDLE first=INVALID_HANDLE_VALUE, second=INVALID_HANDLE_VALUE;
+    ~Fixture() {
+      if(first!=INVALID_HANDLE_VALUE)CloseHandle(first);
+      if(second!=INVALID_HANDLE_VALUE)CloseHandle(second);
+      DeleteFileW(path);
+    }
+  } fixture{path};
+  auto open=[&]() {
+    return CreateFileW(path,kNativeLeaseAccess,kNativeLeaseShare,nullptr,
+        OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+  };
+  fixture.first=open();
+  require(fixture.first!=INVALID_HANDLE_VALUE);
+  fixture.second=open();
+  const DWORD conflict=GetLastError();
+  require(fixture.second==INVALID_HANDLE_VALUE &&
+      conflict==ERROR_SHARING_VIOLATION);
+  require(CloseHandle(fixture.first));
+  fixture.first=INVALID_HANDLE_VALUE;
+  fixture.second=open();
+  require(fixture.second!=INVALID_HANDLE_VALUE);
+}
 }  // namespace
 int main() {
   try {
@@ -71,7 +103,8 @@ int main() {
     require(!fixture(false,true));
     require(!fixture(false,false,true));
     require(!fixture(false,false,false,true));
-    // All fixtures are in-memory; no real lock, filesystem or SCM.
+    exclusive_handle_fixture();
+    // No production lock, updater root or SCM is touched.
     std::cout<<"NATIVE_UPDATE_LOCK_READ_ONLY_CUSTODY_NEGATIVES=PASS\n";
     return 0;
   } catch (...) {
