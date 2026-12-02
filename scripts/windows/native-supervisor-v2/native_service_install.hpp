@@ -1,5 +1,6 @@
 #pragma once
 #ifdef _WIN32
+#include <windows.h>
 #include <winsvc.h>
 #include <string>
 #include <string_view>
