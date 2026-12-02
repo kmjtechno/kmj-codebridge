@@ -126,6 +126,17 @@ std::wstring fixed_native_service_image_path() {
   return program_files + kRelativeImage;
 }
 
+NativeServiceRemovalState observe_native_service_removal() noexcept {
+  // The protected transaction may use this to observe a previous DELETE
+  // request, but this observation alone never clears a pending journal.
+  ServiceHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
+  if (!manager.get()) return NativeServiceRemovalState::unavailable;
+  ServiceHandle service(OpenServiceW(manager.get(), kServiceName,
+                                    SERVICE_QUERY_STATUS));
+  const DWORD status = service.get() ? ERROR_SUCCESS : GetLastError();
+  return classify_native_service_lookup(service.get() != nullptr, status);
+}
+
 NativeServiceProvisionResult provision_native_service(
     const TrustedNativeInstallAuthority& authority,
     std::wstring_view enrolled_owner_sid) noexcept {
