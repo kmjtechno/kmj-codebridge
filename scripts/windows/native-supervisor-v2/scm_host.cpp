@@ -79,7 +79,9 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
         active_loop.load(std::memory_order_acquire)->run();
       } catch (...) {
         // E.g. stop received before worker started; never start a second loop.
-        if (active_loop->state() != State::stopped) failed = true;
+        if (active_loop.load(std::memory_order_acquire)->state() !=
+            State::stopped)
+          failed = true;
       }
       done = true;
     });
@@ -108,7 +110,7 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
     report(SERVICE_STOPPED,
            (failed || recoveredFault) ? ERROR_GEN_FAILURE : NO_ERROR);
   } catch (...) {
-    active_loop->request_stop();
+    active_loop.load(std::memory_order_acquire)->request_stop();
     report(SERVICE_STOPPED, ERROR_GEN_FAILURE);
   }
 }
