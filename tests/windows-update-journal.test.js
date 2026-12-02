@@ -112,12 +112,17 @@ test("native signed pair digest is durable across PENDING and rollback", () => {
     ...candidate,
     nativePairManifestSha256: "f".repeat(64),
     nativePairCandidateName: `candidate-${candidate.revision}-A1b2C3`,
+    nativeRuntimeCandidateName: `candidate-${candidate.revision}-B2c3D4`,
   };
   const pending = reserveWindowsUpdateJournal(baseline, native);
   assert.equal(pending.candidate.nativePairManifestSha256, "f".repeat(64));
   assert.equal(
     pending.candidate.nativePairCandidateName,
     native.nativePairCandidateName,
+  );
+  assert.equal(
+    pending.candidate.nativeRuntimeCandidateName,
+    native.nativeRuntimeCandidateName,
   );
   const failed = finishWindowsUpdateJournal(pending, {
     ...outcome,
@@ -154,6 +159,7 @@ test("malformed native signed pair digest cannot reserve a release", () => {
 
 test("native stage name must bind the signed pair and exact revision", () => {
   const validName = `candidate-${candidate.revision}-A1b2C3`;
+  const runtimeName = `candidate-${candidate.revision}-B2c3D4`;
   for (const nativePairCandidateName of [
     "../" + validName,
     validName + "/other",
@@ -167,6 +173,7 @@ test("native stage name must bind the signed pair and exact revision", () => {
           ...candidate,
           nativePairManifestSha256: "f".repeat(64),
           nativePairCandidateName,
+          nativeRuntimeCandidateName: runtimeName,
         }),
       /WINDOWS_UPDATE_JOURNAL_INVALID/,
     );
@@ -174,6 +181,16 @@ test("native stage name must bind the signed pair and exact revision", () => {
   for (const incomplete of [
     { nativePairManifestSha256: "f".repeat(64) },
     { nativePairCandidateName: validName },
+    { nativeRuntimeCandidateName: runtimeName },
+    {
+      nativePairManifestSha256: "f".repeat(64),
+      nativePairCandidateName: validName,
+    },
+    {
+      nativePairManifestSha256: "f".repeat(64),
+      nativePairCandidateName: validName,
+      nativeRuntimeCandidateName: validName,
+    },
   ]) {
     assert.throws(
       () =>
