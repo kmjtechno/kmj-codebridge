@@ -134,7 +134,8 @@ export async function runWindowsJournalBoundTransaction({
         pending: true,
       };
     },
-    activatePreparedCandidate: (plan) => native.activatePreparedCandidate(plan),
+    activatePreparedCandidate: (plan, pairIdentity) =>
+      native.activatePreparedCandidate(plan, pairIdentity),
     restoreKnownGood: (baseline) => native.restoreKnownGood(baseline),
     recordOutcome: async (plan, outcome, nativePair) => {
       const { row } = await unchanged();
