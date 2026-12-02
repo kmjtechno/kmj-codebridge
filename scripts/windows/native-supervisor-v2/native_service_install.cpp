@@ -137,7 +137,11 @@ std::wstring native_image_path_from_known_program_files(
       folder[1] != L':' || folder[2] != L'\\' ||
       folder.find(L'\0') != std::wstring_view::npos)
     return {};
-  if (folder.back() == L'\\') folder.remove_suffix(1);
+  if (folder.back() == L'\\') {
+    folder.remove_suffix(1);
+    // Never normalize a doubled separator into a trusted path.
+    if (folder.ends_with(L'\\')) return {};
+  }
   if (folder.size() < 4) return {};
   size_t start = 3;
   while (start < folder.size()) {
