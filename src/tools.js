@@ -2867,7 +2867,8 @@ export function createDispatcher(
     }
     if (name === "worktree_lane_refresh_pinned_main") {
       if (!p.writable) fail("READ_ONLY_PROJECT");
-      if (p.id !== "kmj-main-platform") fail("WORKTREE_FETCH_PROJECT_NOT_ALLOWLISTED");
+      if (p.id !== "kmj-main-platform")
+        fail("WORKTREE_FETCH_PROJECT_NOT_ALLOWLISTED");
       const capacity = runner.capacity(p.files.root);
       if (capacity.blocked || capacity.effectiveMaxConcurrent < 1)
         fail("WORKTREE_CAPACITY_BLOCKED");
@@ -2875,7 +2876,9 @@ export function createDispatcher(
         device: config.id,
         project: p.id,
         ...worktreeLanes().refreshPinnedRemoteMain(
-          p.id, p.files.root, a.expectedRemoteHead,
+          p.id,
+          p.files.root,
+          a.expectedRemoteHead,
           "https://github.com/kmjtechno/kmj-main-platform.git",
         ),
       };
