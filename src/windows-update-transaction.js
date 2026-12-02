@@ -164,8 +164,13 @@ export async function runWindowsUpdateTransaction(adapter) {
           typeof nativePairSha === "string" &&
           DIGEST.test(nativePairSha) &&
           typeof stage.nativePairCandidateName === "string" &&
+          typeof stage.nativeRuntimeCandidateName === "string" &&
+          stage.nativePairCandidateName !== stage.nativeRuntimeCandidateName &&
           new RegExp("^candidate-" + plan.revision + "-[A-Za-z0-9]{6}$").test(
             stage.nativePairCandidateName,
+          ) &&
+          new RegExp("^candidate-" + plan.revision + "-[A-Za-z0-9]{6}$").test(
+            stage.nativeRuntimeCandidateName,
           ),
         "WINDOWS_NATIVE_PAIR_STAGE_UNVERIFIED",
       );
@@ -204,6 +209,7 @@ export async function runWindowsUpdateTransaction(adapter) {
       ? {
           nativePairManifestSha256: nativePairSha,
           nativePairCandidateName: stage.nativePairCandidateName,
+          nativeRuntimeCandidateName: stage.nativeRuntimeCandidateName,
         }
       : undefined;
     const reserved = await adapter.reserveSequence(
@@ -223,7 +229,9 @@ export async function runWindowsUpdateTransaction(adapter) {
         (!nativePairRequired ||
           (reserved.nativePairManifestSha256 === nativePairSha &&
             reserved.nativePairCandidateName ===
-              stage.nativePairCandidateName)),
+              stage.nativePairCandidateName &&
+            reserved.nativeRuntimeCandidateName ===
+              stage.nativeRuntimeCandidateName)),
       "WINDOWS_UPDATE_RESERVATION_UNVERIFIED",
     );
     let result;
@@ -239,6 +247,8 @@ export async function runWindowsUpdateTransaction(adapter) {
           (!nativePairRequired ||
             (after.nativePairManifestSha256 === nativePairSha &&
               after.nativePairCandidateName === stage.nativePairCandidateName &&
+              after.nativeRuntimeCandidateName ===
+                stage.nativeRuntimeCandidateName &&
               after.nativeSupervisorProcessIdentityVerified === true &&
               after.nativeRuntimeProcessIdentityVerified === true &&
               after.nativeOwnerControlFileIdentityVerified === true)),
@@ -289,7 +299,9 @@ export async function runWindowsUpdateTransaction(adapter) {
         (!nativePairRequired ||
           (recorded.nativePairManifestSha256 === nativePairSha &&
             recorded.nativePairCandidateName ===
-              stage.nativePairCandidateName)),
+              stage.nativePairCandidateName &&
+            recorded.nativeRuntimeCandidateName ===
+              stage.nativeRuntimeCandidateName)),
       "WINDOWS_UPDATE_OUTCOME_UNVERIFIED",
     );
     const resumed = await adapter.resumeJobs();
@@ -316,6 +328,8 @@ export async function runWindowsUpdateTransaction(adapter) {
               (finalHealth.nativePairManifestSha256 === nativePairSha &&
                 finalHealth.nativePairCandidateName ===
                   stage.nativePairCandidateName &&
+                finalHealth.nativeRuntimeCandidateName ===
+                  stage.nativeRuntimeCandidateName &&
                 finalHealth.nativeSupervisorProcessIdentityVerified === true &&
                 finalHealth.nativeRuntimeProcessIdentityVerified === true &&
                 finalHealth.nativeOwnerControlFileIdentityVerified === true)))),
