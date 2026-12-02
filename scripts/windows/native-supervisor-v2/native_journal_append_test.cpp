@@ -82,6 +82,28 @@ int main(){
         n==partial.size() && FlushFileBuffers(f.file));
     require(observe_native_journal_crash_bytes(f.file,before,next)==C::exact_partial_record_prefix_only);
     require(observe_native_journal_crash_bytes(f.file,before,next)==C::exact_partial_record_prefix_only);
+    // At the byte cap, PENDING and READY fit but ROLLED_BACK does not.
+    // The reservation must be rejected before mutating the existing file.
+    auto row=[&](int seq,bool reserve) {
+      const auto rev=std::string(40,seq%2?'a':'b');
+      const auto newer=std::string(40,seq%2?'b':'a');
+      auto result="{\"schema\":1,\"device\":\"d\",\"project\":\"p\",\"active\":{\"sequence\":"+std::to_string(seq)+",\"revision\":\""+rev+"\"},\"highestAcceptedSequence\":"+std::to_string(seq+(reserve?1:0));
+      if(!reserve)return result+",\"state\":\"READY\"}\n";
+      return result+",\"state\":\"PENDING\",\"candidate\":{\"sequence\":"+std::to_string(seq+1)+",\"revision\":\""+newer+"\",\"archiveSha256\":\""+std::string(64,'c')+"\",\"manifestSha256\":\""+std::string(64,'d')+"\",\"archiveBytes\":1}}\n";
+    };
+    std::string full=row(1,false);
+    for(int seq=1;seq<=1738;++seq)full+=row(seq,true)+row(seq+1,false);
+    const auto last=row(1739,true);
+    require(full.size()+last.size()<=1024*1024);
+    require(full.size()+last.size()+row(1740,false).size()<=1024*1024);
+    require(full.size()+last.size()+last.size()+4>1024*1024);
+    Fixture capped;
+    require(GetTempFileNameW(temp,L"kmj",0,capped.path)!=0);
+    capped.open(GENERIC_READ|GENERIC_WRITE);
+    require(WriteFile(capped.file,full.data(),static_cast<DWORD>(full.size()),&n,nullptr)!=FALSE &&
+        n==full.size() && FlushFileBuffers(capped.file));
+    require(append_native_journal_record(capped.file,full,last)==R::rejected_before_write);
+    require(observe_native_journal_crash_bytes(capped.file,full,last)==C::exact_prior_bytes_only);
     std::cout<<"NATIVE_JOURNAL_APPEND_FLUSH_READBACK=PASS\n";
     return 0;
   }catch(...){
