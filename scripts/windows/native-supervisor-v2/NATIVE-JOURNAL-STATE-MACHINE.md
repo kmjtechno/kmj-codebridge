@@ -23,7 +23,6 @@ ACL, exclusive lock and filesystem durability under the same held handle.
 `activation_authorized=false` and `durable=false` on every result.
 No service mutation, signer, installer authority or P520 activation.
 
-
 ### Held-handle composition
 
 The `read_native_journal_canonical_snapshot` API performs the CNG hash,
