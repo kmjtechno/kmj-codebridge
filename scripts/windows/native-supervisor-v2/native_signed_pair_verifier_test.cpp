@@ -1,0 +1,60 @@
+#include "native_signed_pair_verifier.hpp"
+#include <array>
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+using namespace kmj::supervisor;
+namespace {
+void require(bool yes) { if (!yes) throw std::runtime_error("SIGNED_PAIR_PARSE_TEST_FAILED"); }
+std::span<const std::uint8_t> bytes(const std::string& text) {
+  return {reinterpret_cast<const std::uint8_t*>(text.data()),text.size()};
+}
+}  // namespace
+
+int main() {
+  try {
+    const std::string sha(64,'a');
+    const std::string rev(40,'b');
+    const std::string manifest =
+        "{\"schema\":1,\"keyId\":\"kmj-release-2026\","
+        "\"platform\":\"win32-x64\",\"sequence\":61,\"revision\":\"" +
+        rev + "\",\"components\":{\"runtimeArchive\":{\"sha256\":\"" +
+        sha + "\",\"bytes\":1024},\"supervisorExe\":{\"sha256\":\"" +
+        sha + "\",\"bytes\":93000},\"ownerControlExe\":{\"sha256\":\"" +
+        sha + "\",\"bytes\":18000}}}";
+    ParsedNativePairManifest parsed{};
+    require(parse_canonical_native_pair(bytes(manifest),parsed));
+    require(parsed.sequence==61 && parsed.revision==rev);
+    require(parsed.supervisor_exe.bytes==93000 && parsed.runtime_archive.bytes==1024);
+    require(!parse_canonical_native_pair(bytes(" "+manifest),parsed));
+    require(!parse_canonical_native_pair(bytes(manifest+" "),parsed));
+    require(!parse_canonical_native_pair(bytes(manifest+"\n"),parsed));
+    std::string modified=manifest;
+    modified.replace(modified.find("\"sequence\":61"),13,"\"sequence\":061");
+    require(!parse_canonical_native_pair(bytes(modified),parsed));
+    modified=manifest;
+    modified.replace(modified.find("\"schema\":1"),10,"\"schema\":2");
+    require(!parse_canonical_native_pair(bytes(modified),parsed));
+    modified=manifest;
+    modified.replace(modified.find("\"kmj-release-2026\""),18,
+                     "\"kmj-release-2027\"");
+    require(!parse_canonical_native_pair(bytes(modified),parsed));
+    modified=manifest;
+    modified.replace(modified.find("\"bytes\":93000"),13,"\"bytes\":999999999");
+    require(!parse_canonical_native_pair(bytes(modified),parsed));
+    // No public key supplied by an RPC caller can forge a trust anchor.
+    const std::array<std::uint8_t,32> hostile_key{};
+    const std::array<std::uint8_t,64> invalid_signature{};
+    require(!NativeSignedPairVerifier::verify(bytes(manifest),invalid_signature,
+                                              hostile_key,parsed));
+    require(!parse_canonical_native_pair(
+        bytes(std::string(16385,'A')),parsed));
+    std::cout << "NATIVE_CANONICAL_SIGNED_PAIR_NEGATIVE=PASS\n";
+    return 0;
+  } catch (...) {
+    std::cerr << "NATIVE_CANONICAL_SIGNED_PAIR_NEGATIVE=FAIL\n";
+    return 1;
+  }
+}

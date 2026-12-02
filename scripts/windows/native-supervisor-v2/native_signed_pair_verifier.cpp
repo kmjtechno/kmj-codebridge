@@ -1,0 +1,162 @@
+#include "native_signed_pair_verifier.hpp"
+#include "native_ed25519_verify.hpp"
+#include <bcrypt.h>
+#include <windows.h>
+#include <array>
+#include <cstring>
+#include <limits>
+#include <string_view>
+#include <vector>
+
+namespace kmj::supervisor {
+namespace {
+constexpr std::array<std::uint8_t, 32> kOwnerSpkiSha256 = {0x2c,0x49,0xc1,0xce,0xa0,0x1c,0x66,0x24,0x16,0xfd,0x6b,0x6b,0xb4,0xf1,0xeb,0x1d,0x66,0x61,0x65,0xc5,0xfc,0xb5,0x8b,0xeb,0xc4,0x36,0xc7,0xe6,0x41,0x6c,0x51,0xf8};
+constexpr std::array<std::uint8_t, 12> kEd25519SpkiPrefix = {
+    0x30,0x2a,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x03,0x21,0x00};
+
+bool take(std::string_view& remaining, std::string_view exact) noexcept {
+  if (!remaining.starts_with(exact)) return false;
+  remaining.remove_prefix(exact.size());
+  return true;
+}
+bool parse_number(std::string_view& in, std::uint64_t max,
+                  std::uint64_t& result) noexcept {
+  if (in.empty() || in[0] < '1' || in[0] > '9') return false;
+  std::uint64_t count = 0;
+  std::size_t index = 0;
+  while (index < in.size() && in[index] >= '0' && in[index] <= '9') {
+    const unsigned int digit = static_cast<unsigned int>(in[index]-'0');
+    if (count > (max - digit) / 10) return false;
+    count = count * 10 + digit;
+    ++index;
+  }
+  if (index == 0 || count == 0 || count > max) return false;
+  in.remove_prefix(index);
+  result = count;
+  return true;
+}
+int hex(char value) noexcept {
+  if (value >= '0' && value <= '9') return value-'0';
+  if (value >= 'a' && value <= 'f') return value-'a'+10;
+  return -1;
+}
+bool parse_digest(std::string_view& remaining,
+                  std::array<std::uint8_t,32>& out) noexcept {
+  if (remaining.size() < 64) return false;
+  for (std::size_t i = 0; i < 32; ++i) {
+    const int a = hex(remaining[2*i]), b = hex(remaining[2*i+1]);
+    if (a < 0 || b < 0) return false;
+    out[i] = static_cast<std::uint8_t>((a << 4) | b);
+  }
+  remaining.remove_prefix(64);
+  return true;
+}
+bool component(std::string_view& in, NativePairComponent& out,
+               std::uint64_t limit) noexcept {
+  if (!take(in, "{\"sha256\":\"") ||
+      !parse_digest(in, out.sha256) ||
+      !take(in, "\",\"bytes\":") ||
+      !parse_number(in, limit, out.bytes) ||
+      !take(in, "}"))
+    return false;
+  return true;
+}
+bool pinned_owner_public_key(
+    std::span<const std::uint8_t,32> public_key) noexcept {
+  BCRYPT_ALG_HANDLE provider = nullptr;
+  BCRYPT_HASH_HANDLE hash = nullptr;
+  try {
+    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(
+        &provider, BCRYPT_SHA256_ALGORITHM, nullptr, 0))) return false;
+    DWORD hash_length=0, object_length=0, returned=0;
+    if (!BCRYPT_SUCCESS(BCryptGetProperty(provider, BCRYPT_HASH_LENGTH,
+            reinterpret_cast<PUCHAR>(&hash_length), sizeof(hash_length),
+            &returned, 0)) ||
+        hash_length != 32 ||
+        !BCRYPT_SUCCESS(BCryptGetProperty(provider, BCRYPT_OBJECT_LENGTH,
+            reinterpret_cast<PUCHAR>(&object_length), sizeof(object_length),
+            &returned, 0)) ||
+        object_length == 0 || object_length > 8192) {
+      BCryptCloseAlgorithmProvider(provider, 0);
+      return false;
+    }
+    std::vector<UCHAR> object(object_length);
+    if (!BCRYPT_SUCCESS(BCryptCreateHash(
+        provider, &hash, object.data(), object_length,
+        nullptr, 0, 0))) {
+      BCryptCloseAlgorithmProvider(provider, 0);
+      return false;
+    }
+    std::array<UCHAR, 44> der{};
+    std::memcpy(der.data(), kEd25519SpkiPrefix.data(), 12);
+    std::memcpy(der.data()+12, public_key.data(), 32);
+    std::array<UCHAR, 32> digest{};
+    const bool okay =
+        BCRYPT_SUCCESS(BCryptHashData(hash, der.data(),
+                                     static_cast<ULONG>(der.size()), 0)) &&
+        BCRYPT_SUCCESS(BCryptFinishHash(hash, digest.data(),
+                                       static_cast<ULONG>(digest.size()), 0));
+    BCryptDestroyHash(hash);
+    BCryptCloseAlgorithmProvider(provider, 0);
+    if (!okay) return false;
+    unsigned int delta = 0;
+    for (std::size_t i = 0; i < digest.size(); ++i)
+      delta |= static_cast<unsigned int>(digest[i] ^ kOwnerSpkiSha256[i]);
+    return delta == 0;
+  } catch (...) {
+    if (hash) BCryptDestroyHash(hash);
+    if (provider) BCryptCloseAlgorithmProvider(provider, 0);
+    return false;
+  }
+}
+}  // namespace
+
+bool parse_canonical_native_pair(
+    std::span<const std::uint8_t> raw,
+    ParsedNativePairManifest& output) noexcept {
+  try {
+    if (raw.empty() || raw.size() > 16384) return false;
+    std::string_view text(
+        reinterpret_cast<const char*>(raw.data()), raw.size());
+    ParsedNativePairManifest candidate{};
+    if (!take(text,
+        "{\"schema\":1,\"keyId\":\"kmj-release-2026\","
+        "\"platform\":\"win32-x64\",\"sequence\":") ||
+        !parse_number(text, 9007199254740991ULL, candidate.sequence) ||
+        !take(text, ",\"revision\":\"") ||
+        text.size() < 40)
+      return false;
+    for (std::size_t i=0; i<40; ++i)
+      if (hex(text[i]) < 0) return false;
+    candidate.revision.assign(text.substr(0,40));
+    text.remove_prefix(40);
+    if (!take(text, "\",\"components\":{\"runtimeArchive\":") ||
+        !component(text, candidate.runtime_archive, 64ull*1024*1024) ||
+        !take(text, ",\"supervisorExe\":") ||
+        !component(text, candidate.supervisor_exe, 1024ull*1024) ||
+        !take(text, ",\"ownerControlExe\":") ||
+        !component(text, candidate.owner_control_exe, 1024ull*1024) ||
+        !take(text, "}}") || !text.empty())
+      return false;
+    // Manifest data is not trusted until its detached signature is verified.
+    output = candidate;
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+bool NativeSignedPairVerifier::verify(
+    std::span<const std::uint8_t> raw,
+    std::span<const std::uint8_t, 64> detached_signature,
+    std::span<const std::uint8_t, 32> public_key,
+    ParsedNativePairManifest& output) noexcept {
+  ParsedNativePairManifest parsed{};
+  if (!parse_canonical_native_pair(raw, parsed) ||
+      !pinned_owner_public_key(public_key) ||
+      !verify_ed25519_strict(raw, detached_signature, public_key))
+    return false;
+  output = parsed;
+  return true;
+}
+}  // namespace kmj::supervisor
