@@ -1,5 +1,8 @@
 import { runWindowsUpdateTransaction } from "./windows-update-transaction.js";
-import { withWindowsUpdateLock } from "./windows-update-lock.js";
+import {
+  assertWindowsUpdateLockHeld,
+  withWindowsUpdateLock,
+} from "./windows-update-lock.js";
 import {
   appendWindowsUpdateJournalFile,
   readWindowsUpdateJournalFile,
@@ -13,13 +16,20 @@ function reject() {
   throw new Error("WINDOWS_UPDATE_NATIVE_JOURNAL_UNVERIFIED");
 }
 
-function candidateOf(plan) {
+function candidateOf(plan, nativePair) {
   return {
     sequence: plan.sequence,
     revision: plan.revision,
     archiveSha256: plan.archiveSha256,
     manifestSha256: plan.manifestSha256,
     archiveBytes: plan.archiveBytes,
+    ...(nativePair?.nativePairManifestSha256
+      ? {
+          nativePairManifestSha256: nativePair.nativePairManifestSha256,
+          nativePairCandidateName: nativePair.nativePairCandidateName,
+          nativeRuntimeCandidateName: nativePair.nativeRuntimeCandidateName,
+        }
+      : {}),
   };
 }
 
@@ -34,6 +44,14 @@ export async function runWindowsJournalBoundTransaction({
   native,
 }) {
   let snapshot;
+  let nativeCapability;
+  // The staging/activation adapter must inherit the same unforgeable local
+  // lock capability as the journal writer. Never serialize it or derive it
+  // from a remote path/request. Missing or stale ownership fails closed.
+  const heldCapability = () => {
+    assertWindowsUpdateLockHeld(privateRoot, nativeCapability);
+    return nativeCapability;
+  };
   const verify = async (observed) => {
     const { row, sha256, records } = observed;
     if (row.device !== device || row.project !== project) reject();
@@ -78,11 +96,19 @@ export async function runWindowsJournalBoundTransaction({
   // Independently admit the existing protected root before creating a lock.
   const initial = await verify(readWindowsUpdateJournalFile(privateRoot));
   return runWindowsUpdateTransaction({
+    // This journal-bound native entrypoint must never accept a runtime-only
+    // activation as a complete signed Supervisor + runtime V2 release.
+    nativePairRequired: true,
     withExclusiveLock: (operation) =>
-      withWindowsUpdateLock(privateRoot, async () => {
-        snapshot = await verify(readWindowsUpdateJournalFile(privateRoot));
-        if (snapshot.sha256 !== initial.sha256) reject();
-        return operation();
+      withWindowsUpdateLock(privateRoot, async (capability) => {
+        nativeCapability = capability;
+        try {
+          snapshot = await verify(readWindowsUpdateJournalFile(privateRoot));
+          if (snapshot.sha256 !== initial.sha256) reject();
+          return await operation();
+        } finally {
+          nativeCapability = undefined;
+        }
       }),
     readProtectedBaseline: async () => {
       const { row } = await unchanged();
@@ -98,9 +124,10 @@ export async function runWindowsJournalBoundTransaction({
     },
     readHealth: () => native.readHealth(),
     inspectSignedFeed: (baseline) => native.inspectSignedFeed(baseline),
-    prepareVerifiedCandidate: (plan) => native.prepareVerifiedCandidate(plan),
+    prepareVerifiedCandidate: (plan) =>
+      native.prepareVerifiedCandidate(plan, heldCapability()),
     drainJobs: () => native.drainJobs(),
-    reserveSequence: async (baseline, plan) => {
+    reserveSequence: async (baseline, plan, nativePair) => {
       const { row } = await unchanged();
       if (
         baseline.device !== device ||
@@ -109,7 +136,13 @@ export async function runWindowsJournalBoundTransaction({
         baseline.revision !== row.active.revision
       )
         reject();
-      const candidate = candidateOf(plan);
+      const candidate = candidateOf(plan, nativePair);
+      if (
+        !nativePair?.nativePairManifestSha256 ||
+        !nativePair.nativePairCandidateName ||
+        !nativePair.nativeRuntimeCandidateName
+      )
+        reject();
       await append(reserveWindowsUpdateJournal(row, candidate));
       return {
         ...candidate,
@@ -120,12 +153,17 @@ export async function runWindowsJournalBoundTransaction({
         pending: true,
       };
     },
-    activatePreparedCandidate: (plan) => native.activatePreparedCandidate(plan),
-    restoreKnownGood: (baseline) => native.restoreKnownGood(baseline),
-    recordOutcome: async (plan, outcome) => {
+    activatePreparedCandidate: (plan, pairIdentity) =>
+      native.activatePreparedCandidate(plan, pairIdentity, heldCapability()),
+    restoreKnownGood: (baseline) =>
+      native.restoreKnownGood(baseline, heldCapability()),
+    recordOutcome: async (plan, outcome, nativePair) => {
       const { row } = await unchanged();
-      const candidate = candidateOf(plan);
+      const candidate = candidateOf(plan, nativePair);
       if (
+        !nativePair?.nativePairManifestSha256 ||
+        !nativePair.nativePairCandidateName ||
+        !nativePair.nativeRuntimeCandidateName ||
         row.state !== "PENDING" ||
         Object.keys(candidate).some(
           (key) => candidate[key] !== row.candidate[key],
@@ -154,10 +192,10 @@ export async function runWindowsJournalBoundTransaction({
     resumeJobs: async () => {
       const terminal = await unchanged();
       if (terminal.row.state === "PENDING") reject();
-      return native.resumeJobs({
-        row: terminal.row,
-        sha256: terminal.sha256,
-      });
+      return native.resumeJobs(
+        { row: terminal.row, sha256: terminal.sha256 },
+        heldCapability(),
+      );
     },
   });
 }
