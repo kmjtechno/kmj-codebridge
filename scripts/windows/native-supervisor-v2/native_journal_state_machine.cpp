@@ -14,20 +14,25 @@ constexpr std::uint64_t kMaxArchiveBytes = 64 * 1024 * 1024;
 struct Release {
   std::uint64_t sequence = 0;
   std::string_view revision;
+  std::string_view native_pair_sha256;
 };
 bool same(Release a, Release b) noexcept {
-  return a.sequence == b.sequence && a.revision == b.revision;
+  return a.sequence == b.sequence && a.revision == b.revision &&
+      a.native_pair_sha256 == b.native_pair_sha256;
 }
 struct Candidate {
   Release release;
   std::string_view archive_sha256;
   std::string_view manifest_sha256;
+  std::string_view native_pair_slot, native_runtime_slot;
   std::uint64_t archive_bytes = 0;
 };
 bool same(Candidate a, Candidate b) noexcept {
   return same(a.release,b.release) &&
       a.archive_sha256 == b.archive_sha256 &&
       a.manifest_sha256 == b.manifest_sha256 &&
+      a.native_pair_slot == b.native_pair_slot &&
+      a.native_runtime_slot == b.native_runtime_slot &&
       a.archive_bytes == b.archive_bytes;
 }
 struct Row {
@@ -92,25 +97,43 @@ class Reader {
  private:
   std::string_view rest_;
 };
+bool slot_char(char c) noexcept {
+  return (c>='a' && c<='z') || (c>='A' && c<='Z') ||
+      (c>='0' && c<='9');
+}
+bool parse_release_prefix(Reader& r, Release& out) noexcept {
+  if (!r.take("{\"sequence\":") ||
+      !r.number(kMaxSafeInteger,out.sequence) ||
+      !r.take(",\"revision\":\"") ||
+      !r.token(40,hex_char,out.revision) || !r.take("\"")) return false;
+  if (r.take(",\"nativePairManifestSha256\":\""))
+    return r.token(64,hex_char,out.native_pair_sha256) && r.take("\"");
+  return true;
+}
 bool parse_release(Reader& r, Release& out) noexcept {
-  return r.take("{\"sequence\":") &&
-      r.number(kMaxSafeInteger,out.sequence) &&
-      r.take(",\"revision\":\"") &&
-      r.token(40,hex_char,out.revision) &&
-      r.take("\"}");
+  return parse_release_prefix(r,out) && r.take("}");
+}
+bool parse_slot(Reader& r,std::string_view revision,std::string_view& suffix) noexcept {
+  return r.take("candidate-") && r.take(revision) && r.take("-") &&
+      r.token(6,slot_char,suffix) && r.take("\"");
 }
 bool parse_candidate(Reader& r,Candidate& out) noexcept {
-  return r.take("{\"sequence\":") &&
-      r.number(kMaxSafeInteger,out.release.sequence) &&
-      r.take(",\"revision\":\"") &&
-      r.token(40,hex_char,out.release.revision) &&
-      r.take("\",\"archiveSha256\":\"") &&
-      r.token(64,hex_char,out.archive_sha256) &&
-      r.take("\",\"manifestSha256\":\"") &&
-      r.token(64,hex_char,out.manifest_sha256) &&
-      r.take("\",\"archiveBytes\":") &&
-      r.number(kMaxArchiveBytes,out.archive_bytes) &&
-      r.take("}");
+  if (!parse_release_prefix(r,out.release) ||
+      !r.take(",\"archiveSha256\":\"") ||
+      !r.token(64,hex_char,out.archive_sha256) ||
+      !r.take("\",\"manifestSha256\":\"") ||
+      !r.token(64,hex_char,out.manifest_sha256) || !r.take("\""))
+    return false;
+  if (!out.release.native_pair_sha256.empty()) {
+    if (!r.take(",\"nativePairCandidateName\":\"") ||
+        !parse_slot(r,out.release.revision,out.native_pair_slot) ||
+        !r.take(",\"nativeRuntimeCandidateName\":\"") ||
+        !parse_slot(r,out.release.revision,out.native_runtime_slot) ||
+        out.native_pair_slot==out.native_runtime_slot)
+      return false;
+  }
+  return r.take(",\"archiveBytes\":") &&
+      r.number(kMaxArchiveBytes,out.archive_bytes) && r.take("}");
 }
 bool parse_row(std::string_view line, Row& out) noexcept {
   Reader r(line);
@@ -140,7 +163,9 @@ bool parse_row(std::string_view line, Row& out) noexcept {
       r.take("}") && r.finished() &&
       out.high==out.candidate.release.sequence &&
       out.high>out.active.sequence &&
-      out.candidate.release.revision!=out.active.revision;
+      out.candidate.release.revision!=out.active.revision &&
+      (out.active.native_pair_sha256.empty() ||
+       !out.candidate.release.native_pair_sha256.empty());
 }
 bool transition(const Row& a,const Row& b) noexcept {
   if (a.device!=b.device || a.project!=b.project) return false;
@@ -190,6 +215,7 @@ bool validate_native_journal_canonical_state(
     result.state=previous.state;
     result.active_sequence=previous.active.sequence;
     result.active_revision=std::string(previous.active.revision);
+    result.active_native_pair_manifest_sha256=std::string(previous.active.native_pair_sha256);
     result.highest_accepted_sequence=previous.high;
     if (previous.state!=NativeJournalState::ready) {
       result.candidate_sequence=previous.candidate.release.sequence;
@@ -200,6 +226,12 @@ bool validate_native_journal_canonical_state(
       result.candidate_manifest_sha256=std::string(
           previous.candidate.manifest_sha256);
       result.candidate_archive_bytes=previous.candidate.archive_bytes;
+      result.candidate_native_pair_manifest_sha256=std::string(previous.candidate.release.native_pair_sha256);
+      if(!previous.candidate.release.native_pair_sha256.empty()) {
+        const auto prefix="candidate-"+result.candidate_revision+"-";
+        result.candidate_native_pair_slot=prefix+std::string(previous.candidate.native_pair_slot);
+        result.candidate_native_runtime_slot=prefix+std::string(previous.candidate.native_runtime_slot);
+      }
     }
     result.records=count;
     result.device=std::string(previous.device);
@@ -245,8 +277,11 @@ bool plan_native_journal_finalization(
       row="{\"schema\":1,\"device\":\""+prior.device+
           "\",\"project\":\""+prior.project+
           "\",\"active\":{\"sequence\":"+std::to_string(sequence)+
-          ",\"revision\":\""+std::string(pending.candidate.release.revision)+
-          "\"},\"highestAcceptedSequence\":"+
+          ",\"revision\":\""+std::string(pending.candidate.release.revision)+"\"";
+      if(!pending.candidate.release.native_pair_sha256.empty())
+        row+=",\"nativePairManifestSha256\":\""+
+            std::string(pending.candidate.release.native_pair_sha256)+"\"";
+      row+="},\"highestAcceptedSequence\":"+
           std::to_string(prior.highest_accepted_sequence)+
           ",\"state\":\"READY\"}\n";
     } else if (outcome==NativeJournalFinalization::rolled_back) {
