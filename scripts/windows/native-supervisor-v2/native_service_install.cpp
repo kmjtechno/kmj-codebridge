@@ -158,9 +158,13 @@ NativeServiceProvisionResult provision_native_service(
     if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST)
       return NativeServiceProvisionResult::access_denied_or_unavailable;
     const std::wstring command = L"\"" + image + L"\"";
+    // WRITE_DAC is mandatory to apply the protected owner-only SCM DACL.
+    // Demand-start prevents Windows boot from executing an unactivated
+    // candidate before signed transaction and rollback acceptance.
     ServiceHandle created(CreateServiceW(manager.get(), kServiceName,
-        kServiceName, SERVICE_CHANGE_CONFIG | READ_CONTROL | DELETE |
-        SERVICE_QUERY_CONFIG, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
+        kServiceName, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_STATUS |
+        SERVICE_QUERY_CONFIG | READ_CONTROL | WRITE_DAC | DELETE,
+        SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START,
         SERVICE_ERROR_NORMAL, command.c_str(), nullptr, nullptr,
         nullptr, kServiceAccount, nullptr));
     if (!created.get())
@@ -168,14 +172,35 @@ NativeServiceProvisionResult provision_native_service(
 
     bool complete = false;
     SERVICE_SID_INFO service_sid{SERVICE_SID_TYPE_UNRESTRICTED};
+    bool service_sid_ok = false;
     if (ChangeServiceConfig2W(created.get(), SERVICE_CONFIG_SERVICE_SID_INFO,
-                             &service_sid) &&
+                             &service_sid)) {
+      alignas(SERVICE_SID_INFO) BYTE sid_buffer[sizeof(SERVICE_SID_INFO)]{};
+      DWORD size = 0;
+      service_sid_ok =
+          QueryServiceConfig2W(created.get(), SERVICE_CONFIG_SERVICE_SID_INFO,
+                               sid_buffer, sizeof(sid_buffer), &size) &&
+          size >= sizeof(SERVICE_SID_INFO) &&
+          reinterpret_cast<const SERVICE_SID_INFO*>(sid_buffer)->dwServiceSidType ==
+              SERVICE_SID_TYPE_UNRESTRICTED;
+    }
+    if (service_sid_ok &&
         SetServiceObjectSecurity(created.get(), DACL_SECURITY_INFORMATION,
                                  security.descriptor()) &&
-        readback_supervisor_service(enrolled_owner_sid, image,
-                                    kServiceAccount) ==
-            ServiceReadback::verified)
-      complete = true;
+        readback_supervisor_service(
+            enrolled_owner_sid, image, kServiceAccount,
+            NativeServiceStartExpectation::provisioned_dormant) ==
+            ServiceReadback::verified) {
+      SERVICE_STATUS_PROCESS status{};
+      DWORD bytes = 0;
+      complete = QueryServiceStatusEx(
+          created.get(), SC_STATUS_PROCESS_INFO,
+          reinterpret_cast<BYTE*>(&status), sizeof(status), &bytes) &&
+          bytes >= sizeof(status) &&
+          status.dwServiceType == SERVICE_WIN32_OWN_PROCESS &&
+          status.dwCurrentState == SERVICE_STOPPED &&
+          status.dwProcessId == 0;
+    }
     if (!complete) {
       // Fail closed: never start a service when any ACL/config readback
       // failed. Deletion may itself be incomplete (marked for deletion).
@@ -183,6 +208,8 @@ NativeServiceProvisionResult provision_native_service(
         return NativeServiceProvisionResult::rollback_required;
       return NativeServiceProvisionResult::registration_failed;
     }
+    // No activation, automatic startup, process restart, or signed health
+    // receipt is authorized by this registration-only result.
     return NativeServiceProvisionResult::registration_verified_not_started;
   } catch (...) {
     return NativeServiceProvisionResult::admission_unverified;
