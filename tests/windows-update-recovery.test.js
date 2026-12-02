@@ -179,6 +179,7 @@ test("PENDING previous signed pair refuses mismatch despite correct revision", (
   const signedPending = reserveWindowsUpdateJournal(signedBaseline, {
     ...candidate,
     nativePairManifestSha256: "e".repeat(64),
+    nativePairCandidateName: `candidate-${candidate.revision}-A1b2C3`,
   });
   const previous = {
     ...health,
