@@ -273,9 +273,7 @@ async function prepareJournalBoundStage(
       ...staged,
       ...nativeStage,
       ...pairStage,
-      ...(nativeRuntimeCandidateName
-        ? { nativeRuntimeCandidateName }
-        : {}),
+      ...(nativeRuntimeCandidateName ? { nativeRuntimeCandidateName } : {}),
       journalSnapshotSha256: before.sha256,
       journalScopeMatched: true,
       journalDurabilityVerified: false,
