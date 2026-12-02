@@ -130,7 +130,34 @@ jobs:
           $origin = 'PUSH_SOURCE_TEST_ONLY'
           if ($env:CI_EVENT -eq 'pull_request') {
             $origin = 'PR_MERGE_TEST_ONLY'
-            if ($env:PR_HEAD_SHA -notmatch '^[a-f0-9]{40}
+            if ($env:PR_HEAD_SHA -notmatch '^[a-f0-9]{40}$') {
+              throw 'NATIVE_V2_PR_HEAD_MISSING'
+            }
+          }
+          $receipt = [ordered]@{
+            schema = 'kmj-native-v2-ci-review-v1'
+            sourceType = $origin
+            checkoutSha = $actual
+            pullRequestHeadSha = $env:PR_HEAD_SHA
+            platform = 'win32-x64'
+            signed = $false
+            ownerApproved = $false
+            eligibleForSigning = $false
+            installationAuthorized = $false
+            activationVerified = $false
+            components = $inventory
+          }
+          $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $target 'UNSIGNED-CI-REVIEW.json') -Encoding utf8
+          Write-Output 'NATIVE_V2_UNSIGNED_REVIEW_ARTIFACT=PASS'
+      - name: Upload unsigned native V2 review binaries
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kmj-native-v2-UNSIGNED-review-only
+          path: ${{ runner.temp }}/kmj-native-v2-unsigned-review/
+          if-no-files-found: error
+          retention-days: 14
+      # The Node/Prettier suites cannot parse Windows PowerShell source. The
       # reviewed P520 ZIP must pass the actual Windows PowerShell 5.1 parser
       # before its installer is ever described as verified.
       - name: Parse complete P520 ZIP on Windows PowerShell 5.1
