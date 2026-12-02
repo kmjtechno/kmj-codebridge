@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <memory>
 #include "native_journal_append.hpp"
+#include "native_journal_signed_candidate.hpp"
 #include <string>
 #include <string_view>
 
@@ -29,6 +30,12 @@ class NativeUpdateDirectoryLock final {
       const TrustedNativeInstallAuthority& authority,
       std::string_view expected_before,
       std::string_view intended_record) noexcept;
+  // Read the exact pending candidate from the protected, held transaction.
+  // The public key must still match the pinned Elite SPKI in the verifier.
+  // No caller path, slot, journal bytes, file handles or signature supplied.
+  // This is only custody/signature evidence, not SCM or activation authority.
+  NativeJournalSignedCandidateResult observe_signed_pending_stage(
+      std::span<const std::uint8_t,32> owner_public_key) noexcept;
  private:
   friend struct NativeUpdateDirectoryLockTestAccess;
   NativeUpdateDirectoryLock() = default;

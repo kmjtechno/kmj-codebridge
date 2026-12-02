@@ -56,6 +56,35 @@ std::string to_hex(std::span<const std::uint8_t> digest) {
 }
 }  // namespace
 
+bool decode_native_pair_signature(
+    std::string_view encoded, std::array<std::uint8_t,64>& output) noexcept {
+  output.fill(0);
+  if(encoded.size()!=86)return false;
+  std::array<std::uint8_t,64> decoded{};
+  unsigned int accumulator=0, bits=0;
+  std::size_t offset=0;
+  for(const unsigned char ch:encoded) {
+    unsigned int value;
+    if(ch>='A' && ch<='Z')value=ch-'A';
+    else if(ch>='a' && ch<='z')value=ch-'a'+26;
+    else if(ch>='0' && ch<='9')value=ch-'0'+52;
+    else if(ch=='-')value=62;
+    else if(ch=='_')value=63;
+    else return false;
+    accumulator=(accumulator<<6)|value;
+    bits+=6;
+    if(bits>=8) {
+      bits-=8;
+      if(offset>=decoded.size())return false;
+      decoded[offset++]=static_cast<std::uint8_t>(accumulator>>bits);
+      accumulator&=(1u<<bits)-1u;
+    }
+  }
+  if(offset!=decoded.size() || bits!=4 || accumulator!=0)return false;
+  output=decoded;
+  return true;
+}
+
 bool matching_native_journal_candidate_bytes(
     const NativeJournalLedgerObservation& journal,
     const ParsedNativePairManifest& parsed,
