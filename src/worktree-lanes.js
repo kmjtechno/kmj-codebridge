@@ -1,4 +1,5 @@
 import { gitChildEnvironment } from "./git-child-env.js";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -425,6 +426,79 @@ export class WorktreeLanes {
     if (!verified || verified.head !== expectedRemoteHead)
       fail("WORKTREE_CREATE_UNVERIFIED");
     return { ...verified, reused: false };
+  }
+  // Explicit opt-in *Git metadata only* sync for a separately verified
+  // public main HEAD. This does not touch the shared checkout's index or
+  // working files and cannot run hooks or arbitrary caller-selected commands.
+  // The dispatcher supplies a fixed reviewed HTTPS URL, never tool input.
+  // A private unique ref is the fetch destination; only if its exact SHA
+  // matches the independent witness and is a fast-forward may origin/main
+  // advance by compare-and-swap. prepareCachedRemoteMain remains no-fetch.
+  refreshPinnedRemoteMain(project, root, expectedRemoteHead, reviewedUrl) {
+    if (!PROJECT.test(project) || !SHA.test(expectedRemoteHead) ||
+        typeof reviewedUrl !== "string" || reviewedUrl.length > 256)
+      fail("WORKTREE_INPUT_INVALID");
+    const repo = source(root);
+    // Fail closed if this checkout is tracking a different repository.
+    const remote = git(repo, ["config", "--get", "remote.origin.url"]);
+    if (remote !== reviewedUrl && remote !== reviewedUrl.replace(/\\.git$/, ""))
+      fail("WORKTREE_REMOTE_IDENTITY_MISMATCH");
+    const checkoutHead = git(repo, ["rev-parse", "--verify", "HEAD"]);
+    const old = git(repo, [
+      "rev-parse", "--verify", "refs/remotes/origin/main^{commit}",
+    ]);
+    const temporary = "refs/kmj-codebridge/fetch-main-" + randomUUID().replace(/-/g, "");
+    let fetched = "";
+    try {
+      try {
+        execFileSync("git", [
+          "--no-optional-locks",
+          "-c", "core.hooksPath=/dev/null",
+          "-c", "protocol.ext.allow=never",
+          "-c", "protocol.file.allow=never",
+          "-c", "credential.helper=",
+          "-c", "http.extraHeader=",
+          "fetch", "--no-tags", "--no-recurse-submodules",
+          "--no-auto-gc", "--no-write-fetch-head",
+          reviewedUrl, "refs/heads/main:" + temporary,
+        ], {
+          cwd: repo, encoding: "utf8", timeout: 120000,
+          maxBuffer: 1024 * 1024, windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: gitChildEnvironment(),
+        });
+      } catch {
+        fail("WORKTREE_PINNED_FETCH_FAILED");
+      }
+      fetched = git(repo, ["rev-parse", "--verify", temporary + "^{commit}"]);
+      if (fetched !== expectedRemoteHead)
+        fail("WORKTREE_FETCHED_HEAD_MISMATCH");
+      // Reject force-pushes/rebases; no new main candidate can replace a
+      // cached main with unrelated history, even if independently expected.
+      try {
+        execFileSync("git", [
+          "--no-optional-locks", "-c", "core.hooksPath=/dev/null",
+          "merge-base", "--is-ancestor", old, fetched,
+        ], { cwd: repo, stdio: ["ignore", "pipe", "pipe"],
+             timeout: 20000, env: gitChildEnvironment() });
+      } catch {
+        fail("WORKTREE_REMOTE_NON_FAST_FORWARD");
+      }
+      // Recheck that no other client moved the checkout HEAD while fetching.
+      if (git(repo, ["rev-parse", "--verify", "HEAD"]) !== checkoutHead)
+        fail("WORKTREE_CHECKOUT_HEAD_CHANGED");
+      if (old !== fetched)
+        // Atomic old-SHA compare-and-swap protects concurrent agent fetches.
+        git(repo, ["update-ref", "refs/remotes/origin/main", fetched, old]);
+      return { previousCachedHead: old, verifiedRemoteHead: fetched,
+               checkoutPreserved: true, fetchedVerified: true };
+    } finally {
+      if (fetched) {
+        // Only delete the unique temporary ref if it still targets exactly
+        // the verified fetched object; never prune or touch other refs.
+        git(repo, ["update-ref", "-d", temporary, fetched]);
+      }
+    }
   }
   cleanup(project, root, laneId, expectedHead) {
     if (!LANE.test(laneId) || !SHA.test(expectedHead))
