@@ -37,3 +37,7 @@ and a separately obtained JSON record.
 Neither path independently proves protected ACL, non-write-sharing handle
 provenance, lock custody or durable append; both still always return
 `durable=false` and `activation_authorized=false`.
+
+## Pure recovery finalization proposal
+
+A canonical pending ledger now exposes its exact prior active revision. A pure planner proposes exactly one canonical READY or ROLLED_BACK row only when supplied observed device, project, sequence and revision match the appropriate pending identity. It re-parses the complete hypothetical ledger, preserves the reserved high-water sequence, rejects stale/terminal/malformed/scope-mismatched records and clears the output on failure. These are identity inputs, not authenticated process or health evidence. No append, flush, filesystem mutation, lock acquisition, signature verification, SCM start, or rollback is authorized by this planner. A separate trusted transaction must bind verified evidence and durably commit the proposal under a held lock.
