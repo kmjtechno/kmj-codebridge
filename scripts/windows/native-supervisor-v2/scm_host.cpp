@@ -82,8 +82,17 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
       done = true;
     });
     report(SERVICE_RUNNING);
+    bool recovery_required = false;
     while (!done.load()) {
       Sleep(250);
+      // The unbound signed adapter must never remain RUNNING indefinitely.
+      // A recovery-required outcome is terminal for this SCM instance;
+      // request_stop also releases UpdateLoop's faulted wait state.
+      if (active_loop->state() == State::recovery_required) {
+        recovery_required = true;
+        report(SERVICE_STOP_PENDING, ERROR_INVALID_DATA, 10000);
+        active_loop->request_stop();
+      }
       bool pending;
       {
         std::lock_guard lock(status_mutex);
@@ -92,7 +101,8 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
       if (pending) report(SERVICE_STOP_PENDING, NO_ERROR, 10000);
     }
     worker.join();
-    report(SERVICE_STOPPED, failed ? ERROR_GEN_FAILURE : NO_ERROR);
+    report(SERVICE_STOPPED, recovery_required ? ERROR_INVALID_DATA :
+        (failed ? ERROR_GEN_FAILURE : NO_ERROR));
   } catch (...) {
     active_loop->request_stop();
     report(SERVICE_STOPPED, ERROR_GEN_FAILURE);

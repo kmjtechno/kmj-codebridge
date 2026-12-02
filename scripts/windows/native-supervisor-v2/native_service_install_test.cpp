@@ -1,0 +1,77 @@
+#include "native_service_install.hpp"
+#include <iostream>
+#include <stdexcept>
+#include <type_traits>
+
+using namespace kmj::supervisor;
+namespace {
+void require(bool ok) {
+  if (!ok) throw std::runtime_error("NATIVE_SERVICE_INSTALL_TEST_FAILED");
+}
+}  // namespace
+
+int main() {
+  try {
+    // There is deliberately NO way for a CLI, RPC request or test to forge
+    // the authority issued only by the future signed native-pair verifier.
+    static_assert(!std::is_default_constructible_v<TrustedNativeInstallAuthority>);
+    static_assert(!std::is_copy_constructible_v<TrustedNativeInstallAuthority>);
+    static_assert(!std::is_move_constructible_v<TrustedNativeInstallAuthority>);
+    // Prevent a later refactor from accidentally adding SERVICE_START or
+    // registering as AUTO_START before the signed transaction has committed.
+    static_assert((kNativeServiceProvisionAccess & WRITE_DAC) != 0);
+    static_assert((kNativeServiceProvisionAccess & DELETE) != 0);
+    static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
+    static_assert(kNativeServiceProvisionStartType == SERVICE_DEMAND_START);
+    static_assert(valid_native_install_session(1, 1));
+    static_assert(valid_native_install_session(42, 42));
+    static_assert(!valid_native_install_session(0, 0));
+    static_assert(!valid_native_install_session(0xffffffff, 0xffffffff));
+    static_assert(!valid_native_install_session(1, 2));
+    static_assert(!valid_native_install_session(1, 0));
+    // Deletion is asynchronous. A successful DeleteService call must never
+    // be confused with an independently observed missing SCM object.
+    static_assert(classify_native_service_lookup(
+        true, ERROR_SUCCESS) == NativeServiceRemovalState::still_present);
+    static_assert(classify_native_service_lookup(
+        false, ERROR_SERVICE_MARKED_FOR_DELETE) ==
+        NativeServiceRemovalState::deletion_pending);
+    static_assert(classify_native_service_lookup(
+        false, ERROR_SERVICE_DOES_NOT_EXIST) ==
+        NativeServiceRemovalState::absent_read_only);
+    static_assert(classify_native_service_lookup(
+        false, ERROR_ACCESS_DENIED) == NativeServiceRemovalState::unavailable);
+    static_assert(classify_native_service_lookup(
+        false, ERROR_SUCCESS) == NativeServiceRemovalState::unavailable);
+
+    // Windows commonly returns "C:\Program Files" without a trailing
+    // separator. Both OS-valid formats must resolve to the SAME fixed image.
+    const std::wstring canonical = L"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe";
+    require(native_image_path_from_known_program_files(L"C:\\Program Files") == canonical);
+    require(native_image_path_from_known_program_files(L"C:\\Program Files\\") == canonical);
+    require(native_image_path_from_known_program_files(L"D:\\Programs") ==
+            L"D:\\Programs\\KMJ\\kmj-supervisor-v2.exe");
+    require(native_image_path_from_known_program_files(L"C:\\").empty());
+    require(native_image_path_from_known_program_files(L"\\\\server\\share").empty());
+    require(native_image_path_from_known_program_files(L"C:\\Program Files\\\\").empty());
+    require(native_image_path_from_known_program_files(L"C:\\Program Files\\..\\Temp").empty());
+    require(native_image_path_from_known_program_files(L"C:\\Program Files.").empty());
+    require(native_image_path_from_known_program_files(L"C:\\Program Files:alt").empty());
+    require(native_image_path_from_known_program_files(L"C:\\Program Files\"").empty());
+    require(native_image_path_from_known_program_files(L"C:/Program Files").empty());
+
+    // Pure Win32 known-folder path observation only. The installer itself
+    // is never called by CI: no SCM object may be created, started or
+    // modified as a side effect of these regression tests.
+    const auto image = fixed_native_service_image_path();
+    require(!image.empty());
+    require(image.size() < 1024);
+    require(image.ends_with(L"\\KMJ\\kmj-supervisor-v2.exe"));
+    require(image.find(L'"') == std::wstring::npos);
+    require(image.find(L"\\..\\") == std::wstring::npos);
+    std::cout << "NATIVE_SERVICE_OWNER_ADMISSION_TEST=PASS\n";
+    return 0;
+  } catch (...) {
+    return 1;
+  }
+}

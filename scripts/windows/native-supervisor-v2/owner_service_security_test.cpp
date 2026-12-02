@@ -25,6 +25,18 @@ void verify_service_config() {
   config.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
   config.dwStartType = SERVICE_DEMAND_START;
   require(!valid_supervisor_service_config(config, image, account));
+  require(valid_supervisor_service_config(
+      config, image, account,
+      NativeServiceStartExpectation::provisioned_dormant));
+  config.dwStartType = SERVICE_AUTO_START;
+  require(!valid_supervisor_service_config(
+      config, image, account,
+      NativeServiceStartExpectation::provisioned_dormant));
+  config.dwStartType = SERVICE_DISABLED;
+  require(!valid_supervisor_service_config(config, image, account));
+  require(!valid_supervisor_service_config(
+      config, image, account,
+      NativeServiceStartExpectation::provisioned_dormant));
   config.dwStartType = SERVICE_AUTO_START;
   wchar_t arguments[] =
       L"\"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe\" --unexpected";

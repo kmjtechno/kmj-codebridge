@@ -63,6 +63,100 @@ jobs:
       - name: Verify bounded owner policy renewal (no host mutation)
         if: matrix.os == 'ubuntu-24.04'
         run: python3 -B -m unittest discover -s tests -p 'test_elite_owner_cap100.py' -v
+      # Native C++ was previously absent from CI: green Node jobs did not
+      # establish that the Windows 10 V2 binaries even compile. Build and
+      # run only isolated unit tests; never register/start an SCM service.
+      - name: Compile and CTest native Windows Supervisor V2
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # windows-latest now may carry VS 2026 rather than VS 2022.
+          # CMake selects the installed Visual Studio generator, retaining x64.
+          cmake --version
+          $build = Join-Path $env:RUNNER_TEMP 'kmj-native-supervisor-v2'
+          cmake -S scripts/windows/native-supervisor-v2 -B $build -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CMAKE_CONFIGURE_FAILED' }
+          cmake --build $build --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CMAKE_BUILD_FAILED' }
+          ctest --test-dir $build -C Release --output-on-failure --timeout 25
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CTEST_FAILED' }
+          Write-Output 'NATIVE_WINDOWS_V2_BUILD_CTEST=PASS'
+          # Process/PID custody is a second standalone native CMake project.
+          # Its negative tests must not disappear from the Windows gate.
+          $custody = Join-Path $env:RUNNER_TEMP 'kmj-native-process-custody'
+          cmake -S scripts/windows/native-supervisor-v2/process-custody -B $custody -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_CUSTODY_CMAKE_CONFIGURE_FAILED' }
+          cmake --build $custody --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_CUSTODY_CMAKE_BUILD_FAILED' }
+          ctest --test-dir $custody -C Release --output-on-failure --timeout 25
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_CUSTODY_CTEST_FAILED' }
+          Write-Output 'NATIVE_WINDOWS_PROCESS_CUSTODY_CTEST=PASS'
+      # Artifact is explicitly UNSIGNED and never a stable/latest input.
+      # PR checkouts may contain an ephemeral GitHub merge commit rather
+      # than PR head; record BOTH, with no misleading source attestation.
+      - name: Package native V2 unsigned CI review binaries
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          CI_CHECKOUT_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CI_EVENT: ${{ github.event_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:CI_CHECKOUT_SHA) {
+            throw 'NATIVE_V2_CI_CHECKOUT_SHA_UNVERIFIED'
+          }
+          $source = Join-Path $env:RUNNER_TEMP 'kmj-native-supervisor-v2/Release'
+          $target = Join-Path $env:RUNNER_TEMP 'kmj-native-v2-unsigned-review'
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          $inventory = @()
+          foreach ($name in @('kmj-supervisor-v2.exe', 'kmj-supervisorctl.exe')) {
+            $binary = Join-Path $source $name
+            if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
+              throw 'NATIVE_V2_CI_REVIEW_BINARY_MISSING'
+            }
+            $file = Get-Item -LiteralPath $binary
+            if ($file.Length -le 0 -or $file.Length -gt 1048576) {
+              throw 'NATIVE_V2_CI_REVIEW_BINARY_SIZE_INVALID'
+            }
+            $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+            Copy-Item -LiteralPath $binary -Destination (Join-Path $target $name)
+            $copied = (Get-FileHash -LiteralPath (Join-Path $target $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($copied -ne $hash) { throw 'NATIVE_V2_CI_REVIEW_COPY_MISMATCH' }
+            $inventory += [ordered]@{ name = $name; bytes = $file.Length; sha256 = $hash }
+          }
+          $origin = 'PUSH_SOURCE_TEST_ONLY'
+          if ($env:CI_EVENT -eq 'pull_request') {
+            $origin = 'PR_MERGE_TEST_ONLY'
+            if ($env:PR_HEAD_SHA -notmatch '^[a-f0-9]{40}$') {
+              throw 'NATIVE_V2_PR_HEAD_MISSING'
+            }
+          }
+          $receipt = [ordered]@{
+            schema = 'kmj-native-v2-ci-review-v1'
+            sourceType = $origin
+            checkoutSha = $actual
+            pullRequestHeadSha = $env:PR_HEAD_SHA
+            platform = 'win32-x64'
+            signed = $false
+            ownerApproved = $false
+            eligibleForSigning = $false
+            installationAuthorized = $false
+            activationVerified = $false
+            components = $inventory
+          }
+          $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $target 'UNSIGNED-CI-REVIEW.json') -Encoding utf8
+          Write-Output 'NATIVE_V2_UNSIGNED_REVIEW_ARTIFACT=PASS'
+      - name: Upload unsigned native V2 review binaries
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kmj-native-v2-UNSIGNED-review-only
+          path: ${{ runner.temp }}/kmj-native-v2-unsigned-review/
+          if-no-files-found: error
+          retention-days: 14
       # The Node/Prettier suites cannot parse Windows PowerShell source. The
       # reviewed P520 ZIP must pass the actual Windows PowerShell 5.1 parser
       # before its installer is ever described as verified.
