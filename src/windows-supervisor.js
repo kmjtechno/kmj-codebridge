@@ -460,10 +460,19 @@ export function createWindowsSupervisorHandler({
       const task = await agentTaskState();
       const identity = agentProcessIdentity();
       const rev = revision(config.agent.installDir);
-      const observation =
-        typeof observeP520Identity === "function"
-          ? observeP520Identity()
-          : null;
+      let observation = null;
+      if (typeof observeP520Identity === "function") {
+        try {
+          observation = observeP520Identity();
+        } catch {
+          // A failed optional readback must not hide authenticated health.
+          // Never return raw observer errors, paths or process arguments.
+          observation = {
+            state: "OBSERVATION_FAILED",
+            processIdentityCorrelated: false,
+          };
+        }
+      }
       return {
         response: {
           service: "agent",
