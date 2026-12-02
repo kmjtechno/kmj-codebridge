@@ -1,0 +1,106 @@
+#include "native_journal_signed_candidate.hpp"
+#include <bcrypt.h>
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace kmj::supervisor {
+namespace {
+class Provider final {
+ public:
+  ~Provider() { if(handle) BCryptCloseAlgorithmProvider(handle,0); }
+  BCRYPT_ALG_HANDLE handle=nullptr;
+};
+class Hasher final {
+ public:
+  ~Hasher() { if(handle) BCryptDestroyHash(handle); }
+  BCRYPT_HASH_HANDLE handle=nullptr;
+};
+bool hash_exact_manifest(std::span<const std::uint8_t> raw,
+                         std::array<std::uint8_t,32>& out) noexcept {
+  if(raw.empty() || raw.size()>16384)return false;
+  Provider provider;
+  if(!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(
+      &provider.handle,BCRYPT_SHA256_ALGORITHM,nullptr,0)))
+    return false;
+  DWORD object_length=0,hash_length=0,returned=0;
+  if(!BCRYPT_SUCCESS(BCryptGetProperty(provider.handle,BCRYPT_OBJECT_LENGTH,
+      reinterpret_cast<PUCHAR>(&object_length),sizeof(object_length),
+      &returned,0)) ||
+     !BCRYPT_SUCCESS(BCryptGetProperty(provider.handle,BCRYPT_HASH_LENGTH,
+      reinterpret_cast<PUCHAR>(&hash_length),sizeof(hash_length),
+      &returned,0)) ||
+     object_length==0 || object_length>8192 || hash_length!=32)
+    return false;
+  std::vector<UCHAR> state(object_length);
+  Hasher hash;
+  if(!BCRYPT_SUCCESS(BCryptCreateHash(provider.handle,&hash.handle,
+      state.data(),object_length,nullptr,0,0)) ||
+     !BCRYPT_SUCCESS(BCryptHashData(hash.handle,
+      const_cast<PUCHAR>(raw.data()),static_cast<ULONG>(raw.size()),0)))
+    return false;
+  return BCRYPT_SUCCESS(BCryptFinishHash(hash.handle,out.data(),32,0));
+}
+std::string to_hex(std::span<const std::uint8_t> digest) {
+  constexpr char kDigits[]="0123456789abcdef";
+  std::string result;
+  result.reserve(digest.size()*2);
+  for(const auto byte:digest) {
+    result.push_back(kDigits[byte>>4]);
+    result.push_back(kDigits[byte&15]);
+  }
+  return result;
+}
+}  // namespace
+
+bool matching_native_journal_candidate_bytes(
+    const NativeJournalLedgerObservation& journal,
+    const ParsedNativePairManifest& parsed,
+    std::span<const std::uint8_t> exact_manifest_bytes) noexcept {
+  try {
+    if(!journal.canonical_state_transitions_verified ||
+       journal.state!=NativeJournalState::pending ||
+       journal.durable || journal.activation_authorized ||
+       !journal.candidate_sequence ||
+       journal.candidate_sequence!=journal.highest_accepted_sequence ||
+       journal.candidate_sequence<=journal.active_sequence ||
+       parsed.sequence!=journal.candidate_sequence ||
+       parsed.revision!=journal.candidate_revision ||
+       parsed.runtime_archive.bytes!=journal.candidate_archive_bytes ||
+       journal.candidate_archive_sha256!=to_hex(parsed.runtime_archive.sha256))
+      return false;
+    std::array<std::uint8_t,32> hashed{};
+    if(!hash_exact_manifest(exact_manifest_bytes,hashed))return false;
+    return journal.candidate_manifest_sha256==to_hex(hashed);
+  } catch (...) {
+    return false;
+  }
+}
+
+NativeJournalSignedCandidateResult observe_native_signed_pending_candidate(
+    const NativeJournalLedgerObservation& journal,
+    std::span<const std::uint8_t> exact_manifest_bytes,
+    std::span<const std::uint8_t,64> detached_signature,
+    std::span<const std::uint8_t,32> owner_public_key,
+    NativePairOpenHandles component_handles) noexcept {
+  using Result=NativeJournalSignedCandidateResult;
+  if(!journal.canonical_state_transitions_verified ||
+     journal.state!=NativeJournalState::pending)
+    return Result::no_eligible_pending_candidate;
+  ParsedNativePairManifest parsed{};
+  if(!NativeSignedPairVerifier::verify(
+      exact_manifest_bytes,detached_signature,owner_public_key,parsed) ||
+     !matching_native_journal_candidate_bytes(
+         journal,parsed,exact_manifest_bytes) ||
+     observe_native_pair_open_handles(parsed,component_handles)!=
+        NativePairBytesObservation::bytes_match_only)
+    return Result::signature_manifest_or_file_mismatch;
+  // NOT an activation receipt. File root ACL, owner TokenUser, signed
+  // release provenance, durable locked journal, drain and rollback still
+  // require independent validation before any trusted installation.
+  return Result::matched_signature_and_open_component_bytes_only;
+}
+}  // namespace kmj::supervisor
