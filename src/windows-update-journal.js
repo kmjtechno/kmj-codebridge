@@ -4,14 +4,13 @@ const sequence = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const revision = z.string().regex(/^[a-f0-9]{40}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const scope = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
-const release = z.object({ sequence, revision }).strict();
+const release = z
+  .object({ sequence, revision, nativePairManifestSha256: digest.optional() })
+  .strict();
 const candidate = release
   .extend({
     archiveSha256: digest,
     manifestSha256: digest,
-    // Native V2 records require this field; legacy runtime-only journals
-    // are kept readable for safe recovery without silently promoting them.
-    nativePairManifestSha256: digest.optional(),
     archiveBytes: sequence.max(64 * 1024 * 1024),
   })
   .strict();
@@ -96,6 +95,12 @@ export function finishWindowsUpdateJournal(value, outcome) {
   return parseWindowsUpdateJournal({
     ...rest,
     state: "READY",
-    active: { sequence: accepted.sequence, revision: accepted.revision },
+    active: {
+      sequence: accepted.sequence,
+      revision: accepted.revision,
+      ...(accepted.nativePairManifestSha256
+        ? { nativePairManifestSha256: accepted.nativePairManifestSha256 }
+        : {}),
+    },
   });
 }
