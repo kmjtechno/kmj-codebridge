@@ -38,6 +38,26 @@ enum class NativeServiceProvisionResult {
   rollback_required
 };
 
+// A successful DeleteService call is only a deletion REQUEST. This bounded,
+// read-only SCM status never replaces protected journal reconciliation or
+// authorizes another installation.
+enum class NativeServiceRemovalState {
+  absent_read_only,
+  still_present,
+  deletion_pending,
+  unavailable,
+};
+constexpr NativeServiceRemovalState classify_native_service_lookup(
+    bool service_opened, DWORD last_error) noexcept {
+  if (service_opened) return NativeServiceRemovalState::still_present;
+  if (last_error == ERROR_SERVICE_DOES_NOT_EXIST)
+    return NativeServiceRemovalState::absent_read_only;
+  if (last_error == ERROR_SERVICE_MARKED_FOR_DELETE)
+    return NativeServiceRemovalState::deletion_pending;
+  return NativeServiceRemovalState::unavailable;
+}
+NativeServiceRemovalState observe_native_service_removal() noexcept;
+
 // Returns one fixed OS-known Program Files path, with no caller-controlled
 // executable path, service name, command arguments or environment lookup.
 std::wstring fixed_native_service_image_path();
