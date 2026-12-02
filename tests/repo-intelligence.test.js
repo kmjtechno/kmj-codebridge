@@ -7,6 +7,7 @@ import { ProjectFiles } from "../src/policy.js";
 import {
   extractLexicalSymbols,
   findIdentifierLocations,
+  GraphMetadataCache,
   languageForExtension,
   prioritizeGraphContext,
   REPO_INTELLIGENCE_ADAPTER,
@@ -191,4 +192,64 @@ test("context ranking keeps changed files first, then direct graph neighbors", (
     "dependency.js",
     "caller.js",
   ]);
+});
+
+test("warm graph metadata is isolated and cannot survive changed or denied files", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-graph-cache-"));
+  try {
+    const src = path.join(root, "a.js");
+    const target = path.join(root, "b.js");
+    fs.writeFileSync(src, 'import "./b.js";\nfunction oldName() {}\n');
+    fs.writeFileSync(target, "function target() {}\n");
+    const files = new ProjectFiles(root);
+    const first = files.repoMap();
+    assert.equal(first.dependencyGraph.edges.length, 1);
+    assert.deepEqual(files.repoMap(), first);
+    first.files[0].symbols.length = 0;
+    assert.ok(files.repoMap().files[0].symbols.length > 0);
+    fs.writeFileSync(src, "function newName() {}\n");
+    const changed = files.repoMap();
+    assert.equal(changed.dependencyGraph.edges.length, 0);
+    assert.ok(JSON.stringify(changed).includes("newName"));
+    assert.ok(!JSON.stringify(changed).includes("oldName"));
+    fs.renameSync(src, path.join(root, ".env"));
+    const denied = files.repoMap();
+    assert.ok(!JSON.stringify(denied).includes("newName"));
+    fs.unlinkSync(target);
+    assert.equal(files.repoMap().files.length, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("metadata cache is bounded, content-keyed and returns independent copies", () => {
+  const cache = new GraphMetadataCache();
+  const other = new GraphMetadataCache();
+  const first = {
+    sha256: "a".repeat(64),
+    content: "function first() {}\n",
+  };
+  const result = cache.summarize(first, "javascript", 12);
+  result.symbols[0].name = "mutated";
+  assert.equal(
+    cache.summarize(first, "javascript", 12).symbols[0].name,
+    "first",
+  );
+  assert.equal(cache.status().hits, 1);
+  other.summarize(first, "javascript", 12);
+  assert.equal(other.status().hits, 0);
+  cache.summarize(first, "javascript", 1);
+  assert.equal(cache.status().misses, 2);
+  for (let i = 0; i < 1100; i++) {
+    cache.summarize(
+      {
+        sha256: i.toString(16).padStart(64, "0"),
+        content: "function fn" + i + "() {}",
+      },
+      "javascript",
+      12,
+    );
+  }
+  assert.ok(cache.status().entries <= 1000);
+  assert.ok(cache.status().metadataBytes <= 2 * 1024 * 1024);
 });

@@ -5,7 +5,7 @@ import { fail } from "./errors.js";
 import {
   buildRelativeDependencyGraph,
   extractLexicalSymbols,
-  relativeDependencyHints,
+  GraphMetadataCache,
   findIdentifierLocations,
   languageForExtension,
   REPO_INTELLIGENCE_ADAPTER,
@@ -78,6 +78,8 @@ const skipped = new Set([
 ]);
 const decoder = new TextDecoder("utf-8", { fatal: true });
 export class ProjectFiles {
+  #graphMetadata = new GraphMetadataCache();
+
   constructor(root) {
     if (!path.isAbsolute(root)) fail("ROOT_MUST_BE_ABSOLUTE");
     this.root = fs.realpathSync(root);
@@ -1218,8 +1220,11 @@ export class ProjectFiles {
         }
         scannedBytes += file.bytes;
 
-        const symbols = extractLexicalSymbols(file.content, maxSymbolsPerFile);
-        const dependencyHints = relativeDependencyHints(file.content, language);
+        const { symbols, dependencyHints } = this.#graphMetadata.summarize(
+          file,
+          language,
+          maxSymbolsPerFile,
+        );
 
         let score = manifest ? 40 : 10;
         const lowerPath = rel.toLowerCase();
