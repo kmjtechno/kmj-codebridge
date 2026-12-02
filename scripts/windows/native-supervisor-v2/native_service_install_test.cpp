@@ -17,6 +17,12 @@ int main() {
     static_assert(!std::is_default_constructible_v<TrustedNativeInstallAuthority>);
     static_assert(!std::is_copy_constructible_v<TrustedNativeInstallAuthority>);
     static_assert(!std::is_move_constructible_v<TrustedNativeInstallAuthority>);
+    // Prevent a later refactor from accidentally adding SERVICE_START or
+    // registering as AUTO_START before the signed transaction has committed.
+    static_assert((kNativeServiceProvisionAccess & WRITE_DAC) != 0);
+    static_assert((kNativeServiceProvisionAccess & DELETE) != 0);
+    static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
+    static_assert(kNativeServiceProvisionStartType == SERVICE_DEMAND_START);
 
     // Pure Win32 known-folder path observation only. The installer itself
     // is never called by CI: no SCM object may be created, started or
