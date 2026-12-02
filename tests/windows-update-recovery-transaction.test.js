@@ -260,6 +260,12 @@ test("signed previous pair drift after rollback resume fails closed", async () =
         ...row.active,
         nativePairManifestSha256: "f".repeat(64),
       },
+      candidate: {
+        ...row.candidate,
+        nativePairManifestSha256: "1".repeat(64),
+        nativePairCandidateName,
+        nativeRuntimeCandidateName,
+      },
     },
   });
   adapter.readHealth = async () => ({
