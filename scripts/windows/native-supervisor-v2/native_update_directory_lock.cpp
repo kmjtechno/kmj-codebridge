@@ -52,6 +52,47 @@ bool local_ntfs(const std::wstring& root) noexcept {
 }
 constexpr DWORD kOpenDirectory=
     FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT;
+struct StageHandle {
+  HANDLE h=INVALID_HANDLE_VALUE;
+  ~StageHandle(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
+  StageHandle()=default;
+  StageHandle(const StageHandle&)=delete;
+  StageHandle& operator=(const StageHandle&)=delete;
+};
+bool stage_object_trusted(HANDLE object,std::wstring_view expected,
+                          DWORD volume,bool directory) {
+  BY_HANDLE_FILE_INFORMATION info{};
+  if(object==INVALID_HANDLE_VALUE || GetFileType(object)!=FILE_TYPE_DISK ||
+     !GetFileInformationByHandle(object,&info) ||
+     info.dwVolumeSerialNumber!=volume || info.nNumberOfLinks!=1 ||
+     bool(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=directory ||
+     (info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT) ||
+     !held_path(object,expected))return false;
+  PSECURITY_DESCRIPTOR sd=nullptr;
+  const DWORD error=GetSecurityInfo(object,SE_FILE_OBJECT,
+      OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,
+      nullptr,nullptr,nullptr,nullptr,&sd);
+  const bool ok=error==ERROR_SUCCESS && valid_native_journal_file_acl(sd);
+  if(sd)LocalFree(sd);
+  return ok;
+}
+bool read_stage_small(HANDLE file,DWORD max,std::string& result) {
+  LARGE_INTEGER size{},zero{};
+  if(!GetFileSizeEx(file,&size) || size.QuadPart<=0 ||
+     size.QuadPart>max || !SetFilePointerEx(file,zero,nullptr,FILE_BEGIN))
+    return false;
+  std::string bytes(static_cast<std::size_t>(size.QuadPart),'\0');
+  DWORD offset=0;
+  while(offset<bytes.size()) {
+    DWORD got=0;
+    if(!ReadFile(file,bytes.data()+offset,
+                 static_cast<DWORD>(bytes.size()-offset),&got,nullptr) ||
+       !got || got>bytes.size()-offset)return false;
+    offset+=got;
+  }
+  result=std::move(bytes);
+  return true;
+}
 } // namespace
 
 std::unique_ptr<NativeUpdateDirectoryLock>
@@ -151,6 +192,89 @@ NativeUpdateDirectoryLock::~NativeUpdateDirectoryLock() {
   // Exceptions or abandonment (even after terminal write) retain the fence.
   if(journal_started_ && owned_)retain_for_recovery();
   else release();
+}
+
+NativeJournalSignedCandidateResult
+NativeUpdateDirectoryLock::observe_signed_pending_stage(
+    std::span<const std::uint8_t,32> owner_public_key) noexcept {
+  using R=NativeJournalSignedCandidateResult;
+  try {
+    if(!owned_ || !journal_started_ || journal_terminal_ ||
+       pending_bytes_.empty())return R::no_eligible_pending_candidate;
+    NativeJournalLedgerObservation ledger{};
+    if(!validate_native_journal_canonical_state(pending_bytes_,ledger) ||
+       ledger.state!=NativeJournalState::pending ||
+       ledger.candidate_native_pair_slot.empty())
+      return R::no_eligible_pending_candidate;
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    std::wstring root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))
+      return R::signature_manifest_or_file_mismatch;
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    const auto trusted_lock=[&]() {
+      return owned_ && trusted_directory(root_,true) &&
+          trusted_directory(lock_,false) && held_path(root_,root) &&
+          held_path(lock_,root+L"\\update-transaction.lock");
+    };
+    BY_HANDLE_FILE_INFORMATION root_info{};
+    if(!trusted_lock() || !GetFileInformationByHandle(root_,&root_info))
+      return R::signature_manifest_or_file_mismatch;
+    const DWORD volume=root_info.dwVolumeSerialNumber;
+    const auto journal_path=root+L"\\update-journal.jsonl";
+    const auto stages_path=root+L"\\stages";
+    const auto slot_path=stages_path+L"\\"+std::wstring(
+        ledger.candidate_native_pair_slot.begin(),
+        ledger.candidate_native_pair_slot.end());
+    const auto open=[&](StageHandle& handle,const std::wstring& name,
+                        bool directory) {
+      handle.h=CreateFileW(name.c_str(),
+          READ_CONTROL|FILE_READ_ATTRIBUTES|(directory?0:FILE_READ_DATA),
+          FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+          directory?kOpenDirectory:FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+      return stage_object_trusted(handle.h,name,volume,directory);
+    };
+    StageHandle journal,stages,slot,manifest,signature,archive,supervisor,control;
+    const auto manifest_path=slot_path+L"\\native-pair.json";
+    const auto signature_path=slot_path+L"\\native-pair.sig";
+    const auto archive_path=slot_path+L"\\runtime-archive.bin";
+    const auto supervisor_path=slot_path+L"\\kmj-supervisor-v2.exe";
+    const auto control_path=slot_path+L"\\kmj-supervisorctl.exe";
+    if(!open(journal,journal_path,false) || !open(stages,stages_path,true) ||
+       !open(slot,slot_path,true) || !open(manifest,manifest_path,false) ||
+       !open(signature,signature_path,false) ||
+       !open(archive,archive_path,false) ||
+       !open(supervisor,supervisor_path,false) ||
+       !open(control,control_path,false))
+      return R::signature_manifest_or_file_mismatch;
+    std::string journal_bytes,raw,encoded;
+    std::array<std::uint8_t,64> sig{};
+    if(!read_stage_small(journal.h,1024*1024,journal_bytes) ||
+       journal_bytes!=pending_bytes_ ||
+       !read_stage_small(manifest.h,16384,raw) ||
+       !read_stage_small(signature.h,86,encoded) ||
+       !decode_native_pair_signature(encoded,sig))
+      return R::signature_manifest_or_file_mismatch;
+    const auto observed=observe_native_signed_pending_candidate(ledger,
+        {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
+        sig,owner_public_key,{archive.h,supervisor.h,control.h});
+    // Recheck the actual held objects and exact journal after hashing; no
+    // path re-open or filename-only evidence is accepted as custody.
+    if(observed!=R::matched_signature_and_open_component_bytes_only ||
+       !trusted_lock() ||
+       !stage_object_trusted(journal.h,journal_path,volume,false) ||
+       !stage_object_trusted(stages.h,stages_path,volume,true) ||
+       !stage_object_trusted(slot.h,slot_path,volume,true) ||
+       !stage_object_trusted(manifest.h,manifest_path,volume,false) ||
+       !stage_object_trusted(signature.h,signature_path,volume,false) ||
+       !stage_object_trusted(archive.h,archive_path,volume,false) ||
+       !stage_object_trusted(supervisor.h,supervisor_path,volume,false) ||
+       !stage_object_trusted(control.h,control_path,volume,false) ||
+       !read_stage_small(journal.h,1024*1024,journal_bytes) ||
+       journal_bytes!=pending_bytes_)
+      return R::signature_manifest_or_file_mismatch;
+    return observed;
+  } catch (...) {return R::signature_manifest_or_file_mismatch;}
 }
 
 NativeJournalAppendResult NativeUpdateDirectoryLock::append_protected_journal(
