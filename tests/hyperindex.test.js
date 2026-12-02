@@ -26,6 +26,7 @@ import os from "node:os";
 import path from "node:path";
 import { ProjectFiles } from "../src/policy.js";
 import { HyperIndex } from "../src/hyperindex.js";
+import { hyperIndexOperation } from "../src/hyperindex-service.js";
 function fixture(t) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "cb-hyper-"));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -159,4 +160,26 @@ test("private key redaction preserves original line numbers and excludes key bod
   t.after(() => index.close());
   assert.equal(index.search("needle").matches[0].line, 5);
   assert.equal(index.search("private-body").matches.length, 0);
+});
+
+nodeTest("lexical fallback verifies one file once for many matching lines", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, "many.js"), "needle\n".repeat(30));
+  const read = f.files.read.bind(f.files);
+  let reads = 0;
+  f.files.read = (...args) => {
+    reads++;
+    return read(...args);
+  };
+  const result = hyperIndexOperation("hyperindex_search", {
+    files: f.files,
+    stateDir: null,
+    project: "fixture",
+    query: "needle",
+    maxResults: 100,
+  });
+  assert.equal(result.fallback, true);
+  assert.equal(result.matches.length, 30);
+  assert.equal(reads, 2);
+  assert.equal(result.matches[29].line, 30);
 });

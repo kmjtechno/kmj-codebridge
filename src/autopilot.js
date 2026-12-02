@@ -321,18 +321,18 @@ export class AutopilotJournal {
   nextReady(project, eligible = null) {
     const byId = this.projectTaskIndex(project);
     let best = null;
-    for (const task of byId.values()) {
+    for (const task of this.state.tasks) {
       if (
+        task.project !== project ||
         !this.isReady(task, byId) ||
         (eligible !== null && !eligible(this.public(task)))
       )
         continue;
       if (
         !best ||
-        task.priority > best.priority ||
-        (task.priority === best.priority &&
-          (task.createdAt.localeCompare(best.createdAt) ||
-            task.id.localeCompare(best.id)) < 0)
+        (best.priority - task.priority ||
+          task.createdAt.localeCompare(best.createdAt) ||
+          task.id.localeCompare(best.id)) < 0
       )
         best = task;
     }
@@ -347,9 +347,14 @@ export class AutopilotJournal {
     // Existing checkpoint/fencing safeguards still prevent mutation replay.
     if (this.expireLeases(project)) this.persist();
     const byId = this.projectTaskIndex(project);
-    return [...byId.values()].some(
-      (task) => this.isReady(task, byId) && eligible(this.public(task)),
-    );
+    for (const task of this.state.tasks)
+      if (
+        task.project === project &&
+        this.isReady(task, byId) &&
+        eligible(this.public(task))
+      )
+        return true;
+    return false;
   }
 
   claim(project, { holder, eligible = null } = {}) {

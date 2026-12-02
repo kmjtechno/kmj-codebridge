@@ -8,6 +8,7 @@ import {
   extractLexicalSymbols,
   findIdentifierLocations,
   languageForExtension,
+  prioritizeGraphContext,
   REPO_INTELLIGENCE_ADAPTER,
 } from "../src/repo-intelligence.js";
 
@@ -123,19 +124,34 @@ test("repository graph contains only bounded policy-visible relative dependencie
   try {
     fs.mkdirSync(path.join(root, "src"));
     fs.mkdirSync(path.join(root, "node_modules"));
-    fs.writeFileSync(path.join(root, "src", "api.js"), [
-      'import { run } from "./worker.js";',
-      'import "./worker.js";',
-      'import "../.env";',
-      'import "../node_modules/ignored.js";',
-      'import "../../outside.js";',
-      "",
-    ].join("\n"));
-    fs.writeFileSync(path.join(root, "src", "worker.js"), "export function run() {}\n");
-    fs.writeFileSync(path.join(root, "src", "native.cpp"), '#include "native.hpp"\n');
-    fs.writeFileSync(path.join(root, "src", "native.hpp"), "class Native {};\n");
+    fs.writeFileSync(
+      path.join(root, "src", "api.js"),
+      [
+        'import { run } from "./worker.js";',
+        'import "./worker.js";',
+        'import "../.env";',
+        'import "../node_modules/ignored.js";',
+        'import "../../outside.js";',
+        "",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(root, "src", "worker.js"),
+      "export function run() {}\n",
+    );
+    fs.writeFileSync(
+      path.join(root, "src", "native.cpp"),
+      '#include "native.hpp"\n',
+    );
+    fs.writeFileSync(
+      path.join(root, "src", "native.hpp"),
+      "class Native {};\n",
+    );
     fs.writeFileSync(path.join(root, ".env"), "secret=test-value\n");
-    fs.writeFileSync(path.join(root, "node_modules", "ignored.js"), "export {};\n");
+    fs.writeFileSync(
+      path.join(root, "node_modules", "ignored.js"),
+      "export {};\n",
+    );
     const result = new ProjectFiles(root).repoMap("", 20, 10);
     assert.deepEqual(result.dependencyGraph.edges, [
       { from: "src/api.js", to: "src/worker.js" },
@@ -148,4 +164,34 @@ test("repository graph contains only bounded policy-visible relative dependencie
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("context ranking keeps changed files first, then direct graph neighbors", () => {
+  const map = {
+    files: [
+      { path: "a.js", symbols: [{ name: "authenticate" }] },
+      { path: "unrelated.js", symbols: [] },
+      { path: "dependency.js", symbols: [] },
+      { path: "caller.js", symbols: [] },
+    ],
+    dependencyGraph: {
+      edges: [
+        { from: "a.js", to: "dependency.js" },
+        { from: "caller.js", to: "a.js" },
+      ],
+    },
+  };
+  assert.deepEqual(prioritizeGraphContext(map, ["changed.js"], "authenticate"), [
+    "changed.js",
+    "a.js",
+    "dependency.js",
+    "caller.js",
+    "unrelated.js",
+  ]);
+  assert.deepEqual(prioritizeGraphContext(map, [], ""), [
+    "a.js",
+    "unrelated.js",
+    "dependency.js",
+    "caller.js",
+  ]);
 });

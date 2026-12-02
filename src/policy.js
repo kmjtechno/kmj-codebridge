@@ -1092,9 +1092,7 @@ export class ProjectFiles {
         if (!file.content.includes(identifier)) continue;
         const allSymbols = extractLexicalSymbols(file.content, 1, identifier);
         const definitions = operation === "references" ? [] : allSymbols;
-        const definitionLines = new Set(
-          allSymbols.map((symbol) => symbol.line),
-        );
+        const definitionLines = new Set(allSymbols.map((symbol) => symbol.line));
         const remaining = Math.max(
           0,
           maxResults - resultCount - definitions.length,
@@ -1222,7 +1220,10 @@ export class ProjectFiles {
           file.content,
           maxSymbolsPerFile,
         );
-        const dependencyHints = relativeDependencyHints(file.content, language);
+        const dependencyHints = relativeDependencyHints(
+          file.content,
+          language,
+        );
 
         let score = manifest ? 40 : 10;
         const lowerPath = rel.toLowerCase();

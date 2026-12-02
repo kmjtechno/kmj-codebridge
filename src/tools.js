@@ -1,5 +1,6 @@
 import { hyperIndexOperation } from "./hyperindex-service.js";
 import { batchHyperSearch } from "./hyperindex-batch.js";
+import { prioritizeGraphContext } from "./repo-intelligence.js";
 import { CLOUDOS_N2_READINESS_PYTHON } from "./cloudos-n2-readiness.js";
 import { verifiedFastReceipt } from "./browser-fast-receipt.js";
 import { browserRuntimeStatus } from "./browser-runtime.js";
@@ -3490,17 +3491,7 @@ export function createDispatcher(
 
       const map = p.files.repoMap(a.query, budget.mapFiles, budget.symbols);
       const mapByPath = new Map(map.files.map((file) => [file.path, file]));
-      const candidates = [];
-      const seen = new Set();
-      for (const relative of changedFiles) {
-        candidates.push(relative);
-        seen.add(relative);
-      }
-      for (const file of map.files) {
-        if (seen.has(file.path)) continue;
-        candidates.push(file.path);
-        seen.add(file.path);
-      }
+      const candidates = prioritizeGraphContext(map, changedFiles, a.query);
 
       const excerpts = [];
       let bytes = 0;

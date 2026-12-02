@@ -488,7 +488,12 @@ test("mission readiness exposes blocking dependencies and keeps project isolatio
     objective: "Run dependency-ready work",
     tasks: [
       { key: "first", objective: "first", dependsOn: [] },
-      { key: "second", objective: "second", dependsOn: ["first"], priority: 100 },
+      {
+        key: "second",
+        objective: "second",
+        dependsOn: ["first"],
+        priority: 100,
+      },
     ],
     definitionOfDone: "both complete",
   });

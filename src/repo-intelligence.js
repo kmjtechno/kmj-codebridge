@@ -77,7 +77,11 @@ export function extractLexicalSymbols(
     for (const [kind, pattern] of SYMBOL_PATTERNS) {
       const match = line.match(pattern);
       const name = match?.[1];
-      if (!name || seen.has(name) || (identifier !== null && name !== identifier))
+      if (
+        !name ||
+        seen.has(name) ||
+        (identifier !== null && name !== identifier)
+      )
         continue;
       seen.add(name);
       symbols.push({ kind, name, line: index + 1 });
@@ -116,11 +120,16 @@ export function relativeDependencyHints(content, language) {
   if (js && !content.includes("import") && !content.includes("export"))
     return [];
   if (cpp && !content.includes("#")) return [];
+  // Restrict matching to bounded individual lines. Large/generated lines
+  // never trigger unbounded regex backtracking or multiline parsing.
   const pattern = js
-    ? /^\s*(?:import\s+(?:[^;\r\n"']+\s+from\s+)?|export\s+[^;\r\n"']+\s+from\s+)["'](\.\.?\/[A-Za-z0-9_./-]+)["']/gm
-    : /^\s*#\s*include\s*"([A-Za-z0-9_./-]+)"/gm;
+    ? /^(?:import[ \t]+(?:[^;"']+[ \t]+from[ \t]+)?|export[ \t]+[^;"']+[ \t]+from[ \t]+)["'](\.\.?\/[A-Za-z0-9_./-]+)["']/
+    : /^#[ \t]*include[ \t]*"([A-Za-z0-9_./-]+)"/;
   const hints = new Set();
-  for (const match of content.matchAll(pattern)) {
+  for (const line of content.split("\n")) {
+    if (line.length > 2048) continue;
+    const match = pattern.exec(line.trimStart());
+    if (!match) continue;
     hints.add(match[1]);
     if (hints.size >= 32) break;
   }
@@ -138,7 +147,11 @@ export function buildRelativeDependencyGraph(files) {
       const target = path.posix.normalize(
         path.posix.join(path.posix.dirname(file.path), hint),
       );
-      if (target === file.path || !visible.has(target) || targets.has(target))
+      if (
+        target === file.path ||
+        !visible.has(target) ||
+        targets.has(target)
+      )
         continue;
       if (edges.length === 64) {
         truncated = true;
@@ -159,4 +172,42 @@ export function buildRelativeDependencyGraph(files) {
     edges,
     truncated,
   };
+}
+
+// Keep the existing delta-first guarantee. A small number of strong query
+// matches and their direct neighbors precede unrelated files, without
+// another repository scan. All excerpts are still reread by ProjectFiles.
+export function prioritizeGraphContext(map, changedFiles, query) {
+  const ordered = new Set(changedFiles);
+  const q = query.trim().toLowerCase();
+  const matches = q
+    ? map.files
+        .filter(
+          (file) =>
+            file.path.toLowerCase().includes(q) ||
+            file.symbols.some((symbol) =>
+              symbol.name.toLowerCase().includes(q),
+            ),
+        )
+        .slice(0, 4)
+    : [];
+  for (const file of matches) ordered.add(file.path);
+  const anchors = new Set([
+    ...changedFiles.slice(0, 4),
+    ...matches.map((file) => file.path),
+  ]);
+  const adjacent = new Set();
+  for (const edge of map.dependencyGraph?.edges ?? []) {
+    if (anchors.has(edge.from)) adjacent.add(edge.to);
+    if (anchors.has(edge.to)) adjacent.add(edge.from);
+  }
+  let added = 0;
+  for (const file of map.files) {
+    if (added >= 8) break;
+    if (!adjacent.has(file.path) || ordered.has(file.path)) continue;
+    ordered.add(file.path);
+    added++;
+  }
+  for (const file of map.files) ordered.add(file.path);
+  return [...ordered];
 }

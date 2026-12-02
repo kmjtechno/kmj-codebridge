@@ -11,7 +11,12 @@ of either project.
   counts definitions against the same result limit as references.
 - The existing repository map uses one shared lexical symbol parser and emits
   up to 64 relative import/include edges between selected policy-visible files.
-  Edges are lexical hints, not a full AST or runtime call graph.
+  Edges are lexical hints from bounded single lines, not a full AST or
+  runtime call graph. Context packs keep changed files first, then direct
+  dependency neighbors of strong query matches before unrelated files.
+- HyperIndex reuses SQL statements during reconciliation and verifies each
+  fallback result file once rather than once per matching line. This retains
+  live policy checks and exact substring matching.
 - The existing mission journal uses a project-local task ID map and a single
   priority scan instead of repeated global dependency scans and sorting.
   Mission status shows ready tasks and blocking dependency keys.
