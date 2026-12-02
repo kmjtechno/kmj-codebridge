@@ -21,8 +21,10 @@ function harness({ failOne = false, failV3 = false } = {}) {
       assert.equal(args[0], "show");
       assert.ok(SERVICE_NAMES.includes(args[1]));
       assert.equal(args.at(-1), "--no-pager");
-      if ((failOne && args[1] === SERVICE_NAMES[0]) ||
-          (failV3 && args[1] === "kmj-v3-dual-local-health.timer")) {
+      if (
+        (failOne && args[1] === SERVICE_NAMES[0]) ||
+        (failV3 && args[1] === "kmj-v3-dual-local-health.timer")
+      ) {
         throw Error("unavailable");
       }
       const result = args[1] === SERVICE_NAMES[0] ? "exit-code" : "success";
