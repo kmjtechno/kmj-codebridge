@@ -10,7 +10,7 @@
 
 namespace kmj::supervisor {
 namespace {
-UpdateLoop* active_loop = nullptr;
+std::atomic<UpdateLoop*> active_loop{nullptr};
 std::atomic<bool> dispatcher_active{false};
 SERVICE_STATUS_HANDLE status_handle = nullptr;
 SERVICE_STATUS service_status{};
@@ -37,11 +37,13 @@ void report(DWORD state, DWORD error = NO_ERROR, DWORD hint = 0) {
 }
 
 DWORD WINAPI control(DWORD code, DWORD, void*, void*) {
+  auto* loop = active_loop.load(std::memory_order_acquire);
+  if (!loop) return ERROR_SERVICE_NOT_ACTIVE;
   switch (code) {
     case SERVICE_CONTROL_STOP:
     case SERVICE_CONTROL_SHUTDOWN:
       report(SERVICE_STOP_PENDING, NO_ERROR, 10000);
-      active_loop->request_stop();
+      loop->request_stop();
       return NO_ERROR;
     case SERVICE_CONTROL_INTERROGATE: {
       std::lock_guard lock(status_mutex);
@@ -49,7 +51,7 @@ DWORD WINAPI control(DWORD code, DWORD, void*, void*) {
       return NO_ERROR;
     }
     case kManualUpdate: {
-      const auto result = active_loop->request_update();
+      const auto result = loop->request_update();
       if (result == Request::stopping) return ERROR_SERVICE_CANNOT_ACCEPT_CTRL;
       if (result == Request::recovery_required) return ERROR_BUSY;
       return NO_ERROR;
@@ -74,7 +76,7 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
   try {
     std::thread worker([&] {
       try {
-        active_loop->run();
+        active_loop.load(std::memory_order_acquire)->run();
       } catch (...) {
         // E.g. stop received before worker started; never start a second loop.
         if (active_loop->state() != State::stopped) failed = true;
@@ -82,8 +84,19 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
       done = true;
     });
     report(SERVICE_RUNNING);
+    bool recoveredFault = false;
     while (!done.load()) {
       Sleep(250);
+      // A terminal native-update fault must not advertise an operational
+      // auto-update service indefinitely. Close the service without
+      // clearing the protected journal/lock or retrying the release.
+      if (active_loop.load(std::memory_order_acquire)->state() ==
+          State::recovery_required) {
+        recoveredFault = true;
+        failed = true;
+        report(SERVICE_STOP_PENDING, ERROR_GEN_FAILURE, 10000);
+        active_loop.load(std::memory_order_acquire)->request_stop();
+      }
       bool pending;
       {
         std::lock_guard lock(status_mutex);
@@ -92,7 +105,8 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
       if (pending) report(SERVICE_STOP_PENDING, NO_ERROR, 10000);
     }
     worker.join();
-    report(SERVICE_STOPPED, failed ? ERROR_GEN_FAILURE : NO_ERROR);
+    report(SERVICE_STOPPED,
+           (failed || recoveredFault) ? ERROR_GEN_FAILURE : NO_ERROR);
   } catch (...) {
     active_loop->request_stop();
     report(SERVICE_STOPPED, ERROR_GEN_FAILURE);
@@ -102,13 +116,13 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
 
 int run_windows_service(UpdateLoop& loop) {
   if (dispatcher_active.exchange(true)) return ERROR_ALREADY_EXISTS;
-  active_loop = &loop;
+  active_loop.store(&loop, std::memory_order_release);
   // SCM is the only entry point; no interactive arbitrary command launcher.
   SERVICE_TABLE_ENTRYW table[] = {
       {const_cast<wchar_t*>(kServiceName), service_main}, {nullptr, nullptr}};
   const BOOL ok = StartServiceCtrlDispatcherW(table);
   const DWORD result = ok ? NO_ERROR : GetLastError();
-  active_loop = nullptr;
+  active_loop.store(nullptr, std::memory_order_release);
   // A native host process admits exactly one SCM lifetime.
   return static_cast<int>(result);
 }
