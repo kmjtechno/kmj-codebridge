@@ -46,6 +46,8 @@ export function classifyWindowsUpdateRecovery(value, evidence) {
   )
     return result("LIVE_HEALTH_UNVERIFIED");
   const active = sameRelease(evidence, journal.active);
+  if (active && !nativePairHealthMatches(evidence, journal.active))
+    return result("ACTIVE_NATIVE_PAIR_IDENTITY_UNVERIFIED");
   if (journal.state === "READY")
     return result(active ? "READY_HEALTH_OBSERVED" : "ACTIVE_RUNTIME_MISMATCH");
   if (journal.state === "ROLLED_BACK")
