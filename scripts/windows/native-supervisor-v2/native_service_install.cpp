@@ -201,11 +201,14 @@ NativeServiceProvisionResult provision_native_service(
           status.dwProcessId == 0;
     }
     if (!complete) {
-      // Fail closed: never start a service when any ACL/config readback
-      // failed. Deletion may itself be incomplete (marked for deletion).
-      if (!DeleteService(created.get()))
-        return NativeServiceProvisionResult::rollback_required;
-      return NativeServiceProvisionResult::registration_failed;
+      // DeleteService only MARKS the service for deletion until every
+      // service handle has closed. Even ERROR_SUCCESS is not durable proof
+      // that the SCM name has disappeared or the signed installer may retry.
+      // Never classify a partially provisioned object as ordinary failure.
+      // A separate read-only reconciliation must confirm full disappearance
+      // before another enrollment or release attempt is permitted.
+      static_cast<void>(DeleteService(created.get()));
+      return NativeServiceProvisionResult::rollback_required;
     }
     // No activation, automatic startup, process restart, or signed health
     // receipt is authorized by this registration-only result.
