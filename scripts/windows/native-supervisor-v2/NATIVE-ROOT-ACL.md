@@ -8,6 +8,7 @@ and permission masks other than exactly two Administrators/SYSTEM FullControl
 inheritable allow ACEs. It performs **no installation or mutation**.
 
 Outputs:
+
 - `existing_protected_acl_only`: narrow owner/DACL snapshot, NOT verified
   journal bytes, durable power-loss persistence, lock ownership, signed
   process, Windows update health or authority to install.
