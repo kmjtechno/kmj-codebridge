@@ -162,6 +162,7 @@ test("transaction commits actual journal before activation and resume", async (t
   assert.equal(result.state, "ACTIVATED");
   assert.deepEqual(calls, ["activate", "resume"]);
   assert.equal(read().row.active.sequence, 43);
+  assert.equal(read().row.active.nativePairManifestSha256, "f".repeat(64));
   assert.equal(read().row.highestAcceptedSequence, 43);
   // READY intentionally omits candidate identity; the immutable PENDING
   // record retains its SHA while the accepted sequence is active.
