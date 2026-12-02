@@ -20,7 +20,7 @@ class Hasher final {
   BCRYPT_HASH_HANDLE handle=nullptr;
 };
 bool hash_exact_manifest(std::span<const std::uint8_t> raw,
-                         std::array<std::uint8_t,32>& out) noexcept {
+                         std::array<std::uint8_t,32>& out) {
   if(raw.empty() || raw.size()>16384)return false;
   Provider provider;
   if(!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(
