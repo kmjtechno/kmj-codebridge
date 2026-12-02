@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace kmj::supervisor {
 struct NativePairComponent {
@@ -23,6 +24,27 @@ struct ParsedNativePairManifest {
 bool parse_canonical_native_pair(
     std::span<const std::uint8_t> raw,
     ParsedNativePairManifest& output) noexcept;
+
+// Domain-separated, exact-release owner enrollment grant. This is neither
+// a native pair manifest nor a reusable owner/SCM installation capability.
+struct NativeOwnerEnrollmentGrant {
+  std::string device, project, owner_sid, enrollment_id, revision;
+  std::uint64_t sequence=0, issued_at=0, expires_at=0;
+};
+bool parse_canonical_native_owner_enrollment(
+    std::span<const std::uint8_t> raw,
+    NativeOwnerEnrollmentGrant& output) noexcept;
+bool native_owner_enrollment_matches(
+    const NativeOwnerEnrollmentGrant& grant,
+    std::string_view device,std::string_view project,
+    std::uint64_t sequence,std::string_view revision,
+    std::uint64_t now) noexcept;
+// Pinned Elite Ed25519 public key only. No signing or privilege mutation.
+bool verify_native_owner_enrollment(
+    std::span<const std::uint8_t> raw,
+    std::span<const std::uint8_t,64> signature,
+    std::span<const std::uint8_t,32> public_key,
+    NativeOwnerEnrollmentGrant& output) noexcept;
 
 class NativeSignedPairVerifier final {
  public:
