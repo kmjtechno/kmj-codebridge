@@ -23,6 +23,20 @@ int main() {
     static_assert((kNativeServiceProvisionAccess & DELETE) != 0);
     static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
     static_assert(kNativeServiceProvisionStartType == SERVICE_DEMAND_START);
+    // Deletion is asynchronous. A successful DeleteService call must never
+    // be confused with an independently observed missing SCM object.
+    static_assert(classify_native_service_lookup(
+        true, ERROR_SUCCESS) == NativeServiceRemovalState::still_present);
+    static_assert(classify_native_service_lookup(
+        false, ERROR_SERVICE_MARKED_FOR_DELETE) ==
+        NativeServiceRemovalState::deletion_pending);
+    static_assert(classify_native_service_lookup(
+        false, ERROR_SERVICE_DOES_NOT_EXIST) ==
+        NativeServiceRemovalState::absent_read_only);
+    static_assert(classify_native_service_lookup(
+        false, ERROR_ACCESS_DENIED) == NativeServiceRemovalState::unavailable);
+    static_assert(classify_native_service_lookup(
+        false, ERROR_SUCCESS) == NativeServiceRemovalState::unavailable);
 
     // Pure Win32 known-folder path observation only. The installer itself
     // is never called by CI: no SCM object may be created, started or
