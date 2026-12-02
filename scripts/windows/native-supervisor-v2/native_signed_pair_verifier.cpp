@@ -4,11 +4,13 @@
 #define NOMINMAX
 #include <windows.h>
 #include <bcrypt.h>
+#include <sddl.h>
 #include <array>
 #include <cstring>
 #include <limits>
 #include <string_view>
 #include <vector>
+#include <utility>
 
 namespace kmj::supervisor {
 namespace {
@@ -111,7 +113,105 @@ bool pinned_owner_public_key(
     return false;
   }
 }
+bool quoted_field(std::string_view& in,std::string& out,
+                  std::size_t min,std::size_t max,bool scope) {
+  const auto end=in.find('"');
+  if(end==std::string_view::npos || end<min || end>max)return false;
+  const auto value=in.substr(0,end);
+  for(const char ch:value) {
+    const bool alnum=(ch>='A'&&ch<='Z')||(ch>='a'&&ch<='z')||
+        (ch>='0'&&ch<='9');
+    if(scope ? !(alnum || ch=='_' || ch=='-') :
+        !((ch>='0'&&ch<='9')||ch=='-'||ch=='S'))return false;
+  }
+  out.assign(value);
+  in.remove_prefix(end+1);
+  return true;
+}
+bool canonical_owner_account(std::string_view value) {
+  if(!(value.starts_with("S-1-5-21-")||value.starts_with("S-1-12-1-")))
+    return false;
+  const std::wstring wide(value.begin(),value.end());
+  PSID sid=nullptr;
+  if(!ConvertStringSidToSidW(wide.c_str(),&sid))return false;
+  LPWSTR canonical=nullptr;
+  const bool valid=IsValidSid(sid) && *GetSidSubAuthorityCount(sid)==5 &&
+      ConvertSidToStringSidW(sid,&canonical) && wide==canonical;
+  if(canonical)LocalFree(canonical);
+  LocalFree(sid);
+  return valid;
+}
+bool quoted_hex(std::string_view& in,std::string& out,std::size_t length) {
+  if(in.size()<=length || in[length]!='"')return false;
+  for(std::size_t i=0;i<length;++i)if(hex(in[i])<0)return false;
+  out.assign(in.substr(0,length));
+  in.remove_prefix(length+1);
+  return true;
+}
 }  // namespace
+
+bool parse_canonical_native_owner_enrollment(
+    std::span<const std::uint8_t> raw,
+    NativeOwnerEnrollmentGrant& output) noexcept {
+  output=NativeOwnerEnrollmentGrant{};
+  try {
+    if(raw.empty() || raw.size()>2048)return false;
+    std::string_view in(reinterpret_cast<const char*>(raw.data()),raw.size());
+    NativeOwnerEnrollmentGrant grant{};
+    if(!take(in,"{\"schema\":1,\"keyId\":\"kmj-release-2026\","
+        "\"purpose\":\"native-owner-enrollment-v1\",\"device\":\"") ||
+       !quoted_field(in,grant.device,1,64,true) ||
+       !take(in,",\"project\":\"") ||
+       !quoted_field(in,grant.project,1,64,true) ||
+       !take(in,",\"ownerSid\":\"") ||
+       !quoted_field(in,grant.owner_sid,1,184,false) ||
+       !canonical_owner_account(grant.owner_sid) ||
+       !take(in,",\"enrollmentId\":\"") ||
+       !quoted_hex(in,grant.enrollment_id,32) ||
+       grant.enrollment_id==std::string(32,'0') ||
+       !take(in,",\"sequence\":") ||
+       !parse_number(in,9007199254740991ULL,grant.sequence) ||
+       !take(in,",\"revision\":\"") ||
+       !quoted_hex(in,grant.revision,40) ||
+       !take(in,",\"issuedAt\":") ||
+       !parse_number(in,253402300799ULL,grant.issued_at) ||
+       !take(in,",\"expiresAt\":") ||
+       !parse_number(in,253402300799ULL,grant.expires_at) ||
+       !take(in,"}") || !in.empty() ||
+       grant.expires_at<=grant.issued_at ||
+       grant.expires_at-grant.issued_at>86400)
+      return false;
+    output=std::move(grant);
+    return true;
+  } catch (...) {return false;}
+}
+
+bool native_owner_enrollment_matches(
+    const NativeOwnerEnrollmentGrant& grant,
+    std::string_view device,std::string_view project,
+    std::uint64_t sequence,std::string_view revision,
+    std::uint64_t now) noexcept {
+  return !device.empty() && !project.empty() && sequence>0 &&
+      revision.size()==40 && grant.device==device && grant.project==project &&
+      grant.sequence==sequence && grant.revision==revision &&
+      grant.issued_at>0 && now>=grant.issued_at &&
+      now<grant.expires_at && grant.expires_at>grant.issued_at &&
+      grant.expires_at-grant.issued_at<=86400;
+}
+
+bool verify_native_owner_enrollment(
+    std::span<const std::uint8_t> raw,
+    std::span<const std::uint8_t,64> signature,
+    std::span<const std::uint8_t,32> public_key,
+    NativeOwnerEnrollmentGrant& output) noexcept {
+  output=NativeOwnerEnrollmentGrant{};
+  NativeOwnerEnrollmentGrant grant{};
+  if(!parse_canonical_native_owner_enrollment(raw,grant) ||
+      !pinned_owner_public_key(public_key) ||
+      !verify_ed25519_strict(raw,signature,public_key))return false;
+  output=std::move(grant);
+  return true;
+}
 
 bool parse_canonical_native_pair(
     std::span<const std::uint8_t> raw,
