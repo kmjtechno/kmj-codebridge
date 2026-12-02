@@ -22,3 +22,19 @@ owner-local native adapter still must verify identity, CNG digest, root
 ACL, exclusive lock and filesystem durability under the same held handle.
 `activation_authorized=false` and `durable=false` on every result.
 No service mutation, signer, installer authority or P520 activation.
+
+
+### Held-handle composition
+
+The `read_native_journal_canonical_snapshot` API performs the CNG hash,
+UTF-8/JSONL framing and canonical state-machine validation against **one
+identical byte array read from one held journal file handle**. The normal
+`read_native_journal_snapshot` API remains framing/hash-only for legacy
+callers. The new API returns `canonical_state_transitions_only`, sets
+`schema_verified=true` only on full success and clears both outputs on
+failure. This avoids a time-of-check/time-of-use mismatch between a hash
+and a separately obtained JSON record.
+
+Neither path independently proves protected ACL, non-write-sharing handle
+provenance, lock custody or durable append; both still always return
+`durable=false` and `activation_authorized=false`.

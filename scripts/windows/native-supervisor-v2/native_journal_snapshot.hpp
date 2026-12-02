@@ -18,6 +18,7 @@ struct NativeJournalSnapshot {
 };
 enum class NativeJournalSnapshotState {
   framing_and_hash_only,
+  canonical_state_transitions_only,
   unavailable_or_untrusted,
 };
 
@@ -29,5 +30,14 @@ enum class NativeJournalSnapshotState {
 // sharing; that sharing/ACL property CANNOT be inferred from a HANDLE here.
 NativeJournalSnapshotState read_native_journal_snapshot(
     HANDLE journal, NativeJournalSnapshot& output) noexcept;
+
+// This overload validates canonical transitions against THE SAME in-memory
+// bytes hashed from the held handle, before any successful result is exposed.
+// Snapshot and ledger outputs are both cleared on failure. Still no proof of
+// source ACL, protected lock, journal durability or installation authority.
+struct NativeJournalLedgerObservation;
+NativeJournalSnapshotState read_native_journal_canonical_snapshot(
+    HANDLE journal, NativeJournalSnapshot& output,
+    NativeJournalLedgerObservation& ledger) noexcept;
 }  // namespace kmj::supervisor
 #endif

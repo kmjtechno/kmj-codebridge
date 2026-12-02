@@ -1,4 +1,5 @@
 #include "native_journal_snapshot.hpp"
+#include "native_journal_state_machine.hpp"
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -80,7 +81,47 @@ int main() {
               NativeJournalSnapshotState::unavailable_or_untrusted);
       require(snapshot.bytes==0 && snapshot.records==0);
     }
-    file.replace(std::string(1024*1024+1,'a'));
+    // Integration: hash, canonical parse and sequence transition must
+    // all refer to the SAME held file bytes, not a second pathname read.
+    const std::string ready =
+        "{\"schema\":1,\"device\":\"p520\",\"project\":\"codebridge\","
+        "\"active\":{\"sequence\":61,\"revision\":\"" +
+        std::string(40,'a') +
+        "\"},\"highestAcceptedSequence\":61,\"state\":\"READY\"}\n";
+    const std::string pending =
+        "{\"schema\":1,\"device\":\"p520\",\"project\":\"codebridge\","
+        "\"active\":{\"sequence\":61,\"revision\":\"" +
+        std::string(40,'a') +
+        "\"},\"highestAcceptedSequence\":62,\"state\":\"PENDING\","
+        "\"candidate\":{\"sequence\":62,\"revision\":\"" +
+        std::string(40,'b') +
+        "\",\"archiveSha256\":\"" + std::string(64,'a') +
+        "\",\"manifestSha256\":\"" + std::string(64,'b') +
+        "\",\"archiveBytes\":512}}\n";
+    NativeJournalLedgerObservation ledger{};
+    file.replace(ready+pending);
+    require(read_native_journal_canonical_snapshot(
+        file.handle(),snapshot,ledger) ==
+        NativeJournalSnapshotState::canonical_state_transitions_only);
+    require(snapshot.schema_verified && !snapshot.durable &&
+        snapshot.records==2 && ledger.records==2 &&
+        ledger.state==NativeJournalState::pending &&
+        ledger.highest_accepted_sequence==62 &&
+        !ledger.activation_authorized && !ledger.durable);
+    // Existing framed-only read must NOT independently claim schema proof.
+    require(read_native_journal_snapshot(file.handle(),snapshot) ==
+        NativeJournalSnapshotState::framing_and_hash_only);
+    require(!snapshot.schema_verified);
+    // A valid JSONL frame with an invalid state transition must fail
+    // without retaining an earlier approved ledger or SHA256 receipt.
+    file.replace(ready+ready);
+    require(read_native_journal_canonical_snapshot(
+        file.handle(),snapshot,ledger) ==
+        NativeJournalSnapshotState::unavailable_or_untrusted);
+    require(!snapshot.schema_verified && snapshot.bytes==0 &&
+        ledger.records==0 && ledger.active_sequence==0 &&
+        !ledger.canonical_state_transitions_verified);
+        file.replace(std::string(1024*1024+1,'a'));
     require(read_native_journal_snapshot(file.handle(),snapshot) ==
             NativeJournalSnapshotState::unavailable_or_untrusted);
     require(read_native_journal_snapshot(INVALID_HANDLE_VALUE,snapshot) ==
