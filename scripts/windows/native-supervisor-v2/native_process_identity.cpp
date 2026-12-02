@@ -48,7 +48,7 @@ std::wstring_view strip_long_prefix(std::wstring_view value) noexcept {
 }  // namespace
 
 bool valid_expected_native_image_path(std::wstring_view path) noexcept {
-  if (path.size() < 40 || path.size() > 1024 ||
+  if (path.size() < 25 || path.size() > 1024 ||
       !path.ends_with(L"\\kmj-supervisor-v2.exe") ||
       !((path[0] >= L'A' && path[0] <= L'Z') ||
         (path[0] >= L'a' && path[0] <= L'z')) ||
