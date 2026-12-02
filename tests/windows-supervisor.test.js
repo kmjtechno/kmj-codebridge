@@ -68,7 +68,10 @@ function tmp(t) {
   return dir;
 }
 
-function makeHandler(t, { runner, extra, exists, revision } = {}) {
+function makeHandler(
+  t,
+  { runner, extra, exists, revision, observeP520Identity } = {},
+) {
   const root = tmp(t);
   const schema = createWindowsSupervisorConfigSchema(path);
   const config = schema.parse(nativeConfig(root, extra));
@@ -94,6 +97,7 @@ function makeHandler(t, { runner, extra, exists, revision } = {}) {
     writeFile: () => {},
     revision: revision ?? (() => ({ commit: SHA, source: "release-marker" })),
     deviceStatus: () => ({ platform: "win32", arch: "x64", hostname: "P720" }),
+    observeP520Identity,
     env: { SystemRoot: "C:\\Windows" },
   });
   return { handler, calls, config, root };
@@ -241,6 +245,24 @@ test("status separates configured runtime from unverified process and blocks res
     .response;
   assert.equal(bare.restart.supported, false);
   assert.equal(bare.state, "unknown");
+});
+
+test("failed process readback preserves bounded fail-closed status", async (t) => {
+  const { handler } = makeHandler(t, {
+    observeP520Identity: () => {
+      throw new Error("private observation details");
+    },
+  });
+  const { response } = await handler({ op: "status", service: "agent" });
+  assert.equal(response.runtime.commit, SHA);
+  assert.deepEqual(response.processIdentityObservation, {
+    state: "OBSERVATION_FAILED",
+    processIdentityCorrelated: false,
+  });
+  assert.equal(response.activeProcessRuntime.verified, false);
+  assert.equal(response.restart.supported, false);
+  assert.equal(response.update.supported, false);
+  assert.ok(!JSON.stringify(response).includes("private observation details"));
 });
 
 test("status reports no runtime commit instead of guessing", async (t) => {
