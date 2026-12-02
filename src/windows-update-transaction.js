@@ -32,8 +32,7 @@ function healthy(receipt, release, scope) {
     // A previously installed native pair remains the identity baseline for
     // every later update, rollback and post-resume health observation.
     (!release.nativePairManifestSha256 ||
-      (receipt.nativePairManifestSha256 ===
-        release.nativePairManifestSha256 &&
+      (receipt.nativePairManifestSha256 === release.nativePairManifestSha256 &&
         receipt.nativeSupervisorProcessIdentityVerified === true &&
         receipt.nativeRuntimeProcessIdentityVerified === true &&
         receipt.nativeOwnerControlFileIdentityVerified === true))
