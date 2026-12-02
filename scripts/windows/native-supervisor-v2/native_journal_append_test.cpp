@@ -33,6 +33,21 @@ int main(){
     const std::string ready=prefix+"61,\"state\":\"READY\"}\n";
     const std::string pending=prefix+"62,\"state\":\"PENDING\",\"candidate\":{\"sequence\":62,\"revision\":\""+b+"\",\"archiveSha256\":\""+std::string(64,'c')+"\",\"manifestSha256\":\""+std::string(64,'d')+"\",\"archiveBytes\":512}}\n";
     const std::string activated="{\"schema\":1,\"device\":\"p520\",\"project\":\"codebridge\",\"active\":{\"sequence\":62,\"revision\":\""+b+"\"},\"highestAcceptedSequence\":62,\"state\":\"READY\"}\n";
+    using C=NativeJournalCrashObservation;
+    require(classify_native_journal_crash_bytes(ready,ready,pending)==C::exact_prior_bytes_only);
+    require(classify_native_journal_crash_bytes(ready+pending,ready,pending)==C::exact_complete_record_only);
+    for(std::size_t i=1;i<pending.size();++i){
+      require(classify_native_journal_crash_bytes(ready+pending.substr(0,i),ready,pending)==C::exact_partial_record_prefix_only);
+    }
+    require(classify_native_journal_crash_bytes(ready+pending+activated,ready,pending)==C::unavailable_or_untrusted);
+    require(classify_native_journal_crash_bytes(ready.substr(0,ready.size()-1),ready,pending)==C::unavailable_or_untrusted);
+    require(classify_native_journal_crash_bytes(ready+"X",ready,pending)==C::unavailable_or_untrusted);
+    require(classify_native_journal_crash_bytes(ready,ready,activated)==C::unavailable_or_untrusted);
+    require(classify_native_journal_crash_bytes(ready,ready,pending+activated)==C::unavailable_or_untrusted);
+    require(classify_native_journal_crash_bytes(ready+pending.substr(0,pending.size()-1)+"X",ready,pending)==C::unavailable_or_untrusted);
+    require(classify_native_journal_crash_bytes(ready,ready,"")==C::unavailable_or_untrusted);
+    require(classify_native_journal_crash_bytes(std::string(1024*1024+1,'X'),ready,pending)==C::unavailable_or_untrusted);
+    require(observe_native_journal_crash_bytes(INVALID_HANDLE_VALUE,ready,pending)==C::unavailable_or_untrusted);
     wchar_t temp[MAX_PATH]{};
     const DWORD len=GetTempPathW(MAX_PATH,temp);
     require(len>0 && len<MAX_PATH);
@@ -44,7 +59,9 @@ int main(){
         n==ready.size() && FlushFileBuffers(f.file));
     require(append_native_journal_record(f.file,ready,activated)==R::rejected_before_write);
     require(append_native_journal_record(f.file,ready,pending+activated)==R::rejected_before_write);
+    require(observe_native_journal_crash_bytes(f.file,ready,pending)==C::exact_prior_bytes_only);
     require(append_native_journal_record(f.file,ready,pending)==R::flushed_readback_matches);
+    require(observe_native_journal_crash_bytes(f.file,ready,pending)==C::exact_complete_record_only);
     require(append_native_journal_record(f.file,ready,pending)==R::rejected_before_write);
     require(append_native_journal_record(f.file,ready+pending,pending)==R::rejected_before_write);
     f.close();
@@ -55,6 +72,16 @@ int main(){
     require(append_native_journal_record(f.file,ready+pending,activated)==R::flushed_readback_matches);
     require(append_native_journal_record(f.file,ready+pending,activated)==R::rejected_before_write);
     require(append_native_journal_record(INVALID_HANDLE_VALUE,ready,pending)==R::rejected_before_write);
+    // Simulate a torn next append in the disposable fixture only.
+    const std::string before=ready+pending+activated;
+    const std::string next="{\"schema\":1,\"device\":\"p520\",\"project\":\"codebridge\",\"active\":{\"sequence\":62,\"revision\":\""+b+"\"},\"highestAcceptedSequence\":63,\"state\":\"PENDING\",\"candidate\":{\"sequence\":63,\"revision\":\""+a+"\",\"archiveSha256\":\""+std::string(64,'c')+"\",\"manifestSha256\":\""+std::string(64,'d')+"\",\"archiveBytes\":512}}\n";
+    LARGE_INTEGER end{};
+    require(SetFilePointerEx(f.file,end,nullptr,FILE_END)!=FALSE);
+    const auto partial=next.substr(0,next.size()/2);
+    require(WriteFile(f.file,partial.data(),static_cast<DWORD>(partial.size()),&n,nullptr)!=FALSE &&
+        n==partial.size() && FlushFileBuffers(f.file));
+    require(observe_native_journal_crash_bytes(f.file,before,next)==C::exact_partial_record_prefix_only);
+    require(observe_native_journal_crash_bytes(f.file,before,next)==C::exact_partial_record_prefix_only);
     std::cout<<"NATIVE_JOURNAL_APPEND_FLUSH_READBACK=PASS\n";
     return 0;
   }catch(...){
