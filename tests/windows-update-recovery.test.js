@@ -139,6 +139,7 @@ test("accepted native V2 READY requires matching live supervisor pair", () => {
   const native = {
     ...candidate,
     nativePairManifestSha256: "f".repeat(64),
+    nativePairCandidateName: `candidate-${candidate.revision}-A1b2C3`,
   };
   const journal = finishWindowsUpdateJournal(
     reserveWindowsUpdateJournal(baseline, native),
