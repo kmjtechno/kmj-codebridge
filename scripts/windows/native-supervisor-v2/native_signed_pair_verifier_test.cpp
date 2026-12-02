@@ -29,7 +29,13 @@ int main() {
     require(parsed.sequence==61 && parsed.revision==rev);
     require(parsed.supervisor_exe.bytes==93000 && parsed.runtime_archive.bytes==1024);
     require(!parse_canonical_native_pair(bytes(" "+manifest),parsed));
+    // A false parse MUST clear a stale previously successful manifest.
+    require(parsed.sequence==0 && parsed.revision.empty() &&
+            parsed.supervisor_exe.bytes==0);
+    require(parse_canonical_native_pair(bytes(manifest),parsed));
+    require(parsed.sequence==61);
     require(!parse_canonical_native_pair(bytes(manifest+" "),parsed));
+    require(parsed.sequence==0 && parsed.revision.empty());
     require(!parse_canonical_native_pair(bytes(manifest+"\n"),parsed));
     std::string modified=manifest;
     modified.replace(modified.find("\"sequence\":61"),13,"\"sequence\":061");
@@ -47,8 +53,13 @@ int main() {
     // No public key supplied by an RPC caller can forge a trust anchor.
     const std::array<std::uint8_t,32> hostile_key{};
     const std::array<std::uint8_t,64> invalid_signature{};
+    require(parse_canonical_native_pair(bytes(manifest),parsed));
+    require(parsed.sequence==61);
     require(!NativeSignedPairVerifier::verify(bytes(manifest),invalid_signature,
                                               hostile_key,parsed));
+    // A failed signature MUST NOT expose old successfully parsed fields.
+    require(parsed.sequence==0 && parsed.revision.empty() &&
+            parsed.runtime_archive.bytes==0);
     require(!parse_canonical_native_pair(
         bytes(std::string(16385,'A')),parsed));
     std::cout << "NATIVE_CANONICAL_SIGNED_PAIR_NEGATIVE=PASS\n";
