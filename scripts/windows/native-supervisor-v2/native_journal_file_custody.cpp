@@ -1,4 +1,5 @@
 #include "native_journal_file_custody.hpp"
+#include "native_bounded_ace_sid.hpp"
 #include "native_update_root_acl.hpp"
 #include "native_service_install.hpp"
 #include <aclapi.h>
@@ -124,8 +125,8 @@ bool valid_native_journal_file_acl(PSECURITY_DESCRIPTOR sd) noexcept {
       return false;
     auto* ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);
     if(ace->Mask!=FILE_ALL_ACCESS)return false;
-    PSID sid=&ace->SidStart;
-    if(!IsValidSid(sid))return false;
+    PSID sid = nullptr;
+    if (!bounded_native_allow_ace_sid(h, sid)) return false;
     if(EqualSid(sid,admins)) {
       if(seen_admin)return false;
       seen_admin=true;
