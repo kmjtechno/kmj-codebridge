@@ -134,3 +134,67 @@ test("rollback observation keeps the consumed sequence and never grants replay",
     "READY_HEALTH_OBSERVED",
   );
 });
+
+test("accepted native V2 READY requires matching live supervisor pair", () => {
+  const native = {
+    ...candidate,
+    nativePairManifestSha256: "f".repeat(64),
+  };
+  const journal = finishWindowsUpdateJournal(
+    reserveWindowsUpdateJournal(baseline, native),
+    {
+      state: "ACTIVATED",
+      active: native,
+      device: baseline.device,
+      project: baseline.project,
+    },
+  );
+  assert.equal(journal.active.nativePairManifestSha256, "f".repeat(64));
+  const ready = {
+    ...health,
+    nativePairManifestSha256: "f".repeat(64),
+    nativeSupervisorProcessIdentityVerified: true,
+    nativeRuntimeProcessIdentityVerified: true,
+    nativeOwnerControlFileIdentityVerified: true,
+  };
+  assertObservation(journal, ready, "READY_HEALTH_OBSERVED");
+  for (const drift of [
+    { nativePairManifestSha256: "e".repeat(64) },
+    { nativeSupervisorProcessIdentityVerified: false },
+    { nativeRuntimeProcessIdentityVerified: undefined },
+    { nativeOwnerControlFileIdentityVerified: false },
+  ])
+    assertObservation(
+      journal,
+      { ...ready, ...drift },
+      "ACTIVE_NATIVE_PAIR_IDENTITY_UNVERIFIED",
+    );
+});
+
+test("PENDING previous signed pair refuses mismatch despite correct revision", () => {
+  const signedBaseline = {
+    ...baseline,
+    active: { ...baseline.active, nativePairManifestSha256: "f".repeat(64) },
+  };
+  const signedPending = reserveWindowsUpdateJournal(signedBaseline, {
+    ...candidate,
+    nativePairManifestSha256: "e".repeat(64),
+  });
+  const previous = {
+    ...health,
+    ...signedBaseline.active,
+    nativeSupervisorProcessIdentityVerified: true,
+    nativeRuntimeProcessIdentityVerified: true,
+    nativeOwnerControlFileIdentityVerified: true,
+  };
+  assertObservation(
+    signedPending,
+    previous,
+    "PENDING_PREVIOUS_RUNTIME_OBSERVED",
+  );
+  assertObservation(
+    signedPending,
+    { ...previous, nativeRuntimeProcessIdentityVerified: false },
+    "ACTIVE_NATIVE_PAIR_IDENTITY_UNVERIFIED",
+  );
+});
