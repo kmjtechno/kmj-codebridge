@@ -1,0 +1,39 @@
+#pragma once
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include "native_journal_state_machine.hpp"
+#include "native_signed_pair_verifier.hpp"
+#include "native_pair_component_handles.hpp"
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+namespace kmj::supervisor {
+// Pure ledger↔manifest matching. Caller MUST verify a pinned Elite signature
+// separately. A matching candidate cannot mint native install authority.
+bool matching_native_journal_candidate_bytes(
+    const NativeJournalLedgerObservation& journal,
+    const ParsedNativePairManifest& parsed,
+    std::span<const std::uint8_t> exact_manifest_bytes) noexcept;
+
+enum class NativeJournalSignedCandidateResult {
+  matched_signature_and_open_component_bytes_only,
+  no_eligible_pending_candidate,
+  signature_manifest_or_file_mismatch
+};
+
+// Complete read-only signature+pending journal+3 file digest crosscheck.
+// No path opens, journal writes, signing, owner elevation, activation,
+// SCM control, journal lock custody or rollback are provided here.
+// File handles must have been opened by trusted owner code without writes.
+NativeJournalSignedCandidateResult observe_native_signed_pending_candidate(
+    const NativeJournalLedgerObservation& journal,
+    std::span<const std::uint8_t> exact_manifest_bytes,
+    std::span<const std::uint8_t,64> detached_signature,
+    std::span<const std::uint8_t,32> owner_public_key,
+    NativePairOpenHandles component_handles) noexcept;
+}  // namespace kmj::supervisor
+#endif
