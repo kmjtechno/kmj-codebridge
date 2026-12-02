@@ -136,10 +136,23 @@ test("native signed pair digest is durable across PENDING and rollback", () => {
   assert.equal(success.state, "READY");
   assert.equal(success.highestAcceptedSequence, native.sequence);
   assert.equal(success.active.nativePairManifestSha256, "f".repeat(64));
+  assert.throws(
+    () =>
+      reserveWindowsUpdateJournal(success, {
+        ...candidate,
+        sequence: native.sequence + 1,
+        revision: "e".repeat(40),
+      }),
+    /WINDOWS_UPDATE_JOURNAL_INVALID/,
+  );
+  const nextRevision = "e".repeat(40);
   const next = reserveWindowsUpdateJournal(success, {
-    ...candidate,
+    ...native,
     sequence: native.sequence + 1,
-    revision: "e".repeat(40),
+    revision: nextRevision,
+    nativePairManifestSha256: "1".repeat(64),
+    nativePairCandidateName: `candidate-${nextRevision}-A1b2C3`,
+    nativeRuntimeCandidateName: `candidate-${nextRevision}-B2c3D4`,
   });
   assert.equal(next.active.nativePairManifestSha256, "f".repeat(64));
 });
@@ -190,6 +203,11 @@ test("native stage name must bind the signed pair and exact revision", () => {
       nativePairManifestSha256: "f".repeat(64),
       nativePairCandidateName: validName,
       nativeRuntimeCandidateName: validName,
+    },
+    {
+      nativePairManifestSha256: "f".repeat(64),
+      nativePairCandidateName: validName,
+      nativeRuntimeCandidateName: `candidate-${candidate.revision}-a1B2c3`,
     },
   ]) {
     assert.throws(
