@@ -276,6 +276,16 @@ test("signed previous pair drift after rollback resume fails closed", async () =
     nativeRuntimeProcessIdentityVerified: true,
     nativeOwnerControlFileIdentityVerified: true,
   });
+  // Finalization must attest the exact signed *candidate* pair independently
+  // of the restored active pair. Otherwise the fixture is rejected before
+  // resume and never exercises post-resume drift.
+  const finish = adapter.finishPendingRecovery;
+  adapter.finishPendingRecovery = async (...args) => ({
+    ...(await finish(...args)),
+    nativePairManifestSha256: "1".repeat(64),
+    nativePairCandidateName,
+    nativeRuntimeCandidateName,
+  });
   await assert.rejects(
     reconcileWindowsPendingUpdate(adapter),
     /WINDOWS_PENDING_RECOVERY_UNVERIFIED/,
