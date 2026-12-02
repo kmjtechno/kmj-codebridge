@@ -8,7 +8,7 @@ find_package(Threads REQUIRED)
 add_library(kmj_supervisor_core STATIC supervisor_core.cpp)
 target_link_libraries(kmj_supervisor_core PUBLIC Threads::Threads)
 if(WIN32)
-  target_sources(kmj_supervisor_core PRIVATE scm_host.cpp owner_pipe_security.cpp owner_pipe_transport.cpp native_process_identity.cpp native_component_digest.cpp native_pair_component_handles.cpp native_update_root_acl.cpp native_journal_snapshot.cpp native_journal_state_machine.cpp native_journal_file_custody.cpp native_journal_signed_candidate.cpp native_ed25519_verify.cpp native_signed_pair_verifier.cpp third_party/tweetnacl.c)
+  target_sources(kmj_supervisor_core PRIVATE scm_host.cpp owner_pipe_security.cpp owner_pipe_transport.cpp native_process_identity.cpp native_component_digest.cpp native_pair_component_handles.cpp native_update_root_acl.cpp native_journal_snapshot.cpp native_journal_state_machine.cpp native_journal_file_custody.cpp native_update_lock_custody.cpp native_update_directory_lock.cpp native_journal_signed_candidate.cpp native_ed25519_verify.cpp native_signed_pair_verifier.cpp third_party/tweetnacl.c)
   target_compile_definitions(kmj_supervisor_core PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj_supervisor_core PUBLIC Advapi32 Bcrypt)
   # Compile a real fixed-name SCM executable (not just the core library).
@@ -73,6 +73,11 @@ if(WIN32)
   target_link_libraries(kmj_native_journal_signed_candidate_test PRIVATE kmj_supervisor_core)
   add_test(NAME native_signed_pending_journal_binding COMMAND kmj_native_journal_signed_candidate_test)
   set_tests_properties(native_signed_pending_journal_binding PROPERTIES TIMEOUT 20)
+  add_executable(kmj_native_update_lock_custody_test native_update_lock_custody_test.cpp)
+  target_compile_definitions(kmj_native_update_lock_custody_test PRIVATE _WIN32_WINNT=0x0A00)
+  target_link_libraries(kmj_native_update_lock_custody_test PRIVATE kmj_supervisor_core)
+  add_test(NAME native_update_lock_directory_read_only COMMAND kmj_native_update_lock_custody_test)
+  set_tests_properties(native_update_lock_directory_read_only PROPERTIES TIMEOUT 20)
   add_executable(kmj_native_journal_file_custody_test native_journal_file_custody_test.cpp)
   target_compile_definitions(kmj_native_journal_file_custody_test PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj_native_journal_file_custody_test PRIVATE kmj_supervisor_core)
@@ -114,4 +119,17 @@ if(WIN32)
     COMMAND ${CMAKE_COMMAND} -DENTRY_EXE=$<TARGET_FILE:kmj-supervisor-v2>
     -P ${CMAKE_CURRENT_SOURCE_DIR}/native_service_entry_test.cmake)
   set_tests_properties(native_service_rejects_interactive PROPERTIES TIMEOUT 20)
+endif()
+
+if(WIN32)
+  # Separate compilation exposes the disposable path ONLY to this executable.
+  # The production library has no caller-supplied path or test entrypoint.
+  add_executable(kmj_native_update_directory_lock_test
+    native_update_directory_lock_test.cpp native_update_directory_lock.cpp)
+  target_compile_definitions(kmj_native_update_directory_lock_test PRIVATE
+    _WIN32_WINNT=0x0A00 KMJ_NATIVE_LOCK_DISPOSABLE_TEST)
+  target_link_libraries(kmj_native_update_directory_lock_test PRIVATE kmj_supervisor_core)
+  add_test(NAME native_exclusive_directory_lock_crash
+    COMMAND kmj_native_update_directory_lock_test)
+  set_tests_properties(native_exclusive_directory_lock_crash PROPERTIES TIMEOUT 30)
 endif()
