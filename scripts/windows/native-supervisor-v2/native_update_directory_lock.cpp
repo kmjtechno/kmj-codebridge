@@ -152,8 +152,11 @@ NativeJournalAppendResult NativeUpdateDirectoryLock::append_protected_journal(
   struct JournalHandle {
     HANDLE h=INVALID_HANDLE_VALUE;
     ~JournalHandle(){close();}
-    void close() noexcept {
-      if(h!=INVALID_HANDLE_VALUE){CloseHandle(h);h=INVALID_HANDLE_VALUE;}
+    bool close() noexcept {
+      if(h==INVALID_HANDLE_VALUE)return true;
+      const bool ok=CloseHandle(h)!=FALSE;
+      h=INVALID_HANDLE_VALUE;
+      return ok;
     }
   } journal;
   bool entered_append=false;
@@ -207,6 +210,8 @@ NativeJournalAppendResult NativeUpdateDirectoryLock::append_protected_journal(
     if(result==R::recovery_required)return uncertain();
     if(result==R::flushed_readback_matches &&
         (!journal_trusted() || !lock_trusted()))return uncertain();
+    if(result==R::flushed_readback_matches && !journal.close())
+      return uncertain();
     return result;
   } catch (...) {
     return entered_append?uncertain():R::rejected_before_write;
