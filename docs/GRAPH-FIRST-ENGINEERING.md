@@ -14,6 +14,11 @@ of either project.
   Edges are lexical hints from bounded single lines, not a full AST or
   runtime call graph. Context packs keep changed files first, then direct
   dependency neighbors of strong query matches before unrelated files.
+  Graph-guided maps select up to eight direct neighbors from the already
+  scanned candidate set, even if they were below the initial map cutoff.
+  Unique extensionless JS/TS imports and directory index files are lexical
+  hints; competing visible candidates are not guessed. Unscanned files,
+  aliases, compiler resolution and dynamic calls remain outside coverage.
 - A bounded per-project memory cache reuses derived graph metadata only
   after current policy-checked reads and exact content hashes. It stores
   no source text or disk state. Metadata is capped at 1,000 entries and

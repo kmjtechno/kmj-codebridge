@@ -136,18 +136,92 @@ export function relativeDependencyHints(content, language) {
   return [...hints];
 }
 
-export function buildRelativeDependencyGraph(files) {
+// Resolution is a lexical hint over the current policy-visible candidate
+// set only. No filesystem probes, package loading, or compiler execution.
+const JS_EXTENSIONS = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"];
+
+function dependencyResolver(candidates) {
+  const visible = new Set(candidates.map((file) => file.path));
+  return (file, hint) => {
+    const target = path.posix.normalize(
+      path.posix.join(path.posix.dirname(file.path), hint),
+    );
+    if (visible.has(target)) return target;
+    if (
+      !["javascript", "typescript"].includes(file.language) ||
+      path.posix.extname(target)
+    )
+      return null;
+    // Do not guess between competing extensionless module candidates.
+    let match = null;
+    for (const ext of JS_EXTENSIONS) {
+      for (const candidate of [target + ext, target + "/index" + ext]) {
+        if (!visible.has(candidate)) continue;
+        if (match !== null) return null;
+        match = candidate;
+      }
+    }
+    return match;
+  };
+}
+
+// Rank a few strong query matches first, then their direct dependencies and
+// importers from the already scanned candidate set, not only the top-N files.
+// Without a strong match, preserve the existing map order exactly.
+export function selectGraphFiles(candidates, query, maxFiles) {
+  if (!query) return candidates.slice(0, maxFiles);
+  const anchors = candidates
+    .filter(
+      (file) =>
+        file.path.toLowerCase().includes(query) ||
+        file.symbols.some((symbol) =>
+          symbol.name.toLowerCase().includes(query),
+        ),
+    )
+    .slice(0, Math.min(4, maxFiles));
+  if (!anchors.length) return candidates.slice(0, maxFiles);
+  const anchorPaths = new Set(anchors.map((file) => file.path));
+  const adjacent = new Set();
+  const resolve = dependencyResolver(candidates);
+  for (const file of candidates) {
+    for (const hint of file.dependencyHints) {
+      const target = resolve(file, hint);
+      if (!target || target === file.path) continue;
+      if (anchorPaths.has(file.path)) adjacent.add(target);
+      if (anchorPaths.has(target)) adjacent.add(file.path);
+    }
+  }
+  const selected = new Map(anchors.map((file) => [file.path, file]));
+  let neighbors = 0;
+  for (const file of candidates) {
+    if (selected.size >= maxFiles || neighbors >= 8) break;
+    if (!adjacent.has(file.path) || selected.has(file.path)) continue;
+    selected.set(file.path, file);
+    neighbors++;
+  }
+  for (const file of candidates) {
+    if (selected.size >= maxFiles) break;
+    selected.set(file.path, file);
+  }
+  return [...selected.values()];
+}
+
+export function buildRelativeDependencyGraph(files, candidates = files) {
   const visible = new Set(files.map((file) => file.path));
+  const resolve = dependencyResolver(candidates);
   const edges = [];
   let truncated = false;
   for (const file of files) {
     const targets = new Set();
     if (file.dependencyHints.length === 32) truncated = true;
     for (const hint of file.dependencyHints) {
-      const target = path.posix.normalize(
-        path.posix.join(path.posix.dirname(file.path), hint),
-      );
-      if (target === file.path || !visible.has(target) || targets.has(target))
+      const target = resolve(file, hint);
+      if (
+        !target ||
+        target === file.path ||
+        !visible.has(target) ||
+        targets.has(target)
+      )
         continue;
       if (edges.length === 64) {
         truncated = true;
@@ -162,8 +236,9 @@ export function buildRelativeDependencyGraph(files) {
     }
   }
   return {
-    adapter: "bounded-relative-dependency-hints-v1",
+    adapter: "bounded-relative-dependency-hints-v2",
     scope: "selected_files_only",
+    resolutionScope: "scanned_candidates_only",
     verifiedRuntimeCalls: false,
     edges,
     truncated,

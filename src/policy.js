@@ -9,6 +9,7 @@ import {
   findIdentifierLocations,
   languageForExtension,
   REPO_INTELLIGENCE_ADAPTER,
+  selectGraphFiles,
 } from "./repo-intelligence.js";
 export const MAX_FILE_BYTES = 262144;
 export const MAX_LARGE_EDIT_BYTES = 2 * 1024 * 1024;
@@ -1255,8 +1256,8 @@ export class ProjectFiles {
     candidates.sort(
       (a, b) => b.score - a.score || a.path.localeCompare(b.path),
     );
-    const selected = candidates.slice(0, maxFiles);
-    const dependencyGraph = buildRelativeDependencyGraph(selected);
+    const selected = selectGraphFiles(candidates, q, maxFiles);
+    const dependencyGraph = buildRelativeDependencyGraph(selected, candidates);
     return {
       query,
       files: selected.map(({ score, dependencyHints, ...file }) => file),
