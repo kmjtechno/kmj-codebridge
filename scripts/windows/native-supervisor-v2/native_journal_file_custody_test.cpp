@@ -11,7 +11,8 @@ void require(bool ok) {
 }
 enum class Variant {
   valid, inherited_valid, duplicate_admin, extra_world,
-  missing_system, wrong_mask, owner_world, deny, inherit_only
+  missing_system, wrong_mask, owner_world, deny, inherit_only,
+  truncated_sid, oversized_sid_count
 };
 bool fixture(Variant v) {
   BYTE admins[SECURITY_MAX_SID_SIZE]{},system[SECURITY_MAX_SID_SIZE]{};
@@ -37,6 +38,22 @@ bool fixture(Variant v) {
   }
   if(v==Variant::extra_world)
     require(AddAccessAllowedAceEx(acl,ACL_REVISION,0,FILE_ALL_ACCESS,world));
+  // Simulate corruption of the FIRST ordinary ACE after constructing
+  // the descriptor. The second ACE and descriptor remain disposable
+  // in-memory fixtures; never touch the actual machine DACL.
+  if(v==Variant::truncated_sid ||
+     v==Variant::oversized_sid_count) {
+    void* raw=nullptr;
+    require(GetAce(acl,0,&raw) && raw);
+    auto* ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);
+    if(v==Variant::truncated_sid)
+      ace->Header.AceSize=static_cast<WORD>(
+          offsetof(ACCESS_ALLOWED_ACE,SidStart)+8);
+    else {
+      auto* sid=reinterpret_cast<BYTE*>(&ace->SidStart);
+      sid[1]=SID_MAX_SUB_AUTHORITIES;
+    }
+  }
   SECURITY_DESCRIPTOR sd{};
   require(InitializeSecurityDescriptor(&sd,SECURITY_DESCRIPTOR_REVISION));
   require(SetSecurityDescriptorOwner(&sd,v==Variant::owner_world ?
@@ -52,7 +69,8 @@ int main() {
     require(fixture(Variant::inherited_valid));
     for(const Variant v: {Variant::duplicate_admin,Variant::extra_world,
         Variant::missing_system,Variant::wrong_mask,
-        Variant::owner_world,Variant::deny,Variant::inherit_only})
+        Variant::owner_world,Variant::deny,Variant::inherit_only,
+        Variant::truncated_sid,Variant::oversized_sid_count})
       require(!fixture(v));
     // Test constructs memory descriptors ONLY; it never reads/chmods
     // the real protected journal, opens SCM, or installs a release.

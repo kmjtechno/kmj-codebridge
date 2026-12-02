@@ -18,6 +18,14 @@ struct NativeJournalLedgerObservation {
   NativeJournalState state = NativeJournalState::ready;
   std::uint64_t active_sequence = 0;
   std::uint64_t highest_accepted_sequence = 0;
+  // Exact candidate identity is copied from the last pending/rollback
+  // canonical record, never reconstructed from a filename or latest feed.
+  // All candidate fields stay empty/zero for a READY journal.
+  std::uint64_t candidate_sequence = 0;
+  std::string candidate_revision;
+  std::string candidate_archive_sha256;
+  std::string candidate_manifest_sha256;
+  std::uint64_t candidate_archive_bytes = 0;
   std::uint32_t records = 0;
   std::string device;
   std::string project;

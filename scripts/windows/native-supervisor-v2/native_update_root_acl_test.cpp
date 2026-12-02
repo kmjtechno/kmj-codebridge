@@ -13,6 +13,7 @@ void require(bool ok) {
 enum class Variant {
   valid, unprotected, extra_world, duplicate_admin,
   missing_system, wrong_mask, wrong_flags, denied_ace, world_owner,
+  truncated_sid, oversized_sid_count,
 };
 bool validate(Variant variant) {
   BYTE admins[SECURITY_MAX_SID_SIZE]{},system[SECURITY_MAX_SID_SIZE]{};
@@ -38,6 +39,22 @@ bool validate(Variant variant) {
     require(AddAccessAllowedAceEx(acl,ACL_REVISION,inherited,FILE_ALL_ACCESS,second));
   if(variant==Variant::extra_world)
     require(AddAccessAllowedAceEx(acl,ACL_REVISION,inherited,FILE_ALL_ACCESS,world));
+  // Simulate corruption of the FIRST ordinary ACE after constructing
+  // the descriptor. The second ACE and descriptor remain disposable
+  // in-memory fixtures; never touch the actual machine DACL.
+  if(variant==Variant::truncated_sid ||
+     variant==Variant::oversized_sid_count) {
+    void* raw=nullptr;
+    require(GetAce(acl,0,&raw) && raw);
+    auto* ace=static_cast<ACCESS_ALLOWED_ACE*>(raw);
+    if(variant==Variant::truncated_sid)
+      ace->Header.AceSize=static_cast<WORD>(
+          offsetof(ACCESS_ALLOWED_ACE,SidStart)+8);
+    else {
+      auto* sid=reinterpret_cast<BYTE*>(&ace->SidStart);
+      sid[1]=SID_MAX_SUB_AUTHORITIES;
+    }
+  }
   SECURITY_DESCRIPTOR descriptor{};
   require(InitializeSecurityDescriptor(&descriptor,SECURITY_DESCRIPTOR_REVISION));
   require(SetSecurityDescriptorOwner(&descriptor,
@@ -58,7 +75,8 @@ int main() {
         Variant::unprotected, Variant::extra_world,
         Variant::duplicate_admin, Variant::missing_system,
         Variant::wrong_mask, Variant::wrong_flags,
-        Variant::denied_ace, Variant::world_owner})
+        Variant::denied_ace, Variant::world_owner,
+        Variant::truncated_sid,Variant::oversized_sid_count})
       require(!validate(variant));
     // No test may inspect, create, chmod or mutate the real Program Files
     // state root. Only in-memory WinAPI security descriptors are exercised.
