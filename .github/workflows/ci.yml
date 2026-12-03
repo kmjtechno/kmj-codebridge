@@ -241,6 +241,87 @@ jobs:
           path: dist/runtime/
           if-no-files-found: error
           retention-days: 14
+      # A separate main-only handoff, AFTER every Windows verification step.
+      # Review artifacts remain explicitly non-signable. An Elite operator
+      # must independently verify the run, protected main and exact bytes.
+      - name: Prepare exact-main unsigned native release candidate
+        if: matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA -or
+              $actual -cnotmatch '\A[a-f0-9]{40}\z') {
+            throw 'NATIVE_MAIN_CANDIDATE_SOURCE_UNVERIFIED'
+          }
+          $source = Join-Path $env:RUNNER_TEMP 'kmj-native-v2-unsigned-review'
+          $review = Get-Content -LiteralPath (Join-Path $source 'UNSIGNED-CI-REVIEW.json') -Raw | ConvertFrom-Json
+          if ($review.schema -cne 'kmj-native-v2-ci-review-v1' -or
+              $review.sourceType -cne 'PUSH_SOURCE_TEST_ONLY' -or
+              $review.checkoutSha -cne $actual -or
+              $review.pullRequestHeadSha -or
+              $review.platform -cne 'win32-x64' -or
+              $review.signed -ne $false -or
+              $review.eligibleForSigning -ne $false -or
+              @($review.components).Count -ne 2) {
+            throw 'NATIVE_MAIN_CANDIDATE_REVIEW_MISMATCH'
+          }
+          $target = Join-Path $env:RUNNER_TEMP 'kmj-native-v2-main-candidate'
+          if (Test-Path -LiteralPath $target) { throw 'NATIVE_MAIN_CANDIDATE_EXISTS' }
+          New-Item -ItemType Directory -Path $target | Out-Null
+          $inventory = @()
+          foreach ($name in @('kmj-supervisor-v2.exe', 'kmj-supervisorctl.exe')) {
+            $entry = @($review.components | Where-Object { $_.name -ceq $name })
+            if ($entry.Count -ne 1 -or $entry[0].sha256 -cnotmatch '\A[a-f0-9]{64}\z') {
+              throw 'NATIVE_MAIN_CANDIDATE_INVENTORY_MISMATCH'
+            }
+            $file = Get-Item -LiteralPath (Join-Path $source $name)
+            if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $file.Length -lt 1 -or $file.Length -gt 1048576 -or
+                $file.Length -ne $entry[0].bytes) {
+              throw 'NATIVE_MAIN_CANDIDATE_FILE_MISMATCH'
+            }
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -cne $entry[0].sha256) { throw 'NATIVE_MAIN_CANDIDATE_HASH_MISMATCH' }
+            $destination = Join-Path $target $name
+            Copy-Item -LiteralPath $file.FullName -Destination $destination
+            if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash) {
+              throw 'NATIVE_MAIN_CANDIDATE_COPY_MISMATCH'
+            }
+            $inventory += [ordered]@{ name = $name; bytes = $file.Length; sha256 = $hash }
+          }
+          if ($inventory[0].sha256 -ceq $inventory[1].sha256) {
+            throw 'NATIVE_MAIN_CANDIDATE_ROLE_COLLISION'
+          }
+          $receipt = [ordered]@{
+            schema = 'kmj-native-v2-main-candidate-v1'
+            repository = 'kmjtechno/kmj-codebridge'
+            sourceRef = 'refs/heads/main'
+            checkoutSha = $actual
+            runId = $env:CI_RUN_ID
+            runAttempt = $env:CI_RUN_ATTEMPT
+            platform = 'win32-x64'
+            signed = $false
+            ownerApproved = $false
+            eligibleForSigning = $false
+            installationAuthorized = $false
+            activationVerified = $false
+            components = $inventory
+          }
+          $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $target 'NATIVE-MAIN-CANDIDATE.json') -Encoding utf8
+          Write-Output 'NATIVE_MAIN_CANDIDATE=UNSIGNED_AWAITING_ELITE_ADMISSION'
+      - name: Upload exact-main unsigned native candidate
+        if: matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kmj-native-v2-main-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/kmj-native-v2-main-candidate/
+          if-no-files-found: error
+          retention-days: 14
   # CLIENTS: one MCP contract for every AI client, plus per-client packaging.
   # Deterministic protocol tests; no paid AI API calls.
   clients:
