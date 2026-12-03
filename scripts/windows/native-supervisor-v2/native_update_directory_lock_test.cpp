@@ -101,6 +101,8 @@ void exercise_journal_lifetime() {
     require(!lock->read_protected_ready_journal(observed,observed_ledger));
     require(observed.empty() && observed_ledger.active_sequence==0);
     require(read_ready() && observed==ready);
+    const std::array<std::uint8_t,32> invalid_active_key{};
+    require(!lock->observe_installed_active_pair(invalid_active_key));
     auto append=[&](std::string_view before,std::string_view row) {
       return NativeUpdateDirectoryLockTestAccess::append_disposable(
           *lock,f.root,before,row);
