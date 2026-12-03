@@ -83,7 +83,7 @@ void exercise_journal_lifetime() {
   const auto ready=prefix+"61,\"state\":\"READY\"}\n";
   const auto pending=prefix+"62,\"state\":\"PENDING\",\"candidate\":{\"sequence\":62,\"revision\":\""+b+"\",\"archiveSha256\":\""+std::string(64,'c')+"\",\"manifestSha256\":\""+std::string(64,'d')+"\",\"archiveBytes\":512}}\n";
   const auto terminal="{\"schema\":1,\"device\":\"p520\",\"project\":\"codebridge\",\"active\":{\"sequence\":62,\"revision\":\""+b+"\"},\"highestAcceptedSequence\":62,\"state\":\"READY\"}\n";
-  for(int mode=0;mode<4;++mode) {
+  for(int mode=0;mode<5;++mode) {
     Fixture f;
     make_journal(f.root,ready);
     auto lock=NativeUpdateDirectoryLockTestAccess::acquire_disposable(f.root);
@@ -123,6 +123,27 @@ void exercise_journal_lifetime() {
         candidate,unknown_key,"{}","bad"));
     require(!lock->stage_owner_signed_reservation(ready,"p520","codebridge",
         candidate,unknown_key,"{}",std::string(86,'A')));
+    if(mode==4) {
+      NativeUpdateDirectoryLockTestAccess::poison_disposable(*lock);
+      require(lock->observe_signed_reservation(ready,"p520","codebridge",
+          candidate,unknown_key)==S::no_eligible_pending_candidate);
+      require(append(ready,pending)==R::rejected_before_write);
+      require(!lock->release());
+      lock.reset();
+      require(!NativeUpdateDirectoryLockTestAccess::acquire_disposable(f.root));
+      // Prove the rejected write preserved the original exact journal bytes.
+      HANDLE h=CreateFileW((f.root+L"\\update-journal.jsonl").c_str(),
+          GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+      require(h!=INVALID_HANDLE_VALUE);
+      std::string bytes(ready.size()+1,'\0');
+      DWORD n=0;
+      const bool read=ReadFile(h,bytes.data(),static_cast<DWORD>(bytes.size()),&n,nullptr)!=FALSE;
+      const bool closed=CloseHandle(h)!=FALSE;
+      require(read && closed && n==ready.size());
+      bytes.resize(n);
+      require(bytes==ready);
+      continue;
+    }
     require(append(ready,pending)==R::flushed_readback_matches);
     require(lock->observe_signed_reservation(ready,"p520","codebridge",
         candidate,unknown_key)==S::no_eligible_pending_candidate);
