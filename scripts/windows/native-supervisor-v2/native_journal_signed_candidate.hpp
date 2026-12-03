@@ -24,6 +24,14 @@ bool matching_native_journal_candidate_bytes(
     const ParsedNativePairManifest& parsed,
     std::span<const std::uint8_t> exact_manifest_bytes) noexcept;
 
+// Bind the verified predecessor/current native pair to the exact READY
+// journal identity before any candidate mutation. This is data matching
+// only: the caller still needs a pinned signature and protected custody.
+bool matching_native_journal_active_bytes(
+    const NativeJournalLedgerObservation& journal,
+    const ParsedNativePairManifest& parsed,
+    std::span<const std::uint8_t> exact_manifest_bytes) noexcept;
+
 enum class NativeJournalSignedCandidateResult {
   matched_signature_and_open_component_bytes_only,
   no_eligible_pending_candidate,
