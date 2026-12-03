@@ -46,9 +46,13 @@ function fixture(t, initial = genesis) {
   );
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const file = path.join(root, "update-journal.jsonl");
-  fs.writeFileSync(file, JSON.stringify(parseWindowsUpdateJournal(initial)) + "\n", {
-    flag: "wx",
-  });
+  fs.writeFileSync(
+    file,
+    JSON.stringify(parseWindowsUpdateJournal(initial)) + "\n",
+    {
+      flag: "wx",
+    },
+  );
   return { root, file };
 }
 
@@ -145,11 +149,13 @@ test("malformed, incomplete and replayed genesis never establish active native c
       ...genesis,
       nativeBootstrap: {
         ...native,
-        nativeRuntimeCandidateName:
-          "candidate-" + revision + "-aBC123",
+        nativeRuntimeCandidateName: "candidate-" + revision + "-aBC123",
       },
     },
-    { ...genesis, nativeBootstrap: { ...native, nativePairCandidateName: undefined } },
+    {
+      ...genesis,
+      nativeBootstrap: { ...native, nativePairCandidateName: undefined },
+    },
   ];
   for (const row of bad.slice(1)) {
     assert.throws(
@@ -159,10 +165,10 @@ test("malformed, incomplete and replayed genesis never establish active native c
   }
   const { root, file } = fixture(t);
   const before = fs.readFileSync(file);
-  fs.appendFileSync(file, JSON.stringify(parseWindowsUpdateJournal(genesis)) + "\n");
-  assert.throws(() => readWindowsNativeRetainedIdentities(root));
-  assert.deepEqual(
-    fs.readFileSync(file),
-    Buffer.concat([before, before]),
+  fs.appendFileSync(
+    file,
+    JSON.stringify(parseWindowsUpdateJournal(genesis)) + "\n",
   );
+  assert.throws(() => readWindowsNativeRetainedIdentities(root));
+  assert.deepEqual(fs.readFileSync(file), Buffer.concat([before, before]));
 });

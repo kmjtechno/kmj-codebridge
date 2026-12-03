@@ -29,8 +29,14 @@ test("initial native journal proposal binds both signed slots and exact feed ide
   const line = JSON.parse(first.bytes.toString("utf8"));
   assert.equal(line.state, "READY");
   assert.equal(line.highestAcceptedSequence, 62);
-  assert.equal(line.nativeBootstrap.nativePairCandidateName, stages.nativePairCandidateName);
-  assert.equal(line.nativeBootstrap.nativeRuntimeCandidateName, stages.nativeRuntimeCandidateName);
+  assert.equal(
+    line.nativeBootstrap.nativePairCandidateName,
+    stages.nativePairCandidateName,
+  );
+  assert.equal(
+    line.nativeBootstrap.nativeRuntimeCandidateName,
+    stages.nativeRuntimeCandidateName,
+  );
   assert.equal(line.nativeBootstrap.manifestSha256, release.manifestSha256);
   assert.equal(first.signatureVerified, false);
   assert.equal(first.journalWritten, false);
@@ -42,9 +48,27 @@ test("wrong scope, missing source, aliased stages and oversized archive cannot b
     [scope, { ...release, sequence: 0 }, stages],
     [scope, { ...release, bytes: 64 * 1024 * 1024 + 1 }, stages],
     [{ ...scope, device: "../p520" }, release, stages],
-    [scope, release, { ...stages, nativeRuntimeCandidateName: stages.nativePairCandidateName }],
-    [scope, release, { ...stages, nativeRuntimeCandidateName: "candidate-" + revision + "-aBC123" }],
-    [scope, release, { ...stages, nativePairCandidateName: "candidate-" + "f".repeat(40) + "-Abc123" }],
+    [
+      scope,
+      release,
+      { ...stages, nativeRuntimeCandidateName: stages.nativePairCandidateName },
+    ],
+    [
+      scope,
+      release,
+      {
+        ...stages,
+        nativeRuntimeCandidateName: "candidate-" + revision + "-aBC123",
+      },
+    ],
+    [
+      scope,
+      release,
+      {
+        ...stages,
+        nativePairCandidateName: "candidate-" + "f".repeat(40) + "-Abc123",
+      },
+    ],
   ];
   for (const [testScope, testRelease, testStages] of bad) {
     assert.throws(
@@ -65,9 +89,20 @@ test("missing Elite-signed runtime, native pair or owner grant refuses bootstrap
     () =>
       prepareWindowsNativeFirstInstallJournal({
         scope,
-        releaseEvidence: { rawManifest: Buffer.from("{}"), detachedSignature: "a".repeat(86) },
-        pairEvidence: { rawManifest: Buffer.from("{}"), detachedSignature: "a".repeat(86), artifacts: {} },
-        ownerEvidence: { rawGrant: Buffer.from("{}"), detachedSignature: "a".repeat(86), expected: {} },
+        releaseEvidence: {
+          rawManifest: Buffer.from("{}"),
+          detachedSignature: "a".repeat(86),
+        },
+        pairEvidence: {
+          rawManifest: Buffer.from("{}"),
+          detachedSignature: "a".repeat(86),
+          artifacts: {},
+        },
+        ownerEvidence: {
+          rawGrant: Buffer.from("{}"),
+          detachedSignature: "a".repeat(86),
+          expected: {},
+        },
         stages,
         trustedPublicKeyPem: "not-a-key",
         now: 1796290000,
