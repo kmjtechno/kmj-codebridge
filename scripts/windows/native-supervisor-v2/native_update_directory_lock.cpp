@@ -545,6 +545,20 @@ NativeJournalAppendResult NativeUpdateDirectoryLock::append_journal_under_lock(
     if(!validate_native_journal_canonical_state(combined,next) ||
        next.records!=prior.records+1)
       return R::rejected_before_write;
+    // Defense in depth at the actual storage boundary, including legacy
+    // runtime-only rows. A valid PENDING record alone is not enough:
+    // reserve enough space/records for either terminal outcome BEFORE
+    // changing the durable monotonic sequence or closing the job gate.
+    if(prior.state==NativeJournalState::ready) {
+      std::string terminal;
+      if(!plan_native_journal_finalization(combined,
+            NativeJournalFinalization::activated,prior.device,prior.project,
+            next.candidate_sequence,next.candidate_revision,terminal) ||
+         !plan_native_journal_finalization(combined,
+            NativeJournalFinalization::rolled_back,prior.device,prior.project,
+            prior.active_sequence,prior.active_revision,terminal))
+        return R::rejected_before_write;
+    }
     const auto lock_path=root+L"\\update-transaction.lock";
     const auto journal_path=root+L"\\update-journal.jsonl";
     const auto lock_trusted=[&]() {
