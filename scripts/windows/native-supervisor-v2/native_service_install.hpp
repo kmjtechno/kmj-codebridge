@@ -91,6 +91,12 @@ std::wstring native_image_path_from_known_program_files(
 bool valid_native_service_image_acl(
     PSECURITY_DESCRIPTOR descriptor, bool directory) noexcept;
 
+// Read-only installed supervisor/control bytes against an independently
+// verified signed manifest. Fixed Program Files location, held handles,
+// exact ACL and SHA-256. Not executing process or activation evidence.
+bool observe_installed_native_pair_bytes(
+    const ParsedNativePairManifest& manifest) noexcept;
+
 // Read-only comparison against actual non-impersonating elevated interactive
 // TokenUser. The claimed SID MUST already be independently Elite-admitted.
 bool matches_elevated_native_owner_token(std::wstring_view enrolled) noexcept;
