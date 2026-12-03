@@ -220,7 +220,8 @@ async function issue() {
   // Reuse the existing protected signer key location; never copy a key,
   // accept a caller path, or interpret stable auto-sign as grant consent.
   const home = os.homedir();
-  if (home === "/" || home === "/root" || home !== os.userInfo().homedir) fail();
+  if (home === "/" || home === "/root" || home !== os.userInfo().homedir)
+    fail();
   const policyPath = home + "/.config/kmj-codebridge/auto-sign-policy.json";
   const policyBytes = readProtected(policyPath, uid, 8192, true);
   const policy = JSON.parse(policyBytes.toString("utf8"));
@@ -267,8 +268,9 @@ async function issue() {
   }
   if (
     privateKey.asymmetricKeyType !== "ed25519" ||
-    sha256(createPublicKey(privateKey).export({ type: "spki", format: "der" })) !==
-      PIN
+    sha256(
+      createPublicKey(privateKey).export({ type: "spki", format: "der" }),
+    ) !== PIN
   )
     fail();
   const signature = sign(null, grant, privateKey).toString("base64url");
