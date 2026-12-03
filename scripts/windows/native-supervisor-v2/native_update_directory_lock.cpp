@@ -516,6 +516,28 @@ bool NativeUpdateDirectoryLock::stage_owner_signed_reservation(
   } catch (...) {return reject();}
 }
 
+bool NativeUpdateDirectoryLock::observe_signed_initial_stage(
+    std::string_view device,std::string_view project,
+    const NativeJournalReservationCandidate& candidate,
+    std::span<const std::uint8_t,32> owner_public_key) noexcept {
+  clear_stage_custody();
+  try {
+    if(!owned_ || !release_ok_ || journal_started_ || journal_terminal_)
+      return false;
+    std::string genesis;
+    NativeJournalLedgerObservation ledger{};
+    return plan_native_journal_initial_ready(
+          device,project,candidate,genesis) &&
+        validate_native_journal_canonical_state(genesis,ledger) &&
+        ledger.state==NativeJournalState::ready && ledger.records==1 &&
+        observe_signed_stage_for_ledger("",ledger,owner_public_key)==
+          NativeJournalSignedCandidateResult::matched_signature_and_open_component_bytes_only;
+  } catch (...) {
+    clear_stage_custody();
+    return false;
+  }
+}
+
 NativeJournalSignedCandidateResult
 NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     std::string_view expected_disk_journal,
@@ -523,10 +545,14 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     std::span<const std::uint8_t,32> owner_public_key) noexcept {
   using R=NativeJournalSignedCandidateResult;
   try {
-    if(!owned_ || !release_ok_ || expected_disk_journal.empty() ||
-       !ledger.canonical_state_transitions_verified ||
-       ledger.state!=NativeJournalState::pending ||
-       ledger.candidate_native_pair_slot.empty())
+    const bool first_install=expected_disk_journal.empty();
+    if(!owned_ || !release_ok_ || !ledger.canonical_state_transitions_verified ||
+       (first_install ?
+          (ledger.state!=NativeJournalState::ready || ledger.records!=1 ||
+           ledger.active_native_pair_slot.empty() ||
+           ledger.active_native_runtime_slot.empty()) :
+          (ledger.state!=NativeJournalState::pending ||
+           ledger.candidate_native_pair_slot.empty())))
       return R::no_eligible_pending_candidate;
     constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
     std::wstring root=fixed_native_service_image_path();
@@ -545,12 +571,14 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     const DWORD volume=root_info.dwVolumeSerialNumber;
     const auto journal_path=root+L"\\update-journal.jsonl";
     const auto stages_path=root+L"\\stages";
+    const auto& pair_slot=first_install ?
+        ledger.active_native_pair_slot : ledger.candidate_native_pair_slot;
+    const auto& runtime_slot=first_install ?
+        ledger.active_native_runtime_slot : ledger.candidate_native_runtime_slot;
     const auto slot_path=stages_path+L"\\"+std::wstring(
-        ledger.candidate_native_pair_slot.begin(),
-        ledger.candidate_native_pair_slot.end());
+        pair_slot.begin(),pair_slot.end());
     const auto runtime_slot_path=stages_path+L"\\"+std::wstring(
-        ledger.candidate_native_runtime_slot.begin(),
-        ledger.candidate_native_runtime_slot.end());
+        runtime_slot.begin(),runtime_slot.end());
     const auto open=[&](StageHandle& handle,const std::wstring& name,
                         bool directory) {
       handle.h=CreateFileW(name.c_str(),
@@ -567,7 +595,16 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     const auto control_path=slot_path+L"\\kmj-supervisorctl.exe";
     const auto release_path=slot_path+L"\\release-manifest.json";
     const auto release_sig_path=slot_path+L"\\release-manifest.sig";
-    if(!open(journal,journal_path,false) || !open(stages,stages_path,true) ||
+    if(first_install) {
+      // A symlink, directory, unreadable path or existing file at the
+      // canonical location is NOT a new installation. Never overwrite it.
+      if(GetFileAttributesW(journal_path.c_str())!=INVALID_FILE_ATTRIBUTES ||
+         GetLastError()!=ERROR_FILE_NOT_FOUND)
+        return R::signature_manifest_or_file_mismatch;
+    } else if(!open(journal,journal_path,false)) {
+      return R::signature_manifest_or_file_mismatch;
+    }
+    if(!open(stages,stages_path,true) ||
        !open(slot,slot_path,true) || !open(runtime_slot,runtime_slot_path,true) ||
        !open(manifest,manifest_path,false) ||
        !open(signature,signature_path,false) ||
@@ -586,8 +623,9 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
       return R::signature_manifest_or_file_mismatch;
     std::string journal_bytes,raw,encoded;
     std::array<std::uint8_t,64> sig{};
-    if(!read_stage_small(journal.h,1024*1024,journal_bytes) ||
-       journal_bytes!=expected_disk_journal ||
+    if((!first_install &&
+        (!read_stage_small(journal.h,1024*1024,journal_bytes) ||
+         journal_bytes!=expected_disk_journal)) ||
        !read_stage_small(manifest.h,16384,raw) ||
        !read_stage_small(signature.h,86,encoded) ||
        !decode_native_pair_signature(encoded,sig))
@@ -599,18 +637,37 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
        !read_stage_small(release_manifest.h,65536,release_raw) ||
        !read_stage_small(release_signature.h,86,release_encoded) ||
        !observe_native_retained_runtime_manifest(
-          ledger.candidate_manifest_sha256,
+          first_install ? ledger.active_runtime_manifest_sha256 :
+              ledger.candidate_manifest_sha256,
           {reinterpret_cast<const std::uint8_t*>(release_raw.data()),release_raw.size()},
           release_encoded,owner_public_key,parsed_pair))
       return R::signature_manifest_or_file_mismatch;
-    const auto observed=observe_native_signed_pending_candidate(ledger,
+    // Only a canonical first READY can create this local comparison view.
+    // The stage signatures MUST still match every proposed native digest.
+    NativeJournalLedgerObservation pending_proof=ledger;
+    if(first_install) {
+      pending_proof.state=NativeJournalState::pending;
+      pending_proof.candidate_sequence=ledger.active_sequence;
+      pending_proof.candidate_revision=ledger.active_revision;
+      pending_proof.candidate_native_pair_manifest_sha256=
+          ledger.active_native_pair_manifest_sha256;
+      pending_proof.candidate_archive_sha256=ledger.active_archive_sha256;
+      pending_proof.candidate_manifest_sha256=ledger.active_runtime_manifest_sha256;
+      pending_proof.candidate_archive_bytes=ledger.active_archive_bytes;
+      pending_proof.candidate_native_pair_slot=ledger.active_native_pair_slot;
+      pending_proof.candidate_native_runtime_slot=ledger.active_native_runtime_slot;
+    }
+    const auto observed=observe_native_signed_pending_candidate(pending_proof,
         {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
         sig,owner_public_key,{archive.h,supervisor.h,control.h});
     // Recheck the actual held objects and exact journal after hashing; no
     // path re-open or filename-only evidence is accepted as custody.
     if(observed!=R::matched_signature_and_open_component_bytes_only ||
        !trusted_lock() ||
-       !stage_object_trusted(journal.h,journal_path,volume,false) ||
+       (first_install ?
+          (GetFileAttributesW(journal_path.c_str())!=INVALID_FILE_ATTRIBUTES ||
+           GetLastError()!=ERROR_FILE_NOT_FOUND) :
+          !stage_object_trusted(journal.h,journal_path,volume,false)) ||
        !stage_object_trusted(stages.h,stages_path,volume,true) ||
        !stage_object_trusted(slot.h,slot_path,volume,true) ||
        !stage_object_trusted(runtime_slot.h,runtime_slot_path,volume,true) ||
@@ -621,8 +678,9 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
        !stage_object_trusted(control.h,control_path,volume,false) ||
        !stage_object_trusted(release_manifest.h,release_path,volume,false) ||
        !stage_object_trusted(release_signature.h,release_sig_path,volume,false) ||
-       !read_stage_small(journal.h,1024*1024,journal_bytes) ||
-       journal_bytes!=expected_disk_journal)
+       (!first_install &&
+        (!read_stage_small(journal.h,1024*1024,journal_bytes) ||
+         journal_bytes!=expected_disk_journal)))
       return R::signature_manifest_or_file_mismatch;
     // Release the read-only journal handle so a later exclusive writer can
     // compare its exact preimage, but preserve every signed stage object.

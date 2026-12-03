@@ -127,6 +127,9 @@ void exercise_journal_lifetime() {
         S::no_eligible_pending_candidate);
     require(lock->observe_signed_reservation(ready,"p520","codebridge",
         candidate,unknown_key)==S::signature_manifest_or_file_mismatch);
+    // Initial first-install cannot overwrite an existing READY journal.
+    require(!lock->observe_signed_initial_stage(
+        "p520","codebridge",candidate,unknown_key));
     // Invalid observations must not manufacture any persistent stage
     // handles or change the exact READY journal/lock lifetime.
     require(lock->observe_signed_reservation(ready,"p520","codebridge",
