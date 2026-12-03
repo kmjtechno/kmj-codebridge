@@ -575,7 +575,7 @@ bool NativeUpdateDirectoryLock::observe_installed_active_pair(
     BY_HANDLE_FILE_INFORMATION parent{};
     if(!owned_ || !release_ok_ ||
        !GetFileInformationByHandle(root_,&parent))return false;
-    const auto runtime_slot=stages+L"\\\\"+std::wstring(
+    const auto runtime_slot=stages+L"\\"+std::wstring(
         ledger.active_native_runtime_slot.begin(),ledger.active_native_runtime_slot.end());
     StageHandle stage_dir,pair_dir,runtime_dir,manifest,signature,archive,supervisor,control;
     const auto open=[&](StageHandle& h,const std::wstring& path,bool directory) {
