@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   assertWindowsX64Executable,
   stageWindowsNativePairUnderLock,
+  observeRetainedWindowsNativePair,
 } from "../src/windows-native-pair-stage.js";
 
 function fixture() {
@@ -42,6 +43,13 @@ test("native pair preflight requires AMD64 PE32+ executable headers", () => {
 test("native staging cannot be invoked with a fabricated lock", () => {
   assert.throws(
     () => stageWindowsNativePairUnderLock("ignored", {}, {}, {}, ""),
+    /WINDOWS_NATIVE_PAIR_PLATFORM_REQUIRED|WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+  );
+});
+
+test("offline pair readback requires the live transaction lock", () => {
+  assert.throws(
+    () => observeRetainedWindowsNativePair("ignored", {}, {}, ""),
     /WINDOWS_NATIVE_PAIR_PLATFORM_REQUIRED|WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
   );
 });
