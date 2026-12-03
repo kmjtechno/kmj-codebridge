@@ -69,6 +69,14 @@ bool plan_native_journal_reservation(
     std::string_view project, const NativeJournalReservationCandidate& candidate,
     std::string& proposed_append) noexcept;
 
+// First installation: derive canonical protected READY source identity from
+// independently signed/held pair + owner grant. Pure; the privileged writer
+// MUST recheck signature, owner TokenUser, journal absence and ACL/custody.
+bool plan_native_journal_initial_ready(
+    std::string_view device, std::string_view project,
+    const NativeJournalReservationCandidate& candidate,
+    std::string& proposed_genesis) noexcept;
+
 enum class NativeJournalFinalization {
   activated,
   rolled_back,
