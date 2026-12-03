@@ -12,6 +12,7 @@
 
 namespace kmj::supervisor {
 class TrustedNativeInstallAuthority;
+enum class NativeServiceProvisionResult;
 // Owning a lock is only serialization, never signed installation authority.
 // No RPC/CLI entrypoint or stale-lock reclamation is provided.
 class NativeUpdateDirectoryLock final {
@@ -63,6 +64,14 @@ class NativeUpdateDirectoryLock final {
   // interactive TokenUser, protected grant file custody and signed stage.
   // Read-only; does not authorize writing the journal or starting SCM.
   bool observe_owner_signed_reservation(
+      std::string_view expected_ready,std::string_view device,
+      std::string_view project,const NativeJournalReservationCandidate& candidate,
+      std::span<const std::uint8_t,32> owner_public_key) noexcept;
+  // Owner-local dormant registration, never activation. Re-admit the exact
+  // signed staged pair and enrolled interactive owner under this lock;
+  // both fixed installed images must already match signed bytes. No general
+  // capability escapes, no journal append or old supervisor mutation.
+  NativeServiceProvisionResult provision_owner_admitted_dormant_service(
       std::string_view expected_ready,std::string_view device,
       std::string_view project,const NativeJournalReservationCandidate& candidate,
       std::span<const std::uint8_t,32> owner_public_key) noexcept;
