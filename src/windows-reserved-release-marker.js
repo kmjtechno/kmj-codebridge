@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
+import { assertWindowsUpdateLockHeld } from "./windows-update-lock.js";
 
 function reject() {
   throw new Error("WINDOWS_UPDATE_MARKER_UNVERIFIED");
@@ -29,6 +30,7 @@ export function writeWindowsReservedReleaseMarker(
   candidateName,
   expectedJournalSha,
   plan,
+  binding,
 ) {
   if (
     typeof privateRoot !== "string" ||
@@ -45,21 +47,33 @@ export function writeWindowsReservedReleaseMarker(
   )
     reject();
 
+  // Native V2 callers must supply the existing trusted local transaction's
+  // scope and its live in-process lock capability. Legacy Studio-only
+  // runtime markers retain their original restricted scope.
   const journal = () => {
     const observed = readWindowsUpdateJournalFile(privateRoot);
     const row = observed.row;
+    const native =
+      row.state === "PENDING" &&
+      row.candidate.nativePairManifestSha256 !== undefined;
+    if (native) {
+      assertWindowsUpdateLockHeld(privateRoot, binding?.capability);
+      if (row.device !== binding?.device || row.project !== binding?.project)
+        reject();
+    }
     if (
       observed.sha256 !== expectedJournalSha ||
       row.state !== "PENDING" ||
-      row.device !== "kmj-kmj-calibration-studio-desktop-5fvjmet" ||
-      row.project !== "kmj-calibration-studio" ||
+      (!native &&
+        (row.device !== "kmj-kmj-calibration-studio-desktop-5fvjmet" ||
+          row.project !== "kmj-calibration-studio")) ||
       row.active.revision !== plan.runningRevision ||
       row.candidate.sequence !== plan.sequence ||
       row.candidate.revision !== plan.revision ||
       row.candidate.manifestSha256 !== plan.manifestSha256 ||
       row.candidate.archiveSha256 !== plan.archiveSha256 ||
       row.candidate.archiveBytes !== plan.archiveBytes ||
-      (row.candidate.nativePairManifestSha256 !== undefined &&
+      (native &&
         (row.candidate.nativeRuntimeCandidateName !== candidateName ||
           row.candidate.nativePairManifestSha256 !==
             plan.nativePairManifestSha256 ||
