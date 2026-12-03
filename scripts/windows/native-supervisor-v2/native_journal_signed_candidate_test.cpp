@@ -103,8 +103,16 @@ int main() {
     active.highest_accepted_sequence=62;
     active.active_revision=std::string(40,'b');
     active.active_native_pair_manifest_sha256=pair_hash;
+    active.active_archive_bytes=512;
+    active.active_archive_sha256=std::string(64,'a');
     active.canonical_state_transitions_verified=true;
     require(matching_native_journal_active_bytes(active,parsed,view(raw)));
+    active.active_archive_bytes=513;
+    require(!matching_native_journal_active_bytes(active,parsed,view(raw)));
+    active.active_archive_bytes=512;
+    active.active_archive_sha256=std::string(64,'b');
+    require(!matching_native_journal_active_bytes(active,parsed,view(raw)));
+    active.active_archive_sha256=std::string(64,'a');
     active.active_native_pair_manifest_sha256.clear();
     require(!matching_native_journal_active_bytes(active,parsed,view(raw)));
     active.active_native_pair_manifest_sha256=pair_hash;
