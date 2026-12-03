@@ -40,6 +40,9 @@ struct Row {
   std::string_view device, project;
   Release active;
   Candidate candidate;
+  // First signed native install only: record the exact pair/runtime slots.
+  // Parsing is not signature verification or installation authorization.
+  Candidate bootstrap;
   std::uint64_t high = 0;
 };
 
@@ -154,6 +157,11 @@ bool parse_row(std::string_view line, Row& out) noexcept {
     return false;
   if (r.take("READY\"")) {
     out.state=NativeJournalState::ready;
+    if (r.take(",\"nativeBootstrap\":")) {
+      if (!parse_candidate(r,out.bootstrap) ||
+          out.active.native_pair_sha256.empty() ||
+          !same(out.bootstrap.release,out.active))return false;
+    }
     if (!r.take("}") || !r.finished() ||
         out.high!=out.active.sequence)
       return false;
@@ -212,6 +220,11 @@ bool validate_native_journal_canonical_state(
           (has_previous ? !transition(previous,current) :
             current.state!=NativeJournalState::ready))
         return false;
+      // The native first-install evidence can exist only in the first
+      // READY record. Never let a later READY reset retained custody.
+      if (has_previous && current.bootstrap.release.sequence) return false;
+      if (!has_previous && current.bootstrap.release.sequence)
+        active_history=current.bootstrap;
       // Keep the actual accepted stage, not the most recent pending
       // candidate. Rollback preserves the previously active stage.
       if(has_previous && previous.state==NativeJournalState::pending &&
