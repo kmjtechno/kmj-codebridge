@@ -30,6 +30,7 @@ static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
 class NativeSignedPairVerifier;
 class NativeUpdateDirectoryLock;
 enum class NativeServiceProvisionResult;
+enum class NativeImageInstallResult;
 class TrustedNativeInstallAuthority final {
   friend class NativeSignedPairVerifier;
   friend class NativeUpdateDirectoryLock;
@@ -41,12 +42,23 @@ class TrustedNativeInstallAuthority final {
       : image_(image), control_(control), owner_sid_(std::move(owner_sid)) {}
   const NativePairComponent image_,control_;
   const std::wstring owner_sid_;
+  friend NativeImageInstallResult install_native_images_create_only(
+      const TrustedNativeInstallAuthority&, HANDLE, HANDLE) noexcept;
   friend NativeServiceProvisionResult provision_native_service(
       const TrustedNativeInstallAuthority&, std::wstring_view) noexcept;
  public:
   TrustedNativeInstallAuthority(const TrustedNativeInstallAuthority&) = delete;
   TrustedNativeInstallAuthority& operator=(const TrustedNativeInstallAuthority&) = delete;
 };
+
+// Only fresh immutable files, never overwrite/rename/delete existing files.
+// A partial write is a durable recovery fence, not a retry invitation.
+enum class NativeImageInstallResult {
+  installed_bytes_verified, rejected_before_mutation, recovery_required
+};
+NativeImageInstallResult install_native_images_create_only(
+    const TrustedNativeInstallAuthority& authority,
+    HANDLE held_supervisor, HANDLE held_control) noexcept;
 
 enum class NativeServiceProvisionResult {
   registration_verified_not_started,
