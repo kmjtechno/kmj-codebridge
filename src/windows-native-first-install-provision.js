@@ -27,7 +27,11 @@ function sha(bytes) {
 
 // The exact local native command, never a shell or remotely supplied argv.
 // The native control independently validates the held stages and TokenUser.
-export function buildNativeFirstProvisionInvocation(identity, ownerEvidence, pem) {
+export function buildNativeFirstProvisionInvocation(
+  identity,
+  ownerEvidence,
+  pem,
+) {
   try {
     const key = createPublicKey(pem);
     const der = key.export({ type: "spki", format: "der" });
