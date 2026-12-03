@@ -172,7 +172,7 @@ int main() {
     std::string first_native="stale";
     require(plan_native_journal_initial_ready(
         "p520","codebridge",reservation,first_native));
-    require(first_native==bootstrap_ready);
+    require(first_native==genesis);
     require(validate_native_journal_canonical_state(first_native,out));
     require(out.records==1 && out.active_native_pair_slot==pair_slot &&
         out.active_native_runtime_slot==runtime_slot &&
