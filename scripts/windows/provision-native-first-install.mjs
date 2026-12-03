@@ -36,7 +36,7 @@ function readBounded(directory, name, max) {
     const opened = fs.fstatSync(fd, { bigint: true });
     if (opened.ino !== before.ino || opened.dev !== before.dev) reject();
     const bytes = Buffer.alloc(Number(before.size));
-    for (let offset = 0; offset < bytes.length; ) {
+    for (let offset = 0; offset < bytes.length;) {
       const count = fs.readSync(
         fd,
         bytes,
