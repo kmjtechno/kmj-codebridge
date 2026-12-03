@@ -199,6 +199,7 @@ bool validate_native_journal_canonical_state(
     if (raw.empty() || raw.size()>kMaxBytes || raw.back()!='\n')
       return false;
     Row previous{};
+    Candidate active_history{};
     bool has_previous=false;
     std::uint32_t count=0;
     while (!raw.empty()) {
@@ -211,6 +212,11 @@ bool validate_native_journal_canonical_state(
           (has_previous ? !transition(previous,current) :
             current.state!=NativeJournalState::ready))
         return false;
+      // Keep the actual accepted stage, not the most recent pending
+      // candidate. Rollback preserves the previously active stage.
+      if(has_previous && previous.state==NativeJournalState::pending &&
+         current.state==NativeJournalState::ready)
+        active_history=previous.candidate;
       previous=current;
       has_previous=true;
       raw.remove_prefix(end+1);
@@ -221,6 +227,15 @@ bool validate_native_journal_canonical_state(
     result.active_sequence=previous.active.sequence;
     result.active_revision=std::string(previous.active.revision);
     result.active_native_pair_manifest_sha256=std::string(previous.active.native_pair_sha256);
+    if(!active_history.release.native_pair_sha256.empty() &&
+       same(active_history.release,previous.active)) {
+      const auto prefix="candidate-"+result.active_revision+"-";
+      result.active_native_pair_slot=prefix+std::string(active_history.native_pair_slot);
+      result.active_native_runtime_slot=prefix+std::string(active_history.native_runtime_slot);
+      result.active_archive_sha256=std::string(active_history.archive_sha256);
+      result.active_runtime_manifest_sha256=std::string(active_history.manifest_sha256);
+      result.active_archive_bytes=active_history.archive_bytes;
+    }
     result.highest_accepted_sequence=previous.high;
     if (previous.state!=NativeJournalState::ready) {
       result.candidate_sequence=previous.candidate.release.sequence;

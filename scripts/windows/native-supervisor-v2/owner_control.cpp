@@ -6,6 +6,8 @@
 #include "owner_control.hpp"
 #include "native_process_identity.hpp"
 #include "native_service_install.hpp"
+#include "native_update_directory_lock.hpp"
+#include "native_owner_provision_input.hpp"
 
 namespace {
 using namespace kmj::supervisor;
@@ -54,9 +56,63 @@ int blocked(const char* reason) {
             << "ACTIVATION_VERIFIED=NO\n";
   return 2;
 }
+// This command only provisions a dormant service from held, pinned signed
+// files and an Elite-enrolled elevated owner. No starting, replacing an
+// existing service, creating a baseline, granting privileges or rollback.
+int provision_dormant(int argc,wchar_t** argv,bool stage_grant) {
+  if(argc!=11 || !is_elevated_owner())
+    return blocked("ELEVATED_LOCAL_OWNER_AND_EXACT_CANDIDATE_REQUIRED");
+  std::array<std::wstring_view,9> args{};
+  for(std::size_t i=0;i<args.size();++i)args[i]=argv[i+2];
+  DormantProvisionInput input{};
+  if(!parse_dormant_provision_input(args,input))
+    return blocked("NATIVE_CANDIDATE_ARGUMENTS_INVALID");
+  std::string grant,signature;
+  if(stage_grant && !read_dormant_owner_grant(std::cin,grant,signature))
+    return blocked("OWNER_GRANT_INPUT_INVALID");
+  auto lock=NativeUpdateDirectoryLock::acquire();
+  if(!lock)return blocked("PROTECTED_UPDATE_LOCK_UNAVAILABLE");
+  std::string before;
+  NativeJournalLedgerObservation ledger{};
+  if(!lock->read_protected_ready_journal(before,ledger)) {
+    // No mutation occurred. A missing baseline must not strand a fresh
+    // installation behind a recovery lock. Never fabricate a READY row.
+    if(!lock->release())return blocked("PROTECTED_UPDATE_LOCK_RELEASE_FAILED");
+    return blocked("PROTECTED_READY_BASELINE_REQUIRED");
+  }
+  const NativeJournalReservationCandidate candidate{
+      input.sequence,input.revision,input.archive_sha256,input.manifest_sha256,
+      input.pair_sha256,input.pair_slot,input.runtime_slot,input.archive_bytes};
+  if(stage_grant && !lock->stage_owner_signed_reservation(
+      before,ledger.device,ledger.project,candidate,input.public_key,
+      grant,signature)) {
+    // The staging implementation retains a fence on any ambiguous write.
+    // release() only closes handles if that fence has already been retained.
+    lock->release();
+    return blocked("OWNER_GRANT_STAGE_NOT_ADMITTED");
+  }
+  const auto result=lock->provision_owner_admitted_dormant_service(
+      before,ledger.device,ledger.project,candidate,input.public_key);
+  using R=NativeServiceProvisionResult;
+  if(result==R::rollback_required || result==R::registration_failed) {
+    lock->retain_for_recovery();
+    return blocked("DORMANT_INSTALL_RECOVERY_REQUIRED");
+  }
+  if(!lock->release())return blocked("DORMANT_INSTALL_FENCE_RETAINED");
+  if(result!=R::registration_verified_not_started)
+    return blocked("DORMANT_INSTALL_NOT_ADMITTED");
+  std::cout<<"SUPERVISOR_V2_DORMANT_REGISTRATION=VERIFIED\n"
+           <<"ACTIVATION_VERIFIED=NO\n"
+           <<"LEGACY_SUPERVISOR_REMOVED=NO\n";
+  return 0;
+}
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  if(argc>=2 && std::wstring_view(argv[1])==L"provision-dormant")
+    return provision_dormant(argc,argv,false);
+  if(argc>=2 && std::wstring_view(argv[1])==L"provision-dormant-with-grant")
+    return provision_dormant(argc,argv,true);
   if (argc != 2) return blocked("FIXED_COMMAND_REQUIRED");
   const auto command = parse_owner_command(argv[1]);
   if (command == OwnerCommand::invalid) return blocked("FIXED_COMMAND_REQUIRED");
@@ -74,7 +130,7 @@ int wmain(int argc, wchar_t** argv) {
   DWORD bytes = 0;
   if (!QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
                             reinterpret_cast<BYTE*>(&status), sizeof(status),
-                            &bytes))
+                            &bytes) || bytes < sizeof(status))
     return blocked("SERVICE_STATUS_UNVERIFIED");
   if (status.dwServiceType != SERVICE_WIN32_OWN_PROCESS)
     return blocked("SERVICE_TYPE_MISMATCH");
@@ -117,7 +173,8 @@ int wmain(int argc, wchar_t** argv) {
   const auto latest_observation =
       observe_native_supervisor_scm_image(expected_image);
   if (!native_scm_update_path_gate(
-          latest.dwCurrentState, latest.dwProcessId, latest_observation))
+          latest.dwCurrentState, latest.dwProcessId, latest_observation) ||
+      !same_native_scm_instance(observed,latest_observation))
     return blocked("NATIVE_SCM_PID_PATH_NOT_CORRELATED");
   SERVICE_STATUS receipt{};
   if (!ControlService(service.get(), kManualUpdate, &receipt))

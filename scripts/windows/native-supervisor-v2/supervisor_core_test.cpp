@@ -1,10 +1,12 @@
 #include "supervisor_core.hpp"
 #include "owner_control.hpp"
+#include "native_owner_provision_input.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <iostream>
 #include <stdexcept>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -172,8 +174,58 @@ void pre_start_stop() {
   require(rejected && calls == 0);
 }
 
+void dormant_provision_input_contract() {
+  const std::wstring revision(40,L'a'),hash(64,L'b'),key(64,L'c');
+  const std::wstring pair=L"candidate-"+revision+L"-Abc123";
+  const std::wstring runtime=L"candidate-"+revision+L"-Def456";
+  const std::array<std::wstring_view,9> args{
+      L"62",revision,hash,hash,hash,pair,runtime,L"4096",key};
+  DormantProvisionInput result{};
+  require(parse_dormant_provision_input(args,result));
+  require(result.sequence==62 && result.archive_bytes==4096 &&
+      result.pair_slot!=result.runtime_slot && result.public_key[0]==0xcc);
+  for(std::size_t i=0;i<args.size();++i) {
+    auto bad=args;
+    bad[i]=L"..\\\\outside";
+    require(!parse_dormant_provision_input(bad,result));
+    require(result.sequence==0 && result.revision.empty());
+  }
+  auto bad=args;
+  const std::wstring alias=L"candidate-"+revision+L"-abc123";
+  bad[6]=alias;
+  require(!parse_dormant_provision_input(bad,result));
+  bad=args;
+  bad[0]=L"9007199254740992";
+  require(!parse_dormant_provision_input(bad,result));
+  bad=args;
+  bad[7]=L"67108865";
+  require(!parse_dormant_provision_input(bad,result));
+  require(!parse_dormant_provision_input(
+      std::span<const std::wstring_view>(args).first(8),result));
+}
+
+void dormant_grant_transport_contract() {
+  const std::string signature(86,'A');
+  std::string grant,sig;
+  std::istringstream good("{}\n"+signature+"\n");
+  require(read_dormant_owner_grant(good,grant,sig));
+  require(grant=="{}" && sig==signature);
+  const std::vector<std::string> bad{
+      "", "{}\n", "{}\n"+signature, "{}\n"+signature+"\nextra",
+      std::string(2049,'x')+"\n"+signature+"\n",
+      "{}\n"+std::string(87,'A')+"\n",
+      "{}\n"+std::string(86,'!')+"\n"};
+  for(const auto& bytes:bad) {
+    std::istringstream stream(bytes);
+    require(!read_dormant_owner_grant(stream,grant,sig));
+    require(grant.empty() && sig.empty());
+  }
+}
+
 int main() {
   try {
+    dormant_grant_transport_contract();
+    dormant_provision_input_contract();
     require(parse_owner_command(L"status") == OwnerCommand::status);
     require(parse_owner_command(L"update") == OwnerCommand::update);
     require(parse_owner_command(L"") == OwnerCommand::invalid);

@@ -3,6 +3,7 @@
 #include <winsvc.h>
 #include <string>
 #include <vector>
+#include <sddl.h>
 
 namespace kmj::supervisor {
 namespace {
@@ -115,10 +116,52 @@ NativeImageReadback observe_native_supervisor_scm_image(
         before.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
         before.dwProcessId <= 4)
       return {NativeImageObservation::not_running, 0};
-    WinHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+    WinHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE, FALSE,
                                   before.dwProcessId));
     if (!process.get())
       return {NativeImageObservation::process_unavailable, 0};
+    FILETIME created{},exited{},kernel{},user{};
+    DWORD session=0xffffffff;
+    if(WaitForSingleObject(process.get(),0)!=WAIT_TIMEOUT ||
+       !GetProcessTimes(process.get(),&created,&exited,&kernel,&user) ||
+       !ProcessIdToSessionId(before.dwProcessId,&session) || session!=0)
+      return {NativeImageObservation::process_unavailable,0};
+    ULARGE_INTEGER creation{};
+    creation.LowPart=created.dwLowDateTime;
+    creation.HighPart=created.dwHighDateTime;
+    if(!creation.QuadPart)return {NativeImageObservation::process_unavailable,0};
+
+    // Independently correlate the actual process token to the fixed virtual
+    // service account; a same-path process running under another account
+    // cannot satisfy this observation. Never select an account from input.
+    constexpr wchar_t account[]=L"NT SERVICE\\KMJ-CodeBridge-SupervisorV2";
+    DWORD sid_size=0,domain_size=0;
+    SID_NAME_USE sid_type{};
+    LookupAccountNameW(nullptr,account,nullptr,&sid_size,nullptr,&domain_size,&sid_type);
+    if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER || !sid_size ||
+       sid_size>SECURITY_MAX_SID_SIZE || !domain_size || domain_size>1024)
+      return {NativeImageObservation::process_unavailable,0};
+    std::vector<BYTE> expected_sid(sid_size);
+    std::vector<wchar_t> domain(domain_size);
+    if(!LookupAccountNameW(nullptr,account,expected_sid.data(),&sid_size,
+          domain.data(),&domain_size,&sid_type) || !IsValidSid(expected_sid.data()))
+      return {NativeImageObservation::process_unavailable,0};
+    HANDLE raw_token=nullptr;
+    if(!OpenProcessToken(process.get(),TOKEN_QUERY,&raw_token))
+      return {NativeImageObservation::process_unavailable,0};
+    WinHandle token(raw_token);
+    DWORD token_bytes=0;
+    GetTokenInformation(token.get(),TokenUser,nullptr,0,&token_bytes);
+    if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+       token_bytes<sizeof(TOKEN_USER) || token_bytes>65536)
+      return {NativeImageObservation::process_unavailable,0};
+    std::vector<BYTE> token_data(token_bytes);
+    if(!GetTokenInformation(token.get(),TokenUser,token_data.data(),
+        token_bytes,&token_bytes) ||
+       !EqualSid(reinterpret_cast<TOKEN_USER*>(token_data.data())->User.Sid,
+          expected_sid.data()))
+      return {NativeImageObservation::process_unavailable,0};
+
     std::vector<wchar_t> actual(32768);
     DWORD actual_size = static_cast<DWORD>(actual.size());
     if (!QueryFullProcessImageNameW(process.get(), 0, actual.data(), &actual_size))
@@ -128,9 +171,11 @@ NativeImageReadback observe_native_supervisor_scm_image(
     if (!read_status(service.get(), after) ||
         after.dwCurrentState != SERVICE_RUNNING ||
         after.dwProcessId != before.dwProcessId ||
-        after.dwServiceType != SERVICE_WIN32_OWN_PROCESS)
+        after.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
+        WaitForSingleObject(process.get(),0)!=WAIT_TIMEOUT)
       return {NativeImageObservation::process_unavailable, 0};
-    return {NativeImageObservation::path_correlated_only, before.dwProcessId};
+    return {NativeImageObservation::path_correlated_only, before.dwProcessId,
+            creation.QuadPart};
   } catch (...) {
     return {NativeImageObservation::unavailable, 0};
   }

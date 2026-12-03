@@ -1,4 +1,5 @@
 #include "native_update_directory_lock.hpp"
+#include "native_service_install.hpp"
 #include <sddl.h>
 #include <shlobj.h>
 #include <vector>
@@ -101,6 +102,8 @@ void exercise_journal_lifetime() {
     require(!lock->read_protected_ready_journal(observed,observed_ledger));
     require(observed.empty() && observed_ledger.active_sequence==0);
     require(read_ready() && observed==ready);
+    const std::array<std::uint8_t,32> invalid_active_key{};
+    require(!lock->observe_installed_active_pair(invalid_active_key));
     auto append=[&](std::string_view before,std::string_view row) {
       return NativeUpdateDirectoryLockTestAccess::append_disposable(
           *lock,f.root,before,row);
@@ -130,6 +133,8 @@ void exercise_journal_lifetime() {
         candidate,unknown_key)==S::signature_manifest_or_file_mismatch);
     require(!lock->observe_owner_signed_reservation(ready,"p520","codebridge",
         candidate,unknown_key));
+    require(lock->provision_owner_admitted_dormant_service(ready,"p520","codebridge",
+        candidate,unknown_key)==NativeServiceProvisionResult::admission_unverified);
     require(!lock->observe_owner_signed_reservation(ready,"other","codebridge",
         candidate,unknown_key));
     require(!lock->stage_owner_signed_reservation(ready,"p520","codebridge",

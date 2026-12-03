@@ -21,6 +21,7 @@ enum class NativeImageObservation {
 struct NativeImageReadback {
   NativeImageObservation state = NativeImageObservation::unavailable;
   DWORD correlated_pid = 0;
+  ULONGLONG creation_time = 0;
 };
 
 // Read-only prerequisite for sending the fixed owner SCM manual-update
@@ -31,7 +32,18 @@ constexpr bool native_scm_update_path_gate(
     DWORD scm_state, DWORD scm_pid, NativeImageReadback observation) noexcept {
   return scm_state == SERVICE_RUNNING && scm_pid != 0 &&
          observation.state == NativeImageObservation::path_correlated_only &&
-         observation.correlated_pid == scm_pid;
+         observation.correlated_pid == scm_pid &&
+         observation.creation_time != 0;
+}
+
+// Detect PID reuse between independent SCM readbacks. Both observations
+// must identify the same live process instance, not merely the same path.
+constexpr bool same_native_scm_instance(
+    NativeImageReadback first, NativeImageReadback second) noexcept {
+  return first.state==NativeImageObservation::path_correlated_only &&
+      second.state==NativeImageObservation::path_correlated_only &&
+      first.correlated_pid>4 && first.correlated_pid==second.correlated_pid &&
+      first.creation_time!=0 && first.creation_time==second.creation_time;
 }
 
 // Requires an independently admitted protected install path. No caller

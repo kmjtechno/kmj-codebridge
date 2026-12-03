@@ -10,11 +10,17 @@
 #include <sddl.h>
 #include <string>
 #include <vector>
+#include <array>
+#include <algorithm>
 
 namespace kmj::supervisor {
 namespace {
-constexpr wchar_t kServiceAccount[] =
-    L"NT SERVICE\\KMJ-CodeBridge-SupervisorV2";
+// This machine-local, signed update broker must read the protected BA/SY
+// journal and stage files. An NT SERVICE virtual account has neither SID
+// in the existing 2-ACE ACL; it cannot access the update root. Keep the
+// narrowly scoped Session-0 SCM code under LocalSystem; every interactive
+// desktop/build operation belongs in the separate owner-session agent.
+constexpr wchar_t kServiceAccount[] = L"LocalSystem";
 constexpr wchar_t kRelativeImage[] = L"\\KMJ\\kmj-supervisor-v2.exe";
 
 class ServiceHandle final {
@@ -36,6 +42,12 @@ class Handle final {
   Handle(const Handle&) = delete;
   Handle& operator=(const Handle&) = delete;
   HANDLE get() const noexcept { return value_; }
+  bool close() noexcept {
+    if(value_==INVALID_HANDLE_VALUE || !value_)return false;
+    const auto h=value_;
+    value_=INVALID_HANDLE_VALUE;
+    return CloseHandle(h)!=FALSE;
+  }
  private:
   HANDLE value_ = INVALID_HANDLE_VALUE;
 };
@@ -189,6 +201,144 @@ bool valid_native_service_image_acl(
   return seen_admin && seen_system && seen_rx;
 }
 
+NativeImageInstallResult install_native_images_create_only(
+    const TrustedNativeInstallAuthority& authority,
+    HANDLE held_supervisor,HANDLE held_control) noexcept {
+  using R=NativeImageInstallResult;
+  bool mutated=false;
+  const auto failure=[&]() noexcept {
+    return mutated?R::recovery_required:R::rejected_before_mutation;
+  };
+  try {
+    if(!matches_elevated_native_owner_token(authority.owner_sid_) ||
+       observe_native_service_removal()!=NativeServiceRemovalState::absent_read_only ||
+       held_supervisor==held_control ||
+       verify_native_component_sha256(held_supervisor,authority.image_.sha256,
+           authority.image_.bytes,1024*1024)!=NativeComponentDigestResult::bytes_match_only ||
+       verify_native_component_sha256(held_control,authority.control_.sha256,
+           authority.control_.bytes,1024*1024)!=NativeComponentDigestResult::bytes_match_only)
+      return failure();
+    const auto image=fixed_native_service_image_path();
+    if(image.empty())return failure();
+    const auto parent=image.substr(0,image.find_last_of(L'\\'));
+    const auto control=parent+L"\\kmj-supervisorctl.exe";
+    // Reuse an existing directory ONLY if its exact ACL is already valid.
+    // Never change an existing directory's security to make it pass.
+    PSECURITY_DESCRIPTOR raw=nullptr;
+    if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;AU)",
+        SDDL_REVISION_1,&raw,nullptr))return failure();
+    SECURITY_ATTRIBUTES dir_attributes{sizeof(dir_attributes),raw,FALSE};
+    const BOOL created=CreateDirectoryW(parent.c_str(),&dir_attributes);
+    const DWORD create_error=created?ERROR_SUCCESS:GetLastError();
+    LocalFree(raw);
+    if(created)mutated=true;
+    else if(create_error!=ERROR_ALREADY_EXISTS)return failure();
+    Handle directory(CreateFileW(parent.c_str(),FILE_READ_ATTRIBUTES|READ_CONTROL,
+        FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|
+        FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    BY_HANDLE_FILE_INFORMATION root_info{};
+    if(!protected_local_object(directory.get(),parent,true) ||
+       !GetFileInformationByHandle(directory.get(),&root_info))return failure();
+    // Both names must be absent before the first CREATE_NEW. Never replace
+    // a pre-existing binary, including a byte-identical one.
+    const auto absent=[](const std::wstring& path) {
+      const DWORD attrs=GetFileAttributesW(path.c_str());
+      return attrs==INVALID_FILE_ATTRIBUTES && GetLastError()==ERROR_FILE_NOT_FOUND;
+    };
+    if(!absent(image) || !absent(control))return failure();
+    const auto write_new=[&](const std::wstring& path,HANDLE source,
+                            const NativePairComponent& component) {
+      if(!protected_local_object(directory.get(),parent,true) ||
+         !matches_elevated_native_owner_token(authority.owner_sid_) ||
+         observe_native_service_removal()!=NativeServiceRemovalState::absent_read_only ||
+         verify_native_component_sha256(source,component.sha256,component.bytes,
+             1024*1024)!=NativeComponentDigestResult::bytes_match_only)return false;
+      LARGE_INTEGER zero{};
+      if(!SetFilePointerEx(source,zero,nullptr,FILE_BEGIN))return false;
+      PSECURITY_DESCRIPTOR sd=nullptr;
+      if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;AU)",
+          SDDL_REVISION_1,&sd,nullptr))return false;
+      SECURITY_ATTRIBUTES attributes{sizeof(attributes),sd,FALSE};
+      Handle destination(CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE|READ_CONTROL,
+          0,&attributes,CREATE_NEW,FILE_FLAG_OPEN_REPARSE_POINT|
+          FILE_FLAG_WRITE_THROUGH,nullptr));
+      LocalFree(sd);
+      if(destination.get()==INVALID_HANDLE_VALUE)return false;
+      mutated=true;
+      BY_HANDLE_FILE_INFORMATION info{};
+      if(!protected_local_object(destination.get(),path,false) ||
+         !GetFileInformationByHandle(destination.get(),&info) ||
+         info.dwVolumeSerialNumber!=root_info.dwVolumeSerialNumber)return false;
+      std::array<BYTE,65536> buffer{};
+      auto remaining=component.bytes;
+      while(remaining) {
+        const auto wanted=static_cast<DWORD>(std::min<std::uint64_t>(remaining,buffer.size()));
+        DWORD got=0,written=0;
+        if(!ReadFile(source,buffer.data(),wanted,&got,nullptr) || !got || got>wanted ||
+           !WriteFile(destination.get(),buffer.data(),got,&written,nullptr) ||
+           written!=got)return false;
+        remaining-=got;
+      }
+      if(!FlushFileBuffers(destination.get()) ||
+         verify_native_component_sha256(destination.get(),component.sha256,
+             component.bytes,1024*1024)!=NativeComponentDigestResult::bytes_match_only ||
+         !protected_local_object(destination.get(),path,false) ||
+         !protected_local_object(directory.get(),parent,true))return false;
+      return destination.close();
+    };
+    if(!write_new(image,held_supervisor,authority.image_) ||
+       !write_new(control,held_control,authority.control_))return failure();
+    ParsedNativePairManifest manifest{};
+    manifest.supervisor_exe=authority.image_;
+    manifest.owner_control_exe=authority.control_;
+    if(!observe_installed_native_pair_bytes(manifest) ||
+       observe_native_service_removal()!=NativeServiceRemovalState::absent_read_only)
+      return failure();
+    return R::installed_bytes_verified;
+  } catch (...) {return failure();}
+}
+
+bool observe_installed_native_pair_bytes(
+    const ParsedNativePairManifest& manifest) noexcept {
+  try {
+    const auto image=fixed_native_service_image_path();
+    if(image.empty())return false;
+    const auto parent=image.substr(0,image.find_last_of(L'\\'));
+    const auto control=parent+L"\\kmj-supervisorctl.exe";
+    Handle directory(CreateFileW(parent.c_str(),FILE_READ_ATTRIBUTES|READ_CONTROL,
+        FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|
+        FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    const auto open=[](const std::wstring& path) {
+      return CreateFileW(path.c_str(),FILE_READ_DATA|FILE_READ_ATTRIBUTES|
+          READ_CONTROL,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+          FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    };
+    Handle supervisor(open(image)),owner_control(open(control));
+    const auto custody=[&]() {
+      BY_HANDLE_FILE_INFORMATION d{},s{},c{};
+      return protected_local_object(directory.get(),parent,true) &&
+          protected_local_object(supervisor.get(),image,false) &&
+          protected_local_object(owner_control.get(),control,false) &&
+          GetFileInformationByHandle(directory.get(),&d) &&
+          GetFileInformationByHandle(supervisor.get(),&s) &&
+          GetFileInformationByHandle(owner_control.get(),&c) &&
+          d.dwVolumeSerialNumber==s.dwVolumeSerialNumber &&
+          d.dwVolumeSerialNumber==c.dwVolumeSerialNumber &&
+          (s.nFileIndexHigh!=c.nFileIndexHigh || s.nFileIndexLow!=c.nFileIndexLow);
+    };
+    return custody() &&
+        verify_native_component_sha256(supervisor.get(),
+            manifest.supervisor_exe.sha256,manifest.supervisor_exe.bytes,
+            1024*1024)==NativeComponentDigestResult::bytes_match_only &&
+        verify_native_component_sha256(owner_control.get(),
+            manifest.owner_control_exe.sha256,manifest.owner_control_exe.bytes,
+            1024*1024)==NativeComponentDigestResult::bytes_match_only &&
+        custody();
+  } catch (...) {return false;}
+}
+
 bool matches_elevated_native_owner_token(std::wstring_view enrolled) noexcept {
   return elevated_enrolled_token(enrolled);
 }
@@ -254,12 +404,15 @@ NativeServiceRemovalState observe_native_service_removal() noexcept {
 NativeServiceProvisionResult provision_native_service(
     const TrustedNativeInstallAuthority& authority,
     std::wstring_view enrolled_owner_sid) noexcept {
+  bool registration_attempted=false;
   try {
     // No remote path, user-provided command, or mutable environment override.
     const std::wstring image = fixed_native_service_image_path();
     if (image.empty() || authority.owner_sid_ != enrolled_owner_sid ||
         authority.image_.bytes == 0 ||
         authority.image_.bytes > 1024 * 1024 ||
+        authority.control_.bytes == 0 ||
+        authority.control_.bytes > 1024 * 1024 ||
         !matches_elevated_native_owner_token(enrolled_owner_sid))
       return NativeServiceProvisionResult::admission_unverified;
     // The owner SID is independently compared to TokenUser before building
@@ -276,18 +429,32 @@ NativeServiceProvisionResult provision_native_service(
            FILE_READ_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL,
            FILE_SHARE_READ, nullptr, OPEN_EXISTING,
            FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    const auto control_path=parent+L"\\kmj-supervisorctl.exe";
+    Handle control(CreateFileW(control_path.c_str(),
+           FILE_READ_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL,
+           FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+           FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     const auto image_custody=[&]() {
-      BY_HANDLE_FILE_INFORMATION d{},f{};
+      BY_HANDLE_FILE_INFORMATION d{},f{},c{};
       return protected_local_object(directory.get(),parent,true) &&
           protected_local_object(binary.get(),image,false) &&
+          protected_local_object(control.get(),control_path,false) &&
           GetFileInformationByHandle(directory.get(),&d) &&
           GetFileInformationByHandle(binary.get(),&f) &&
-          d.dwVolumeSerialNumber==f.dwVolumeSerialNumber;
+          GetFileInformationByHandle(control.get(),&c) &&
+          d.dwVolumeSerialNumber==f.dwVolumeSerialNumber &&
+          d.dwVolumeSerialNumber==c.dwVolumeSerialNumber &&
+          (f.nFileIndexHigh!=c.nFileIndexHigh || f.nFileIndexLow!=c.nFileIndexLow);
     };
-    if (!image_custody() ||
-        verify_native_component_sha256(
-            binary.get(), authority.image_.sha256, authority.image_.bytes,
-            1024 * 1024) != NativeComponentDigestResult::bytes_match_only)
+    const auto signed_bytes=[&]() {
+      return image_custody() &&
+          verify_native_component_sha256(binary.get(),authority.image_.sha256,
+              authority.image_.bytes,1024*1024)==NativeComponentDigestResult::bytes_match_only &&
+          verify_native_component_sha256(control.get(),authority.control_.sha256,
+              authority.control_.bytes,1024*1024)==NativeComponentDigestResult::bytes_match_only &&
+          image_custody();
+    };
+    if (!signed_bytes())
       return NativeServiceProvisionResult::admission_unverified;
 
     ServiceHandle manager(OpenSCManagerW(nullptr, nullptr,
@@ -306,6 +473,7 @@ NativeServiceProvisionResult provision_native_service(
     // WRITE_DAC is mandatory to apply the protected owner-only SCM DACL.
     // Demand-start prevents Windows boot from executing an unactivated
     // candidate before signed transaction and rollback acceptance.
+    registration_attempted=true;
     ServiceHandle created(CreateServiceW(manager.get(), kServiceName,
         kServiceName, kNativeServiceProvisionAccess,
         SERVICE_WIN32_OWN_PROCESS, kNativeServiceProvisionStartType,
@@ -345,7 +513,7 @@ NativeServiceProvisionResult provision_native_service(
           status.dwCurrentState == SERVICE_STOPPED &&
           status.dwProcessId == 0;
     }
-    if (complete && !image_custody()) complete=false;
+    if (complete && !signed_bytes()) complete=false;
     if (!complete) {
       // DeleteService only MARKS the service for deletion until every
       // service handle has closed. Even ERROR_SUCCESS is not durable proof
@@ -360,7 +528,10 @@ NativeServiceProvisionResult provision_native_service(
     // receipt is authorized by this registration-only result.
     return NativeServiceProvisionResult::registration_verified_not_started;
   } catch (...) {
-    return NativeServiceProvisionResult::admission_unverified;
+    // After an SCM creation attempt, ambiguous exceptions must retain
+    // the transaction fence; absence must be separately reconciled.
+    return registration_attempted ? NativeServiceProvisionResult::rollback_required
+                                  : NativeServiceProvisionResult::admission_unverified;
   }
 }
 }  // namespace kmj::supervisor

@@ -2,6 +2,7 @@
 // exclusive lock, durable journal, fixed process identity and verified archive.
 // Never construct it from a gateway request or a caller-selected command.
 import { verifyWindowsDrainReceipt } from "./windows-drain-receipt.js";
+import { nativePairHealthMatches } from "./windows-update-recovery.js";
 
 const SHA = /^[a-f0-9]{40}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
@@ -31,11 +32,7 @@ function healthy(receipt, release, scope) {
     scopeMatches(receipt, scope) &&
     // A previously installed native pair remains the identity baseline for
     // every later update, rollback and post-resume health observation.
-    (!release.nativePairManifestSha256 ||
-      (receipt.nativePairManifestSha256 === release.nativePairManifestSha256 &&
-        receipt.nativeSupervisorProcessIdentityVerified === true &&
-        receipt.nativeRuntimeProcessIdentityVerified === true &&
-        receipt.nativeOwnerControlFileIdentityVerified === true))
+    nativePairHealthMatches(receipt, release)
   );
 }
 
@@ -165,7 +162,8 @@ export async function runWindowsUpdateTransaction(adapter) {
           DIGEST.test(nativePairSha) &&
           typeof stage.nativePairCandidateName === "string" &&
           typeof stage.nativeRuntimeCandidateName === "string" &&
-          stage.nativePairCandidateName !== stage.nativeRuntimeCandidateName &&
+          stage.nativePairCandidateName.toLowerCase() !==
+            stage.nativeRuntimeCandidateName.toLowerCase() &&
           new RegExp("^candidate-" + plan.revision + "-[A-Za-z0-9]{6}$").test(
             stage.nativePairCandidateName,
           ) &&
@@ -266,8 +264,13 @@ export async function runWindowsUpdateTransaction(adapter) {
         const recoveryGate = await adapter.readHealth();
         requireEvidence(
           admissionHeld(recoveryGate, baseline) &&
-            (releaseMatches(recoveryGate, baseline) ||
-              releaseMatches(recoveryGate, plan)),
+            (healthy(recoveryGate, baseline, baseline) ||
+              (healthy(recoveryGate, plan, baseline) &&
+                (!nativePairRequired ||
+                  nativePairHealthMatches(recoveryGate, {
+                    ...plan,
+                    ...pairIdentity,
+                  })))),
           "WINDOWS_UPDATE_ROLLBACK_ADMISSION_UNVERIFIED",
         );
         await adapter.restoreKnownGood(baseline);

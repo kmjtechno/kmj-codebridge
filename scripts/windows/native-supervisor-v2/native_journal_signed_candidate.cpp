@@ -21,7 +21,7 @@ class Hasher final {
 };
 bool hash_exact_manifest(std::span<const std::uint8_t> raw,
                          std::array<std::uint8_t,32>& out) {
-  if(raw.empty() || raw.size()>16384)return false;
+  if(raw.empty() || raw.size()>65536)return false;
   Provider provider;
   if(!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(
       &provider.handle,BCRYPT_SHA256_ALGORITHM,nullptr,0)))
@@ -85,6 +85,22 @@ bool decode_native_pair_signature(
   return true;
 }
 
+bool observe_native_retained_runtime_manifest(
+    std::string_view expected_sha256,
+    std::span<const std::uint8_t> raw,
+    std::string_view encoded_signature,
+    std::span<const std::uint8_t,32> owner_public_key,
+    const ParsedNativePairManifest& pair) noexcept {
+  try {
+    std::array<std::uint8_t,32> digest{};
+    std::array<std::uint8_t,64> signature{};
+    return hash_exact_manifest(raw,digest) &&
+        expected_sha256==to_hex(digest) &&
+        decode_native_pair_signature(encoded_signature,signature) &&
+        verify_native_runtime_manifest(raw,signature,owner_public_key,pair);
+  } catch (...) {return false;}
+}
+
 bool matching_native_journal_candidate_bytes(
     const NativeJournalLedgerObservation& journal,
     const ParsedNativePairManifest& parsed,
@@ -109,6 +125,30 @@ bool matching_native_journal_candidate_bytes(
         !journal.candidate_native_pair_slot.empty() &&
         !journal.candidate_native_runtime_slot.empty() &&
         journal.candidate_native_pair_manifest_sha256==to_hex(hashed);
+  } catch (...) {
+    return false;
+  }
+}
+
+bool matching_native_journal_active_bytes(
+    const NativeJournalLedgerObservation& journal,
+    const ParsedNativePairManifest& parsed,
+    std::span<const std::uint8_t> exact_manifest_bytes) noexcept {
+  try {
+    if(!journal.canonical_state_transitions_verified ||
+       journal.state!=NativeJournalState::ready ||
+       journal.durable || journal.activation_authorized ||
+       journal.active_sequence==0 ||
+       journal.active_sequence!=journal.highest_accepted_sequence ||
+       parsed.sequence!=journal.active_sequence ||
+       parsed.revision!=journal.active_revision ||
+       journal.active_native_pair_manifest_sha256.size()!=64 ||
+       journal.active_archive_bytes!=parsed.runtime_archive.bytes ||
+       journal.active_archive_sha256!=to_hex(parsed.runtime_archive.sha256))
+      return false;
+    std::array<std::uint8_t,32> hashed{};
+    return hash_exact_manifest(exact_manifest_bytes,hashed) &&
+        journal.active_native_pair_manifest_sha256==to_hex(hashed);
   } catch (...) {
     return false;
   }

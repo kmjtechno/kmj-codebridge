@@ -8,10 +8,12 @@ import path from "node:path";
 import {
   materializeWindowsRuntimeArchive,
   verifyWindowsPostInstallSource,
+  verifyWindowsFinalizedSource,
   verifyWindowsStagedSource,
 } from "../src/windows-runtime-materialize.js";
 import { inspectWindowsRuntimeArchive } from "../src/windows-runtime-archive.js";
 import { checkWindowsSignedSourceSyntax } from "../src/windows-source-syntax.js";
+import { windowsReleaseMarkerBytes } from "../src/windows-reserved-release-marker.js";
 
 const revision = "a".repeat(40);
 const root = "kmj-codebridge-0.3.2-" + revision.slice(0, 12);
@@ -393,4 +395,44 @@ test("post-install source readback refuses linked dependency root and extra sour
     () => verifyWindowsPostInstallSource(archive, manifest, clean.stage),
     /WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH/,
   );
+});
+
+test("finalized native runtime requires its exact marker and signed source", (t) => {
+  const parent = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "kmj-stage-test-"),
+  );
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const { archive, manifest } = fixture();
+  const { stage } = materializeWindowsRuntimeArchive(archive, manifest, parent);
+  fs.mkdirSync(path.join(stage, "node_modules"));
+  const identity = {
+    sequence: manifest.sequence,
+    revision: manifest.revision,
+    archiveSha256: manifest.sha256,
+    archiveBytes: manifest.bytes,
+    manifestSha256: "c".repeat(64),
+    nativePairManifestSha256: "d".repeat(64),
+    nativePairCandidateName: "candidate-" + manifest.revision + "-A1b2C3",
+    nativeRuntimeCandidateName: path.basename(stage),
+  };
+  const verify = () =>
+    verifyWindowsFinalizedSource(archive, manifest, stage, identity);
+  assert.throws(verify);
+  const marker = path.join(stage, ".codebridge-release.json");
+  const bytes = windowsReleaseMarkerBytes(identity);
+  fs.writeFileSync(marker, bytes);
+  assert.equal(verify().finalizedMarkerVerified, true);
+  assert.equal(verify().runtimePreflightVerified, false);
+  assert.throws(() => verifyWindowsPostInstallSource(archive, manifest, stage));
+  fs.writeFileSync(
+    marker,
+    windowsReleaseMarkerBytes({
+      ...identity,
+      nativePairManifestSha256: "e".repeat(64),
+    }),
+  );
+  assert.throws(verify);
+  fs.writeFileSync(marker, bytes);
+  fs.writeFileSync(path.join(stage, "src", "cli.js"), "changed");
+  assert.throws(verify);
 });

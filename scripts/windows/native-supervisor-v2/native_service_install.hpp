@@ -25,27 +25,40 @@ constexpr bool valid_native_install_session(
 static_assert((kNativeServiceProvisionAccess & WRITE_DAC) != 0);
 static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
 // Intentionally non-constructible by RPC, CLI or ordinary service callers.
-// The future in-process, pinned Elite Ed25519 signed-pair verifier alone may
-// create an admission after matching exact installed immutable file bytes.
-// There is no signer, key-selection API or production installation entrypoint
-// in this source change.
+// The fixed locked owner-local admission may construct it only after
+// pinned Elite pair/grant verification. Never return it to callers.
 class NativeSignedPairVerifier;
+class NativeUpdateDirectoryLock;
 enum class NativeServiceProvisionResult;
+enum class NativeImageInstallResult;
 class TrustedNativeInstallAuthority final {
   friend class NativeSignedPairVerifier;
+  friend class NativeUpdateDirectoryLock;
   // Bind the exact signed installed component and enrolled owner, rather
   // than mint a content-independent capability.
   TrustedNativeInstallAuthority(NativePairComponent image,
+                                NativePairComponent control,
                                 std::wstring owner_sid)
-      : image_(image), owner_sid_(std::move(owner_sid)) {}
-  const NativePairComponent image_;
+      : image_(image), control_(control), owner_sid_(std::move(owner_sid)) {}
+  const NativePairComponent image_,control_;
   const std::wstring owner_sid_;
+  friend NativeImageInstallResult install_native_images_create_only(
+      const TrustedNativeInstallAuthority&, HANDLE, HANDLE) noexcept;
   friend NativeServiceProvisionResult provision_native_service(
       const TrustedNativeInstallAuthority&, std::wstring_view) noexcept;
  public:
   TrustedNativeInstallAuthority(const TrustedNativeInstallAuthority&) = delete;
   TrustedNativeInstallAuthority& operator=(const TrustedNativeInstallAuthority&) = delete;
 };
+
+// Only fresh immutable files, never overwrite/rename/delete existing files.
+// A partial write is a durable recovery fence, not a retry invitation.
+enum class NativeImageInstallResult {
+  installed_bytes_verified, rejected_before_mutation, recovery_required
+};
+NativeImageInstallResult install_native_images_create_only(
+    const TrustedNativeInstallAuthority& authority,
+    HANDLE held_supervisor, HANDLE held_control) noexcept;
 
 enum class NativeServiceProvisionResult {
   registration_verified_not_started,
@@ -90,6 +103,12 @@ std::wstring native_image_path_from_known_program_files(
 // preserve that exact policy. This validator is read-only and pure.
 bool valid_native_service_image_acl(
     PSECURITY_DESCRIPTOR descriptor, bool directory) noexcept;
+
+// Read-only installed supervisor/control bytes against an independently
+// verified signed manifest. Fixed Program Files location, held handles,
+// exact ACL and SHA-256. Not executing process or activation evidence.
+bool observe_installed_native_pair_bytes(
+    const ParsedNativePairManifest& manifest) noexcept;
 
 // Read-only comparison against actual non-impersonating elevated interactive
 // TokenUser. The claimed SID MUST already be independently Elite-admitted.

@@ -170,3 +170,13 @@ test("native flush preserves protected lock and rehashes bytes", () => {
   assert.ok(source.includes("WINDOWS_UPDATE_JOURNAL_FLUSH_READBACK_MISMATCH"));
   assert.ok(source.includes("WINDOWS_UPDATE_JOURNAL_DURABILITY=NOT_ATTESTED"));
 });
+
+test("Core PowerShell cannot enter the protected creation path", () => {
+  const source = readFileSync(script, "utf8");
+  const gate = source.indexOf(
+    "WINDOWS_UPDATE_SETUP_REQUIRES_WINDOWS_POWERSHELL_51",
+  );
+  assert.ok(gate > 0);
+  assert.ok(gate < source.indexOf("[IO.Directory]::CreateDirectory("));
+  assert.ok(source.includes("$PSVersionTable.PSEdition -ne 'Desktop'"));
+});

@@ -15,7 +15,7 @@ import {
   readWindowsUpdateJournalFile,
 } from "../src/windows-update-journal-storage.js";
 
-function fixture(t, outcome = "ACTIVATED") {
+function fixture(t, outcome = "ACTIVATED", nativePair = false) {
   const root = fs.mkdtempSync(
     path.join(fs.realpathSync.native(os.tmpdir()), "kmj-drain-release-"),
   );
@@ -34,6 +34,13 @@ function fixture(t, outcome = "ACTIVATED") {
     archiveSha256: "c".repeat(64),
     manifestSha256: "d".repeat(64),
     archiveBytes: 2048,
+    ...(nativePair
+      ? {
+          nativePairManifestSha256: "f".repeat(64),
+          nativePairCandidateName: `candidate-${"b".repeat(40)}-Abc123`,
+          nativeRuntimeCandidateName: `candidate-${"b".repeat(40)}-Def456`,
+        }
+      : {}),
   };
   const file = path.join(root, "update-journal.jsonl");
   fs.writeFileSync(file, JSON.stringify(baseline) + "\n", { flag: "wx" });
@@ -78,6 +85,14 @@ function fixture(t, outcome = "ACTIVATED") {
     admissionClosed: true,
     admissionOpen: false,
     activeJobs: 0,
+    queuedJobs: 0,
+    ...(nativePair
+      ? {
+          nativeSupervisorProcessIdentityVerified: true,
+          nativeRuntimeProcessIdentityVerified: true,
+          nativeOwnerControlFileIdentityVerified: true,
+        }
+      : {}),
     pid: receipt.pid,
     agentOwner: receipt.agentOwner,
   };
@@ -126,6 +141,8 @@ test("unsafe or stale native evidence preserves the request", async (t) => {
     { sequence: 42 },
     { admissionOpen: undefined },
     { activeJobs: 1 },
+    { queuedJobs: 1 },
+    { queuedJobs: undefined },
     { pid: 4321 },
   ]) {
     await assert.rejects(
@@ -137,6 +154,28 @@ test("unsafe or stale native evidence preserves the request", async (t) => {
     );
     assert.equal(fs.existsSync(requestPath), true);
   }
+});
+
+test("native activation requires both process identities and control file", async (t) => {
+  const { options, native, requestPath } = fixture(t, "ACTIVATED", true);
+  for (const patch of [
+    { nativePairManifestSha256: "e".repeat(64) },
+    { nativeSupervisorProcessIdentityVerified: false },
+    { nativeRuntimeProcessIdentityVerified: false },
+    { nativeOwnerControlFileIdentityVerified: false },
+  ]) {
+    await assert.rejects(
+      releaseWindowsDrainAfterOutcome({
+        ...options,
+        readNativeEvidence: () => ({ ...native, ...patch }),
+      }),
+      /WINDOWS_DRAIN_RESUME_UNVERIFIED/,
+    );
+    assert.equal(fs.existsSync(requestPath), true);
+  }
+  const result = await releaseWindowsDrainAfterOutcome(options);
+  assert.equal(result.state, "DRAIN_MARKER_REMOVED");
+  assert.equal(fs.existsSync(requestPath), false);
 });
 
 test("a marker changed during native readback cannot be removed", async (t) => {

@@ -12,6 +12,7 @@
 
 namespace kmj::supervisor {
 class TrustedNativeInstallAuthority;
+enum class NativeServiceProvisionResult;
 // Owning a lock is only serialization, never signed installation authority.
 // No RPC/CLI entrypoint or stale-lock reclamation is provided.
 class NativeUpdateDirectoryLock final {
@@ -31,6 +32,11 @@ class NativeUpdateDirectoryLock final {
   // these exact bytes under its own exclusive file handle before writing.
   bool read_protected_ready_journal(std::string& bytes,
       NativeJournalLedgerObservation& ledger) noexcept;
+  // Fixed-path, read-only active pair verification using canonical accepted
+  // history, pinned Elite signature, held staged archive/binaries and the
+  // installed supervisor/control files. No runtime process health claim.
+  bool observe_installed_active_pair(
+      std::span<const std::uint8_t,32> owner_public_key) noexcept;
   // Fixed protected journal; requires this live lock AND in-process signed
   // install authority. Never expose to RPC. Ambiguous writes retain the lock.
   NativeJournalAppendResult append_protected_journal(
@@ -61,6 +67,17 @@ class NativeUpdateDirectoryLock final {
       std::string_view expected_ready,std::string_view device,
       std::string_view project,const NativeJournalReservationCandidate& candidate,
       std::span<const std::uint8_t,32> owner_public_key) noexcept;
+  // Owner-local dormant registration, never activation. Re-admit the exact
+  // signed staged pair and enrolled interactive owner under this lock;
+  // both fixed installed images are created only from held signed bytes.
+  // Existing files are never replaced. Write and flush exact proposed intent
+  // before any image/SCM mutation. Partial install retains the fence. Intent
+  // is NOT the actual reservation or approval to restart. No general capability
+  // escapes, no journal append or old supervisor mutation.
+  NativeServiceProvisionResult provision_owner_admitted_dormant_service(
+      std::string_view expected_ready,std::string_view device,
+      std::string_view project,const NativeJournalReservationCandidate& candidate,
+      std::span<const std::uint8_t,32> owner_public_key) noexcept;
   // Owner-local staging only: fixed release-specific slot, pinned Elite
   // grant and current elevated owner, CREATE_NEW + durable readback.
   // Never replaces a grant or writes journal/SCM state. Partial writes
@@ -88,11 +105,11 @@ class NativeUpdateDirectoryLock final {
   // until the lock is released or custody is explicitly invalidated.
   // No raw file handle is exported to a caller.
   void clear_stage_custody() noexcept;
-  std::array<HANDLE,10> stage_custody_{
+  std::array<HANDLE,12> stage_custody_{
       INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
       INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
       INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
-      INVALID_HANDLE_VALUE};
+      INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE};
   std::string pending_bytes_;
   bool journal_started_ = false;
   bool journal_terminal_ = false;

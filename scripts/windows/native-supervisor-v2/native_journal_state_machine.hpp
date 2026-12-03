@@ -19,6 +19,11 @@ struct NativeJournalLedgerObservation {
   std::uint64_t active_sequence = 0;
   std::string active_revision;
   std::string active_native_pair_manifest_sha256;
+  // Recovered ONLY from a validated PENDING -> READY transition in the
+  // same complete history. An initial READY row cannot invent these slots.
+  std::string active_native_pair_slot, active_native_runtime_slot;
+  std::string active_archive_sha256, active_runtime_manifest_sha256;
+  std::uint64_t active_archive_bytes = 0;
   std::uint64_t highest_accepted_sequence = 0;
   // Exact candidate identity is copied from the last pending/rollback
   // canonical record, never reconstructed from a filename or latest feed.
