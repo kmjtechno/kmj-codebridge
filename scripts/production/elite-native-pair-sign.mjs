@@ -10,8 +10,8 @@ import path from "node:path";
 import {spawnSync} from "node:child_process";
 import {createHash,createPrivateKey,createPublicKey,sign,verify} from "node:crypto";
 import {fileURLToPath,pathToFileURL} from "node:url";
-import {assessNativePairApproval,assessNativeMainCi,canonicalNativePairForElite}
-  from "./elite-native-pair-signing-gate.mjs";
+// Load owner-reviewed helper only after checking its protected root-owned
+// source and parents; never import executable signer code from a checkout.
 
 const ROOT="/usr/local/libexec/kmj-codebridge-elite-signer";
 const IN="/etc/kmj-codebridge-native-pair";
@@ -102,6 +102,9 @@ async function main(){
   // Root controls source and exact approval; signer cannot edit either.
   held(INSTALL,0,32768);
   held(ROOT+"/production/elite-native-pair-signing-gate.mjs",0,32768);
+  const {assessNativePairApproval,assessNativeMainCi,
+    canonicalNativePairForElite}=await import(
+      pathToFileURL(ROOT+"/production/elite-native-pair-signing-gate.mjs").href);
   const read=(name,max)=>held(IN+"/"+name,0,max);
   const approvalBytes=read("approval.json",4096);
   const approval=JSON.parse(approvalBytes.toString("utf8"));
@@ -145,7 +148,9 @@ async function main(){
      rel.sequence>policy.maxSequence||
      !path.isAbsolute(policy.keyFile)||
      !path.isAbsolute(policy.repoPath)||
-     policy.keyFile.startsWith(policy.repoPath+"/"))fail();
+     fs.realpathSync(policy.keyFile)!==policy.keyFile ||
+     fs.realpathSync(policy.repoPath)===policy.keyFile ||
+     policy.keyFile.startsWith(fs.realpathSync(policy.repoPath)+"/"))fail();
   const out=home+"/.local/state/kmj-codebridge/native-pair-signatures";
   safeDirs(out+"/entry",uid,true);
   const st=fs.lstatSync(out);
