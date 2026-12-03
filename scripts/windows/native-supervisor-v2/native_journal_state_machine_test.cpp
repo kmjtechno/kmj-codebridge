@@ -186,7 +186,37 @@ int main() {
     accepted.insert(accepted.find(revision_field)+revision_field.size(),pair_field);
     require(plan(first+native,Final::activated,62,'b') && append==accepted);
     require(validate_native_journal_canonical_state(first+native+accepted,out));
-    require(out.active_native_pair_manifest_sha256==pair_digest);
+    require(out.active_native_pair_manifest_sha256==pair_digest &&
+        out.active_native_pair_slot==pair_slot &&
+        out.active_native_runtime_slot==runtime_slot &&
+        out.active_archive_sha256==archive_digest &&
+        out.active_runtime_manifest_sha256==feed_digest &&
+        out.active_archive_bytes==512);
+    // An initial READY containing only a digest cannot manufacture a stage.
+    require(validate_native_journal_canonical_state(accepted,out));
+    require(out.active_native_pair_slot.empty() &&
+        out.active_native_runtime_slot.empty() && out.active_archive_bytes==0);
+    const auto revision63=std::string(40,'c');
+    const auto slot63="candidate-"+revision63+"-Abc789";
+    const auto runtime63="candidate-"+revision63+"-Def789";
+    const NativeJournalReservationCandidate next{
+        63,revision63,archive_digest,feed_digest,pair_digest,slot63,runtime63,512};
+    const auto installed=first+native+accepted;
+    require(reserve(installed,next));
+    const auto pending_next=installed+append;
+    require(validate_native_journal_canonical_state(pending_next,out));
+    require(out.active_native_pair_slot==pair_slot &&
+        out.candidate_native_pair_slot==slot63);
+    require(plan(pending_next,Final::rolled_back,62,'b'));
+    require(validate_native_journal_canonical_state(pending_next+append,out));
+    require(out.active_native_pair_slot==pair_slot &&
+        out.active_native_runtime_slot==runtime_slot &&
+        out.candidate_native_pair_slot==slot63);
+    require(plan(pending_next,Final::activated,63,'c'));
+    require(validate_native_journal_canonical_state(pending_next+append,out));
+    require(out.active_native_pair_slot==slot63 &&
+        out.active_native_runtime_slot==runtime63 &&
+        out.candidate_native_pair_slot.empty());
     invalid(first+native+r62,out); // loss of signed pair on READY
     auto alias=native;
     alias.replace(alias.find(runtime_slot),runtime_slot.size(),
