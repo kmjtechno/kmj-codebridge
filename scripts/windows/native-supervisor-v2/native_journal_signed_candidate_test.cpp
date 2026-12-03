@@ -97,6 +97,29 @@ int main() {
     require(observe_native_signed_pending_candidate(
         ledger,view(raw),bad_sig,bad_key,{}) ==
         NativeJournalSignedCandidateResult::no_eligible_pending_candidate);
+    NativeJournalLedgerObservation active{};
+    active.state=NativeJournalState::ready;
+    active.active_sequence=62;
+    active.highest_accepted_sequence=62;
+    active.active_revision=std::string(40,'b');
+    active.active_native_pair_manifest_sha256=pair_hash;
+    active.canonical_state_transitions_verified=true;
+    require(matching_native_journal_active_bytes(active,parsed,view(raw)));
+    active.active_native_pair_manifest_sha256.clear();
+    require(!matching_native_journal_active_bytes(active,parsed,view(raw)));
+    active.active_native_pair_manifest_sha256=pair_hash;
+    active.active_revision=std::string(40,'a');
+    require(!matching_native_journal_active_bytes(active,parsed,view(raw)));
+    active.active_revision=std::string(40,'b');
+    active.highest_accepted_sequence=63;
+    require(!matching_native_journal_active_bytes(active,parsed,view(raw)));
+    active.highest_accepted_sequence=62;
+    active.state=NativeJournalState::pending;
+    require(!matching_native_journal_active_bytes(active,parsed,view(raw)));
+    active.state=NativeJournalState::ready;
+    require(!matching_native_journal_active_bytes(active,parsed,view(raw+" ")));
+    active.activation_authorized=true;
+    require(!matching_native_journal_active_bytes(active,parsed,view(raw)));
     std::cout<<"NATIVE_SIGNED_PENDING_JOURNAL_BINDING=PASS\n";
     return 0;
   } catch (...) {
