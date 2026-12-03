@@ -102,13 +102,18 @@ function readSnapshot(fd, target) {
     }
     if (JSON.stringify(row) !== line) reject();
     if (previous) {
+      if (row.nativeBootstrap) reject();
       validateTransition(previous, row);
       if (previous.state === "PENDING" && row.state === "READY") {
         activeReservation = previous.candidate.nativePairManifestSha256
           ? previous.candidate
           : null;
       }
-    } else if (row.state !== "READY") reject();
+    } else {
+      if (row.state !== "READY") reject();
+      // A signed genesis is a historical identity, not runtime attestation.
+      activeReservation = row.nativeBootstrap ?? null;
+    }
     previous = row;
   }
   return {
