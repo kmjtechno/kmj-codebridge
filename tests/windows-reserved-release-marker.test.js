@@ -10,6 +10,7 @@ import {
 } from "../src/windows-update-journal.js";
 import { readWindowsUpdateJournalFile } from "../src/windows-update-journal-storage.js";
 import { runtimeRevision } from "../src/runtime-revision.js";
+import { withWindowsUpdateLock } from "../src/windows-update-lock.js";
 
 function fixture(t, pending = true, nativePair = false) {
   const root = fs.mkdtempSync(
@@ -19,8 +20,10 @@ function fixture(t, pending = true, nativePair = false) {
   const baseline = parseWindowsUpdateJournal({
     schema: 1,
     state: "READY",
-    device: "kmj-kmj-calibration-studio-desktop-5fvjmet",
-    project: "kmj-calibration-studio",
+    device: nativePair
+      ? "kmj-kmj-codebridge-desktop-5fvjmet"
+      : "kmj-kmj-calibration-studio-desktop-5fvjmet",
+    project: nativePair ? "kmj-codebridge" : "kmj-calibration-studio",
     active: { sequence: 52, revision: "a".repeat(40) },
     highestAcceptedSequence: 52,
   });
@@ -41,7 +44,7 @@ function fixture(t, pending = true, nativePair = false) {
   const name = "candidate-" + candidate.revision + "-Ab12Cd";
   const stage = path.join(root, "stages", name);
   fs.mkdirSync(stage, { recursive: true });
-  fs.mkdirSync(path.join(root, "update-transaction.lock"));
+  if (!nativePair) fs.mkdirSync(path.join(root, "update-transaction.lock"));
   const journal = path.join(root, "update-journal.jsonl");
   const row = pending ? reserveWindowsUpdateJournal(baseline, candidate) : null;
   fs.writeFileSync(
@@ -56,6 +59,7 @@ function fixture(t, pending = true, nativePair = false) {
   };
   return {
     root,
+    scope: { device: baseline.device, project: baseline.project },
     stage,
     name,
     plan,
@@ -99,49 +103,53 @@ test("reserved marker is exclusive, exact and not live activation evidence", (t)
   assert.equal(readWindowsUpdateJournalFile(f.root).sha256, f.sha);
 });
 
-test("native marker binds both exact reserved slots and pair digest", (t) => {
+test("native marker binds both exact reserved slots and pair digest", async (t) => {
   const f = fixture(t, true, true);
   const wrongSlot = "candidate-" + f.plan.revision + "-Xy12Zz";
   const wrongPath = path.join(f.root, "stages", wrongSlot);
   fs.mkdirSync(wrongPath);
   assert.throws(() =>
-    writeWindowsReservedReleaseMarker(f.root, wrongSlot, f.sha, f.plan),
+    writeWindowsReservedReleaseMarker(f.root, f.name, f.sha, f.plan),
   );
+  await withWindowsUpdateLock(f.root, (capability) => {
+    const binding = { ...f.scope, capability };
+    const write = (name, plan = f.plan, scope = binding) =>
+      writeWindowsReservedReleaseMarker(f.root, name, f.sha, plan, scope);
+    assert.throws(() => write(f.name, f.plan, { ...binding, capability: {} }));
+    assert.throws(() =>
+      write(f.name, f.plan, { ...binding, project: "wrong-project" }),
+    );
+    assert.throws(() => write(wrongSlot));
+    assert.equal(
+      fs.existsSync(path.join(wrongPath, ".codebridge-release.json")),
+      false,
+    );
+    for (const patch of [
+      { nativePairManifestSha256: undefined },
+      { nativePairManifestSha256: "e".repeat(64) },
+      { nativePairCandidateName: wrongSlot },
+      { nativeRuntimeCandidateName: wrongSlot },
+    ]) {
+      assert.throws(() => write(f.name, { ...f.plan, ...patch }));
+      assert.equal(fs.existsSync(f.marker), false);
+    }
+    const result = write(f.name);
+    const marker = JSON.parse(fs.readFileSync(f.marker, "utf8"));
+    assert.equal(
+      marker.nativePairManifestSha256,
+      f.plan.nativePairManifestSha256,
+    );
+    assert.equal(marker.nativePairCandidateName, f.plan.nativePairCandidateName);
+    assert.equal(
+      marker.nativeRuntimeCandidateName,
+      f.plan.nativeRuntimeCandidateName,
+    );
+    assert.equal(result.activationAttempted, false);
+  });
   assert.equal(
-    fs.existsSync(path.join(wrongPath, ".codebridge-release.json")),
+    fs.existsSync(path.join(f.root, "update-transaction.lock")),
     false,
   );
-  for (const patch of [
-    { nativePairManifestSha256: undefined },
-    { nativePairManifestSha256: "e".repeat(64) },
-    { nativePairCandidateName: wrongSlot },
-    { nativeRuntimeCandidateName: wrongSlot },
-  ]) {
-    assert.throws(() =>
-      writeWindowsReservedReleaseMarker(f.root, f.name, f.sha, {
-        ...f.plan,
-        ...patch,
-      }),
-    );
-    assert.equal(fs.existsSync(f.marker), false);
-  }
-  const result = writeWindowsReservedReleaseMarker(
-    f.root,
-    f.name,
-    f.sha,
-    f.plan,
-  );
-  const marker = JSON.parse(fs.readFileSync(f.marker, "utf8"));
-  assert.equal(
-    marker.nativePairManifestSha256,
-    f.plan.nativePairManifestSha256,
-  );
-  assert.equal(marker.nativePairCandidateName, f.plan.nativePairCandidateName);
-  assert.equal(
-    marker.nativeRuntimeCandidateName,
-    f.plan.nativeRuntimeCandidateName,
-  );
-  assert.equal(result.activationAttempted, false);
 });
 
 test("marker creation rejects unreserved, stale or mismatched evidence", (t) => {
