@@ -31,6 +31,11 @@ class NativeUpdateDirectoryLock final {
   // these exact bytes under its own exclusive file handle before writing.
   bool read_protected_ready_journal(std::string& bytes,
       NativeJournalLedgerObservation& ledger) noexcept;
+  // Fixed-path, read-only active pair verification using canonical accepted
+  // history, pinned Elite signature, held staged archive/binaries and the
+  // installed supervisor/control files. No runtime process health claim.
+  bool observe_installed_active_pair(
+      std::span<const std::uint8_t,32> owner_public_key) noexcept;
   // Fixed protected journal; requires this live lock AND in-process signed
   // install authority. Never expose to RPC. Ambiguous writes retain the lock.
   NativeJournalAppendResult append_protected_journal(
