@@ -129,7 +129,12 @@ export async function stageOfflineNativeFirstInstall(privateRoot, input) {
     );
     const runtimeName = path.basename(staged.stage);
     inspectWindowsNativeCandidate(privateRoot, runtimeName);
-    installWindowsOfflineDependencies(archive, release, privateRoot, runtimeName);
+    installWindowsOfflineDependencies(
+      archive,
+      release,
+      privateRoot,
+      runtimeName,
+    );
     inspectWindowsNativeCandidate(privateRoot, runtimeName);
     const imports = verifyWindowsInstalledRuntimeImports(
       archive,
@@ -167,7 +172,8 @@ export async function stageOfflineNativeFirstInstall(privateRoot, input) {
       },
     });
     if (
-      proposal.nativePairIdentity.nativePairManifestSha256 !== verified.pairDigest
+      proposal.nativePairIdentity.nativePairManifestSha256 !==
+      verified.pairDigest
     )
       reject();
     inspectWindowsNativeCandidate(privateRoot, runtimeName);
