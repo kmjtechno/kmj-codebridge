@@ -99,6 +99,11 @@ struct NativeUpdateDirectoryLockTestAccess {
       std::wstring_view root) noexcept {
     return NativeUpdateDirectoryLock::acquire_root(root);
   }
+  // Simulate the sticky state set by a failed stage-handle close without
+  // closing an invalid Win32 handle or exposing a production fault injector.
+  static void poison_disposable(NativeUpdateDirectoryLock& lock) noexcept {
+    lock.release_ok_=false;
+  }
   // Disposable fixture ONLY; production entrypoint requires signed authority.
   static NativeJournalAppendResult append_disposable(
       NativeUpdateDirectoryLock& lock, std::wstring_view root,
