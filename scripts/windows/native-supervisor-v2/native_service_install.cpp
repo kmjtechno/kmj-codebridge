@@ -10,6 +10,8 @@
 #include <sddl.h>
 #include <string>
 #include <vector>
+#include <array>
+#include <algorithm>
 
 namespace kmj::supervisor {
 namespace {
@@ -36,6 +38,12 @@ class Handle final {
   Handle(const Handle&) = delete;
   Handle& operator=(const Handle&) = delete;
   HANDLE get() const noexcept { return value_; }
+  bool close() noexcept {
+    if(value_==INVALID_HANDLE_VALUE || !value_)return false;
+    const auto h=value_;
+    value_=INVALID_HANDLE_VALUE;
+    return CloseHandle(h)!=FALSE;
+  }
  private:
   HANDLE value_ = INVALID_HANDLE_VALUE;
 };
@@ -187,6 +195,105 @@ bool valid_native_service_image_acl(
     } else return false;
   }
   return seen_admin && seen_system && seen_rx;
+}
+
+NativeImageInstallResult install_native_images_create_only(
+    const TrustedNativeInstallAuthority& authority,
+    HANDLE held_supervisor,HANDLE held_control) noexcept {
+  using R=NativeImageInstallResult;
+  bool mutated=false;
+  const auto failure=[&]() noexcept {
+    return mutated?R::recovery_required:R::rejected_before_mutation;
+  };
+  try {
+    if(!matches_elevated_native_owner_token(authority.owner_sid_) ||
+       observe_native_service_removal()!=NativeServiceRemovalState::absent_read_only ||
+       held_supervisor==held_control ||
+       verify_native_component_sha256(held_supervisor,authority.image_.sha256,
+           authority.image_.bytes,1024*1024)!=NativeComponentDigestResult::bytes_match_only ||
+       verify_native_component_sha256(held_control,authority.control_.sha256,
+           authority.control_.bytes,1024*1024)!=NativeComponentDigestResult::bytes_match_only)
+      return failure();
+    const auto image=fixed_native_service_image_path();
+    if(image.empty())return failure();
+    const auto parent=image.substr(0,image.find_last_of(L'\\'));
+    const auto control=parent+L"\\kmj-supervisorctl.exe";
+    // Reuse an existing directory ONLY if its exact ACL is already valid.
+    // Never change an existing directory's security to make it pass.
+    PSECURITY_DESCRIPTOR raw=nullptr;
+    if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;AU)",
+        SDDL_REVISION_1,&raw,nullptr))return failure();
+    SECURITY_ATTRIBUTES dir_attributes{sizeof(dir_attributes),raw,FALSE};
+    const BOOL created=CreateDirectoryW(parent.c_str(),&dir_attributes);
+    const DWORD create_error=created?ERROR_SUCCESS:GetLastError();
+    LocalFree(raw);
+    if(created)mutated=true;
+    else if(create_error!=ERROR_ALREADY_EXISTS)return failure();
+    Handle directory(CreateFileW(parent.c_str(),FILE_READ_ATTRIBUTES|READ_CONTROL,
+        FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|
+        FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    BY_HANDLE_FILE_INFORMATION root_info{};
+    if(!protected_local_object(directory.get(),parent,true) ||
+       !GetFileInformationByHandle(directory.get(),&root_info))return failure();
+    // Both names must be absent before the first CREATE_NEW. Never replace
+    // a pre-existing binary, including a byte-identical one.
+    const auto absent=[](const std::wstring& path) {
+      const DWORD attrs=GetFileAttributesW(path.c_str());
+      return attrs==INVALID_FILE_ATTRIBUTES && GetLastError()==ERROR_FILE_NOT_FOUND;
+    };
+    if(!absent(image) || !absent(control))return failure();
+    const auto write_new=[&](const std::wstring& path,HANDLE source,
+                            const NativePairComponent& component) {
+      if(!protected_local_object(directory.get(),parent,true) ||
+         !matches_elevated_native_owner_token(authority.owner_sid_) ||
+         observe_native_service_removal()!=NativeServiceRemovalState::absent_read_only ||
+         verify_native_component_sha256(source,component.sha256,component.bytes,
+             1024*1024)!=NativeComponentDigestResult::bytes_match_only)return false;
+      LARGE_INTEGER zero{};
+      if(!SetFilePointerEx(source,zero,nullptr,FILE_BEGIN))return false;
+      PSECURITY_DESCRIPTOR sd=nullptr;
+      if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;AU)",
+          SDDL_REVISION_1,&sd,nullptr))return false;
+      SECURITY_ATTRIBUTES attributes{sizeof(attributes),sd,FALSE};
+      Handle destination(CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE|READ_CONTROL,
+          0,&attributes,CREATE_NEW,FILE_FLAG_OPEN_REPARSE_POINT|
+          FILE_FLAG_WRITE_THROUGH,nullptr));
+      LocalFree(sd);
+      if(destination.get()==INVALID_HANDLE_VALUE)return false;
+      mutated=true;
+      BY_HANDLE_FILE_INFORMATION info{};
+      if(!protected_local_object(destination.get(),path,false) ||
+         !GetFileInformationByHandle(destination.get(),&info) ||
+         info.dwVolumeSerialNumber!=root_info.dwVolumeSerialNumber)return false;
+      std::array<BYTE,65536> buffer{};
+      auto remaining=component.bytes;
+      while(remaining) {
+        const auto wanted=static_cast<DWORD>(std::min<std::uint64_t>(remaining,buffer.size()));
+        DWORD got=0,written=0;
+        if(!ReadFile(source,buffer.data(),wanted,&got,nullptr) || !got || got>wanted ||
+           !WriteFile(destination.get(),buffer.data(),got,&written,nullptr) ||
+           written!=got)return false;
+        remaining-=got;
+      }
+      if(!FlushFileBuffers(destination.get()) ||
+         verify_native_component_sha256(destination.get(),component.sha256,
+             component.bytes,1024*1024)!=NativeComponentDigestResult::bytes_match_only ||
+         !protected_local_object(destination.get(),path,false) ||
+         !protected_local_object(directory.get(),parent,true))return false;
+      return destination.close();
+    };
+    if(!write_new(image,held_supervisor,authority.image_) ||
+       !write_new(control,held_control,authority.control_))return failure();
+    ParsedNativePairManifest manifest{};
+    manifest.supervisor_exe=authority.image_;
+    manifest.owner_control_exe=authority.control_;
+    if(!observe_installed_native_pair_bytes(manifest) ||
+       observe_native_service_removal()!=NativeServiceRemovalState::absent_read_only)
+      return failure();
+    return R::installed_bytes_verified;
+  } catch (...) {return failure();}
 }
 
 bool observe_installed_native_pair_bytes(
