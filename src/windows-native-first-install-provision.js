@@ -9,8 +9,7 @@ import {
 import { inspectWindowsNativeCandidate } from "./windows-native-journal-flush.js";
 import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
 
-const PIN =
-  "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
+const PIN = "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
 const RECEIPT = [
   "SUPERVISOR_V2_FIRST_DORMANT_REGISTRATION=VERIFIED",
   "ACTIVATION_VERIFIED=NO",
