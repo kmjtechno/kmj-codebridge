@@ -442,6 +442,164 @@ NativeUpdateDirectoryLock::provision_owner_admitted_dormant_service(
   } catch (...) {return failed();}
 }
 
+NativeServiceProvisionResult
+NativeUpdateDirectoryLock::provision_first_signed_dormant_service(
+    std::string_view device,std::string_view project,
+    const NativeJournalReservationCandidate& candidate,
+    std::span<const std::uint8_t,32> owner_public_key,
+    std::string_view owner_grant,
+    std::string_view detached_grant_signature) noexcept {
+  using R=NativeServiceProvisionResult;
+  bool mutated=false;
+  const auto fail=[&]() noexcept {
+    if(mutated) {
+      retain_for_recovery();
+      return R::rollback_required;
+    }
+    clear_stage_custody();
+    return R::admission_unverified;
+  };
+  try {
+    if(!owned_ || !release_ok_ || journal_started_ || journal_terminal_ ||
+       owner_grant.empty() || owner_grant.size()>2048 ||
+       detached_grant_signature.size()!=86 ||
+       !owner_grant_matches(owner_grant,detached_grant_signature,
+                            owner_public_key,device,project,candidate) ||
+       !observe_signed_initial_stage(device,project,candidate,owner_public_key))
+      return fail();
+    const auto existing=observe_native_service_removal();
+    if(existing==NativeServiceRemovalState::still_present)
+      return R::already_present;
+    if(existing!=NativeServiceRemovalState::absent_read_only)
+      return R::access_denied_or_unavailable;
+
+    std::string raw,encoded;
+    std::array<std::uint8_t,64> sig{};
+    ParsedNativePairManifest signed_pair{};
+    if(!read_stage_small(stage_custody_[3],16384,raw) ||
+       !read_stage_small(stage_custody_[4],86,encoded) ||
+       !decode_native_pair_signature(encoded,sig) ||
+       !NativeSignedPairVerifier::verify(
+           {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
+           sig,owner_public_key,signed_pair) ||
+       signed_pair.sequence!=candidate.sequence ||
+       signed_pair.revision!=candidate.revision ||
+       observe_native_pair_open_handles(signed_pair,
+           {stage_custody_[5],stage_custody_[6],stage_custody_[7]}) !=
+           NativePairBytesObservation::bytes_match_only)
+      return fail();
+    std::string genesis;
+    if(!plan_native_journal_initial_ready(
+          device,project,candidate,genesis))return fail();
+
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    std::wstring root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))return fail();
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    const auto lock_path=root+L"\\update-transaction.lock";
+    const auto slot=root+L"\\stages\\"+std::wstring(
+        candidate.native_pair_slot.begin(),candidate.native_pair_slot.end());
+    BY_HANDLE_FILE_INFORMATION volume_info{};
+    const auto trusted=[&]() {
+      return owned_ && release_ok_ && trusted_directory(root_,true) &&
+          trusted_directory(lock_,false) && held_path(root_,root) &&
+          held_path(lock_,lock_path) &&
+          GetFileInformationByHandle(root_,&volume_info) &&
+          stage_object_trusted(stage_custody_[1],slot,
+                               volume_info.dwVolumeSerialNumber,true);
+    };
+    if(!trusted())return fail();
+    // Grant is never loaded from an arbitrary path. It is signed on Elite,
+    // matches the in-process elevated owner SID, and is materialized only
+    // inside the exact already-held signed pair slot as protected CREATE_NEW.
+    const auto write_grant=[&](const std::wstring& path,std::string_view bytes) {
+      if(!trusted() || bytes.empty() || bytes.size()>2048)return false;
+      PSECURITY_DESCRIPTOR sd=nullptr;
+      if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)",
+          SDDL_REVISION_1,&sd,nullptr))return false;
+      SECURITY_ATTRIBUTES sa{sizeof(sa),sd,FALSE};
+      StageHandle out;
+      out.h=CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE|READ_CONTROL,
+          0,&sa,CREATE_NEW,FILE_FLAG_OPEN_REPARSE_POINT|
+          FILE_FLAG_WRITE_THROUGH,nullptr);
+      LocalFree(sd);
+      if(out.h==INVALID_HANDLE_VALUE)return false;
+      mutated=true;
+      DWORD written=0;
+      std::string observed;
+      if(!stage_object_trusted(out.h,path,volume_info.dwVolumeSerialNumber,false) ||
+         !WriteFile(out.h,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr) ||
+         written!=bytes.size() || !FlushFileBuffers(out.h) ||
+         !read_stage_small(out.h,2048,observed) ||
+         observed!=bytes ||
+         !stage_object_trusted(out.h,path,volume_info.dwVolumeSerialNumber,false) ||
+         !trusted())return false;
+      return CloseHandle(out.take())!=FALSE;
+    };
+    const auto grant_path=slot+L"\\owner-enrollment.json";
+    const auto signature_path=slot+L"\\owner-enrollment.sig";
+    if(!write_grant(grant_path,owner_grant) ||
+       !write_grant(signature_path,detached_grant_signature))
+      return fail();
+    // Pin the exact grant files against replacement for the duration of
+    // journal creation and SCM registration.
+    const auto open_grant=[&](std::size_t index,const std::wstring& path,
+                              std::string_view expected) {
+      StageHandle pinned;
+      pinned.h=CreateFileW(path.c_str(),
+          READ_CONTROL|FILE_READ_ATTRIBUTES|FILE_READ_DATA,
+          FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+      std::string actual;
+      if(!trusted() ||
+         !stage_object_trusted(pinned.h,path,
+                              volume_info.dwVolumeSerialNumber,false) ||
+         !read_stage_small(pinned.h,2048,actual) || actual!=expected)
+        return false;
+      stage_custody_[index]=pinned.take();
+      return true;
+    };
+    if(!open_grant(8,grant_path,owner_grant) ||
+       !open_grant(9,signature_path,detached_grant_signature))
+      return fail();
+    // Admission cannot be replayed after expiry or a token change.
+    if(!owner_grant_matches(owner_grant,detached_grant_signature,
+                            owner_public_key,device,project,candidate) ||
+       !trusted() ||
+       observe_native_service_removal()!=NativeServiceRemovalState::absent_read_only)
+      return fail();
+    // The signed first genesis must be written once, durably and read back
+    // BEFORE mutating fixed Program Files or SCM state.
+    if(create_initial_journal_under_lock(root,genesis)!=
+       NativeJournalAppendResult::flushed_readback_matches)
+      return fail();
+    mutated=true;
+    // The service remains demand-start and is NOT activated here.
+    NativeOwnerEnrollmentGrant enrolled{};
+    std::array<std::uint8_t,64> grant_sig{};
+    if(!decode_native_pair_signature(detached_grant_signature,grant_sig) ||
+       !verify_native_owner_enrollment(
+         {reinterpret_cast<const std::uint8_t*>(owner_grant.data()),
+          owner_grant.size()},grant_sig,owner_public_key,enrolled) ||
+       !owner_grant_matches(owner_grant,detached_grant_signature,
+                            owner_public_key,device,project,candidate))
+      return fail();
+    const std::wstring owner(enrolled.owner_sid.begin(),enrolled.owner_sid.end());
+    TrustedNativeInstallAuthority authority(
+        signed_pair.supervisor_exe,signed_pair.owner_control_exe,owner);
+    if(install_native_images_create_only(
+          authority,stage_custody_[6],stage_custody_[7])!=
+       NativeImageInstallResult::installed_bytes_verified)
+      return fail();
+    const auto provisioned=provision_native_service(authority,owner);
+    if(provisioned!=R::registration_verified_not_started)return fail();
+    // The pinned grant and signed pair are retained until the caller
+    // explicitly releases the completed protection fence.
+    return R::registration_verified_not_started;
+  } catch (...) {return fail();}
+}
+
 bool NativeUpdateDirectoryLock::stage_owner_signed_reservation(
     std::string_view expected_ready,std::string_view device,
     std::string_view project,const NativeJournalReservationCandidate& candidate,

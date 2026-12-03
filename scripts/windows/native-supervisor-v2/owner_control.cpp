@@ -59,6 +59,46 @@ int blocked(const char* reason) {
 // This command only provisions a dormant service from held, pinned signed
 // files and an Elite-enrolled elevated owner. No starting, replacing an
 // existing service, creating a baseline, granting privileges or rollback.
+// True first install is separate from legacy-journal upgrade and cannot
+// invent a preexisting READY. It accepts only the fixed signed candidate
+// tuple and an independently Elite-signed owner grant on local stdin.
+int provision_first_dormant(int argc,wchar_t** argv) {
+  if(argc!=11 || !is_elevated_owner())
+    return blocked("FIRST_INSTALL_REQUIRES_ELEVATED_OWNER");
+  std::array<std::wstring_view,9> args{};
+  for(std::size_t i=0;i<args.size();++i)args[i]=argv[i+2];
+  DormantProvisionInput input{};
+  if(!parse_dormant_provision_input(args,input))
+    return blocked("FIRST_INSTALL_CANDIDATE_INVALID");
+  std::string grant,signature;
+  if(!read_dormant_owner_grant(std::cin,grant,signature))
+    return blocked("FIRST_INSTALL_OWNER_GRANT_REQUIRED");
+  NativeOwnerEnrollmentGrant expected{};
+  if(!parse_canonical_native_owner_enrollment(
+        {reinterpret_cast<const std::uint8_t*>(grant.data()),grant.size()},
+        expected))
+    return blocked("FIRST_INSTALL_OWNER_GRANT_NONCANONICAL");
+  auto lock=NativeUpdateDirectoryLock::acquire();
+  if(!lock)return blocked("FIRST_INSTALL_PROTECTED_LOCK_UNAVAILABLE");
+  const NativeJournalReservationCandidate candidate{
+      input.sequence,input.revision,input.archive_sha256,input.manifest_sha256,
+      input.pair_sha256,input.pair_slot,input.runtime_slot,input.archive_bytes};
+  const auto result=lock->provision_first_signed_dormant_service(
+      expected.device,expected.project,candidate,input.public_key,
+      grant,signature);
+  using R=NativeServiceProvisionResult;
+  if(result==R::rollback_required || result==R::registration_failed) {
+    lock->retain_for_recovery();
+    return blocked("FIRST_INSTALL_RECOVERY_REQUIRED");
+  }
+  if(!lock->release())return blocked("FIRST_INSTALL_FENCE_RETAINED");
+  if(result!=R::registration_verified_not_started)
+    return blocked("FIRST_INSTALL_SIGNED_ADMISSION_UNVERIFIED");
+  std::cout<<"SUPERVISOR_V2_FIRST_DORMANT_REGISTRATION=VERIFIED\n"
+           <<"ACTIVATION_VERIFIED=NO\n"
+           <<"AGENT_HEALTH_VERIFIED=NO\n";
+  return 0;
+}
 int provision_dormant(int argc,wchar_t** argv,bool stage_grant) {
   if(argc!=11 || !is_elevated_owner())
     return blocked("ELEVATED_LOCAL_OWNER_AND_EXACT_CANDIDATE_REQUIRED");
@@ -109,6 +149,8 @@ int provision_dormant(int argc,wchar_t** argv,bool stage_grant) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  if(argc>=2 && std::wstring_view(argv[1])==L"provision-first-with-grant")
+    return provision_first_dormant(argc,argv);
   if(argc>=2 && std::wstring_view(argv[1])==L"provision-dormant")
     return provision_dormant(argc,argv,false);
   if(argc>=2 && std::wstring_view(argv[1])==L"provision-dormant-with-grant")
