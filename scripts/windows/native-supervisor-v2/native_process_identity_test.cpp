@@ -30,8 +30,17 @@ int main() {
     // Only exact SCM RUNNING + nonzero PID + read-only image path correlation
     // may deliver a manual update tick. None of these grants signed install.
     constexpr NativeImageReadback correlated{
-        NativeImageObservation::path_correlated_only, 4321};
+        NativeImageObservation::path_correlated_only, 4321, 123456};
     require(native_scm_update_path_gate(SERVICE_RUNNING, 4321, correlated));
+    require(same_native_scm_instance(correlated,correlated));
+    require(!same_native_scm_instance(correlated,
+        {NativeImageObservation::path_correlated_only,4321,123457}));
+    require(!same_native_scm_instance(correlated,
+        {NativeImageObservation::path_correlated_only,4321,0}));
+    require(!native_scm_update_path_gate(SERVICE_RUNNING,4321,
+        {NativeImageObservation::path_correlated_only,4321,0}));
+    require(!same_native_scm_instance(correlated,
+        {NativeImageObservation::path_correlated_only,4322,123456}));
     require(!native_scm_update_path_gate(SERVICE_RUNNING, 0, correlated));
     require(!native_scm_update_path_gate(SERVICE_RUNNING, 9999, correlated));
     require(!native_scm_update_path_gate(SERVICE_STOPPED, 4321, correlated));
