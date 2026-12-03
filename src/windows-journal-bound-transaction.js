@@ -179,7 +179,12 @@ export async function runWindowsJournalBoundTransaction({
       );
       return {
         ...candidate,
-        ...terminal.active,
+        // Reservation identity and running identity are distinct on rollback.
+        // Preserve the consumed candidate's digest and exact stage slots.
+        sequence: terminal.active.sequence,
+        revision: terminal.active.revision,
+        activeNativePairManifestSha256:
+          terminal.active.nativePairManifestSha256 ?? null,
         device,
         project,
         state: outcome.state,
