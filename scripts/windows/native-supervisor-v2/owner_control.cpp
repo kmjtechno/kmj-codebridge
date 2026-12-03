@@ -74,7 +74,7 @@ int wmain(int argc, wchar_t** argv) {
   DWORD bytes = 0;
   if (!QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
                             reinterpret_cast<BYTE*>(&status), sizeof(status),
-                            &bytes))
+                            &bytes) || bytes < sizeof(status))
     return blocked("SERVICE_STATUS_UNVERIFIED");
   if (status.dwServiceType != SERVICE_WIN32_OWN_PROCESS)
     return blocked("SERVICE_TYPE_MISMATCH");
@@ -117,7 +117,8 @@ int wmain(int argc, wchar_t** argv) {
   const auto latest_observation =
       observe_native_supervisor_scm_image(expected_image);
   if (!native_scm_update_path_gate(
-          latest.dwCurrentState, latest.dwProcessId, latest_observation))
+          latest.dwCurrentState, latest.dwProcessId, latest_observation) ||
+      !same_native_scm_instance(observed,latest_observation))
     return blocked("NATIVE_SCM_PID_PATH_NOT_CORRELATED");
   SERVICE_STATUS receipt{};
   if (!ControlService(service.get(), kManualUpdate, &receipt))
