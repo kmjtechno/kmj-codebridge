@@ -114,6 +114,28 @@ bool matching_native_journal_candidate_bytes(
   }
 }
 
+bool matching_native_journal_active_bytes(
+    const NativeJournalLedgerObservation& journal,
+    const ParsedNativePairManifest& parsed,
+    std::span<const std::uint8_t> exact_manifest_bytes) noexcept {
+  try {
+    if(!journal.canonical_state_transitions_verified ||
+       journal.state!=NativeJournalState::ready ||
+       journal.durable || journal.activation_authorized ||
+       journal.active_sequence==0 ||
+       journal.active_sequence!=journal.highest_accepted_sequence ||
+       parsed.sequence!=journal.active_sequence ||
+       parsed.revision!=journal.active_revision ||
+       journal.active_native_pair_manifest_sha256.size()!=64)
+      return false;
+    std::array<std::uint8_t,32> hashed{};
+    return hash_exact_manifest(exact_manifest_bytes,hashed) &&
+        journal.active_native_pair_manifest_sha256==to_hex(hashed);
+  } catch (...) {
+    return false;
+  }
+}
+
 NativeJournalSignedCandidateResult observe_native_signed_pending_candidate(
     const NativeJournalLedgerObservation& journal,
     std::span<const std::uint8_t> exact_manifest_bytes,
