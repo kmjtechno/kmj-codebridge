@@ -122,6 +122,33 @@ test("journal-bound staging rejects mismatched running identity before feed", as
   assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
 });
 
+test("native active pair must match before any signed staging", async (t) => {
+  const { root, file } = journalFixture(t);
+  const active = {
+    ...baseline.active,
+    nativePairManifestSha256: "f".repeat(64),
+  };
+  const original = JSON.stringify(
+    parseWindowsUpdateJournal({ ...baseline, active }),
+  ) + "\n";
+  fs.writeFileSync(file, original);
+  await assert.rejects(
+    prepareJournalBoundWindowsStage(root, () => ({
+      health: {
+        ...health,
+        nativePairManifestSha256: active.nativePairManifestSha256,
+        nativeSupervisorProcessIdentityVerified: true,
+        nativeRuntimeProcessIdentityVerified: false,
+        nativeOwnerControlFileIdentityVerified: true,
+      },
+    })),
+    /WINDOWS_UPDATE_JOURNAL_HEALTH_MISMATCH/,
+  );
+  assert.equal(fs.readFileSync(file, "utf8"), original);
+  assert.deepEqual(fs.readdirSync(path.join(root, "stages")), []);
+  assert.deepEqual(fs.readdirSync(path.join(root, "downloads")), []);
+});
+
 test("journal-bound staging detects changed snapshot before contacting feed", async (t) => {
   const { root, file } = journalFixture(t);
   await assert.rejects(
