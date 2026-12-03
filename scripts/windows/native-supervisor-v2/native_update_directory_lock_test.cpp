@@ -88,6 +88,19 @@ void exercise_journal_lifetime() {
     make_journal(f.root,ready);
     auto lock=NativeUpdateDirectoryLockTestAccess::acquire_disposable(f.root);
     require(lock!=nullptr);
+    std::string observed;
+    NativeJournalLedgerObservation observed_ledger{};
+    const auto read_ready=[&]() {
+      return NativeUpdateDirectoryLockTestAccess::read_ready_disposable(
+          *lock,f.root,observed,observed_ledger);
+    };
+    require(read_ready() && observed==ready &&
+        observed_ledger.active_sequence==61 &&
+        observed_ledger.canonical_state_transitions_verified &&
+        !observed_ledger.durable && !observed_ledger.activation_authorized);
+    require(!lock->read_protected_ready_journal(observed,observed_ledger));
+    require(observed.empty() && observed_ledger.active_sequence==0);
+    require(read_ready() && observed==ready);
     auto append=[&](std::string_view before,std::string_view row) {
       return NativeUpdateDirectoryLockTestAccess::append_disposable(
           *lock,f.root,before,row);
@@ -125,6 +138,7 @@ void exercise_journal_lifetime() {
         candidate,unknown_key,"{}",std::string(86,'A')));
     if(mode==4) {
       NativeUpdateDirectoryLockTestAccess::poison_disposable(*lock);
+      require(!read_ready() && observed.empty() && observed_ledger.active_sequence==0);
       require(lock->observe_signed_reservation(ready,"p520","codebridge",
           candidate,unknown_key)==S::no_eligible_pending_candidate);
       require(append(ready,pending)==R::rejected_before_write);
@@ -145,6 +159,7 @@ void exercise_journal_lifetime() {
       continue;
     }
     require(append(ready,pending)==R::flushed_readback_matches);
+    require(!read_ready() && observed.empty() && observed_ledger.active_sequence==0);
     require(lock->observe_signed_reservation(ready,"p520","codebridge",
         candidate,unknown_key)==S::no_eligible_pending_candidate);
     require(append(ready,pending)==R::rejected_before_write);
@@ -159,6 +174,22 @@ void exercise_journal_lifetime() {
         (f.root+L"\\update-transaction.lock").c_str())!=INVALID_FILE_ATTRIBUTES;
     require(present==(mode!=3));
     if(present)require(!NativeUpdateDirectoryLockTestAccess::acquire_disposable(f.root));
+  }
+}
+void reject_invalid_ready_preimage() {
+  for(int mode=0;mode<3;++mode) {
+    Fixture f;
+    if(mode==1)make_journal(f.root,"invalid canonical journal\n");
+    if(mode==2)make_journal(f.root,std::string(1024*1024+1,'x'));
+    auto lock=NativeUpdateDirectoryLockTestAccess::acquire_disposable(f.root);
+    require(lock!=nullptr);
+    std::string bytes="stale";
+    NativeJournalLedgerObservation ledger{};
+    ledger.active_sequence=123;
+    require(!NativeUpdateDirectoryLockTestAccess::read_ready_disposable(
+        *lock,f.root,bytes,ledger));
+    require(bytes.empty() && ledger.active_sequence==0);
+    require(lock->release());
   }
 }
 void crash_child(const std::wstring& root) {
@@ -189,6 +220,7 @@ int wmain(int argc,wchar_t** argv) {
   }
   try {
     exercise_journal_lifetime();
+    reject_invalid_ready_preimage();
     Fixture fixture;
     const std::wstring name=fixture.root+L"\\update-transaction.lock";
     auto first=NativeUpdateDirectoryLockTestAccess::acquire_disposable(fixture.root);
