@@ -128,9 +128,8 @@ test("native active pair must match before any signed staging", async (t) => {
     ...baseline.active,
     nativePairManifestSha256: "f".repeat(64),
   };
-  const original = JSON.stringify(
-    parseWindowsUpdateJournal({ ...baseline, active }),
-  ) + "\n";
+  const row = parseWindowsUpdateJournal({ ...baseline, active });
+  const original = JSON.stringify(row) + "\n";
   fs.writeFileSync(file, original);
   await assert.rejects(
     prepareJournalBoundWindowsStage(root, () => ({
