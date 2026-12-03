@@ -31,7 +31,9 @@ class NativeTransactionBackend {
   virtual bool finalize_rolled_back() = 0;
   // Release only the exact held transaction lock, no stale-lock removal.
   virtual bool release_completed_fence() = 0;
-  // Reopen the job gate only for independently verified active identity.
+  // Reopen and re-observe the job gate only for independently verified
+  // active identity while still holding the transaction lock. On failure
+  // the backend must re-fence admission; no new transaction can intervene.
   virtual bool reopen_verified_admission() = 0;
   // Idempotent, noexcept; leave ambiguity fenced, never delete evidence.
   virtual void retain_recovery_fence() noexcept = 0;
@@ -66,14 +68,14 @@ inline Outcome run_native_transaction(NativeTransactionBackend& backend) noexcep
     if (backend.activate_and_verify_candidate()) {
       // An ambiguous terminal write is not a license to roll back or retry.
       if (!backend.finalize_activated()) return fail();
-      if (!backend.release_completed_fence()) return fail();
       if (!backend.reopen_verified_admission()) return fail();
+      if (!backend.release_completed_fence()) return fail();
       return Outcome::activated;
     }
     if (!backend.restore_and_verify_predecessor()) return fail();
     if (!backend.finalize_rolled_back()) return fail();
-    if (!backend.release_completed_fence()) return fail();
     if (!backend.reopen_verified_admission()) return fail();
+    if (!backend.release_completed_fence()) return fail();
     // The predecessor is healthy, but the consumed sequence is ROLLED_BACK.
     // A separate protected recovery must reconcile before further updates.
     return Outcome::recovery_required;
