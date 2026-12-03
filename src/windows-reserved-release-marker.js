@@ -21,6 +21,29 @@ function sameDirectory(before, directory) {
   if (before.dev !== after.dev || before.ino !== after.ino) reject();
 }
 
+// Canonical representation shared by create-only writing and exact readback.
+// The trusted caller must derive candidate identity from the journal.
+export function windowsReleaseMarkerBytes(candidate) {
+  return Buffer.from(
+    JSON.stringify({
+      schema: 1,
+      revision: candidate.revision,
+      sequence: candidate.sequence,
+      manifestSha256: candidate.manifestSha256,
+      archiveSha256: candidate.archiveSha256,
+      archiveBytes: candidate.archiveBytes,
+      ...(candidate.nativePairManifestSha256
+        ? {
+            nativePairManifestSha256: candidate.nativePairManifestSha256,
+            nativePairCandidateName: candidate.nativePairCandidateName,
+            nativeRuntimeCandidateName: candidate.nativeRuntimeCandidateName,
+          }
+        : {}),
+    }) + "\n",
+    "utf8",
+  );
+}
+
 // Local-only finalization primitive. The trusted native adapter owns the
 // exclusive transaction lock and independently verifies the ACL, durable
 // reservation, signed archive and installed dependency/import evidence.
@@ -102,24 +125,7 @@ export function writeWindowsReservedReleaseMarker(
     journal();
   };
   unchanged();
-  const bytes = Buffer.from(
-    JSON.stringify({
-      schema: 1,
-      revision: candidate.revision,
-      sequence: candidate.sequence,
-      manifestSha256: candidate.manifestSha256,
-      archiveSha256: candidate.archiveSha256,
-      archiveBytes: candidate.archiveBytes,
-      ...(candidate.nativePairManifestSha256
-        ? {
-            nativePairManifestSha256: candidate.nativePairManifestSha256,
-            nativePairCandidateName: candidate.nativePairCandidateName,
-            nativeRuntimeCandidateName: candidate.nativeRuntimeCandidateName,
-          }
-        : {}),
-    }) + "\n",
-    "utf8",
-  );
+  const bytes = windowsReleaseMarkerBytes(candidate);
   const marker = path.join(stage, ".codebridge-release.json");
   // Exclusive creation: never replace or delete an existing marker. A
   // failed write/readback stays for owner reconciliation with the journal.

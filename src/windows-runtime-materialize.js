@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
+import { windowsReleaseMarkerBytes } from "./windows-reserved-release-marker.js";
 
 // Local only: caller holds the updater lock and independently verifies ACLs.
 // Re-read the complete tree before dependency installation. No symlink,
@@ -18,7 +19,12 @@ function assertNoReleaseMarker(inspected) {
     throw new Error("WINDOWS_UPDATE_RESERVED_MARKER");
 }
 
-function verifyStageTree(inspected, stage, afterInstall = false) {
+function verifyStageTree(
+  inspected,
+  stage,
+  afterInstall = false,
+  expectedMarker,
+) {
   const reject = () => {
     throw new Error("WINDOWS_UPDATE_STAGE_CONTENT_MISMATCH");
   };
@@ -41,6 +47,7 @@ function verifyStageTree(inspected, stage, afterInstall = false) {
     )
   )
     reject();
+  if (expectedMarker) expected.set(".codebridge-release.json", expectedMarker);
   let dependencyRootSeen = false;
   const stack = [{ directory: stage, relative: "" }];
   const rootStat = fs.lstatSync(stage);
@@ -91,7 +98,13 @@ function verifyStageTree(inspected, stage, afterInstall = false) {
 
 // Re-inspection is read-only and must run under the same trusted local
 // transaction lock, prior to npm or other writes into the candidate.
-function verifyExistingStage(archive, verifiedManifest, stage, afterInstall) {
+function verifyExistingStage(
+  archive,
+  verifiedManifest,
+  stage,
+  afterInstall,
+  expectedMarker,
+) {
   const inspected = inspectWindowsRuntimeArchive(archive, verifiedManifest);
   assertNoReleaseMarker(inspected);
   const candidateName = new RegExp(
@@ -117,7 +130,7 @@ function verifyExistingStage(archive, verifiedManifest, stage, afterInstall) {
   if (normalize(canonical) !== normalize(stage))
     throw new Error("WINDOWS_UPDATE_STAGE_ROOT_UNTRUSTED");
   return {
-    ...verifyStageTree(inspected, stage, afterInstall),
+    ...verifyStageTree(inspected, stage, afterInstall, expectedMarker),
     revision: inspected.revision,
     sequence: inspected.sequence,
     protectedStageVerified: false,
@@ -140,6 +153,48 @@ export function verifyWindowsPostInstallSource(
 ) {
   return {
     ...verifyExistingStage(archive, verifiedManifest, stage, true),
+    postInstallSourceVerified: true,
+    dependencyContentVerified: false,
+    dependencyInventoryVerified: false,
+  };
+}
+
+// Finalized source requires the exact marker as well as every signed source
+// file. It is not permitted to ignore any extra marker or use it to choose
+// a release. The caller independently binds identity to the journal.
+export function verifyWindowsFinalizedSource(
+  archive,
+  verifiedManifest,
+  stage,
+  identity,
+) {
+  if (
+    identity?.sequence !== verifiedManifest.sequence ||
+    identity.revision !== verifiedManifest.revision ||
+    identity.archiveSha256 !== verifiedManifest.sha256 ||
+    identity.archiveBytes !== verifiedManifest.bytes ||
+    !/^[a-f0-9]{64}$/.test(identity.manifestSha256 ?? "") ||
+    !/^[a-f0-9]{64}$/.test(identity.nativePairManifestSha256 ?? "") ||
+    !/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/.test(
+      identity.nativePairCandidateName ?? "",
+    ) ||
+    !identity.nativePairCandidateName.startsWith(
+      "candidate-" + identity.revision + "-",
+    ) ||
+    identity.nativeRuntimeCandidateName !== path.basename(stage) ||
+    identity.nativePairCandidateName.toLowerCase() ===
+      identity.nativeRuntimeCandidateName.toLowerCase()
+  )
+    throw new Error("WINDOWS_UPDATE_STAGE_IDENTITY_UNVERIFIED");
+  return {
+    ...verifyExistingStage(
+      archive,
+      verifiedManifest,
+      stage,
+      true,
+      windowsReleaseMarkerBytes(identity),
+    ),
+    finalizedMarkerVerified: true,
     postInstallSourceVerified: true,
     dependencyContentVerified: false,
     dependencyInventoryVerified: false,

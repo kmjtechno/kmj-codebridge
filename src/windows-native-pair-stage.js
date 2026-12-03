@@ -5,6 +5,8 @@ import {
   verifyWindowsNativePairBytes,
 } from "./windows-native-signed-pair.js";
 import { verifyRetainedWindowsRuntime } from "./windows-signed-feed.js";
+import { verifyWindowsFinalizedSource } from "./windows-runtime-materialize.js";
+import { verifyWindowsInstalledDependencyContent } from "./windows-dependency-content.js";
 import { assertWindowsUpdateLockHeld } from "./windows-update-lock.js";
 import { readWindowsNativeRetainedIdentities } from "./windows-update-journal-storage.js";
 import {
@@ -287,6 +289,58 @@ export function observeRetainedWindowsNativePair(
     pairManifest: verified.manifest,
     artifacts,
     retainedRuntimeEvidenceVerified: true,
+    activationAttempted: false,
+    rollbackAuthorized: false,
+  };
+}
+
+/** Read-only verified finalized runtime and native pair under one lock.
+ * No runtime start, process identity, Node trust or activation is inferred.
+ */
+export function observeRetainedWindowsFinalizedRuntime(
+  privateRoot,
+  capability,
+  identity,
+  trustedPublicKeyPem,
+) {
+  assertWindowsUpdateLockHeld(privateRoot, capability);
+  const snapshot = readWindowsNativeRetainedIdentities(privateRoot);
+  const retained = observeRetainedWindowsNativePair(
+    privateRoot,
+    capability,
+    identity,
+    trustedPublicKeyPem,
+  );
+  const name = identity.nativeRuntimeCandidateName;
+  const stage = path.join(privateRoot, "stages", name);
+  inspectWindowsNativeCandidate(privateRoot, name);
+  const content = verifyWindowsInstalledDependencyContent(
+    retained.artifacts.runtimeArchive,
+    retained.runtimeManifest,
+    privateRoot,
+    name,
+  );
+  const source = verifyWindowsFinalizedSource(
+    retained.artifacts.runtimeArchive,
+    retained.runtimeManifest,
+    stage,
+    identity,
+  );
+  inspectWindowsNativeCandidate(privateRoot, name);
+  assertWindowsUpdateLockHeld(privateRoot, capability);
+  if (
+    readWindowsNativeRetainedIdentities(privateRoot).sha256 !== snapshot.sha256
+  )
+    throw new Error("WINDOWS_NATIVE_PAIR_STAGE_IDENTITY_UNVERIFIED");
+  return {
+    ...source,
+    ...content,
+    retainedRuntimeEvidenceVerified: true,
+    finalizedMarkerVerified: true,
+    dependencyContentVerified: true,
+    dependencyInventoryVerified: true,
+    protectedStageVerified: true,
+    runtimePreflightVerified: false,
     activationAttempted: false,
     rollbackAuthorized: false,
   };

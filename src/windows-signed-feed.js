@@ -462,8 +462,7 @@ export async function finalizeWindowsSignedOfflineStage(
             ? {
                 nativePairManifestSha256: expected.nativePairManifestSha256,
                 nativePairCandidateName: expected.nativePairCandidateName,
-                nativeRuntimeCandidateName:
-                  expected.nativeRuntimeCandidateName,
+                nativeRuntimeCandidateName: expected.nativeRuntimeCandidateName,
               }
             : {}),
         },
@@ -482,8 +481,10 @@ export async function finalizeWindowsSignedOfflineStage(
       snapshot.pending?.nativeRuntimeCandidateName !== candidateName
     )
       blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
-    const { observeRetainedWindowsNativePair } =
-      await import("./windows-native-pair-stage.js");
+    const {
+      observeRetainedWindowsNativePair,
+      observeRetainedWindowsFinalizedRuntime,
+    } = await import("./windows-native-pair-stage.js");
     const retained = observeRetainedWindowsNativePair(
       privateRoot,
       binding.capability,
@@ -496,11 +497,18 @@ export async function finalizeWindowsSignedOfflineStage(
       expectedJournalSha
     )
       blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
-    return finalize(
+    const receipt = finalize(
       retained.artifacts.runtimeArchive,
       retained.runtimeManifest,
       expected,
     );
+    const readback = observeRetainedWindowsFinalizedRuntime(
+      privateRoot,
+      binding.capability,
+      expected,
+      options?.trustedPublicKeyPem,
+    );
+    return { ...receipt, ...readback };
   }
   return withVerifiedWindowsArchive(
     options,
