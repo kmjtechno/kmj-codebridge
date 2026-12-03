@@ -6,18 +6,19 @@ It also runs unit tests for lifecycle, owner ACLs, service provisioning,
 and invalid interactive entry. The separate `process-custody` CMake project
 supplies native PID/creation-time/session/token/path correlation tests.
 
-**Source-only: NOT a deployable signed native updater.** The SCM startup
+**Dormant installation implemented; live agent cutover is not yet verified.** The SCM startup
 probe now validates the installed fixed-image identity and the pinned Elite
 Ed25519 signed native pair against its protected journal. Without an accepted
 native pair it correctly fails closed into RECOVERY_REQUIRED. The service is
 not yet wired to the real Windows agent activation/rollback transaction.
-The proposed first-install nativeBootstrap READY row records exact signed
-stage identities, but neither the parser nor a signed-row proposal is owner
-authorization: the native module now contains a private CREATE_NEW + protected ACL +
-fsync/readback genesis storage primitive, exercised only by disposable tests.
-It is NOT exposed to CLI: a future elevated native owner-admission path must
-independently verify the signed grant, process/agent admission, stage custody,
-and actual installed binaries before invoking this primitive or starting SCM. SCM remains START_PENDING
+The first-install nativeBootstrap READY row binds exact signed stage identities.
+The native owner-control `provision-first-with-grant` command independently
+verifies the signed grant and elevated owner token, then creates the protected
+journal and dormant SCM service. The owner-local Node entrypoint
+`scripts/windows/provision-native-first-install.mjs` composes signed offline
+staging and dormant provisioning. It requires independently trusted Node/npm,
+protected workspace, offline cache and the exact Elite-signed owner bundle.
+It never starts SCM or replaces the running agent. SCM remains START_PENDING
 until a real verified CURRENT or ACTIVATED first result admits RUNNING.
 A first DEFERRED (no verified admission) or recovery-required outcome fails
 closed to STOP_PENDING/STOPPED with an error, never advertising RUNNING. Passing this lifecycle
