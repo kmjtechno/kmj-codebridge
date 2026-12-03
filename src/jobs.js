@@ -7,6 +7,11 @@ import { fail } from "./errors.js";
 import { hash } from "./policy.js";
 import { DurableJobArchive } from "./job-archive.js";
 import { resolveWindowsNpm } from "./windows-command.js";
+import { performance } from "node:perf_hooks";
+import {
+  createWindowsCpuSampler,
+  windowsCpuConstrained,
+} from "./windows-cpu-capacity.js";
 import {
   buildArtifactReceipt,
   ArtifactReceiptError,
@@ -136,13 +141,18 @@ const CONSTRAINED_LOAD_PER_CPU = 1.5;
 const JOURNAL_LIMIT = 1000;
 const QUEUE_LIMIT = 64;
 
+const sampleWindowsCpu = createWindowsCpuSampler();
+
 function defaultResourceProbe(cwd) {
   const stats = fs.statfsSync(cwd);
   const blockSize = Number(stats.bsize);
   const [loadOne] = os.loadavg();
   return {
-    cpuCount: Math.max(1, os.cpus().length),
+    cpuCount: Math.max(1, os.availableParallelism()),
     loadOne,
+    ...(process.platform === "win32"
+      ? { windowsCpu: sampleWindowsCpu(os.cpus(), performance.now()) }
+      : {}),
     totalMemoryBytes: os.totalmem(),
     freeMemoryBytes: os.freemem(),
     freeDiskBytes: Number(stats.bavail) * blockSize,
@@ -429,7 +439,9 @@ export class JobRunner {
     const constrained =
       blockReason === null &&
       (memoryFreeRatio < CONSTRAINED_MEMORY_RATIO ||
-        loadPerCpu >= CONSTRAINED_LOAD_PER_CPU);
+        loadPerCpu >= CONSTRAINED_LOAD_PER_CPU ||
+        (raw?.windowsCpu !== undefined &&
+          windowsCpuConstrained(raw.windowsCpu)));
     const resourceOnly = this.maxConcurrent === Number.MAX_SAFE_INTEGER;
     // A commercial unlimited grant is not permission to exhaust the machine.
     // Count existing workers plus conservative headroom for new workers.
@@ -471,6 +483,12 @@ export class JobRunner {
       totalMemoryBytes,
       freeMemoryBytes,
       memoryFreeRatio,
+      ...(raw?.windowsCpu !== undefined
+        ? {
+            windowsCpuSampleState: raw.windowsCpu.state,
+            windowsCpuBusyRatio: raw.windowsCpu.busyRatio,
+          }
+        : {}),
       freeDiskBytes,
       thresholds: {
         minFreeMemoryBytes: MIN_FREE_MEMORY_BYTES,

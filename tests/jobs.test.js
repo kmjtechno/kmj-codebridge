@@ -433,3 +433,29 @@ test("Composer private home uses the current agent UID", async (t) => {
   assert.equal(fs.statSync(parent).uid, process.getuid());
   assert.equal(fs.statSync(path.join(parent, homes[0])).uid, process.getuid());
 });
+
+test("Windows CPU pressure limits parallel admission without changing license", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-windows-cpu-"));
+  let windowsCpu = { state: "WARMUP", busyRatio: null };
+  const runner = new JobRunner(root, {
+    maxConcurrent: 4,
+    resourceProbe: () => ({
+      cpuCount: 8,
+      loadOne: 0,
+      totalMemoryBytes: 16 * 1024 ** 3,
+      freeMemoryBytes: 12 * 1024 ** 3,
+      freeDiskBytes: 50 * 1024 ** 3,
+      windowsCpu,
+    }),
+  });
+  t.after(async () => {
+    await runner.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  assert.equal(runner.capacity(root).effectiveMaxConcurrent, 1);
+  windowsCpu = { state: "MEASURED", busyRatio: 0.95 };
+  assert.equal(runner.capacity(root).effectiveMaxConcurrent, 1);
+  windowsCpu = { state: "MEASURED", busyRatio: 0.2 };
+  assert.equal(runner.capacity(root).effectiveMaxConcurrent, 4);
+  assert.equal(runner.capacity(root).configuredMaxConcurrent, 4);
+});
