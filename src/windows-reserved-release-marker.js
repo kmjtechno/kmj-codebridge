@@ -58,7 +58,15 @@ export function writeWindowsReservedReleaseMarker(
       row.candidate.revision !== plan.revision ||
       row.candidate.manifestSha256 !== plan.manifestSha256 ||
       row.candidate.archiveSha256 !== plan.archiveSha256 ||
-      row.candidate.archiveBytes !== plan.archiveBytes
+      row.candidate.archiveBytes !== plan.archiveBytes ||
+      (row.candidate.nativePairManifestSha256 !== undefined &&
+        (row.candidate.nativeRuntimeCandidateName !== candidateName ||
+          row.candidate.nativePairManifestSha256 !==
+            plan.nativePairManifestSha256 ||
+          row.candidate.nativePairCandidateName !==
+            plan.nativePairCandidateName ||
+          row.candidate.nativeRuntimeCandidateName !==
+            plan.nativeRuntimeCandidateName))
     )
       reject();
     return row.candidate;
@@ -88,6 +96,13 @@ export function writeWindowsReservedReleaseMarker(
       manifestSha256: candidate.manifestSha256,
       archiveSha256: candidate.archiveSha256,
       archiveBytes: candidate.archiveBytes,
+      ...(candidate.nativePairManifestSha256
+        ? {
+            nativePairManifestSha256: candidate.nativePairManifestSha256,
+            nativePairCandidateName: candidate.nativePairCandidateName,
+            nativeRuntimeCandidateName: candidate.nativeRuntimeCandidateName,
+          }
+        : {}),
     }) + "\n",
     "utf8",
   );
