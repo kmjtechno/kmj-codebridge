@@ -10,7 +10,10 @@ supplies native PID/creation-time/session/token/path correlation tests.
 not yet bind a verified Elite Ed25519 signed-pair verifier, protected single
 transaction/journal, activation and rollback adapter to the SCM host.
 Consequently its service entry deliberately enters RECOVERY_REQUIRED at
-startup, and SCM reports stopped/error rather than a healthy update service.
+startup. SCM stays START_PENDING until the first fixed transaction outcome;
+an unbound or faulted adapter transitions directly to STOP_PENDING/STOPPED
+with an error, never transiently advertising RUNNING. Passing this lifecycle
+gate alone does not attest an installed release or process identity.
 
 CI only builds/tests; it must not register, start, sign, or deploy this
 executable. A build or passing CTest does not prove owner-signed release,
