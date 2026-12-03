@@ -17,8 +17,7 @@ function totals(cpus) {
     }
     idle += cpu.times.idle;
   }
-  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(idle))
-    return null;
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(idle)) return null;
   return { total, idle, count: cpus.length };
 }
 

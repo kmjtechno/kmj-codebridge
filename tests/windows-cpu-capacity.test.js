@@ -5,7 +5,9 @@ import {
   windowsCpuConstrained,
 } from "../src/windows-cpu-capacity.js";
 
-const cpu = (user, idle) => ({ times: { user, idle, sys: 0, nice: 0, irq: 0 } });
+const cpu = (user, idle) => ({
+  times: { user, idle, sys: 0, nice: 0, irq: 0 },
+});
 
 test("Windows CPU sampler measures real elapsed CPU utilization", () => {
   const sample = createWindowsCpuSampler();
@@ -46,5 +48,8 @@ test("license and pressure policy rejects malformed or saturated CPU evidence", 
     );
   }
   assert.equal(windowsCpuConstrained({ state: "WARMUP", busyRatio: 0 }), true);
-  assert.equal(windowsCpuConstrained({ state: "MEASURED", busyRatio: 0 }), false);
+  assert.equal(
+    windowsCpuConstrained({ state: "MEASURED", busyRatio: 0 }),
+    false,
+  );
 });
