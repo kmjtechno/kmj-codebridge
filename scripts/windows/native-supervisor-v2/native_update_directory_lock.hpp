@@ -55,6 +55,15 @@ class NativeUpdateDirectoryLock final {
       std::string_view expected_ready,std::string_view device,
       std::string_view project,const NativeJournalReservationCandidate& candidate,
       std::span<const std::uint8_t,32> owner_public_key) noexcept;
+  // Owner-local staging only: fixed release-specific slot, pinned Elite
+  // grant and current elevated owner, CREATE_NEW + durable readback.
+  // Never replaces a grant or writes journal/SCM state. Partial writes
+  // retain the transaction fence for explicit recovery.
+  bool stage_owner_signed_reservation(
+      std::string_view expected_ready,std::string_view device,
+      std::string_view project,const NativeJournalReservationCandidate& candidate,
+      std::span<const std::uint8_t,32> owner_public_key,
+      std::string_view grant,std::string_view detached_signature) noexcept;
  private:
   NativeJournalSignedCandidateResult observe_signed_stage_for_ledger(
       std::string_view expected_disk_journal,
