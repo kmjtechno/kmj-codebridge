@@ -4,6 +4,7 @@ import {
   verifyWindowsNativeSignedPair,
   verifyWindowsNativePairBytes,
 } from "./windows-native-signed-pair.js";
+import { verifyRetainedWindowsRuntime } from "./windows-signed-feed.js";
 import { assertWindowsUpdateLockHeld } from "./windows-update-lock.js";
 import {
   inspectWindowsNativeWorkspace,
@@ -108,6 +109,12 @@ export function stageWindowsNativePairUnderLock(
     plan,
   );
   verifyWindowsNativePairBytes(verified.manifest, pair.artifacts);
+  verifyRetainedWindowsRuntime(
+    pair.runtimeEvidence,
+    pair.artifacts.runtimeArchive,
+    plan,
+    trustedPublicKeyPem,
+  );
   assertWindowsX64Executable(pair.artifacts.supervisorExe);
   assertWindowsX64Executable(pair.artifacts.ownerControlExe);
   const stages = path.join(privateRoot, "stages");
@@ -121,6 +128,11 @@ export function stageWindowsNativePairUnderLock(
   const entries = [
     ["native-pair.json", pair.rawManifest],
     ["native-pair.sig", Buffer.from(pair.detachedSignature, "ascii")],
+    ["release-manifest.json", pair.runtimeEvidence.rawManifest],
+    [
+      "release-manifest.sig",
+      Buffer.from(pair.runtimeEvidence.detachedSignature, "ascii"),
+    ],
     ...Object.entries(FILES).map(([key, name]) => [name, pair.artifacts[key]]),
   ];
   for (const [name, bytes] of entries) {
@@ -154,9 +166,19 @@ export function stageWindowsNativePairUnderLock(
       Object.entries(FILES).map(([key, name]) => [key, readback.get(name)]),
     ),
   );
+  verifyRetainedWindowsRuntime(
+    {
+      rawManifest: readback.get("release-manifest.json"),
+      detachedSignature: readback.get("release-manifest.sig").toString("ascii"),
+    },
+    readback.get("runtime-archive.bin"),
+    plan,
+    trustedPublicKeyPem,
+  );
   inspectWindowsNativeCandidate(privateRoot, candidateName);
   assertWindowsUpdateLockHeld(privateRoot, capability);
   return {
+    retainedRuntimeEvidenceVerified: true,
     nativePairCandidateName: candidateName,
     nativePairManifestSha256: readManifest.manifestSha256,
     nativePairBytesVerified: true,
