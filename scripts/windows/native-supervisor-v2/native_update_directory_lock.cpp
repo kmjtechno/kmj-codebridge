@@ -367,8 +367,22 @@ NativeUpdateDirectoryLock::provision_owner_admitted_dormant_service(
     const std::wstring owner(grant.owner_sid.begin(),grant.owner_sid.end());
     TrustedNativeInstallAuthority authority(
         manifest.supervisor_exe,manifest.owner_control_exe,owner);
+    // Exact owner-admitted stage -> create-only fixed installed files ->
+    // dormant SCM registration. Partial file/SCM mutations are fenced;
+    // no automatic cleanup or overwrite of an existing native install.
+    const auto images=install_native_images_create_only(
+        authority,stage_custody_[6],stage_custody_[7]);
+    if(images==NativeImageInstallResult::recovery_required) {
+      retain_for_recovery();
+      return R::rollback_required;
+    }
+    if(images!=NativeImageInstallResult::installed_bytes_verified)
+      return R::admission_unverified;
     const auto result=provision_native_service(authority,owner);
-    if(result==R::rollback_required)retain_for_recovery();
+    if(result!=R::registration_verified_not_started) {
+      retain_for_recovery();
+      return R::rollback_required;
+    }
     return result;
   } catch (...) {return R::admission_unverified;}
 }
