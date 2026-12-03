@@ -729,14 +729,14 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     const DWORD volume=root_info.dwVolumeSerialNumber;
     const auto journal_path=root+L"\\update-journal.jsonl";
     const auto stages_path=root+L"\\stages";
-    const auto& pair_slot=first_install ?
+    const auto& pair_slot_name=first_install ?
         ledger.active_native_pair_slot : ledger.candidate_native_pair_slot;
-    const auto& runtime_slot=first_install ?
+    const auto& runtime_slot_name=first_install ?
         ledger.active_native_runtime_slot : ledger.candidate_native_runtime_slot;
     const auto slot_path=stages_path+L"\\"+std::wstring(
-        pair_slot.begin(),pair_slot.end());
+        pair_slot_name.begin(),pair_slot_name.end());
     const auto runtime_slot_path=stages_path+L"\\"+std::wstring(
-        runtime_slot.begin(),runtime_slot.end());
+        runtime_slot_name.begin(),runtime_slot_name.end());
     const auto open=[&](StageHandle& handle,const std::wstring& name,
                         bool directory) {
       handle.h=CreateFileW(name.c_str(),
