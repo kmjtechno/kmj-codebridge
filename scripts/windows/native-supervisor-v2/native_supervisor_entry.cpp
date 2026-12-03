@@ -1,11 +1,10 @@
-// Fixed native SCM executable; never a script loader or arbitrary dispatcher.
-// This build intentionally has NO signer, release selection, activation,
-// rollback, or remote command surface. It cannot be a production release until
-// a separately audited, pinned Elite-signed transaction adapter is bound.
+// Native SCM service: the read-only signed-current probe is installed.
+// Activation, rollback and independent agent health remain separate gates.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include "supervisor_core.hpp"
+#include "native_current_observer.hpp"
 #include <chrono>
 
 int wmain(int argc, wchar_t**) {
@@ -13,7 +12,7 @@ int wmain(int argc, wchar_t**) {
   // The separate owner-only kmj-supervisorctl implements fixed status/update.
   if (argc != 1) return ERROR_INVALID_PARAMETER;
   kmj::supervisor::UpdateLoop loop(
-      []() noexcept { return kmj::supervisor::Outcome::recovery_required; },
+      []() noexcept { return kmj::supervisor::inspect_native_signed_current(); },
       std::chrono::minutes(15));
   return kmj::supervisor::run_windows_service(loop);
 }
