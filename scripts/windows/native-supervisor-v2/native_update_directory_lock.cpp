@@ -493,6 +493,68 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
   } catch (...) {return R::signature_manifest_or_file_mismatch;}
 }
 
+bool NativeUpdateDirectoryLock::read_protected_ready_journal(
+    std::string& bytes, NativeJournalLedgerObservation& ledger) noexcept {
+  bytes.clear();
+  ledger={};
+  try {
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    std::wstring root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))return false;
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    return read_ready_journal_under_lock(root,bytes,ledger);
+  } catch (...) { return false; }
+}
+
+bool NativeUpdateDirectoryLock::read_ready_journal_under_lock(
+    std::wstring_view root_path,std::string& bytes,
+    NativeJournalLedgerObservation& ledger) noexcept {
+  bytes.clear();
+  ledger={};
+  try {
+    const std::wstring root(root_path);
+    const auto path=root+L"\\update-journal.jsonl";
+    const auto lock_path=root+L"\\update-transaction.lock";
+    const auto trusted=[&]() {
+      return owned_ && release_ok_ && !journal_started_ &&
+          !journal_terminal_ && trusted_directory(root_,true) &&
+          trusted_directory(lock_,false) && held_path(root_,root) &&
+          held_path(lock_,lock_path);
+    };
+    BY_HANDLE_FILE_INFORMATION parent{};
+    if(!trusted() || !GetFileInformationByHandle(root_,&parent))return false;
+    StageHandle journal;
+    journal.h=CreateFileW(path.c_str(),
+        READ_CONTROL|FILE_READ_ATTRIBUTES|FILE_READ_DATA,FILE_SHARE_READ,
+        nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if(!stage_object_trusted(journal.h,path,parent.dwVolumeSerialNumber,false))
+      return false;
+    std::string first,second;
+    NativeJournalLedgerObservation parsed{};
+    if(!read_stage_small(journal.h,1024*1024,first) ||
+       !validate_native_journal_canonical_state(first,parsed) ||
+       parsed.state!=NativeJournalState::ready ||
+       !stage_object_trusted(journal.h,path,parent.dwVolumeSerialNumber,false) ||
+       !read_stage_small(journal.h,1024*1024,second) || first!=second ||
+       !stage_object_trusted(journal.h,path,parent.dwVolumeSerialNumber,false) ||
+       !trusted())return false;
+    if(!CloseHandle(journal.take())) {
+      release_ok_=false;
+      return false;
+    }
+    // Only canonical bytes observed under this lock. No claim of durable
+    // flush, signed active identity, owner admission or activation.
+    ledger=std::move(parsed);
+    bytes=std::move(first);
+    return true;
+  } catch (...) {
+    bytes.clear();
+    ledger={};
+    return false;
+  }
+}
+
 NativeJournalAppendResult NativeUpdateDirectoryLock::append_protected_journal(
     const TrustedNativeInstallAuthority&,
     std::string_view before,std::string_view record) noexcept {
