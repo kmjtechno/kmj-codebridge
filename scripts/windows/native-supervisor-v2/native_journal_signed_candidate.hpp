@@ -32,6 +32,15 @@ bool matching_native_journal_active_bytes(
     const ParsedNativePairManifest& parsed,
     std::span<const std::uint8_t> exact_manifest_bytes) noexcept;
 
+// Independent release-manifest signature and exact journal digest, bound to
+// the native pair's sequence, revision, runtime archive size and SHA.
+bool observe_native_retained_runtime_manifest(
+    std::string_view expected_sha256,
+    std::span<const std::uint8_t> raw,
+    std::string_view encoded_signature,
+    std::span<const std::uint8_t,32> owner_public_key,
+    const ParsedNativePairManifest& pair) noexcept;
+
 enum class NativeJournalSignedCandidateResult {
   matched_signature_and_open_component_bytes_only,
   no_eligible_pending_candidate,

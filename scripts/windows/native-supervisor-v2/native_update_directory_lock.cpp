@@ -559,19 +559,23 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
           directory?kOpenDirectory:FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
       return stage_object_trusted(handle.h,name,volume,directory);
     };
-    StageHandle journal,stages,slot,runtime_slot,manifest,signature,archive,supervisor,control;
+    StageHandle journal,stages,slot,runtime_slot,manifest,signature,archive,supervisor,control,release_manifest,release_signature;
     const auto manifest_path=slot_path+L"\\native-pair.json";
     const auto signature_path=slot_path+L"\\native-pair.sig";
     const auto archive_path=slot_path+L"\\runtime-archive.bin";
     const auto supervisor_path=slot_path+L"\\kmj-supervisor-v2.exe";
     const auto control_path=slot_path+L"\\kmj-supervisorctl.exe";
+    const auto release_path=slot_path+L"\\release-manifest.json";
+    const auto release_sig_path=slot_path+L"\\release-manifest.sig";
     if(!open(journal,journal_path,false) || !open(stages,stages_path,true) ||
        !open(slot,slot_path,true) || !open(runtime_slot,runtime_slot_path,true) ||
        !open(manifest,manifest_path,false) ||
        !open(signature,signature_path,false) ||
        !open(archive,archive_path,false) ||
        !open(supervisor,supervisor_path,false) ||
-       !open(control,control_path,false))
+       !open(control,control_path,false) ||
+       !open(release_manifest,release_path,false) ||
+       !open(release_signature,release_sig_path,false))
       return R::signature_manifest_or_file_mismatch;
     // Different stage names must resolve to independently held directory IDs.
     BY_HANDLE_FILE_INFORMATION native_info{},runtime_info{};
@@ -587,6 +591,17 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
        !read_stage_small(manifest.h,16384,raw) ||
        !read_stage_small(signature.h,86,encoded) ||
        !decode_native_pair_signature(encoded,sig))
+      return R::signature_manifest_or_file_mismatch;
+    std::string release_raw,release_encoded;
+    ParsedNativePairManifest parsed_pair{};
+    if(!parse_canonical_native_pair(
+          {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},parsed_pair) ||
+       !read_stage_small(release_manifest.h,65536,release_raw) ||
+       !read_stage_small(release_signature.h,86,release_encoded) ||
+       !observe_native_retained_runtime_manifest(
+          ledger.candidate_manifest_sha256,
+          {reinterpret_cast<const std::uint8_t*>(release_raw.data()),release_raw.size()},
+          release_encoded,owner_public_key,parsed_pair))
       return R::signature_manifest_or_file_mismatch;
     const auto observed=observe_native_signed_pending_candidate(ledger,
         {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
@@ -604,6 +619,8 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
        !stage_object_trusted(archive.h,archive_path,volume,false) ||
        !stage_object_trusted(supervisor.h,supervisor_path,volume,false) ||
        !stage_object_trusted(control.h,control_path,volume,false) ||
+       !stage_object_trusted(release_manifest.h,release_path,volume,false) ||
+       !stage_object_trusted(release_signature.h,release_sig_path,volume,false) ||
        !read_stage_small(journal.h,1024*1024,journal_bytes) ||
        journal_bytes!=expected_disk_journal)
       return R::signature_manifest_or_file_mismatch;
@@ -613,7 +630,7 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     stage_custody_={stages.take(),slot.take(),runtime_slot.take(),
         manifest.take(),signature.take(),archive.take(),
         supervisor.take(),control.take(),INVALID_HANDLE_VALUE,
-        INVALID_HANDLE_VALUE};
+        INVALID_HANDLE_VALUE,release_manifest.take(),release_signature.take()};
     return observed;
   } catch (...) {return R::signature_manifest_or_file_mismatch;}
 }
@@ -702,7 +719,7 @@ bool NativeUpdateDirectoryLock::observe_installed_active_pair(
        !GetFileInformationByHandle(root_,&parent))return false;
     const auto runtime_slot=stages+L"\\"+std::wstring(
         ledger.active_native_runtime_slot.begin(),ledger.active_native_runtime_slot.end());
-    StageHandle stage_dir,pair_dir,runtime_dir,manifest,signature,archive,supervisor,control;
+    StageHandle stage_dir,pair_dir,runtime_dir,manifest,signature,archive,supervisor,control,release_manifest,release_signature;
     const auto open=[&](StageHandle& h,const std::wstring& path,bool directory) {
       h.h=CreateFileW(path.c_str(),READ_CONTROL|FILE_READ_ATTRIBUTES|
           (directory?0:FILE_READ_DATA),FILE_SHARE_READ,nullptr,OPEN_EXISTING,
@@ -714,10 +731,13 @@ bool NativeUpdateDirectoryLock::observe_installed_active_pair(
     const auto a=slot+L"\\runtime-archive.bin";
     const auto v=slot+L"\\kmj-supervisor-v2.exe";
     const auto c=slot+L"\\kmj-supervisorctl.exe";
+    const auto rm=slot+L"\\release-manifest.json";
+    const auto rs=slot+L"\\release-manifest.sig";
     if(!open(stage_dir,stages,true) || !open(pair_dir,slot,true) ||
        !open(runtime_dir,runtime_slot,true) || !open(manifest,m,false) || !open(signature,s,false) ||
        !open(archive,a,false) || !open(supervisor,v,false) ||
-       !open(control,c,false))return false;
+       !open(control,c,false) || !open(release_manifest,rm,false) ||
+       !open(release_signature,rs,false))return false;
     BY_HANDLE_FILE_INFORMATION pair_info{},runtime_info{};
     if(!GetFileInformationByHandle(pair_dir.h,&pair_info) ||
        !GetFileInformationByHandle(runtime_dir.h,&runtime_info) ||
@@ -737,6 +757,13 @@ bool NativeUpdateDirectoryLock::observe_installed_active_pair(
        observe_native_pair_open_handles(parsed,{archive.h,supervisor.h,control.h})!=
           NativePairBytesObservation::bytes_match_only ||
        !observe_installed_native_pair_bytes(parsed))return false;
+    std::string release_raw,release_encoded;
+    if(!read_stage_small(release_manifest.h,65536,release_raw) ||
+       !read_stage_small(release_signature.h,86,release_encoded) ||
+       !observe_native_retained_runtime_manifest(
+          ledger.active_runtime_manifest_sha256,
+          {reinterpret_cast<const std::uint8_t*>(release_raw.data()),release_raw.size()},
+          release_encoded,owner_public_key,parsed))return false;
     // Re-observe every held path, ACL and exact READY preimage. No mutable
     // stage selection, process identity, grant or journal-write authority.
     const bool valid=stage_object_trusted(stage_dir.h,stages,parent.dwVolumeSerialNumber,true) &&
@@ -747,6 +774,8 @@ bool NativeUpdateDirectoryLock::observe_installed_active_pair(
        stage_object_trusted(archive.h,a,parent.dwVolumeSerialNumber,false) &&
        stage_object_trusted(supervisor.h,v,parent.dwVolumeSerialNumber,false) &&
        stage_object_trusted(control.h,c,parent.dwVolumeSerialNumber,false) &&
+       stage_object_trusted(release_manifest.h,rm,parent.dwVolumeSerialNumber,false) &&
+       stage_object_trusted(release_signature.h,rs,parent.dwVolumeSerialNumber,false) &&
        read_protected_ready_journal(after,latest) && before==after;
     return valid;
   } catch (...) {return false;}

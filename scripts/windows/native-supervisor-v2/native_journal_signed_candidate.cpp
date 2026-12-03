@@ -21,7 +21,7 @@ class Hasher final {
 };
 bool hash_exact_manifest(std::span<const std::uint8_t> raw,
                          std::array<std::uint8_t,32>& out) {
-  if(raw.empty() || raw.size()>16384)return false;
+  if(raw.empty() || raw.size()>65536)return false;
   Provider provider;
   if(!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(
       &provider.handle,BCRYPT_SHA256_ALGORITHM,nullptr,0)))
@@ -83,6 +83,22 @@ bool decode_native_pair_signature(
   if(offset!=decoded.size() || bits!=4 || accumulator!=0)return false;
   output=decoded;
   return true;
+}
+
+bool observe_native_retained_runtime_manifest(
+    std::string_view expected_sha256,
+    std::span<const std::uint8_t> raw,
+    std::string_view encoded_signature,
+    std::span<const std::uint8_t,32> owner_public_key,
+    const ParsedNativePairManifest& pair) noexcept {
+  try {
+    std::array<std::uint8_t,32> digest{};
+    std::array<std::uint8_t,64> signature{};
+    return hash_exact_manifest(raw,digest) &&
+        expected_sha256==to_hex(digest) &&
+        decode_native_pair_signature(encoded_signature,signature) &&
+        verify_native_runtime_manifest(raw,signature,owner_public_key,pair);
+  } catch (...) {return false;}
 }
 
 bool matching_native_journal_candidate_bytes(

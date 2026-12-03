@@ -46,6 +46,18 @@ bool verify_native_owner_enrollment(
     std::span<const std::uint8_t,32> public_key,
     NativeOwnerEnrollmentGrant& output) noexcept;
 
+// The Elite source-runtime publisher emits this exact pretty-printed JSON
+// envelope. Bind its release fields to the independently parsed native pair.
+// Parsing alone is NOT authorization.
+bool native_runtime_manifest_matches_pair(
+    std::span<const std::uint8_t> raw,
+    const ParsedNativePairManifest& pair) noexcept;
+bool verify_native_runtime_manifest(
+    std::span<const std::uint8_t> raw,
+    std::span<const std::uint8_t,64> signature,
+    std::span<const std::uint8_t,32> public_key,
+    const ParsedNativePairManifest& pair) noexcept;
+
 class NativeSignedPairVerifier final {
  public:
   // Fixed, review-pinned SPKI fingerprint from the existing JavaScript

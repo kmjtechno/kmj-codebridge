@@ -251,6 +251,63 @@ bool parse_canonical_native_pair(
   }
 }
 
+bool native_runtime_manifest_matches_pair(
+    std::span<const std::uint8_t> raw,
+    const ParsedNativePairManifest& pair) noexcept {
+  try {
+    if(raw.empty() || raw.size()>65536 || pair.sequence==0 ||
+       pair.revision.size()!=40 || pair.runtime_archive.bytes==0)return false;
+    std::string_view in(reinterpret_cast<const char*>(raw.data()),raw.size());
+    std::uint64_t sequence=0,bytes=0;
+    std::string revision,version;
+    std::array<std::uint8_t,32> digest{};
+    if(!take(in,"{\n  \"schema\": 1,\n  \"product\": \"KMJ CodeBridge\","
+        "\n  \"channel\": \"stable\",\n  \"sequence\": ") ||
+       !parse_number(in,9007199254740991ULL,sequence) ||
+       sequence!=pair.sequence ||
+       !take(in,",\n  \"version\": \""))return false;
+    const auto version_end=in.find('"');
+    if(version_end==std::string_view::npos || version_end==0 ||
+       version_end>128)return false;
+    version.assign(in.substr(0,version_end));
+    for(const auto ch:version)
+      if(!((ch>='a' && ch<='z') || (ch>='A' && ch<='Z') ||
+           (ch>='0' && ch<='9') || ch=='.' || ch=='-'))return false;
+    in.remove_prefix(version_end+1);
+    if(!take(in,",\n  \"revision\": \"") ||
+       !quoted_hex(in,revision,40) || revision!=pair.revision ||
+       !take(in,",\n  \"archive\": \""))return false;
+    const std::string url="https://kmjtechno.com/codebridge/releases/stable/"+
+        revision+"/kmj-codebridge-"+version+"-"+revision.substr(0,12)+".tar.gz";
+    if(!take(in,url) || !take(in,"\",\n  \"sha256\": \"") ||
+       !parse_digest(in,digest) || digest!=pair.runtime_archive.sha256 ||
+       !take(in,"\",\n  \"bytes\": ") ||
+       !parse_number(in,64ULL*1024*1024,bytes) ||
+       bytes!=pair.runtime_archive.bytes ||
+       !take(in,",\n  \"nodeMajor\": 24,\n  \"publishedAt\": \""))return false;
+    // The signed publisher validates the ISO timestamp. Restrict the native
+    // grammar further to an ASCII date/time string with no escape syntax.
+    const auto end=in.find('"');
+    if(end==std::string_view::npos || end<20 || end>40)return false;
+    for(const auto ch:in.substr(0,end))
+      if(!((ch>='0' && ch<='9') || ch=='T' || ch=='Z' ||
+           ch=='+' || ch=='-' || ch=='.' || ch==':'))return false;
+    in.remove_prefix(end+1);
+    return take(in,",\n  \"keyId\": \"kmj-release-2026\"\n}\n") &&
+        in.empty();
+  } catch (...) {return false;}
+}
+
+bool verify_native_runtime_manifest(
+    std::span<const std::uint8_t> raw,
+    std::span<const std::uint8_t,64> signature,
+    std::span<const std::uint8_t,32> public_key,
+    const ParsedNativePairManifest& pair) noexcept {
+  return native_runtime_manifest_matches_pair(raw,pair) &&
+      pinned_owner_public_key(public_key) &&
+      verify_ed25519_strict(raw,signature,public_key);
+}
+
 bool NativeSignedPairVerifier::verify(
     std::span<const std::uint8_t> raw,
     std::span<const std::uint8_t, 64> detached_signature,

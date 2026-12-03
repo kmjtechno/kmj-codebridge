@@ -105,11 +105,11 @@ class NativeUpdateDirectoryLock final {
   // until the lock is released or custody is explicitly invalidated.
   // No raw file handle is exported to a caller.
   void clear_stage_custody() noexcept;
-  std::array<HANDLE,10> stage_custody_{
+  std::array<HANDLE,12> stage_custody_{
       INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
       INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
       INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
-      INVALID_HANDLE_VALUE};
+      INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE};
   std::string pending_bytes_;
   bool journal_started_ = false;
   bool journal_terminal_ = false;

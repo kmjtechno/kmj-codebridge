@@ -40,6 +40,32 @@ int main() {
     const std::string raw=manifest();
     ParsedNativePairManifest parsed{};
     require(parse_canonical_native_pair(view(raw),parsed));
+    const std::string revision(40,'b');
+    const std::string release_raw="{\n  \"schema\": 1,\n  \"product\": \"KMJ CodeBridge\","
+        "\n  \"channel\": \"stable\",\n  \"sequence\": 62,\n  \"version\": \"0.3.2\","
+        "\n  \"revision\": \""+revision+"\",\n  \"archive\": \"https://kmjtechno.com"
+        "/codebridge/releases/stable/"+revision+"/kmj-codebridge-0.3.2-"+
+        revision.substr(0,12)+".tar.gz\",\n  \"sha256\": \""+std::string(64,'a')+
+        "\",\n  \"bytes\": 512,\n  \"nodeMajor\": 24,\n  \"publishedAt\": "
+        "\"2026-12-03T11:00:00.000Z\",\n  \"keyId\": \"kmj-release-2026\"\n}\n";
+    require(native_runtime_manifest_matches_pair(view(release_raw),parsed));
+    auto wrong=parsed;
+    wrong.sequence++;
+    require(!native_runtime_manifest_matches_pair(view(release_raw),wrong));
+    wrong=parsed;
+    wrong.runtime_archive.bytes++;
+    require(!native_runtime_manifest_matches_pair(view(release_raw),wrong));
+    wrong=parsed;
+    wrong.runtime_archive.sha256[0]^=1;
+    require(!native_runtime_manifest_matches_pair(view(release_raw),wrong));
+    require(!native_runtime_manifest_matches_pair(view(release_raw+" "),parsed));
+    auto wrong_url=release_raw;
+    wrong_url.replace(wrong_url.find("kmjtechno.com"),13,"example.org");
+    require(!native_runtime_manifest_matches_pair(view(wrong_url),parsed));
+    const std::array<std::uint8_t,64> untrusted_release_signature{};
+    const std::array<std::uint8_t,32> untrusted_release_key{};
+    require(!verify_native_runtime_manifest(view(release_raw),
+        untrusted_release_signature,untrusted_release_key,parsed));
     NativeJournalLedgerObservation ledger{};
     ledger.state=NativeJournalState::pending;
     ledger.active_sequence=61;
