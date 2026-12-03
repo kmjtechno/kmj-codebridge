@@ -1,4 +1,5 @@
 #include "native_update_directory_lock.hpp"
+#include "native_service_install.hpp"
 #include <sddl.h>
 #include <shlobj.h>
 #include <vector>
@@ -132,6 +133,8 @@ void exercise_journal_lifetime() {
         candidate,unknown_key)==S::signature_manifest_or_file_mismatch);
     require(!lock->observe_owner_signed_reservation(ready,"p520","codebridge",
         candidate,unknown_key));
+    require(lock->provision_owner_admitted_dormant_service(ready,"p520","codebridge",
+        candidate,unknown_key)==NativeServiceProvisionResult::admission_unverified);
     require(!lock->observe_owner_signed_reservation(ready,"other","codebridge",
         candidate,unknown_key));
     require(!lock->stage_owner_signed_reservation(ready,"p520","codebridge",
