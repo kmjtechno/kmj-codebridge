@@ -8,7 +8,10 @@ import { readWindowsUpdateJournalFile } from "../src/windows-update-journal-stor
 import { assertWindowsUpdateLockHeld } from "../src/windows-update-lock.js";
 import { parseWindowsUpdateJournal } from "../src/windows-update-journal.js";
 
-function fixture(t, { rejectPending = false, rollback = false } = {}) {
+function fixture(
+  t,
+  { rejectPending = false, rollback = false, nativeBaseline = false } = {},
+) {
   const privateRoot = fs.mkdtempSync(
     path.join(fs.realpathSync.native(os.tmpdir()), "kmj-journal-tx-"),
   );
@@ -20,7 +23,11 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
     state: "READY",
     device,
     project,
-    active: { sequence: 42, revision: "a".repeat(40) },
+    active: {
+      sequence: 42,
+      revision: "a".repeat(40),
+      ...(nativeBaseline ? { nativePairManifestSha256: "e".repeat(64) } : {}),
+    },
     highestAcceptedSequence: 42,
   });
   fs.writeFileSync(
@@ -64,7 +71,8 @@ function fixture(t, { rejectPending = false, rollback = false } = {}) {
       catalogVerified: true,
       freshObservationVerified: true,
       signedArtifactIdentityVerified: true,
-      nativePairManifestSha256: "f".repeat(64),
+      nativePairManifestSha256:
+        active.nativePairManifestSha256 ?? "f".repeat(64),
       nativePairCandidateName: `candidate-${plan.revision}-A1b2C3`,
       nativeRuntimeCandidateName: `candidate-${plan.revision}-B2c3D4`,
       nativeSupervisorProcessIdentityVerified: true,
@@ -210,6 +218,23 @@ test("rollback preserves consumed sequence in the actual journal", async (t) => 
   assert.deepEqual(calls, ["activate", "restore", "resume"]);
   assert.equal(read().row.active.sequence, 42);
   assert.equal(read().row.highestAcceptedSequence, 43);
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("rollback to an earlier native pair preserves both distinct identities", async (t) => {
+  const { options, calls, read, lock } = fixture(t, {
+    rollback: true,
+    nativeBaseline: true,
+  });
+  const result = await runWindowsJournalBoundTransaction(options);
+  assert.equal(result.state, "ROLLED_BACK");
+  assert.equal(result.rollbackHealthVerified, true);
+  assert.equal(result.nativePairActivationVerified, false);
+  assert.deepEqual(calls, ["activate", "restore", "resume"]);
+  const { row } = read();
+  assert.equal(row.active.nativePairManifestSha256, "e".repeat(64));
+  assert.equal(row.candidate.nativePairManifestSha256, "f".repeat(64));
+  assert.equal(row.highestAcceptedSequence, 43);
   assert.equal(fs.existsSync(lock), false);
 });
 
