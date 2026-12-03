@@ -11,7 +11,7 @@ import {
 import { readWindowsUpdateJournalFile } from "../src/windows-update-journal-storage.js";
 import { runtimeRevision } from "../src/runtime-revision.js";
 
-function fixture(t, pending = true) {
+function fixture(t, pending = true, nativePair = false) {
   const root = fs.mkdtempSync(
     path.join(fs.realpathSync.native(os.tmpdir()), "kmj-marker-"),
   );
@@ -30,6 +30,13 @@ function fixture(t, pending = true) {
     manifestSha256: "c".repeat(64),
     archiveSha256: "d".repeat(64),
     archiveBytes: 2048,
+    ...(nativePair
+      ? {
+          nativePairManifestSha256: "f".repeat(64),
+          nativePairCandidateName: `candidate-${"b".repeat(40)}-Ef34Gh`,
+          nativeRuntimeCandidateName: `candidate-${"b".repeat(40)}-Ab12Cd`,
+        }
+      : {}),
   };
   const name = "candidate-" + candidate.revision + "-Ab12Cd";
   const stage = path.join(root, "stages", name);
@@ -90,6 +97,48 @@ test("reserved marker is exclusive, exact and not live activation evidence", (t)
   );
   assert.deepEqual(fs.readFileSync(f.marker), before);
   assert.equal(readWindowsUpdateJournalFile(f.root).sha256, f.sha);
+});
+
+test("native marker binds both exact reserved slots and pair digest", (t) => {
+  const f = fixture(t, true, true);
+  const wrongSlot = "candidate-" + f.plan.revision + "-Xy12Zz";
+  const wrongPath = path.join(f.root, "stages", wrongSlot);
+  fs.mkdirSync(wrongPath);
+  assert.throws(() =>
+    writeWindowsReservedReleaseMarker(f.root, wrongSlot, f.sha, f.plan),
+  );
+  assert.equal(
+    fs.existsSync(path.join(wrongPath, ".codebridge-release.json")),
+    false,
+  );
+  for (const patch of [
+    { nativePairManifestSha256: undefined },
+    { nativePairManifestSha256: "e".repeat(64) },
+    { nativePairCandidateName: wrongSlot },
+    { nativeRuntimeCandidateName: wrongSlot },
+  ]) {
+    assert.throws(() =>
+      writeWindowsReservedReleaseMarker(f.root, f.name, f.sha, {
+        ...f.plan,
+        ...patch,
+      }),
+    );
+    assert.equal(fs.existsSync(f.marker), false);
+  }
+  const result = writeWindowsReservedReleaseMarker(
+    f.root,
+    f.name,
+    f.sha,
+    f.plan,
+  );
+  const marker = JSON.parse(fs.readFileSync(f.marker, "utf8"));
+  assert.equal(marker.nativePairManifestSha256, f.plan.nativePairManifestSha256);
+  assert.equal(marker.nativePairCandidateName, f.plan.nativePairCandidateName);
+  assert.equal(
+    marker.nativeRuntimeCandidateName,
+    f.plan.nativeRuntimeCandidateName,
+  );
+  assert.equal(result.activationAttempted, false);
 });
 
 test("marker creation rejects unreserved, stale or mismatched evidence", (t) => {
