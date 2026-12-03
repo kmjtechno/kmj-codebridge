@@ -13,9 +13,11 @@ native pair it correctly fails closed into RECOVERY_REQUIRED. The service is
 not yet wired to the real Windows agent activation/rollback transaction.
 The proposed first-install nativeBootstrap READY row records exact signed
 stage identities, but neither the parser nor a signed-row proposal is owner
-authorization: an elevated native OS writer must independently verify the
-signed owner grant, installed process/agent admission, ACLs, file custody and
-durable journal CREATE_NEW before SCM is started. SCM remains START_PENDING
+authorization: the native module now contains a private CREATE_NEW + protected ACL +
+fsync/readback genesis storage primitive, exercised only by disposable tests.
+It is NOT exposed to CLI: a future elevated native owner-admission path must
+independently verify the signed grant, process/agent admission, stage custody,
+and actual installed binaries before invoking this primitive or starting SCM. SCM remains START_PENDING
 until a real verified CURRENT or ACTIVATED first result admits RUNNING.
 A first DEFERRED (no verified admission) or recovery-required outcome fails
 closed to STOP_PENDING/STOPPED with an error, never advertising RUNNING. Passing this lifecycle
