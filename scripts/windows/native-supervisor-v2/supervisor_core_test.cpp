@@ -31,7 +31,7 @@ struct Fixture {
   std::mutex mutex;
   std::condition_variable release;
   bool blocked = false;
-  Outcome outcome;
+  std::atomic<Outcome> outcome;
   bool throw_on_call;
   UpdateLoop loop;
   std::thread thread;
@@ -48,7 +48,7 @@ struct Fixture {
           }
           --in_flight;
           if (throw_on_call) throw std::runtime_error("fixture failure");
-          return outcome;
+          return outcome.load();
         }, interval),
         thread([this] { loop.run(); }) {}
 
@@ -108,6 +108,32 @@ void first_transaction_gates_scm_running() {
   require(f.loop.startup_result() == StartupResult::failed);
 }
 
+void deferred_first_observation_cannot_report_scm_running() {
+  Fixture f(1h, false, Outcome::deferred);
+  eventually([&] {
+    return f.calls == 1 && f.loop.state() == State::idle;
+  });
+  // A deferred admission has not established a signed current image,
+  // installation or process health; SCM must refuse healthy startup.
+  require(f.loop.startup_result() == StartupResult::failed);
+  f.loop.request_stop();
+}
+
+void later_deferred_preserves_established_startup() {
+  Fixture f(1h, false);
+  eventually([&] {
+    return f.calls == 1 &&
+           f.loop.startup_result() == StartupResult::accepted;
+  });
+  f.outcome.store(Outcome::deferred);
+  require(f.loop.request_update() == Request::accepted);
+  eventually([&] {
+    return f.calls == 2 && f.loop.state() == State::idle;
+  });
+  require(f.loop.startup_result() == StartupResult::accepted);
+  f.loop.request_stop();
+}
+
 void timer_and_manual_share_transaction() {
   Fixture f(30ms, true, Outcome::deferred);
   eventually([&] { return f.calls == 1; });
@@ -156,6 +182,8 @@ int main() {
     require(parse_owner_command(L"UPDATE") == OwnerCommand::invalid);
     manual_single_flight_and_stop();
     first_transaction_gates_scm_running();
+    deferred_first_observation_cannot_report_scm_running();
+    later_deferred_preserves_established_startup();
     timer_and_manual_share_transaction();
     recovery_fences_ticks(false);
     recovery_fences_ticks(true);

@@ -44,7 +44,9 @@ class UpdateLoop final {
   bool requested_ = false;
   bool stopping_ = false;
   bool faulted_ = false;
-  bool initial_transaction_complete_ = false;
+  // No SCM healthy state for a first deferred/no-admission observation.
+  // Later deferred checks are allowed after a first verified current/activated.
+  StartupResult first_transaction_result_ = StartupResult::pending;
 };
 
 #ifdef _WIN32
