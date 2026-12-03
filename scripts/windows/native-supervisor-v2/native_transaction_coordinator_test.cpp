@@ -29,7 +29,7 @@ void check(Fixture& f,Outcome expected,const char* calls) {
 }
 }
 int main() {
-  {Fixture f;check(f,Outcome::activated,"IDPATLO");}
+  {Fixture f;check(f,Outcome::activated,"IDPATOL");}
   {Fixture f;f.preflight=NativePreflight::verified_current;check(f,Outcome::current,"IL");}
   {Fixture f;f.preflight=NativePreflight::busy;check(f,Outcome::deferred,"IL");}
   {Fixture f;f.preflight=NativePreflight::blocked;check(f,Outcome::recovery_required,"IF");}
@@ -37,11 +37,11 @@ int main() {
   {Fixture f;f.drain=NativeDrain::uncertain;check(f,Outcome::recovery_required,"IDF");}
   {Fixture f;f.reservation=NativeReservation::rejected;check(f,Outcome::recovery_required,"IDPF");}
   {Fixture f;f.reservation=NativeReservation::uncertain;check(f,Outcome::recovery_required,"IDPF");}
-  {Fixture f;f.activation=false;check(f,Outcome::recovery_required,"IDPARBLO");}
+  {Fixture f;f.activation=false;check(f,Outcome::recovery_required,"IDPARBOL");}
   {Fixture f;f.activation=false;f.rollback=false;check(f,Outcome::recovery_required,"IDPARF");}
   {Fixture f;f.activation=false;f.terminal=false;check(f,Outcome::recovery_required,"IDPARBF");}
   {Fixture f;f.terminal=false;check(f,Outcome::recovery_required,"IDPATF");}
-  {Fixture f;f.release=false;check(f,Outcome::recovery_required,"IDPATLF");}
-  {Fixture f;f.reopen=false;check(f,Outcome::recovery_required,"IDPATLOF");}
+  {Fixture f;f.release=false;check(f,Outcome::recovery_required,"IDPATOLF");}
+  {Fixture f;f.reopen=false;check(f,Outcome::recovery_required,"IDPATOF");}
   {Fixture f;f.throws=true;check(f,Outcome::recovery_required,"IDPAF");}
 }
