@@ -317,6 +317,60 @@ bool NativeUpdateDirectoryLock::observe_owner_signed_reservation(
   } catch (...) {return reject();}
 }
 
+NativeServiceProvisionResult
+NativeUpdateDirectoryLock::provision_owner_admitted_dormant_service(
+    std::string_view expected_ready,std::string_view device,
+    std::string_view project,const NativeJournalReservationCandidate& candidate,
+    std::span<const std::uint8_t,32> owner_public_key) noexcept {
+  using R=NativeServiceProvisionResult;
+  try {
+    // No bootstrap or stale READY preimage, and no existing native service
+    // modification. The legacy scheduled supervisor is not touched.
+    std::string before;
+    NativeJournalLedgerObservation ledger{};
+    if(!read_protected_ready_journal(before,ledger) || before!=expected_ready ||
+       ledger.device!=device || ledger.project!=project ||
+       !ledger.active_native_pair_manifest_sha256.empty() ||
+       !observe_owner_signed_reservation(before,device,project,candidate,
+           owner_public_key))return R::admission_unverified;
+    if(observe_native_service_removal()!=NativeServiceRemovalState::absent_read_only)
+      return R::already_present;
+    // Re-verify the exact held signed bytes and grant. These handles are
+    // private to the lock and cannot be supplied by a caller.
+    std::string raw,encoded,grant_raw,grant_encoded;
+    std::array<std::uint8_t,64> sig{},grant_sig{};
+    ParsedNativePairManifest manifest{};
+    NativeOwnerEnrollmentGrant grant{};
+    if(!release_ok_ || !read_stage_small(stage_custody_[3],16384,raw) ||
+       !read_stage_small(stage_custody_[4],86,encoded) ||
+       !read_stage_small(stage_custody_[8],2048,grant_raw) ||
+       !read_stage_small(stage_custody_[9],86,grant_encoded) ||
+       !decode_native_pair_signature(encoded,sig) ||
+       !decode_native_pair_signature(grant_encoded,grant_sig) ||
+       !NativeSignedPairVerifier::verify(
+          {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
+          sig,owner_public_key,manifest) ||
+       !verify_native_owner_enrollment(
+          {reinterpret_cast<const std::uint8_t*>(grant_raw.data()),grant_raw.size()},
+          grant_sig,owner_public_key,grant) ||
+       !owner_grant_matches(grant_raw,grant_encoded,owner_public_key,
+          device,project,candidate) ||
+       manifest.sequence!=candidate.sequence || manifest.revision!=candidate.revision ||
+       observe_native_pair_open_handles(manifest,
+          {stage_custody_[5],stage_custody_[6],stage_custody_[7]})!=
+            NativePairBytesObservation::bytes_match_only)
+      return R::admission_unverified;
+    // Registration itself holds and rehashes BOTH installed executables
+    // across SCM creation/readback; authority never leaves this call.
+    const std::wstring owner(grant.owner_sid.begin(),grant.owner_sid.end());
+    TrustedNativeInstallAuthority authority(
+        manifest.supervisor_exe,manifest.owner_control_exe,owner);
+    const auto result=provision_native_service(authority,owner);
+    if(result==R::rollback_required)retain_for_recovery();
+    return result;
+  } catch (...) {return R::admission_unverified;}
+}
+
 bool NativeUpdateDirectoryLock::stage_owner_signed_reservation(
     std::string_view expected_ready,std::string_view device,
     std::string_view project,const NativeJournalReservationCandidate& candidate,
