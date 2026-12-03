@@ -5,7 +5,9 @@ import fs from "node:fs";
 const ci = fs.readFileSync(".github/workflows/ci.yml", "utf8");
 
 test("native main handoff is separate and after Windows verification", () => {
-  const start = ci.indexOf("Prepare exact-main unsigned native release candidate");
+  const start = ci.indexOf(
+    "Prepare exact-main unsigned native release candidate",
+  );
   const end = ci.indexOf("# CLIENTS:", start);
   assert.ok(start > ci.indexOf("run: npm test"));
   assert.ok(start > ci.indexOf("run: npm run package:runtime"));
