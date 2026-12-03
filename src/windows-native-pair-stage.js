@@ -225,6 +225,7 @@ export function observeRetainedWindowsNativePair(
   if (process.platform !== "win32" || process.arch !== "x64")
     throw new Error("WINDOWS_NATIVE_PAIR_PLATFORM_REQUIRED");
   assertWindowsUpdateLockHeld(privateRoot, capability);
+  inspectWindowsNativeWorkspace(privateRoot);
   const snapshot = readWindowsNativeRetainedIdentities(privateRoot);
   const fields = [
     "sequence",
@@ -251,7 +252,6 @@ export function observeRetainedWindowsNativePair(
     !/^[a-f0-9]{64}$/.test(identity.nativePairManifestSha256 ?? "")
   )
     throw new Error("WINDOWS_NATIVE_PAIR_STAGE_IDENTITY_UNVERIFIED");
-  inspectWindowsNativeWorkspace(privateRoot);
   inspectWindowsNativeCandidate(privateRoot, name);
   const slot = path.join(privateRoot, "stages", name);
   const read = (file, max) => readBounded(path.join(slot, file), max);
@@ -304,6 +304,7 @@ export function observeRetainedWindowsFinalizedRuntime(
   trustedPublicKeyPem,
 ) {
   assertWindowsUpdateLockHeld(privateRoot, capability);
+  inspectWindowsNativeWorkspace(privateRoot);
   const snapshot = readWindowsNativeRetainedIdentities(privateRoot);
   const retained = observeRetainedWindowsNativePair(
     privateRoot,

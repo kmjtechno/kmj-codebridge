@@ -478,7 +478,17 @@ export async function finalizeWindowsSignedOfflineStage(
       snapshot.state !== "PENDING" ||
       snapshot.device !== binding?.device ||
       snapshot.project !== binding?.project ||
-      snapshot.pending?.nativeRuntimeCandidateName !== candidateName
+      snapshot.pending?.nativeRuntimeCandidateName !== candidateName ||
+      ![
+        "sequence",
+        "revision",
+        "archiveSha256",
+        "archiveBytes",
+        "manifestSha256",
+        "nativePairManifestSha256",
+        "nativePairCandidateName",
+        "nativeRuntimeCandidateName",
+      ].every((key) => snapshot.pending[key] === expected[key])
     )
       blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
     const {

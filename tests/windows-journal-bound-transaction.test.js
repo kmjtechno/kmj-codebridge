@@ -366,3 +366,39 @@ test("native pair staging and activation share one real exclusive lock", async (
     /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
   );
 });
+
+test("rollback refuses a substituted native pair at the recovery gate", async (t) => {
+  const { options, calls, read, lock } = fixture(t);
+  const original = options.native.readHealth;
+  let reads = 0;
+  options.native.readHealth = async () => {
+    const health = await original();
+    if (++reads < 3) return health;
+    return { ...health, nativePairManifestSha256: "e".repeat(64) };
+  };
+  await assert.rejects(
+    runWindowsJournalBoundTransaction(options),
+    /WINDOWS_UPDATE_RECOVERY_REQUIRED/,
+  );
+  assert.deepEqual(calls, ["activate"]);
+  assert.equal(read().row.state, "PENDING");
+  assert.equal(fs.existsSync(lock), true);
+});
+
+test("native rollback refuses a case-aliased staging slot", async (t) => {
+  const { options, calls, read } = fixture(t);
+  const original = options.native.prepareVerifiedCandidate;
+  options.native.prepareVerifiedCandidate = async (plan) => {
+    const stage = await original(plan);
+    return {
+      ...stage,
+      nativeRuntimeCandidateName: stage.nativePairCandidateName.toLowerCase(),
+    };
+  };
+  await assert.rejects(
+    runWindowsJournalBoundTransaction(options),
+    /WINDOWS_NATIVE_PAIR_STAGE_UNVERIFIED/,
+  );
+  assert.deepEqual(calls, []);
+  assert.equal(read().row.state, "READY");
+});
