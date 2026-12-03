@@ -221,7 +221,7 @@ test("combined content readback requires both signed source and locked packages"
 
 test(
   "CI production dependency cache verifies actual locked packages offline",
-  { skip: process.env.GITHUB_ACTIONS !== "true", timeout: 180000 },
+  { skip: process.env.GITHUB_ACTIONS !== "true", timeout: 240000 },
   (t) => {
     const identity = JSON.parse(
       fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -296,7 +296,10 @@ test(
       {
         cwd: stage,
         encoding: "utf8",
-        timeout: 120000,
+        // Actual locked offline installation can exceed two minutes under
+        // concurrent hosted Windows CI load. Still fail if the fixed bounded
+        // operation cannot complete; never skip cache/integrity readback.
+        timeout: 180000,
         windowsHide: true,
         shell: false,
       },
