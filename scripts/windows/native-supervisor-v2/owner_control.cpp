@@ -79,18 +79,17 @@ int wmain(int argc, wchar_t** argv) {
   if (status.dwServiceType != SERVICE_WIN32_OWN_PROCESS)
     return blocked("SERVICE_TYPE_MISMATCH");
 
+  // Read-only PID/path correlation is a necessary control-delivery gate,
+  // never sufficient authorization for a signed transaction or activation.
+  // Recheck after opening the exact fixed SCM service, before a manual tick.
+  const std::wstring expected_image = fixed_native_service_image_path();
+  const NativeImageReadback observed = expected_image.empty()
+      ? NativeImageReadback{}
+      : observe_native_supervisor_scm_image(expected_image);
+  const bool path_only = native_scm_update_path_gate(
+      status.dwCurrentState, status.dwProcessId, observed);
+
   if (command == OwnerCommand::status) {
-    // Independent read-only PID/path observation; do not conflate a
-    // matching executable name with the signed process, token, release,
-    // immutable file identity or update/rollback health.
-    const std::wstring expected_image = fixed_native_service_image_path();
-    const NativeImageReadback observed = expected_image.empty()
-        ? NativeImageReadback{}
-        : observe_native_supervisor_scm_image(expected_image);
-    const bool path_only = status.dwCurrentState == SERVICE_RUNNING &&
-        observed.state == NativeImageObservation::path_correlated_only &&
-        observed.correlated_pid != 0 &&
-        observed.correlated_pid == status.dwProcessId;
     std::cout << "SUPERVISOR_V2_SCM_STATE=" << state_name(status.dwCurrentState)
               << "\nSUPERVISOR_V2_PATH_CORRELATED_READ_ONLY="
               << (path_only ? "YES" : "NO")
@@ -102,6 +101,24 @@ int wmain(int argc, wchar_t** argv) {
 
   if (status.dwCurrentState != SERVICE_RUNNING)
     return blocked("SUPERVISOR_NOT_RUNNING");
+  if (!path_only)
+    return blocked("NATIVE_SCM_PID_PATH_NOT_CORRELATED");
+  // Re-observe the fixed service after the initial cross-check so a
+  // transitioned/replaced SCM process cannot inherit stale PID evidence.
+  SERVICE_STATUS_PROCESS latest{};
+  DWORD latest_bytes = 0;
+  if (!QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
+                            reinterpret_cast<BYTE*>(&latest), sizeof(latest),
+                            &latest_bytes) || latest_bytes < sizeof(latest) ||
+      latest.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
+      latest.dwCurrentState != SERVICE_RUNNING ||
+      latest.dwProcessId != status.dwProcessId)
+    return blocked("NATIVE_SCM_PROCESS_CHANGED");
+  const auto latest_observation =
+      observe_native_supervisor_scm_image(expected_image);
+  if (!native_scm_update_path_gate(
+          latest.dwCurrentState, latest.dwProcessId, latest_observation))
+    return blocked("NATIVE_SCM_PID_PATH_NOT_CORRELATED");
   SERVICE_STATUS receipt{};
   if (!ControlService(service.get(), kManualUpdate, &receipt))
     return blocked("UPDATE_CONTROL_REJECTED");

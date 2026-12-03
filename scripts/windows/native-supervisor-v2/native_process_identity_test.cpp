@@ -27,6 +27,25 @@ int main() {
       L"C:\\KMJ\\ kmj-supervisor-v2.exe",
     })
       require(!valid_expected_native_image_path(invalid));
+    // Only exact SCM RUNNING + nonzero PID + read-only image path correlation
+    // may deliver a manual update tick. None of these grants signed install.
+    constexpr NativeImageReadback correlated{
+        NativeImageObservation::path_correlated_only, 4321};
+    require(native_scm_update_path_gate(SERVICE_RUNNING, 4321, correlated));
+    require(!native_scm_update_path_gate(SERVICE_RUNNING, 0, correlated));
+    require(!native_scm_update_path_gate(SERVICE_RUNNING, 9999, correlated));
+    require(!native_scm_update_path_gate(SERVICE_STOPPED, 4321, correlated));
+    require(!native_scm_update_path_gate(SERVICE_START_PENDING, 4321, correlated));
+    require(!native_scm_update_path_gate(SERVICE_STOP_PENDING, 4321, correlated));
+    require(!native_scm_update_path_gate(SERVICE_RUNNING, 4321,
+        {NativeImageObservation::unavailable, 0}));
+    require(!native_scm_update_path_gate(SERVICE_RUNNING, 4321,
+        {NativeImageObservation::path_mismatch, 4321}));
+    require(!native_scm_update_path_gate(SERVICE_RUNNING, 4321,
+        {NativeImageObservation::process_unavailable, 4321}));
+    require(!native_scm_update_path_gate(SERVICE_RUNNING, 4321,
+        {NativeImageObservation::path_correlated_only, 0}));
+
     const auto invalid = observe_native_supervisor_scm_image(L"unsafe");
     require(invalid.state == NativeImageObservation::invalid_expected_path);
     require(invalid.correlated_pid == 0);
