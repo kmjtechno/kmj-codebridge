@@ -11,8 +11,9 @@ not yet bind a verified Elite Ed25519 signed-pair verifier, protected single
 transaction/journal, activation and rollback adapter to the SCM host.
 Consequently its service entry deliberately enters RECOVERY_REQUIRED at
 startup. SCM stays START_PENDING until the first fixed transaction outcome;
-an unbound or faulted adapter transitions directly to STOP_PENDING/STOPPED
-with an error, never transiently advertising RUNNING. Passing this lifecycle
+only an explicit first CURRENT or ACTIVATED outcome can admit SCM RUNNING.
+A first DEFERRED (no verified admission) or recovery-required outcome fails
+closed to STOP_PENDING/STOPPED with an error, never advertising RUNNING. Passing this lifecycle
 gate alone does not attest an installed release or process identity.
 
 CI only builds/tests; it must not register, start, sign, or deploy this
