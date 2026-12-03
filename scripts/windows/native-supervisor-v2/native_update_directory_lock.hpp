@@ -70,8 +70,10 @@ class NativeUpdateDirectoryLock final {
   // Owner-local dormant registration, never activation. Re-admit the exact
   // signed staged pair and enrolled interactive owner under this lock;
   // both fixed installed images are created only from held signed bytes.
-  // Existing files are never replaced. Partial install retains fence. No general
-  // capability escapes, no journal append or old supervisor mutation.
+  // Existing files are never replaced. Write and flush exact proposed intent
+  // before any image/SCM mutation. Partial install retains the fence. Intent
+  // is NOT the actual reservation or approval to restart. No general capability
+  // escapes, no journal append or old supervisor mutation.
   NativeServiceProvisionResult provision_owner_admitted_dormant_service(
       std::string_view expected_ready,std::string_view device,
       std::string_view project,const NativeJournalReservationCandidate& candidate,

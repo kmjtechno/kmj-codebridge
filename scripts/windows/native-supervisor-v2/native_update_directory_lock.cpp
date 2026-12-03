@@ -323,6 +323,14 @@ NativeUpdateDirectoryLock::provision_owner_admitted_dormant_service(
     std::string_view project,const NativeJournalReservationCandidate& candidate,
     std::span<const std::uint8_t,32> owner_public_key) noexcept {
   using R=NativeServiceProvisionResult;
+  bool intent_created=false;
+  const auto failed=[&]() noexcept {
+    if(intent_created) {
+      retain_for_recovery();
+      return R::rollback_required;
+    }
+    return R::admission_unverified;
+  };
   try {
     // No bootstrap or stale READY preimage, and no existing native service
     // modification. The legacy scheduled supervisor is not touched.
@@ -367,24 +375,71 @@ NativeUpdateDirectoryLock::provision_owner_admitted_dormant_service(
     const std::wstring owner(grant.owner_sid.begin(),grant.owner_sid.end());
     TrustedNativeInstallAuthority authority(
         manifest.supervisor_exe,manifest.owner_control_exe,owner);
-    // Exact owner-admitted stage -> create-only fixed installed files ->
-    // dormant SCM registration. Partial file/SCM mutations are fenced;
-    // no automatic cleanup or overwrite of an existing native install.
+    // Write-ahead *installation intent*, separate from the actual update
+    // journal. Dormant registration does not prove a drained legacy runtime.
+    // Do not consume its sequence or advance the running release here.
+    std::string reservation;
+    if(!plan_native_journal_reservation(before,device,project,candidate,reservation))
+      return failed();
+    const std::string intent=before+reservation;
+    if(intent.empty() || intent.size()>1024*1024)return failed();
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    auto root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))return failed();
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    const auto slot=root+L"\\stages\\"+std::wstring(
+        candidate.native_pair_slot.begin(),candidate.native_pair_slot.end());
+    const auto filename=slot+L"\\dormant-install-intent.jsonl";
+    BY_HANDLE_FILE_INFORMATION info{};
+    const auto trusted=[&]() {
+      return owned_ && release_ok_ && trusted_directory(root_,true) &&
+          trusted_directory(lock_,false) && held_path(root_,root) &&
+          held_path(lock_,root+L"\\update-transaction.lock") &&
+          GetFileInformationByHandle(root_,&info) &&
+          stage_object_trusted(stage_custody_[1],slot,info.dwVolumeSerialNumber,true);
+    };
+    if(!trusted())return failed();
+    PSECURITY_DESCRIPTOR sd=nullptr;
+    if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)",
+        SDDL_REVISION_1,&sd,nullptr))return failed();
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes),sd,FALSE};
+    StageHandle intent_file;
+    intent_file.h=CreateFileW(filename.c_str(),GENERIC_READ|GENERIC_WRITE|READ_CONTROL,
+        0,&attributes,CREATE_NEW,FILE_FLAG_OPEN_REPARSE_POINT|
+        FILE_FLAG_WRITE_THROUGH,nullptr);
+    LocalFree(sd);
+    if(intent_file.h==INVALID_HANDLE_VALUE) {
+      // An existing intent is not retry permission. Preserve evidence.
+      retain_for_recovery();
+      return R::rollback_required;
+    }
+    intent_created=true;
+    DWORD written=0;
+    std::string back,unchanged;
+    NativeJournalLedgerObservation rechecked{};
+    if(!stage_object_trusted(intent_file.h,filename,info.dwVolumeSerialNumber,false) ||
+       !WriteFile(intent_file.h,intent.data(),static_cast<DWORD>(intent.size()),
+          &written,nullptr) || written!=intent.size() ||
+       !FlushFileBuffers(intent_file.h) ||
+       !read_stage_small(intent_file.h,1024*1024,back) || back!=intent ||
+       !stage_object_trusted(intent_file.h,filename,info.dwVolumeSerialNumber,false) ||
+       !trusted() || !read_protected_ready_journal(unchanged,rechecked) ||
+       unchanged!=before || !owner_grant_matches(grant_raw,grant_encoded,
+          owner_public_key,device,project,candidate))
+      return failed();
+    // Keep the write-ahead evidence pinned until both fixed images and SCM
+    // registration have been read back. Never remove the intent automatically.
     const auto images=install_native_images_create_only(
         authority,stage_custody_[6],stage_custody_[7]);
-    if(images==NativeImageInstallResult::recovery_required) {
-      retain_for_recovery();
-      return R::rollback_required;
-    }
-    if(images!=NativeImageInstallResult::installed_bytes_verified)
-      return R::admission_unverified;
+    if(images!=NativeImageInstallResult::installed_bytes_verified)return failed();
     const auto result=provision_native_service(authority,owner);
-    if(result!=R::registration_verified_not_started) {
-      retain_for_recovery();
-      return R::rollback_required;
-    }
+    if(result!=R::registration_verified_not_started || !trusted() ||
+       !read_stage_small(intent_file.h,1024*1024,back) || back!=intent ||
+       !CloseHandle(intent_file.take()))return failed();
     return result;
-  } catch (...) {return R::admission_unverified;}
+  } catch (...) {return failed();}
 }
 
 bool NativeUpdateDirectoryLock::stage_owner_signed_reservation(
