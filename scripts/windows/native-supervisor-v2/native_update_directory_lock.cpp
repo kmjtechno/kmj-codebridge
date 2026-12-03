@@ -800,24 +800,24 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
           {reinterpret_cast<const std::uint8_t*>(release_raw.data()),release_raw.size()},
           release_encoded,owner_public_key,parsed_pair))
       return R::signature_manifest_or_file_mismatch;
-    // Only a canonical first READY can create this local comparison view.
-    // The stage signatures MUST still match every proposed native digest.
-    NativeJournalLedgerObservation pending_proof=ledger;
-    if(first_install) {
-      pending_proof.state=NativeJournalState::pending;
-      pending_proof.candidate_sequence=ledger.active_sequence;
-      pending_proof.candidate_revision=ledger.active_revision;
-      pending_proof.candidate_native_pair_manifest_sha256=
-          ledger.active_native_pair_manifest_sha256;
-      pending_proof.candidate_archive_sha256=ledger.active_archive_sha256;
-      pending_proof.candidate_manifest_sha256=ledger.active_runtime_manifest_sha256;
-      pending_proof.candidate_archive_bytes=ledger.active_archive_bytes;
-      pending_proof.candidate_native_pair_slot=ledger.active_native_pair_slot;
-      pending_proof.candidate_native_runtime_slot=ledger.active_native_runtime_slot;
-    }
-    const auto observed=observe_native_signed_pending_candidate(pending_proof,
-        {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
-        sig,owner_public_key,{archive.h,supervisor.h,control.h});
+    // A first READY has no prior PENDING, so it MUST be verified through
+    // the distinct canonical ACTIVE identity gate, not a synthetic PENDING.
+    // The pending verifier strictly requires candidate > active sequence.
+    const std::span<const std::uint8_t> pair_bytes{
+        reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()};
+    ParsedNativePairManifest initial_pair{};
+    const auto observed=first_install
+        ? ((NativeSignedPairVerifier::verify(
+                 pair_bytes,sig,owner_public_key,initial_pair) &&
+             matching_native_journal_active_bytes(
+                 ledger,initial_pair,pair_bytes) &&
+             observe_native_pair_open_handles(initial_pair,
+                 {archive.h,supervisor.h,control.h}) ==
+                 NativePairBytesObservation::bytes_match_only)
+            ? R::matched_signature_and_open_component_bytes_only
+            : R::signature_manifest_or_file_mismatch)
+        : observe_native_signed_pending_candidate(ledger,pair_bytes,sig,
+              owner_public_key,{archive.h,supervisor.h,control.h});
     // Recheck the actual held objects and exact journal after hashing; no
     // path re-open or filename-only evidence is accepted as custody.
     if(observed!=R::matched_signature_and_open_component_bytes_only ||
