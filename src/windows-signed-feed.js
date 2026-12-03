@@ -6,6 +6,7 @@ import {
   downloadVerifiedReleaseArchive,
   releaseManifestSchema,
   verifyReleaseManifest,
+  verifyReleaseArchive,
 } from "./update.js";
 import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
 import { fetchWindowsNativeSignedPair } from "./windows-native-pair-feed.js";
@@ -154,7 +155,50 @@ async function readVerifiedWindowsFeed({
     }),
     manifestSha256: createHash("sha256").update(raw).digest("hex"),
   };
-  return { manifest, plan };
+  return { manifest, plan, rawManifest: raw, detachedSignature: text };
+}
+
+// Offline exact-release verification. The identity must be obtained from
+// the independently protected journal, never chosen from the retained files.
+// No latest-feed lookup, sequence reservation, process launch or rollback.
+export function verifyRetainedWindowsRuntime(
+  evidence,
+  archive,
+  identity,
+  trustedPublicKeyPem,
+) {
+  const key = ownerPublicKey(trustedPublicKeyPem);
+  const raw = evidence?.rawManifest;
+  const signature = evidence?.detachedSignature;
+  if (
+    !Buffer.isBuffer(raw) ||
+    raw.length < 2 ||
+    raw.length > 65536 ||
+    typeof signature !== "string" ||
+    !/^[A-Za-z0-9_-]{86}$/.test(signature) ||
+    Buffer.from(signature, "base64url").toString("base64url") !== signature
+  )
+    blocked("WINDOWS_UPDATE_RETAINED_MANIFEST_UNVERIFIED");
+  const manifest = verifyReleaseManifest(raw, signature, {
+    [OWNER_KEY_ID]: key,
+  });
+  const plan = planVerifiedWindowsRelease(manifest, {
+    accepted: { sequence: identity?.sequence, revision: identity?.revision },
+    runningRevision: identity?.revision,
+    nodeMajor: 24,
+  });
+  if (
+    plan.state !== "CURRENT_ACCEPTED_REVISION" ||
+    plan.sequence !== identity.sequence ||
+    plan.revision !== identity.revision ||
+    plan.archiveSha256 !== identity.archiveSha256 ||
+    plan.archiveBytes !== identity.archiveBytes ||
+    plan.archiveBytes > 64 * 1024 * 1024 ||
+    createHash("sha256").update(raw).digest("hex") !== identity.manifestSha256
+  )
+    blocked("WINDOWS_UPDATE_RETAINED_MANIFEST_UNVERIFIED");
+  verifyReleaseArchive(archive, manifest);
+  return manifest;
 }
 
 export async function inspectWindowsSignedFeed(options) {
@@ -189,14 +233,18 @@ export function assertWindowsCandidateUnchanged(expected, actual) {
 // A fresh signature and exact identity check precede archive download.
 // This does not materialize a runtime, run npm or activate any process.
 async function withVerifiedWindowsArchive(options, expected, workDir, use) {
-  const { manifest, plan } = await readVerifiedWindowsFeed(options);
+  const { manifest, plan, rawManifest, detachedSignature } =
+    await readVerifiedWindowsFeed(options);
   assertWindowsCandidateUnchanged(expected, plan);
   if (manifest.bytes > 64 * 1024 * 1024)
     blocked("WINDOWS_UPDATE_ARCHIVE_TOO_LARGE");
   const downloaded = await downloadVerifiedReleaseArchive(manifest, workDir);
   try {
     const archive = fs.readFileSync(downloaded.path);
-    return await use(archive, manifest, plan);
+    return await use(archive, manifest, plan, {
+      rawManifest,
+      detachedSignature,
+    });
   } finally {
     fs.unlinkSync(downloaded.path);
   }
@@ -440,7 +488,13 @@ export async function prepareWindowsNativeSignedPair(
     options,
     expected,
     workDir,
-    (archive, _manifest, plan) =>
-      fetchWindowsNativeSignedPair(plan, archive, options.trustedPublicKeyPem),
+    async (archive, _manifest, plan, runtimeEvidence) => ({
+      ...(await fetchWindowsNativeSignedPair(
+        plan,
+        archive,
+        options.trustedPublicKeyPem,
+      )),
+      runtimeEvidence,
+    }),
   );
 }
