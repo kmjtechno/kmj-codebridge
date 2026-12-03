@@ -69,7 +69,8 @@ class NativeUpdateDirectoryLock final {
       std::span<const std::uint8_t,32> owner_public_key) noexcept;
   // Owner-local dormant registration, never activation. Re-admit the exact
   // signed staged pair and enrolled interactive owner under this lock;
-  // both fixed installed images must already match signed bytes. No general
+  // both fixed installed images are created only from held signed bytes.
+  // Existing files are never replaced. Partial install retains fence. No general
   // capability escapes, no journal append or old supervisor mutation.
   NativeServiceProvisionResult provision_owner_admitted_dormant_service(
       std::string_view expected_ready,std::string_view device,
