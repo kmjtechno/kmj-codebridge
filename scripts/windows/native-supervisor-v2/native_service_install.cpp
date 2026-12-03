@@ -189,6 +189,45 @@ bool valid_native_service_image_acl(
   return seen_admin && seen_system && seen_rx;
 }
 
+bool observe_installed_native_pair_bytes(
+    const ParsedNativePairManifest& manifest) noexcept {
+  try {
+    const auto image=fixed_native_service_image_path();
+    if(image.empty())return false;
+    const auto parent=image.substr(0,image.find_last_of(L'\\'));
+    const auto control=parent+L"\\kmj-supervisorctl.exe";
+    Handle directory(CreateFileW(parent.c_str(),FILE_READ_ATTRIBUTES|READ_CONTROL,
+        FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|
+        FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    const auto open=[](const std::wstring& path) {
+      return CreateFileW(path.c_str(),FILE_READ_DATA|FILE_READ_ATTRIBUTES|
+          READ_CONTROL,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+          FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    };
+    Handle supervisor(open(image)),owner_control(open(control));
+    const auto custody=[&]() {
+      BY_HANDLE_FILE_INFORMATION d{},s{},c{};
+      return protected_local_object(directory.get(),parent,true) &&
+          protected_local_object(supervisor.get(),image,false) &&
+          protected_local_object(owner_control.get(),control,false) &&
+          GetFileInformationByHandle(directory.get(),&d) &&
+          GetFileInformationByHandle(supervisor.get(),&s) &&
+          GetFileInformationByHandle(owner_control.get(),&c) &&
+          d.dwVolumeSerialNumber==s.dwVolumeSerialNumber &&
+          d.dwVolumeSerialNumber==c.dwVolumeSerialNumber &&
+          (s.nFileIndexHigh!=c.nFileIndexHigh || s.nFileIndexLow!=c.nFileIndexLow);
+    };
+    return custody() &&
+        verify_native_component_sha256(supervisor.get(),
+            manifest.supervisor_exe.sha256,manifest.supervisor_exe.bytes,
+            1024*1024)==NativeComponentDigestResult::bytes_match_only &&
+        verify_native_component_sha256(owner_control.get(),
+            manifest.owner_control_exe.sha256,manifest.owner_control_exe.bytes,
+            1024*1024)==NativeComponentDigestResult::bytes_match_only &&
+        custody();
+  } catch (...) {return false;}
+}
+
 bool matches_elevated_native_owner_token(std::wstring_view enrolled) noexcept {
   return elevated_enrolled_token(enrolled);
 }
