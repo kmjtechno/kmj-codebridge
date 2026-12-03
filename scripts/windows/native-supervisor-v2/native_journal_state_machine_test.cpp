@@ -123,6 +123,34 @@ int main() {
     NativeJournalReservationCandidate reservation{
         62,revision62,archive_digest,feed_digest,pair_digest,pair_slot,
         runtime_slot,512};
+    // First signed native installation has no preceding native PENDING
+    // history. Its owner-verified genesis must pin full immutable slots.
+    const auto bootstrap_candidate=
+        "{\"sequence\":62,\"revision\":\""+revision62+
+        "\",\"nativePairManifestSha256\":\""+pair_digest+
+        "\",\"archiveSha256\":\""+archive_digest+
+        "\",\"manifestSha256\":\""+feed_digest+
+        "\",\"nativePairCandidateName\":\""+pair_slot+
+        "\",\"nativeRuntimeCandidateName\":\""+runtime_slot+
+        "\",\"archiveBytes\":512}";
+    const auto genesis=fields(
+        "{\"sequence\":62,\"revision\":\""+revision62+
+        "\",\"nativePairManifestSha256\":\""+pair_digest+"\"}",
+        62,"READY")+",\"nativeBootstrap\":"+bootstrap_candidate+"}\n";
+    require(validate_native_journal_canonical_state(genesis,out));
+    require(out.records==1 && out.active_native_pair_slot==pair_slot &&
+        out.active_native_runtime_slot==runtime_slot &&
+        out.active_archive_sha256==archive_digest &&
+        out.active_runtime_manifest_sha256==feed_digest &&
+        out.active_archive_bytes==512 && !out.activation_authorized);
+    auto bad_genesis=genesis;
+    const auto last_digest=bad_genesis.rfind(pair_digest);
+    require(last_digest!=std::string::npos);
+    bad_genesis.replace(last_digest,64,std::string(64,'f'));
+    invalid(bad_genesis,out);
+    invalid(genesis+genesis,out);
+    invalid(first+native+genesis,out);
+    // Original READY+PENDING+READY history remains accepted unmodified.
     auto reserve=[&](std::string_view bytes, const NativeJournalReservationCandidate& c,
                      std::string_view device="p520", std::string_view project="codebridge") {
       return plan_native_journal_reservation(bytes,device,project,c,append);

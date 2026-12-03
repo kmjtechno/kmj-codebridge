@@ -33,7 +33,9 @@ const base = z.object({
   active: release,
   highestAcceptedSequence: sequence,
 });
-const ready = base.extend({ state: z.literal("READY") }).strict();
+const ready = base
+  .extend({ state: z.literal("READY"), nativeBootstrap: candidate.optional() })
+  .strict();
 const pending = base
   .extend({ state: z.literal("PENDING"), candidate })
   .strict();
@@ -74,6 +76,21 @@ export function parseWindowsUpdateJournal(value) {
   }
   if (row.state === "READY") {
     if (row.highestAcceptedSequence !== row.active.sequence) reject();
+    if (row.nativeBootstrap) {
+      const genesis = row.nativeBootstrap;
+      const prefix = "candidate-" + genesis.revision + "-";
+      if (
+        !genesis.nativePairManifestSha256 ||
+        !genesis.nativePairCandidateName?.startsWith(prefix) ||
+        !genesis.nativeRuntimeCandidateName?.startsWith(prefix) ||
+        genesis.nativePairCandidateName.toLowerCase() ===
+          genesis.nativeRuntimeCandidateName.toLowerCase() ||
+        genesis.sequence !== row.active.sequence ||
+        genesis.revision !== row.active.revision ||
+        genesis.nativePairManifestSha256 !== row.active.nativePairManifestSha256
+      )
+        reject();
+    }
   } else if (
     row.highestAcceptedSequence !== row.candidate.sequence ||
     row.candidate.sequence <= row.active.sequence ||
@@ -96,8 +113,12 @@ export function reserveWindowsUpdateJournal(value, next) {
     parsed.data.revision === row.active.revision
   )
     reject();
+  // Native first-install custody is recorded once; later reservations
+  // recover its identity from immutable history rather than repeating it.
+  const current = { ...row };
+  delete current.nativeBootstrap;
   return parseWindowsUpdateJournal({
-    ...row,
+    ...current,
     state: "PENDING",
     candidate: parsed.data,
     highestAcceptedSequence: parsed.data.sequence,

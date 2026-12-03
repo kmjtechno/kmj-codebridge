@@ -781,6 +781,85 @@ bool NativeUpdateDirectoryLock::observe_installed_active_pair(
   } catch (...) {return false;}
 }
 
+
+NativeJournalAppendResult NativeUpdateDirectoryLock::create_initial_journal_under_lock(
+    std::wstring_view root_path,std::string_view signed_genesis) noexcept {
+  using R=NativeJournalAppendResult;
+  StageHandle journal;
+  bool created=false;
+  const auto failure=[&]() noexcept {
+    if(journal.h!=INVALID_HANDLE_VALUE) {
+      if(!CloseHandle(journal.take()))release_ok_=false;
+    }
+    if(created) {
+      retain_for_recovery(); // An ambiguous CREATE_NEW never retries or unlinks.
+      return R::recovery_required;
+    }
+    return R::rejected_before_write;
+  };
+  try {
+    const std::wstring root(root_path);
+    const auto lock_path=root+L"\\update-transaction.lock";
+    const auto journal_path=root+L"\\update-journal.jsonl";
+    NativeJournalLedgerObservation genesis{};
+    // Legacy READY or a hash-only native READY cannot mint the first
+    // accepted pair. Require the full immutable signed bootstrap identity.
+    if(!owned_ || !release_ok_ || journal_started_ || journal_terminal_ ||
+       !validate_native_journal_canonical_state(signed_genesis,genesis) ||
+       genesis.state!=NativeJournalState::ready ||
+       genesis.records!=1 || genesis.active_sequence==0 ||
+       genesis.active_native_pair_manifest_sha256.empty() ||
+       genesis.active_native_pair_slot.empty() ||
+       genesis.active_native_runtime_slot.empty() ||
+       genesis.active_archive_sha256.empty() ||
+       genesis.active_runtime_manifest_sha256.empty() ||
+       genesis.active_archive_bytes==0)
+      return R::rejected_before_write;
+    BY_HANDLE_FILE_INFORMATION info{};
+    const auto trusted=[&]() {
+      return owned_ && release_ok_ &&
+          trusted_directory(root_,true) &&
+          trusted_directory(lock_,false) &&
+          held_path(root_,root) && held_path(lock_,lock_path) &&
+          GetFileInformationByHandle(root_,&info);
+    };
+    if(!trusted())return R::rejected_before_write;
+    const DWORD attrs=GetFileAttributesW(journal_path.c_str());
+    if(attrs!=INVALID_FILE_ATTRIBUTES ||
+       GetLastError()!=ERROR_FILE_NOT_FOUND)
+      return R::rejected_before_write;
+    PSECURITY_DESCRIPTOR sd=nullptr;
+    if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)",
+        SDDL_REVISION_1,&sd,nullptr))return R::rejected_before_write;
+    SECURITY_ATTRIBUTES sa{sizeof(sa),sd,FALSE};
+    journal.h=CreateFileW(journal_path.c_str(),
+        GENERIC_READ|GENERIC_WRITE|READ_CONTROL,0,&sa,CREATE_NEW,
+        FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_WRITE_THROUGH,nullptr);
+    LocalFree(sd);
+    if(journal.h==INVALID_HANDLE_VALUE)return R::rejected_before_write;
+    created=true;
+    DWORD written=0;
+    std::string readback;
+    if(!stage_object_trusted(journal.h,journal_path,
+          info.dwVolumeSerialNumber,false) ||
+       !trusted() ||
+       !WriteFile(journal.h,signed_genesis.data(),
+          static_cast<DWORD>(signed_genesis.size()),&written,nullptr) ||
+       written!=signed_genesis.size() ||
+       !FlushFileBuffers(journal.h) ||
+       !read_stage_small(journal.h,1024*1024,readback) ||
+       readback!=signed_genesis ||
+       !stage_object_trusted(journal.h,journal_path,
+          info.dwVolumeSerialNumber,false) || !trusted() ||
+       !CloseHandle(journal.take()))
+      return failure();
+    journal_started_=true;
+    journal_terminal_=true;
+    return R::flushed_readback_matches;
+  } catch (...) {return failure();}
+}
+
 NativeJournalAppendResult NativeUpdateDirectoryLock::append_protected_journal(
     const TrustedNativeInstallAuthority&,
     std::string_view before,std::string_view record) noexcept {

@@ -6,12 +6,19 @@ It also runs unit tests for lifecycle, owner ACLs, service provisioning,
 and invalid interactive entry. The separate `process-custody` CMake project
 supplies native PID/creation-time/session/token/path correlation tests.
 
-**Source-only: NOT a deployable signed native updater.** This checkout does
-not yet bind a verified Elite Ed25519 signed-pair verifier, protected single
-transaction/journal, activation and rollback adapter to the SCM host.
-Consequently its service entry deliberately enters RECOVERY_REQUIRED at
-startup. SCM stays START_PENDING until the first fixed transaction outcome;
-only an explicit first CURRENT or ACTIVATED outcome can admit SCM RUNNING.
+**Source-only: NOT a deployable signed native updater.** The SCM startup
+probe now validates the installed fixed-image identity and the pinned Elite
+Ed25519 signed native pair against its protected journal. Without an accepted
+native pair it correctly fails closed into RECOVERY_REQUIRED. The service is
+not yet wired to the real Windows agent activation/rollback transaction.
+The proposed first-install nativeBootstrap READY row records exact signed
+stage identities, but neither the parser nor a signed-row proposal is owner
+authorization: the native module now contains a private CREATE_NEW + protected ACL +
+fsync/readback genesis storage primitive, exercised only by disposable tests.
+It is NOT exposed to CLI: a future elevated native owner-admission path must
+independently verify the signed grant, process/agent admission, stage custody,
+and actual installed binaries before invoking this primitive or starting SCM. SCM remains START_PENDING
+until a real verified CURRENT or ACTIVATED first result admits RUNNING.
 A first DEFERRED (no verified admission) or recovery-required outcome fails
 closed to STOP_PENDING/STOPPED with an error, never advertising RUNNING. Passing this lifecycle
 gate alone does not attest an installed release or process identity.
