@@ -555,6 +555,70 @@ bool NativeUpdateDirectoryLock::read_ready_journal_under_lock(
   }
 }
 
+bool NativeUpdateDirectoryLock::observe_installed_active_pair(
+    std::span<const std::uint8_t,32> owner_public_key) noexcept {
+  try {
+    std::string before,after;
+    NativeJournalLedgerObservation ledger{},latest{};
+    if(!read_protected_ready_journal(before,ledger) ||
+       ledger.active_native_pair_slot.empty() ||
+       ledger.active_native_runtime_slot.empty() ||
+       ledger.active_archive_bytes==0)return false;
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    auto root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))return false;
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    const auto stages=root+L"\\stages";
+    const auto slot=stages+L"\\"+std::wstring(
+        ledger.active_native_pair_slot.begin(),ledger.active_native_pair_slot.end());
+    BY_HANDLE_FILE_INFORMATION parent{};
+    if(!owned_ || !release_ok_ ||
+       !GetFileInformationByHandle(root_,&parent))return false;
+    StageHandle stage_dir,pair_dir,manifest,signature,archive,supervisor,control;
+    const auto open=[&](StageHandle& h,const std::wstring& path,bool directory) {
+      h.h=CreateFileW(path.c_str(),READ_CONTROL|FILE_READ_ATTRIBUTES|
+          (directory?0:FILE_READ_DATA),FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+          directory?kOpenDirectory:FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+      return stage_object_trusted(h.h,path,parent.dwVolumeSerialNumber,directory);
+    };
+    const auto m=slot+L"\\native-pair.json";
+    const auto s=slot+L"\\native-pair.sig";
+    const auto a=slot+L"\\runtime-archive.bin";
+    const auto v=slot+L"\\kmj-supervisor-v2.exe";
+    const auto c=slot+L"\\kmj-supervisorctl.exe";
+    if(!open(stage_dir,stages,true) || !open(pair_dir,slot,true) ||
+       !open(manifest,m,false) || !open(signature,s,false) ||
+       !open(archive,a,false) || !open(supervisor,v,false) ||
+       !open(control,c,false))return false;
+    std::string raw,encoded;
+    std::array<std::uint8_t,64> sig{};
+    ParsedNativePairManifest parsed{};
+    if(!read_stage_small(manifest.h,16384,raw) ||
+       !read_stage_small(signature.h,86,encoded) ||
+       !decode_native_pair_signature(encoded,sig))return false;
+    const std::span<const std::uint8_t> bytes{
+        reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()};
+    if(!NativeSignedPairVerifier::verify(bytes,sig,owner_public_key,parsed) ||
+       !matching_native_journal_active_bytes(ledger,parsed,bytes) ||
+       parsed.runtime_archive.bytes!=ledger.active_archive_bytes ||
+       observe_native_pair_open_handles(parsed,{archive.h,supervisor.h,control.h})!=
+          NativePairBytesObservation::bytes_match_only ||
+       !observe_installed_native_pair_bytes(parsed))return false;
+    // Re-observe every held path, ACL and exact READY preimage. No mutable
+    // stage selection, process identity, grant or journal-write authority.
+    const bool valid=stage_object_trusted(stage_dir.h,stages,parent.dwVolumeSerialNumber,true) &&
+       stage_object_trusted(pair_dir.h,slot,parent.dwVolumeSerialNumber,true) &&
+       stage_object_trusted(manifest.h,m,parent.dwVolumeSerialNumber,false) &&
+       stage_object_trusted(signature.h,s,parent.dwVolumeSerialNumber,false) &&
+       stage_object_trusted(archive.h,a,parent.dwVolumeSerialNumber,false) &&
+       stage_object_trusted(supervisor.h,v,parent.dwVolumeSerialNumber,false) &&
+       stage_object_trusted(control.h,c,parent.dwVolumeSerialNumber,false) &&
+       read_protected_ready_journal(after,latest) && before==after;
+    return valid;
+  } catch (...) {return false;}
+}
+
 NativeJournalAppendResult NativeUpdateDirectoryLock::append_protected_journal(
     const TrustedNativeInstallAuthority&,
     std::string_view before,std::string_view record) noexcept {
