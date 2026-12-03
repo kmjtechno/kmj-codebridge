@@ -132,7 +132,10 @@ test("native marker binds both exact reserved slots and pair digest", (t) => {
     f.plan,
   );
   const marker = JSON.parse(fs.readFileSync(f.marker, "utf8"));
-  assert.equal(marker.nativePairManifestSha256, f.plan.nativePairManifestSha256);
+  assert.equal(
+    marker.nativePairManifestSha256,
+    f.plan.nativePairManifestSha256,
+  );
   assert.equal(marker.nativePairCandidateName, f.plan.nativePairCandidateName);
   assert.equal(
     marker.nativeRuntimeCandidateName,
