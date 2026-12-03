@@ -181,6 +181,52 @@ void exercise_journal_lifetime() {
     if(present)require(!NativeUpdateDirectoryLockTestAccess::acquire_disposable(f.root));
   }
 }
+void exercise_signed_genesis_create_only() {
+  using R=NativeJournalAppendResult;
+  const auto rev=std::string(40,'b');
+  const auto digest=std::string(64,'c');
+  const auto runtime=std::string(64,'d');
+  const auto manifest=std::string(64,'e');
+  const auto pair="candidate-"+rev+"-Abc123";
+  const auto runtime_slot="candidate-"+rev+"-Def456";
+  const auto genesis="{\"schema\":1,\"device\":\"p520\",\"project\":\"codebridge\","
+      "\"active\":{\"sequence\":62,\"revision\":\""+rev+
+      "\",\"nativePairManifestSha256\":\""+digest+
+      "\"},\"highestAcceptedSequence\":62,\"state\":\"READY\","
+      "\"nativeBootstrap\":{\"sequence\":62,\"revision\":\""+rev+
+      "\",\"nativePairManifestSha256\":\""+digest+
+      "\",\"archiveSha256\":\""+runtime+"\",\"manifestSha256\":\""+manifest+
+      "\",\"nativePairCandidateName\":\""+pair+
+      "\",\"nativeRuntimeCandidateName\":\""+runtime_slot+
+      "\",\"archiveBytes\":512}}\n";
+  Fixture f;
+  auto lock=NativeUpdateDirectoryLockTestAccess::acquire_disposable(f.root);
+  require(lock!=nullptr);
+  const auto create=[&](std::string_view bytes) {
+    return NativeUpdateDirectoryLockTestAccess::genesis_disposable(
+        *lock,f.root,bytes);
+  };
+  require(create("{\"state\":\"READY\"}\n")==R::rejected_before_write);
+  require(GetFileAttributesW((f.root+L"\\update-journal.jsonl").c_str())==
+      INVALID_FILE_ATTRIBUTES);
+  require(create(genesis)==R::flushed_readback_matches);
+  require(create(genesis)==R::rejected_before_write);
+  require(lock->release());
+  lock.reset();
+  auto again=NativeUpdateDirectoryLockTestAccess::acquire_disposable(f.root);
+  require(again!=nullptr);
+  std::string observed;
+  NativeJournalLedgerObservation ledger{};
+  require(NativeUpdateDirectoryLockTestAccess::read_ready_disposable(
+      *again,f.root,observed,ledger));
+  require(observed==genesis && ledger.active_native_pair_slot==pair &&
+      ledger.active_native_runtime_slot==runtime_slot &&
+      ledger.active_archive_bytes==512);
+  require(NativeUpdateDirectoryLockTestAccess::genesis_disposable(
+      *again,f.root,genesis)==R::rejected_before_write);
+  require(again->release());
+}
+
 void reject_invalid_ready_preimage() {
   for(int mode=0;mode<3;++mode) {
     Fixture f;
@@ -226,6 +272,7 @@ int wmain(int argc,wchar_t** argv) {
   try {
     exercise_journal_lifetime();
     reject_invalid_ready_preimage();
+    exercise_signed_genesis_create_only();
     Fixture fixture;
     const std::wstring name=fixture.root+L"\\update-transaction.lock";
     auto first=NativeUpdateDirectoryLockTestAccess::acquire_disposable(fixture.root);

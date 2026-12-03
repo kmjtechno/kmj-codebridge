@@ -101,6 +101,11 @@ class NativeUpdateDirectoryLock final {
   NativeJournalAppendResult append_journal_under_lock(
       std::wstring_view root, std::string_view expected_before,
       std::string_view intended_record) noexcept;
+  // Physical CREATE_NEW + file/ACL/durable readback primitive. PRIVATE:
+  // only a trusted signed-owner/installed-native admission path may call it.
+  // Never export a caller-root/bytes version to RPC or owner CLI.
+  NativeJournalAppendResult create_initial_journal_under_lock(
+      std::wstring_view root, std::string_view signed_genesis) noexcept;
   // Keep all signed-pair objects pinned against write/delete sharing
   // until the lock is released or custody is explicitly invalidated.
   // No raw file handle is exported to a caller.
@@ -139,6 +144,11 @@ struct NativeUpdateDirectoryLockTestAccess {
       NativeUpdateDirectoryLock& lock, std::wstring_view root,
       std::string_view before, std::string_view record) noexcept {
     return lock.append_journal_under_lock(root,before,record);
+  }
+  static NativeJournalAppendResult genesis_disposable(
+      NativeUpdateDirectoryLock& lock, std::wstring_view root,
+      std::string_view canonical_ready) noexcept {
+    return lock.create_initial_journal_under_lock(root,canonical_ready);
   }
 };
 #endif
