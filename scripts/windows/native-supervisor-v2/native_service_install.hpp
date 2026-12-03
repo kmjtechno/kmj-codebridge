@@ -25,20 +25,21 @@ constexpr bool valid_native_install_session(
 static_assert((kNativeServiceProvisionAccess & WRITE_DAC) != 0);
 static_assert((kNativeServiceProvisionAccess & SERVICE_START) == 0);
 // Intentionally non-constructible by RPC, CLI or ordinary service callers.
-// The future in-process, pinned Elite Ed25519 signed-pair verifier alone may
-// create an admission after matching exact installed immutable file bytes.
-// There is no signer, key-selection API or production installation entrypoint
-// in this source change.
+// The fixed locked owner-local admission may construct it only after
+// pinned Elite pair/grant verification. Never return it to callers.
 class NativeSignedPairVerifier;
+class NativeUpdateDirectoryLock;
 enum class NativeServiceProvisionResult;
 class TrustedNativeInstallAuthority final {
   friend class NativeSignedPairVerifier;
+  friend class NativeUpdateDirectoryLock;
   // Bind the exact signed installed component and enrolled owner, rather
   // than mint a content-independent capability.
   TrustedNativeInstallAuthority(NativePairComponent image,
+                                NativePairComponent control,
                                 std::wstring owner_sid)
-      : image_(image), owner_sid_(std::move(owner_sid)) {}
-  const NativePairComponent image_;
+      : image_(image), control_(control), owner_sid_(std::move(owner_sid)) {}
+  const NativePairComponent image_,control_;
   const std::wstring owner_sid_;
   friend NativeServiceProvisionResult provision_native_service(
       const TrustedNativeInstallAuthority&, std::wstring_view) noexcept;
