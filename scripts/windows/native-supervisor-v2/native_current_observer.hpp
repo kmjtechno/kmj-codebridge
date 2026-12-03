@@ -7,3 +7,4 @@ namespace kmj::supervisor {
 // health nor activates, downloads or installs anything.
 Outcome inspect_native_signed_current() noexcept;
 } // namespace kmj::supervisor
+#endif // _WIN32
