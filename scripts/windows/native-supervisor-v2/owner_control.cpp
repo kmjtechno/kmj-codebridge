@@ -59,7 +59,7 @@ int blocked(const char* reason) {
 // This command only provisions a dormant service from held, pinned signed
 // files and an Elite-enrolled elevated owner. No starting, replacing an
 // existing service, creating a baseline, granting privileges or rollback.
-int provision_dormant(int argc,wchar_t** argv) {
+int provision_dormant(int argc,wchar_t** argv,bool stage_grant) {
   if(argc!=11 || !is_elevated_owner())
     return blocked("ELEVATED_LOCAL_OWNER_AND_EXACT_CANDIDATE_REQUIRED");
   std::array<std::wstring_view,9> args{};
@@ -67,18 +67,30 @@ int provision_dormant(int argc,wchar_t** argv) {
   DormantProvisionInput input{};
   if(!parse_dormant_provision_input(args,input))
     return blocked("NATIVE_CANDIDATE_ARGUMENTS_INVALID");
+  std::string grant,signature;
+  if(stage_grant && !read_dormant_owner_grant(std::cin,grant,signature))
+    return blocked("OWNER_GRANT_INPUT_INVALID");
   auto lock=NativeUpdateDirectoryLock::acquire();
   if(!lock)return blocked("PROTECTED_UPDATE_LOCK_UNAVAILABLE");
   std::string before;
   NativeJournalLedgerObservation ledger{};
   if(!lock->read_protected_ready_journal(before,ledger)) {
-    // No bootstrap from command-line or configured release marker.
-    lock->retain_for_recovery();
+    // No mutation occurred. A missing baseline must not strand a fresh
+    // installation behind a recovery lock. Never fabricate a READY row.
+    if(!lock->release())return blocked("PROTECTED_UPDATE_LOCK_RELEASE_FAILED");
     return blocked("PROTECTED_READY_BASELINE_REQUIRED");
   }
   const NativeJournalReservationCandidate candidate{
       input.sequence,input.revision,input.archive_sha256,input.manifest_sha256,
       input.pair_sha256,input.pair_slot,input.runtime_slot,input.archive_bytes};
+  if(stage_grant && !lock->stage_owner_signed_reservation(
+      before,ledger.device,ledger.project,candidate,input.public_key,
+      grant,signature)) {
+    // The staging implementation retains a fence on any ambiguous write.
+    // release() only closes handles if that fence has already been retained.
+    lock->release();
+    return blocked("OWNER_GRANT_STAGE_NOT_ADMITTED");
+  }
   const auto result=lock->provision_owner_admitted_dormant_service(
       before,ledger.device,ledger.project,candidate,input.public_key);
   using R=NativeServiceProvisionResult;
@@ -89,16 +101,18 @@ int provision_dormant(int argc,wchar_t** argv) {
   if(!lock->release())return blocked("DORMANT_INSTALL_FENCE_RETAINED");
   if(result!=R::registration_verified_not_started)
     return blocked("DORMANT_INSTALL_NOT_ADMITTED");
-  std::cout<<"SUPERVISOR_V2_DORMANT_REGISTRATION=VERIFIED\\n"
-           <<"ACTIVATION_VERIFIED=NO\\n"
-           <<"LEGACY_SUPERVISOR_REMOVED=NO\\n";
+  std::cout<<"SUPERVISOR_V2_DORMANT_REGISTRATION=VERIFIED\n"
+           <<"ACTIVATION_VERIFIED=NO\n"
+           <<"LEGACY_SUPERVISOR_REMOVED=NO\n";
   return 0;
 }
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
   if(argc>=2 && std::wstring_view(argv[1])==L"provision-dormant")
-    return provision_dormant(argc,argv);
+    return provision_dormant(argc,argv,false);
+  if(argc>=2 && std::wstring_view(argv[1])==L"provision-dormant-with-grant")
+    return provision_dormant(argc,argv,true);
   if (argc != 2) return blocked("FIXED_COMMAND_REQUIRED");
   const auto command = parse_owner_command(argv[1]);
   if (command == OwnerCommand::invalid) return blocked("FIXED_COMMAND_REQUIRED");

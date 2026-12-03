@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <iostream>
 #include <stdexcept>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -203,8 +204,27 @@ void dormant_provision_input_contract() {
       std::span<const std::wstring_view>(args).first(8),result));
 }
 
+void dormant_grant_transport_contract() {
+  const std::string signature(86,'A');
+  std::string grant,sig;
+  std::istringstream good("{}\n"+signature+"\n");
+  require(read_dormant_owner_grant(good,grant,sig));
+  require(grant=="{}" && sig==signature);
+  const std::vector<std::string> bad{
+      "", "{}\n", "{}\n"+signature, "{}\n"+signature+"\nextra",
+      std::string(2049,'x')+"\n"+signature+"\n",
+      "{}\n"+std::string(87,'A')+"\n",
+      "{}\n"+std::string(86,'!')+"\n"};
+  for(const auto& bytes:bad) {
+    std::istringstream stream(bytes);
+    require(!read_dormant_owner_grant(stream,grant,sig));
+    require(grant.empty() && sig.empty());
+  }
+}
+
 int main() {
   try {
+    dormant_grant_transport_contract();
     dormant_provision_input_contract();
     require(parse_owner_command(L"status") == OwnerCommand::status);
     require(parse_owner_command(L"update") == OwnerCommand::update);

@@ -4,6 +4,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <istream>
 #include <utility>
 
 namespace kmj::supervisor {
@@ -84,5 +85,33 @@ inline bool parse_dormant_provision_input(
     output=std::move(parsed);
     return true;
   } catch (...) {output={};return false;}
+}
+// The grant is supplied as two bounded ASCII lines on local stdin.
+// No caller path or command interpretation; no grant/SID is logged.
+// Cryptographic admission remains exclusively in the locked native backend.
+inline bool read_dormant_owner_grant(std::istream& input,
+    std::string& grant,std::string& signature) noexcept {
+  grant.clear();
+  signature.clear();
+  try {
+    std::string raw,sig;
+    const auto line=[&](std::string& out,std::size_t limit) {
+      for(;;) {
+        const auto ch=input.get();
+        if(ch=='\n')return !out.empty();
+        if(ch<32 || ch>126 || out.size()>=limit)return false;
+        out.push_back(static_cast<char>(ch));
+      }
+    };
+    if(!line(raw,2048) || !line(sig,86) || sig.size()!=86 ||
+       input.get()!=std::istream::traits_type::eof() || !input.eof())
+      return false;
+    for(const auto ch:sig)
+      if(!((ch>='A' && ch<='Z') || (ch>='a' && ch<='z') ||
+           (ch>='0' && ch<='9') || ch=='-' || ch=='_'))return false;
+    grant=std::move(raw);
+    signature=std::move(sig);
+    return true;
+  } catch (...) {grant.clear();signature.clear();return false;}
 }
 } // namespace kmj::supervisor
