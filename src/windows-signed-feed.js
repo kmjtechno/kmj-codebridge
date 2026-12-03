@@ -368,6 +368,7 @@ export async function finalizeWindowsSignedOfflineStage(
   privateRoot,
   candidateName,
   expectedJournalSha,
+  binding,
 ) {
   if (
     process.platform !== "win32" ||
@@ -420,6 +421,7 @@ export async function finalizeWindowsSignedOfflineStage(
                 }
               : {}),
           },
+          binding,
         ),
       };
     },
