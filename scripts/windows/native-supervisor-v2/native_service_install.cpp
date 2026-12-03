@@ -293,6 +293,7 @@ NativeServiceRemovalState observe_native_service_removal() noexcept {
 NativeServiceProvisionResult provision_native_service(
     const TrustedNativeInstallAuthority& authority,
     std::wstring_view enrolled_owner_sid) noexcept {
+  bool registration_attempted=false;
   try {
     // No remote path, user-provided command, or mutable environment override.
     const std::wstring image = fixed_native_service_image_path();
@@ -361,6 +362,7 @@ NativeServiceProvisionResult provision_native_service(
     // WRITE_DAC is mandatory to apply the protected owner-only SCM DACL.
     // Demand-start prevents Windows boot from executing an unactivated
     // candidate before signed transaction and rollback acceptance.
+    registration_attempted=true;
     ServiceHandle created(CreateServiceW(manager.get(), kServiceName,
         kServiceName, kNativeServiceProvisionAccess,
         SERVICE_WIN32_OWN_PROCESS, kNativeServiceProvisionStartType,
@@ -415,7 +417,10 @@ NativeServiceProvisionResult provision_native_service(
     // receipt is authorized by this registration-only result.
     return NativeServiceProvisionResult::registration_verified_not_started;
   } catch (...) {
-    return NativeServiceProvisionResult::admission_unverified;
+    // After an SCM creation attempt, ambiguous exceptions must retain
+    // the transaction fence; absence must be separately reconciled.
+    return registration_attempted ? NativeServiceProvisionResult::rollback_required
+                                  : NativeServiceProvisionResult::admission_unverified;
   }
 }
 }  // namespace kmj::supervisor
