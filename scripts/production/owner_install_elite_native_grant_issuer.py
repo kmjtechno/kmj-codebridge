@@ -18,7 +18,14 @@ import sys
 REPO = Path(__file__).resolve().parents[2]
 TARGET = Path("/usr/local/libexec/kmj-codebridge-elite-signer")
 SIGNER = "kmjsigner"
-SIGNER_HOME = "/var/lib/kmj-codebridge-signer"
+# Two exact signer homes already exist in reviewed production contracts:
+# legacy onehost signer and V2/V3 shared signer fence. The account must be
+# the SAME pinned non-root service user with an unloginable shell, never a
+# caller-selected home path or an auto-provisioned account.
+SIGNER_HOMES = frozenset((
+    "/var/lib/kmj-codebridge-signer",
+    "/home/kmjsigner",
+))
 CONFIRM = "--confirm-owner-reviewed-native-grant-issuer"
 SOURCES = (
     ("scripts/production/elite-native-owner-grant-issue.mjs",
@@ -116,7 +123,7 @@ def run(args: list[str]) -> None:
             socket.gethostname().split(".")[0].lower() == "kmj-elite",
             "ELITE_OWNER_ROOT_REQUIRED")
     owner = pwd.getpwnam(SIGNER)
-    require(owner.pw_uid != 0 and owner.pw_dir == SIGNER_HOME and
+    require(owner.pw_uid != 0 and owner.pw_dir in SIGNER_HOMES and
             owner.pw_shell == "/usr/sbin/nologin",
             "NONROOT_SIGNER_ACCOUNT_MISMATCH")
     for path in (Path("/"), Path("/usr"), Path("/usr/local"),

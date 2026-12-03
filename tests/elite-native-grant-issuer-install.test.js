@@ -53,3 +53,31 @@ test("native owner issuer installer is pinned to reviewed production sources", (
     /subprocess|os\.system\(|os\.remove\(|unlink\(/,
   );
 });
+
+test("installer accepts only the existing pinned non-root signer homes", () => {
+  const legacy = fs.readFileSync(
+    new URL(
+      "../scripts/production/owner_install_elite_onehost_signer_20261120.py",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const sharedFence = fs.readFileSync(
+    new URL(
+      "../scripts/production/elite-v2-v3-shared-signer-fence.mjs",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.ok(legacy.includes('HOME = Path("/var/lib/kmj-codebridge-signer")'));
+  assert.ok(sharedFence.includes(
+    'V2_V3_SIGNER_HOME = "/home/kmjsigner"',
+  ));
+  assert.match(installer, /SIGNER_HOMES = frozenset/);
+  assert.ok(installer.includes('"/var/lib/kmj-codebridge-signer"'));
+  assert.ok(installer.includes('"/home/kmjsigner"'));
+  assert.match(installer, /owner\.pw_dir in SIGNER_HOMES/);
+  assert.match(installer, /owner\.pw_uid != 0/);
+  assert.match(installer, /owner\.pw_shell == "\/usr\/sbin\/nologin"/);
+  assert.doesNotMatch(installer, /sys\.argv\[[23]\]|getenv\(|environ\[/);
+});
