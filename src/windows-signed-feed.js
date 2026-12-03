@@ -409,7 +409,16 @@ export async function finalizeWindowsSignedOfflineStage(
           privateRoot,
           candidateName,
           expectedJournalSha,
-          plan,
+          {
+            ...plan,
+            ...(expected.nativePairManifestSha256
+              ? {
+                  nativePairManifestSha256: expected.nativePairManifestSha256,
+                  nativePairCandidateName: expected.nativePairCandidateName,
+                  nativeRuntimeCandidateName: expected.nativeRuntimeCandidateName,
+                }
+              : {}),
+          },
         ),
       };
     },
