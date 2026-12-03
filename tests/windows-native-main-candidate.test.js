@@ -11,10 +11,7 @@ test("native main handoff is separate and after Windows verification", () => {
   assert.ok(start > ci.indexOf("run: npm run package:runtime"));
   assert.ok(end > start);
   const section = ci.slice(start, end);
-  assert.equal(
-    section.split("github.ref == 'refs/heads/main'").length - 1,
-    2,
-  );
+  assert.equal(section.split("github.ref == 'refs/heads/main'").length - 1, 2);
   assert.equal(section.split("github.event_name == 'push'").length - 1, 2);
   assert.match(section, /NATIVE-MAIN-CANDIDATE\.json/);
   assert.match(section, /eligibleForSigning = \$false/);
