@@ -232,7 +232,7 @@ NativeUpdateDirectoryLock::observe_signed_pending_stage(
   using R=NativeJournalSignedCandidateResult;
   clear_stage_custody();
   try {
-    if(!owned_ || !journal_started_ || journal_terminal_ ||
+    if(!owned_ || !release_ok_ || !journal_started_ || journal_terminal_ ||
        pending_bytes_.empty())return R::no_eligible_pending_candidate;
     NativeJournalLedgerObservation ledger{};
     if(!validate_native_journal_canonical_state(pending_bytes_,ledger))
@@ -249,7 +249,7 @@ NativeUpdateDirectoryLock::observe_signed_reservation(
   using R=NativeJournalSignedCandidateResult;
   clear_stage_custody();
   try {
-    if(!owned_ || journal_started_ || journal_terminal_)
+    if(!owned_ || !release_ok_ || journal_started_ || journal_terminal_)
       return R::no_eligible_pending_candidate;
     std::string row;
     if(!plan_native_journal_reservation(expected_ready,device,project,candidate,row))
@@ -398,7 +398,7 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     std::span<const std::uint8_t,32> owner_public_key) noexcept {
   using R=NativeJournalSignedCandidateResult;
   try {
-    if(!owned_ || expected_disk_journal.empty() ||
+    if(!owned_ || !release_ok_ || expected_disk_journal.empty() ||
        !ledger.canonical_state_transitions_verified ||
        ledger.state!=NativeJournalState::pending ||
        ledger.candidate_native_pair_slot.empty())
@@ -410,7 +410,7 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     root.resize(root.size()-suffix.size());
     root+=L"\\KMJ-CodeBridge-SignedUpdate";
     const auto trusted_lock=[&]() {
-      return owned_ && trusted_directory(root_,true) &&
+      return owned_ && release_ok_ && trusted_directory(root_,true) &&
           trusted_directory(lock_,false) && held_path(root_,root) &&
           held_path(lock_,root+L"\\update-transaction.lock");
     };
@@ -532,7 +532,7 @@ NativeJournalAppendResult NativeUpdateDirectoryLock::append_journal_under_lock(
   };
   try {
     const std::wstring root(root_path);
-    if(!owned_ || journal_terminal_)return R::rejected_before_write;
+    if(!owned_ || !release_ok_ || journal_terminal_)return R::rejected_before_write;
     NativeJournalLedgerObservation prior{},next{};
     if(!validate_native_journal_canonical_state(before,prior) ||
        (journal_started_ ? (prior.state!=NativeJournalState::pending ||
@@ -562,7 +562,7 @@ NativeJournalAppendResult NativeUpdateDirectoryLock::append_journal_under_lock(
     const auto lock_path=root+L"\\update-transaction.lock";
     const auto journal_path=root+L"\\update-journal.jsonl";
     const auto lock_trusted=[&]() {
-      return owned_ && root_!=INVALID_HANDLE_VALUE &&
+      return owned_ && release_ok_ && root_!=INVALID_HANDLE_VALUE &&
           lock_!=INVALID_HANDLE_VALUE && trusted_directory(root_,true) &&
           trusted_directory(lock_,false) && held_path(root_,root) &&
           held_path(lock_,lock_path);
