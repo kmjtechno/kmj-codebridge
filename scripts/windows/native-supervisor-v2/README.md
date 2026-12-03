@@ -20,5 +20,10 @@ executable. A build or passing CTest does not prove owner-signed release,
 protected installation, running identity or Windows production readiness.
 The install admission remains owner-elevated and protected by native SCM
 security gates. Signing is permitted only by the Elite release authority.
+The native owner-control UPDATE command refuses delivery unless the fixed
+service is RUNNING, its actual SCM PID matches the independently opened
+on-disk native image path, and a second status/PID/path readback still matches.
+Path correlation is only a necessary precondition; it never proves a signed
+release, immutable executing bytes, enrolled owner or activation.
 
 SHA-256 component-byte verification uses Windows CNG on a held file instance; it checks size, reparse/hardlink flags and before/after volume/file ID. A digest match is `bytes_match_only`, never Ed25519 signature trust or install authority.

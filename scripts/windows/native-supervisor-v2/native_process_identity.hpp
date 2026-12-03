@@ -23,6 +23,17 @@ struct NativeImageReadback {
   DWORD correlated_pid = 0;
 };
 
+// Read-only prerequisite for sending the fixed owner SCM manual-update
+// control. An SCM RUNNING state alone is not an image identity proof.
+// This pure gate cannot attest release signatures, immutable image bytes,
+// the owner account or rollback; the service must enforce those independently.
+constexpr bool native_scm_update_path_gate(
+    DWORD scm_state, DWORD scm_pid, NativeImageReadback observation) noexcept {
+  return scm_state == SERVICE_RUNNING && scm_pid != 0 &&
+         observation.state == NativeImageObservation::path_correlated_only &&
+         observation.correlated_pid == scm_pid;
+}
+
 // Requires an independently admitted protected install path. No caller
 // controlled service name, process ID, executable launch or SCM mutation.
 NativeImageReadback observe_native_supervisor_scm_image(
