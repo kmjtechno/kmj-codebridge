@@ -139,7 +139,10 @@ test("native marker binds both exact reserved slots and pair digest", async (t) 
       marker.nativePairManifestSha256,
       f.plan.nativePairManifestSha256,
     );
-    assert.equal(marker.nativePairCandidateName, f.plan.nativePairCandidateName);
+    assert.equal(
+      marker.nativePairCandidateName,
+      f.plan.nativePairCandidateName,
+    );
     assert.equal(
       marker.nativeRuntimeCandidateName,
       f.plan.nativeRuntimeCandidateName,
