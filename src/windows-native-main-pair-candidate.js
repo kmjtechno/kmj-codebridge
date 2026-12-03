@@ -66,7 +66,9 @@ export function prepareNativeMainPairManifest({
     ownerControlExe: component(artifacts?.ownerControlExe, 1024 * 1024),
   };
   for (const [role, filename] of Object.entries(FILES)) {
-    const entries = receipt.components.filter((entry) => entry?.name === filename);
+    const entries = receipt.components.filter(
+      (entry) => entry?.name === filename,
+    );
     if (
       entries.length !== 1 ||
       entries[0].sha256 !== components[role].sha256 ||
