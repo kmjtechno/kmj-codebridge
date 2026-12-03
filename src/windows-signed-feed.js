@@ -15,6 +15,8 @@ import { installWindowsOfflineDependencies } from "./windows-offline-dependencie
 import { verifyWindowsOfflineCache } from "./windows-offline-cache.js";
 import { verifyWindowsInstalledRuntimeImports } from "./windows-runtime-import-preflight.js";
 import { writeWindowsReservedReleaseMarker } from "./windows-reserved-release-marker.js";
+import { assertWindowsUpdateLockHeld } from "./windows-update-lock.js";
+import { readWindowsNativeRetainedIdentities } from "./windows-update-journal-storage.js";
 import {
   inspectWindowsNativeCandidate,
   inspectWindowsNativeWorkspace,
@@ -432,47 +434,79 @@ export async function finalizeWindowsSignedOfflineStage(
     !/^[a-f0-9]{64}$/.test(expectedJournalSha)
   )
     blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
+  const finalize = (archive, manifest, plan) => {
+    const imports = verifyWindowsInstalledRuntimeImports(
+      archive,
+      manifest,
+      privateRoot,
+      candidateName,
+    );
+    if (
+      imports.revision !== plan.revision ||
+      imports.sequence !== plan.sequence ||
+      imports.postInstallSourceVerified !== true ||
+      imports.dependencyInventoryVerified !== true ||
+      imports.dependencyContentVerified !== true ||
+      imports.runtimeImportsVerified !== true
+    )
+      blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
+    return {
+      ...imports,
+      ...writeWindowsReservedReleaseMarker(
+        privateRoot,
+        candidateName,
+        expectedJournalSha,
+        {
+          ...plan,
+          ...(expected.nativePairManifestSha256
+            ? {
+                nativePairManifestSha256: expected.nativePairManifestSha256,
+                nativePairCandidateName: expected.nativePairCandidateName,
+                nativeRuntimeCandidateName:
+                  expected.nativeRuntimeCandidateName,
+              }
+            : {}),
+        },
+        binding,
+      ),
+    };
+  };
+  if (expected.nativePairManifestSha256) {
+    assertWindowsUpdateLockHeld(privateRoot, binding?.capability);
+    const snapshot = readWindowsNativeRetainedIdentities(privateRoot);
+    if (
+      snapshot.sha256 !== expectedJournalSha ||
+      snapshot.state !== "PENDING" ||
+      snapshot.device !== binding?.device ||
+      snapshot.project !== binding?.project ||
+      snapshot.pending?.nativeRuntimeCandidateName !== candidateName
+    )
+      blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
+    const { observeRetainedWindowsNativePair } =
+      await import("./windows-native-pair-stage.js");
+    const retained = observeRetainedWindowsNativePair(
+      privateRoot,
+      binding.capability,
+      expected,
+      options?.trustedPublicKeyPem,
+    );
+    inspectWindowsNativeCandidate(privateRoot, candidateName);
+    if (
+      readWindowsNativeRetainedIdentities(privateRoot).sha256 !==
+      expectedJournalSha
+    )
+      blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
+    return finalize(
+      retained.artifacts.runtimeArchive,
+      retained.runtimeManifest,
+      expected,
+    );
+  }
   return withVerifiedWindowsArchive(
     options,
     expected,
     path.join(privateRoot, "downloads"),
-    (archive, manifest, plan) => {
-      const imports = verifyWindowsInstalledRuntimeImports(
-        archive,
-        manifest,
-        privateRoot,
-        candidateName,
-      );
-      if (
-        imports.revision !== plan.revision ||
-        imports.sequence !== plan.sequence ||
-        imports.postInstallSourceVerified !== true ||
-        imports.dependencyInventoryVerified !== true ||
-        imports.dependencyContentVerified !== true ||
-        imports.runtimeImportsVerified !== true
-      )
-        blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
-      return {
-        ...imports,
-        ...writeWindowsReservedReleaseMarker(
-          privateRoot,
-          candidateName,
-          expectedJournalSha,
-          {
-            ...plan,
-            ...(expected.nativePairManifestSha256
-              ? {
-                  nativePairManifestSha256: expected.nativePairManifestSha256,
-                  nativePairCandidateName: expected.nativePairCandidateName,
-                  nativeRuntimeCandidateName:
-                    expected.nativeRuntimeCandidateName,
-                }
-              : {}),
-          },
-          binding,
-        ),
-      };
-    },
+    finalize,
   );
 }
 

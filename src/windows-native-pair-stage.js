@@ -6,6 +6,7 @@ import {
 } from "./windows-native-signed-pair.js";
 import { verifyRetainedWindowsRuntime } from "./windows-signed-feed.js";
 import { assertWindowsUpdateLockHeld } from "./windows-update-lock.js";
+import { readWindowsNativeRetainedIdentities } from "./windows-update-journal-storage.js";
 import {
   inspectWindowsNativeWorkspace,
   inspectWindowsNativeCandidate,
@@ -63,7 +64,13 @@ function readBounded(file, maxBytes) {
       throw new Error("WINDOWS_NATIVE_PAIR_STAGE_FILE_CHANGED");
     const bytes = Buffer.alloc(Number(before.size));
     for (let offset = 0; offset < bytes.length;) {
-      const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+      const count = fs.readSync(
+        fd,
+        bytes,
+        offset,
+        bytes.length - offset,
+        offset,
+      );
       if (count <= 0) throw new Error("WINDOWS_NATIVE_PAIR_STAGE_FILE_CHANGED");
       offset += count;
     }
@@ -216,7 +223,25 @@ export function observeRetainedWindowsNativePair(
   if (process.platform !== "win32" || process.arch !== "x64")
     throw new Error("WINDOWS_NATIVE_PAIR_PLATFORM_REQUIRED");
   assertWindowsUpdateLockHeld(privateRoot, capability);
-  const name = identity?.nativePairCandidateName;
+  const snapshot = readWindowsNativeRetainedIdentities(privateRoot);
+  const fields = [
+    "sequence",
+    "revision",
+    "archiveSha256",
+    "archiveBytes",
+    "manifestSha256",
+    "nativePairManifestSha256",
+    "nativePairCandidateName",
+    "nativeRuntimeCandidateName",
+  ];
+  if (
+    !identity ||
+    ![snapshot.active, snapshot.pending].some(
+      (row) => row && fields.every((key) => row[key] === identity[key]),
+    )
+  )
+    throw new Error("WINDOWS_NATIVE_PAIR_STAGE_IDENTITY_UNVERIFIED");
+  const name = identity.nativePairCandidateName;
   if (
     typeof name !== "string" ||
     !/^candidate-[a-f0-9]{40}-[A-Za-z0-9]{6}$/.test(name) ||
@@ -253,6 +278,10 @@ export function observeRetainedWindowsNativePair(
   );
   inspectWindowsNativeCandidate(privateRoot, name);
   assertWindowsUpdateLockHeld(privateRoot, capability);
+  if (
+    readWindowsNativeRetainedIdentities(privateRoot).sha256 !== snapshot.sha256
+  )
+    throw new Error("WINDOWS_NATIVE_PAIR_STAGE_IDENTITY_UNVERIFIED");
   return {
     runtimeManifest,
     pairManifest: verified.manifest,

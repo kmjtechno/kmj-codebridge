@@ -92,6 +92,7 @@ function readSnapshot(fd, target) {
   const lines = text.slice(0, -1).split("\n");
   if (lines.length > RECORD_LIMIT) reject();
   let previous;
+  let activeReservation = null;
   for (const line of lines) {
     let row;
     try {
@@ -100,13 +101,20 @@ function readSnapshot(fd, target) {
       reject();
     }
     if (JSON.stringify(row) !== line) reject();
-    if (previous) validateTransition(previous, row);
-    else if (row.state !== "READY") reject();
+    if (previous) {
+      validateTransition(previous, row);
+      if (previous.state === "PENDING" && row.state === "READY") {
+        activeReservation = previous.candidate.nativePairManifestSha256
+          ? previous.candidate
+          : null;
+      }
+    } else if (row.state !== "READY") reject();
     previous = row;
   }
   return {
     bytes,
     row: previous,
+    activeReservation,
     records: lines.length,
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
@@ -138,6 +146,24 @@ export function readWindowsUpdateJournalFile(privateRoot) {
       records: snapshot.records,
       fileSyncVerified: false,
       durable: false,
+    };
+  });
+}
+
+// Read the exact native identities from validated history, not directory names.
+// Initial READY alone cannot attest an accepted native slot. A rolled-back
+// candidate is not eligible for selection. No ACL or durability claim.
+export function readWindowsNativeRetainedIdentities(privateRoot) {
+  return withExistingJournal(privateRoot, false, (fd, target) => {
+    const snapshot = readSnapshot(fd, target);
+    const { row, activeReservation, sha256 } = snapshot;
+    return {
+      sha256,
+      device: row.device,
+      project: row.project,
+      state: row.state,
+      active: activeReservation,
+      pending: row.state === "PENDING" ? row.candidate : null,
     };
   });
 }
