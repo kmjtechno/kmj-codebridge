@@ -278,6 +278,70 @@ bool validate_native_journal_canonical_state(
   }
 }
 
+bool plan_native_journal_initial_ready(
+    std::string_view device, std::string_view project,
+    const NativeJournalReservationCandidate& c,
+    std::string& proposed_genesis) noexcept {
+  proposed_genesis.clear();
+  try {
+    const auto scope_ok=[](std::string_view text) {
+      return !text.empty() && text.size()<=64 &&
+          std::all_of(text.begin(),text.end(),scope_char);
+    };
+    const auto hex_ok=[](std::string_view text,std::size_t size) {
+      return text.size()==size &&
+          std::all_of(text.begin(),text.end(),hex_char);
+    };
+    const auto slot_ok=[&](std::string_view slot) {
+      const auto prefix=std::string("candidate-")+std::string(c.revision)+"-";
+      return slot.size()==57 && slot.starts_with(prefix) &&
+          std::all_of(slot.begin()+static_cast<std::ptrdiff_t>(prefix.size()),
+              slot.end(),slot_char);
+    };
+    if(!scope_ok(device) || !scope_ok(project) || !c.sequence ||
+       c.sequence>kMaxSafeInteger || !hex_ok(c.revision,40) ||
+       !hex_ok(c.archive_sha256,64) || !hex_ok(c.manifest_sha256,64) ||
+       !hex_ok(c.native_pair_manifest_sha256,64) ||
+       !slot_ok(c.native_pair_slot) || !slot_ok(c.native_runtime_slot) ||
+       same_slot_windows(c.native_pair_slot,c.native_runtime_slot) ||
+       !c.archive_bytes || c.archive_bytes>kMaxArchiveBytes)
+      return false;
+    std::string row="{\"schema\":1,\"device\":\""+std::string(device)+
+        "\",\"project\":\""+std::string(project)+"\",\"active\":{\"sequence\":"+
+        std::to_string(c.sequence)+",\"revision\":\""+std::string(c.revision)+
+        "\",\"nativePairManifestSha256\":\""+
+        std::string(c.native_pair_manifest_sha256)+
+        "\"},\"highestAcceptedSequence\":"+std::to_string(c.sequence)+
+        ",\"state\":\"READY\",\"nativeBootstrap\":{\"sequence\":"+
+        std::to_string(c.sequence)+",\"revision\":\""+std::string(c.revision)+
+        "\",\"nativePairManifestSha256\":\""+
+        std::string(c.native_pair_manifest_sha256)+
+        "\",\"archiveSha256\":\""+std::string(c.archive_sha256)+
+        "\",\"manifestSha256\":\""+std::string(c.manifest_sha256)+
+        "\",\"nativePairCandidateName\":\""+std::string(c.native_pair_slot)+
+        "\",\"nativeRuntimeCandidateName\":\""+
+        std::string(c.native_runtime_slot)+"\",\"archiveBytes\":"+
+        std::to_string(c.archive_bytes)+"}}\n";
+    NativeJournalLedgerObservation proof{};
+    if(!validate_native_journal_canonical_state(row,proof) ||
+       proof.records!=1 || proof.state!=NativeJournalState::ready ||
+       proof.active_sequence!=c.sequence ||
+       proof.active_revision!=c.revision ||
+       proof.active_native_pair_manifest_sha256!=c.native_pair_manifest_sha256 ||
+       proof.active_native_pair_slot!=c.native_pair_slot ||
+       proof.active_native_runtime_slot!=c.native_runtime_slot ||
+       proof.active_archive_sha256!=c.archive_sha256 ||
+       proof.active_runtime_manifest_sha256!=c.manifest_sha256 ||
+       proof.active_archive_bytes!=c.archive_bytes ||
+       proof.durable || proof.activation_authorized)return false;
+    proposed_genesis=std::move(row);
+    return true;
+  } catch (...) {
+    proposed_genesis.clear();
+    return false;
+  }
+}
+
 bool plan_native_journal_reservation(
     std::string_view raw, std::string_view device, std::string_view project,
     const NativeJournalReservationCandidate& c,

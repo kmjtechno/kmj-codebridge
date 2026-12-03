@@ -442,6 +442,164 @@ NativeUpdateDirectoryLock::provision_owner_admitted_dormant_service(
   } catch (...) {return failed();}
 }
 
+NativeServiceProvisionResult
+NativeUpdateDirectoryLock::provision_first_signed_dormant_service(
+    std::string_view device,std::string_view project,
+    const NativeJournalReservationCandidate& candidate,
+    std::span<const std::uint8_t,32> owner_public_key,
+    std::string_view owner_grant,
+    std::string_view detached_grant_signature) noexcept {
+  using R=NativeServiceProvisionResult;
+  bool mutated=false;
+  const auto fail=[&]() noexcept {
+    if(mutated) {
+      retain_for_recovery();
+      return R::rollback_required;
+    }
+    clear_stage_custody();
+    return R::admission_unverified;
+  };
+  try {
+    if(!owned_ || !release_ok_ || journal_started_ || journal_terminal_ ||
+       owner_grant.empty() || owner_grant.size()>2048 ||
+       detached_grant_signature.size()!=86 ||
+       !owner_grant_matches(owner_grant,detached_grant_signature,
+                            owner_public_key,device,project,candidate) ||
+       !observe_signed_initial_stage(device,project,candidate,owner_public_key))
+      return fail();
+    const auto existing=observe_native_service_removal();
+    if(existing==NativeServiceRemovalState::still_present)
+      return R::already_present;
+    if(existing!=NativeServiceRemovalState::absent_read_only)
+      return R::access_denied_or_unavailable;
+
+    std::string raw,encoded;
+    std::array<std::uint8_t,64> sig{};
+    ParsedNativePairManifest signed_pair{};
+    if(!read_stage_small(stage_custody_[3],16384,raw) ||
+       !read_stage_small(stage_custody_[4],86,encoded) ||
+       !decode_native_pair_signature(encoded,sig) ||
+       !NativeSignedPairVerifier::verify(
+           {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
+           sig,owner_public_key,signed_pair) ||
+       signed_pair.sequence!=candidate.sequence ||
+       signed_pair.revision!=candidate.revision ||
+       observe_native_pair_open_handles(signed_pair,
+           {stage_custody_[5],stage_custody_[6],stage_custody_[7]}) !=
+           NativePairBytesObservation::bytes_match_only)
+      return fail();
+    std::string genesis;
+    if(!plan_native_journal_initial_ready(
+          device,project,candidate,genesis))return fail();
+
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    std::wstring root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))return fail();
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    const auto lock_path=root+L"\\update-transaction.lock";
+    const auto slot=root+L"\\stages\\"+std::wstring(
+        candidate.native_pair_slot.begin(),candidate.native_pair_slot.end());
+    BY_HANDLE_FILE_INFORMATION volume_info{};
+    const auto trusted=[&]() {
+      return owned_ && release_ok_ && trusted_directory(root_,true) &&
+          trusted_directory(lock_,false) && held_path(root_,root) &&
+          held_path(lock_,lock_path) &&
+          GetFileInformationByHandle(root_,&volume_info) &&
+          stage_object_trusted(stage_custody_[1],slot,
+                               volume_info.dwVolumeSerialNumber,true);
+    };
+    if(!trusted())return fail();
+    // Grant is never loaded from an arbitrary path. It is signed on Elite,
+    // matches the in-process elevated owner SID, and is materialized only
+    // inside the exact already-held signed pair slot as protected CREATE_NEW.
+    const auto write_grant=[&](const std::wstring& path,std::string_view bytes) {
+      if(!trusted() || bytes.empty() || bytes.size()>2048)return false;
+      PSECURITY_DESCRIPTOR sd=nullptr;
+      if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)",
+          SDDL_REVISION_1,&sd,nullptr))return false;
+      SECURITY_ATTRIBUTES sa{sizeof(sa),sd,FALSE};
+      StageHandle out;
+      out.h=CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE|READ_CONTROL,
+          0,&sa,CREATE_NEW,FILE_FLAG_OPEN_REPARSE_POINT|
+          FILE_FLAG_WRITE_THROUGH,nullptr);
+      LocalFree(sd);
+      if(out.h==INVALID_HANDLE_VALUE)return false;
+      mutated=true;
+      DWORD written=0;
+      std::string observed;
+      if(!stage_object_trusted(out.h,path,volume_info.dwVolumeSerialNumber,false) ||
+         !WriteFile(out.h,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr) ||
+         written!=bytes.size() || !FlushFileBuffers(out.h) ||
+         !read_stage_small(out.h,2048,observed) ||
+         observed!=bytes ||
+         !stage_object_trusted(out.h,path,volume_info.dwVolumeSerialNumber,false) ||
+         !trusted())return false;
+      return CloseHandle(out.take())!=FALSE;
+    };
+    const auto grant_path=slot+L"\\owner-enrollment.json";
+    const auto signature_path=slot+L"\\owner-enrollment.sig";
+    if(!write_grant(grant_path,owner_grant) ||
+       !write_grant(signature_path,detached_grant_signature))
+      return fail();
+    // Pin the exact grant files against replacement for the duration of
+    // journal creation and SCM registration.
+    const auto open_grant=[&](std::size_t index,const std::wstring& path,
+                              std::string_view expected) {
+      StageHandle pinned;
+      pinned.h=CreateFileW(path.c_str(),
+          READ_CONTROL|FILE_READ_ATTRIBUTES|FILE_READ_DATA,
+          FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+      std::string actual;
+      if(!trusted() ||
+         !stage_object_trusted(pinned.h,path,
+                              volume_info.dwVolumeSerialNumber,false) ||
+         !read_stage_small(pinned.h,2048,actual) || actual!=expected)
+        return false;
+      stage_custody_[index]=pinned.take();
+      return true;
+    };
+    if(!open_grant(8,grant_path,owner_grant) ||
+       !open_grant(9,signature_path,detached_grant_signature))
+      return fail();
+    // Admission cannot be replayed after expiry or a token change.
+    if(!owner_grant_matches(owner_grant,detached_grant_signature,
+                            owner_public_key,device,project,candidate) ||
+       !trusted() ||
+       observe_native_service_removal()!=NativeServiceRemovalState::absent_read_only)
+      return fail();
+    // The signed first genesis must be written once, durably and read back
+    // BEFORE mutating fixed Program Files or SCM state.
+    if(create_initial_journal_under_lock(root,genesis)!=
+       NativeJournalAppendResult::flushed_readback_matches)
+      return fail();
+    mutated=true;
+    // The service remains demand-start and is NOT activated here.
+    NativeOwnerEnrollmentGrant enrolled{};
+    std::array<std::uint8_t,64> grant_sig{};
+    if(!decode_native_pair_signature(detached_grant_signature,grant_sig) ||
+       !verify_native_owner_enrollment(
+         {reinterpret_cast<const std::uint8_t*>(owner_grant.data()),
+          owner_grant.size()},grant_sig,owner_public_key,enrolled) ||
+       !owner_grant_matches(owner_grant,detached_grant_signature,
+                            owner_public_key,device,project,candidate))
+      return fail();
+    const std::wstring owner(enrolled.owner_sid.begin(),enrolled.owner_sid.end());
+    TrustedNativeInstallAuthority authority(
+        signed_pair.supervisor_exe,signed_pair.owner_control_exe,owner);
+    if(install_native_images_create_only(
+          authority,stage_custody_[6],stage_custody_[7])!=
+       NativeImageInstallResult::installed_bytes_verified)
+      return fail();
+    const auto provisioned=provision_native_service(authority,owner);
+    if(provisioned!=R::registration_verified_not_started)return fail();
+    // The pinned grant and signed pair are retained until the caller
+    // explicitly releases the completed protection fence.
+    return R::registration_verified_not_started;
+  } catch (...) {return fail();}
+}
+
 bool NativeUpdateDirectoryLock::stage_owner_signed_reservation(
     std::string_view expected_ready,std::string_view device,
     std::string_view project,const NativeJournalReservationCandidate& candidate,
@@ -516,6 +674,28 @@ bool NativeUpdateDirectoryLock::stage_owner_signed_reservation(
   } catch (...) {return reject();}
 }
 
+bool NativeUpdateDirectoryLock::observe_signed_initial_stage(
+    std::string_view device,std::string_view project,
+    const NativeJournalReservationCandidate& candidate,
+    std::span<const std::uint8_t,32> owner_public_key) noexcept {
+  clear_stage_custody();
+  try {
+    if(!owned_ || !release_ok_ || journal_started_ || journal_terminal_)
+      return false;
+    std::string genesis;
+    NativeJournalLedgerObservation ledger{};
+    return plan_native_journal_initial_ready(
+          device,project,candidate,genesis) &&
+        validate_native_journal_canonical_state(genesis,ledger) &&
+        ledger.state==NativeJournalState::ready && ledger.records==1 &&
+        observe_signed_stage_for_ledger("",ledger,owner_public_key)==
+          NativeJournalSignedCandidateResult::matched_signature_and_open_component_bytes_only;
+  } catch (...) {
+    clear_stage_custody();
+    return false;
+  }
+}
+
 NativeJournalSignedCandidateResult
 NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     std::string_view expected_disk_journal,
@@ -523,10 +703,14 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     std::span<const std::uint8_t,32> owner_public_key) noexcept {
   using R=NativeJournalSignedCandidateResult;
   try {
-    if(!owned_ || !release_ok_ || expected_disk_journal.empty() ||
-       !ledger.canonical_state_transitions_verified ||
-       ledger.state!=NativeJournalState::pending ||
-       ledger.candidate_native_pair_slot.empty())
+    const bool first_install=expected_disk_journal.empty();
+    if(!owned_ || !release_ok_ || !ledger.canonical_state_transitions_verified ||
+       (first_install ?
+          (ledger.state!=NativeJournalState::ready || ledger.records!=1 ||
+           ledger.active_native_pair_slot.empty() ||
+           ledger.active_native_runtime_slot.empty()) :
+          (ledger.state!=NativeJournalState::pending ||
+           ledger.candidate_native_pair_slot.empty())))
       return R::no_eligible_pending_candidate;
     constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
     std::wstring root=fixed_native_service_image_path();
@@ -545,12 +729,14 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     const DWORD volume=root_info.dwVolumeSerialNumber;
     const auto journal_path=root+L"\\update-journal.jsonl";
     const auto stages_path=root+L"\\stages";
+    const auto& pair_slot_name=first_install ?
+        ledger.active_native_pair_slot : ledger.candidate_native_pair_slot;
+    const auto& runtime_slot_name=first_install ?
+        ledger.active_native_runtime_slot : ledger.candidate_native_runtime_slot;
     const auto slot_path=stages_path+L"\\"+std::wstring(
-        ledger.candidate_native_pair_slot.begin(),
-        ledger.candidate_native_pair_slot.end());
+        pair_slot_name.begin(),pair_slot_name.end());
     const auto runtime_slot_path=stages_path+L"\\"+std::wstring(
-        ledger.candidate_native_runtime_slot.begin(),
-        ledger.candidate_native_runtime_slot.end());
+        runtime_slot_name.begin(),runtime_slot_name.end());
     const auto open=[&](StageHandle& handle,const std::wstring& name,
                         bool directory) {
       handle.h=CreateFileW(name.c_str(),
@@ -567,7 +753,16 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
     const auto control_path=slot_path+L"\\kmj-supervisorctl.exe";
     const auto release_path=slot_path+L"\\release-manifest.json";
     const auto release_sig_path=slot_path+L"\\release-manifest.sig";
-    if(!open(journal,journal_path,false) || !open(stages,stages_path,true) ||
+    if(first_install) {
+      // A symlink, directory, unreadable path or existing file at the
+      // canonical location is NOT a new installation. Never overwrite it.
+      if(GetFileAttributesW(journal_path.c_str())!=INVALID_FILE_ATTRIBUTES ||
+         GetLastError()!=ERROR_FILE_NOT_FOUND)
+        return R::signature_manifest_or_file_mismatch;
+    } else if(!open(journal,journal_path,false)) {
+      return R::signature_manifest_or_file_mismatch;
+    }
+    if(!open(stages,stages_path,true) ||
        !open(slot,slot_path,true) || !open(runtime_slot,runtime_slot_path,true) ||
        !open(manifest,manifest_path,false) ||
        !open(signature,signature_path,false) ||
@@ -586,8 +781,9 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
       return R::signature_manifest_or_file_mismatch;
     std::string journal_bytes,raw,encoded;
     std::array<std::uint8_t,64> sig{};
-    if(!read_stage_small(journal.h,1024*1024,journal_bytes) ||
-       journal_bytes!=expected_disk_journal ||
+    if((!first_install &&
+        (!read_stage_small(journal.h,1024*1024,journal_bytes) ||
+         journal_bytes!=expected_disk_journal)) ||
        !read_stage_small(manifest.h,16384,raw) ||
        !read_stage_small(signature.h,86,encoded) ||
        !decode_native_pair_signature(encoded,sig))
@@ -599,18 +795,37 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
        !read_stage_small(release_manifest.h,65536,release_raw) ||
        !read_stage_small(release_signature.h,86,release_encoded) ||
        !observe_native_retained_runtime_manifest(
-          ledger.candidate_manifest_sha256,
+          first_install ? ledger.active_runtime_manifest_sha256 :
+              ledger.candidate_manifest_sha256,
           {reinterpret_cast<const std::uint8_t*>(release_raw.data()),release_raw.size()},
           release_encoded,owner_public_key,parsed_pair))
       return R::signature_manifest_or_file_mismatch;
-    const auto observed=observe_native_signed_pending_candidate(ledger,
-        {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
-        sig,owner_public_key,{archive.h,supervisor.h,control.h});
+    // A first READY has no prior PENDING, so it MUST be verified through
+    // the distinct canonical ACTIVE identity gate, not a synthetic PENDING.
+    // The pending verifier strictly requires candidate > active sequence.
+    const std::span<const std::uint8_t> pair_bytes{
+        reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()};
+    ParsedNativePairManifest initial_pair{};
+    const auto observed=first_install
+        ? ((NativeSignedPairVerifier::verify(
+                 pair_bytes,sig,owner_public_key,initial_pair) &&
+             matching_native_journal_active_bytes(
+                 ledger,initial_pair,pair_bytes) &&
+             observe_native_pair_open_handles(initial_pair,
+                 {archive.h,supervisor.h,control.h}) ==
+                 NativePairBytesObservation::bytes_match_only)
+            ? R::matched_signature_and_open_component_bytes_only
+            : R::signature_manifest_or_file_mismatch)
+        : observe_native_signed_pending_candidate(ledger,pair_bytes,sig,
+              owner_public_key,{archive.h,supervisor.h,control.h});
     // Recheck the actual held objects and exact journal after hashing; no
     // path re-open or filename-only evidence is accepted as custody.
     if(observed!=R::matched_signature_and_open_component_bytes_only ||
        !trusted_lock() ||
-       !stage_object_trusted(journal.h,journal_path,volume,false) ||
+       (first_install ?
+          (GetFileAttributesW(journal_path.c_str())!=INVALID_FILE_ATTRIBUTES ||
+           GetLastError()!=ERROR_FILE_NOT_FOUND) :
+          !stage_object_trusted(journal.h,journal_path,volume,false)) ||
        !stage_object_trusted(stages.h,stages_path,volume,true) ||
        !stage_object_trusted(slot.h,slot_path,volume,true) ||
        !stage_object_trusted(runtime_slot.h,runtime_slot_path,volume,true) ||
@@ -621,8 +836,9 @@ NativeUpdateDirectoryLock::observe_signed_stage_for_ledger(
        !stage_object_trusted(control.h,control_path,volume,false) ||
        !stage_object_trusted(release_manifest.h,release_path,volume,false) ||
        !stage_object_trusted(release_signature.h,release_sig_path,volume,false) ||
-       !read_stage_small(journal.h,1024*1024,journal_bytes) ||
-       journal_bytes!=expected_disk_journal)
+       (!first_install &&
+        (!read_stage_small(journal.h,1024*1024,journal_bytes) ||
+         journal_bytes!=expected_disk_journal)))
       return R::signature_manifest_or_file_mismatch;
     // Release the read-only journal handle so a later exclusive writer can
     // compare its exact preimage, but preserve every signed stage object.

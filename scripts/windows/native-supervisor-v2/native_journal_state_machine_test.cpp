@@ -167,6 +167,40 @@ int main() {
     require(!reserve(first,bad) && append.empty());
     bad=reservation; bad.native_runtime_slot=pair_slot;
     require(!reserve(first,bad) && append.empty());
+    // First native install source record: produce exactly the same
+    // canonical UTF-8 JSONL as the independent Windows JS proposal.
+    std::string first_native="stale";
+    require(plan_native_journal_initial_ready(
+        "p520","codebridge",reservation,first_native));
+    require(first_native==genesis);
+    require(validate_native_journal_canonical_state(first_native,out));
+    require(out.records==1 && out.active_native_pair_slot==pair_slot &&
+        out.active_native_runtime_slot==runtime_slot &&
+        !out.durable && !out.activation_authorized);
+    auto reject_initial=[&](std::string_view device,std::string_view project,
+                            const NativeJournalReservationCandidate& value) {
+      first_native="stale";
+      require(!plan_native_journal_initial_ready(
+          device,project,value,first_native));
+      require(first_native.empty());
+    };
+    reject_initial("../p520","codebridge",reservation);
+    reject_initial("p520","../codebridge",reservation);
+    auto invalid_initial=reservation;
+    invalid_initial.sequence=0;
+    reject_initial("p520","codebridge",invalid_initial);
+    invalid_initial=reservation;
+    invalid_initial.native_pair_manifest_sha256="";
+    reject_initial("p520","codebridge",invalid_initial);
+    invalid_initial=reservation;
+    invalid_initial.native_runtime_slot=pair_slot;
+    reject_initial("p520","codebridge",invalid_initial);
+    invalid_initial=reservation;
+    invalid_initial.archive_bytes=0;
+    reject_initial("p520","codebridge",invalid_initial);
+    invalid_initial=reservation;
+    invalid_initial.archive_bytes=64ull*1024*1024+1;
+    reject_initial("p520","codebridge",invalid_initial);
     const auto folded="candidate-"+revision62+"-aBC123";
     bad.native_runtime_slot=folded;
     require(!reserve(first,bad) && append.empty());

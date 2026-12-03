@@ -60,6 +60,27 @@ class NativeUpdateDirectoryLock final {
       std::string_view expected_ready, std::string_view device,
       std::string_view project, const NativeJournalReservationCandidate& candidate,
       std::span<const std::uint8_t,32> owner_public_key) noexcept;
+  // First-install signed source observation on the fixed protected root
+  // while NO journal exists. No initial READY is ever invented by reading
+  // arbitrary files; actual pair, release manifest and executable bytes
+  // must match the pinned Elite public key under held stage handles.
+  // This is READ-ONLY and does not prove a running agent/owner enrollment.
+  bool observe_signed_initial_stage(
+      std::string_view device,std::string_view project,
+      const NativeJournalReservationCandidate& candidate,
+      std::span<const std::uint8_t,32> owner_public_key) noexcept;
+  // Guarded FIRST installation from owner-staged Elite-signed files.
+  // Requires an absent journal AND absent native service, signed release
+  // and both executables, exact signed grant + live elevated owner TokenUser.
+  // Creates immutable protected READY and a DEMAND_START dormant SCM entry;
+  // NEVER starts/restarts an agent, opens admission or claims LIVE health.
+  // A partial mutation retains the protected recovery fence.
+  NativeServiceProvisionResult provision_first_signed_dormant_service(
+      std::string_view device,std::string_view project,
+      const NativeJournalReservationCandidate& candidate,
+      std::span<const std::uint8_t,32> owner_public_key,
+      std::string_view owner_grant,
+      std::string_view detached_grant_signature) noexcept;
   // Stronger owner-local admission: exact signed grant, real elevated
   // interactive TokenUser, protected grant file custody and signed stage.
   // Read-only; does not authorize writing the journal or starting SCM.
