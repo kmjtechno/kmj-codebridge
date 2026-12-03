@@ -94,6 +94,20 @@ void manual_single_flight_and_stop() {
   require(f.calls == 2 && f.in_flight == 0);
 }
 
+void first_transaction_gates_scm_running() {
+  Fixture f(1h, true);
+  eventually([&] { return f.calls == 1; });
+  // An initialized worker is not an accepted first transaction.
+  require(f.loop.startup_result() == StartupResult::pending);
+  f.unblock();
+  eventually([&] {
+    return f.loop.startup_result() == StartupResult::accepted;
+  });
+  require(f.calls == 1);
+  f.loop.request_stop();
+  require(f.loop.startup_result() == StartupResult::failed);
+}
+
 void timer_and_manual_share_transaction() {
   Fixture f(30ms, true, Outcome::deferred);
   eventually([&] { return f.calls == 1; });
@@ -109,6 +123,7 @@ void recovery_fences_ticks(bool raises) {
   // Even with a long timer interval, startup recovery must run immediately.
   Fixture f(1h, false, Outcome::recovery_required, raises);
   eventually([&] { return f.loop.state() == State::recovery_required; });
+  require(f.loop.startup_result() == StartupResult::failed);
   require(f.loop.request_update() == Request::recovery_required);
   std::this_thread::sleep_for(100ms);
   require(f.calls == 1 && !f.overlap);
@@ -118,7 +133,9 @@ void pre_start_stop() {
   int calls = 0;
   UpdateLoop loop([&] { ++calls; return Outcome::current; }, 1h);
   require(loop.request_update() == Request::accepted);
+  require(loop.startup_result() == StartupResult::pending);
   loop.request_stop();
+  require(loop.startup_result() == StartupResult::failed);
   require(loop.state() == State::stopped);
   bool rejected = false;
   try {
@@ -138,6 +155,7 @@ int main() {
     require(parse_owner_command(L"update other-service") == OwnerCommand::invalid);
     require(parse_owner_command(L"UPDATE") == OwnerCommand::invalid);
     manual_single_flight_and_stop();
+    first_transaction_gates_scm_running();
     timer_and_manual_share_transaction();
     recovery_fences_ticks(false);
     recovery_fences_ticks(true);
