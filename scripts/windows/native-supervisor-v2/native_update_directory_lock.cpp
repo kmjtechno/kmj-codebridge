@@ -94,6 +94,27 @@ bool read_stage_small(HANDLE file,DWORD max,std::string& result) {
   result=std::move(bytes);
   return true;
 }
+bool owner_grant_matches(std::string_view raw,std::string_view encoded,
+    std::span<const std::uint8_t,32> key,std::string_view device,
+    std::string_view project,const NativeJournalReservationCandidate& candidate) {
+  std::array<std::uint8_t,64> sig{};
+  NativeOwnerEnrollmentGrant parsed{};
+  if(!decode_native_pair_signature(encoded,sig) ||
+     !verify_native_owner_enrollment(
+         {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
+         sig,key,parsed))return false;
+  FILETIME ft{};
+  GetSystemTimeAsFileTime(&ft);
+  ULARGE_INTEGER ticks{};
+  ticks.LowPart=ft.dwLowDateTime;ticks.HighPart=ft.dwHighDateTime;
+  constexpr std::uint64_t epoch=116444736000000000ULL;
+  if(ticks.QuadPart<epoch)return false;
+  const auto now=(ticks.QuadPart-epoch)/10000000ULL;
+  return native_owner_enrollment_matches(parsed,device,project,
+      candidate.sequence,candidate.revision,now) &&
+      matches_elevated_native_owner_token(
+          std::wstring(parsed.owner_sid.begin(),parsed.owner_sid.end()));
+}
 } // namespace
 
 std::unique_ptr<NativeUpdateDirectoryLock>
@@ -262,8 +283,13 @@ bool NativeUpdateDirectoryLock::observe_owner_signed_reservation(
        !trusted_directory(lock_,false) || !held_path(root_,root) ||
        !held_path(lock_,root+L"\\update-transaction.lock") ||
        !GetFileInformationByHandle(root_,&root_info))return reject();
-    const auto grant_path=root+L"\\owner-enrollment.json";
-    const auto signature_path=root+L"\\owner-enrollment.sig";
+    // Exact candidate slot, not a mutable root-level shared grant.
+    const auto slot_path=root+L"\\stages\\"+std::wstring(
+        candidate.native_pair_slot.begin(),candidate.native_pair_slot.end());
+    if(!stage_object_trusted(stage_custody_[1],slot_path,
+          root_info.dwVolumeSerialNumber,true))return reject();
+    const auto grant_path=slot_path+L"\\owner-enrollment.json";
+    const auto signature_path=slot_path+L"\\owner-enrollment.sig";
     StageHandle grant,signature;
     const auto open=[&](StageHandle& file,const std::wstring& path) {
       file.h=CreateFileW(path.c_str(),
@@ -273,25 +299,11 @@ bool NativeUpdateDirectoryLock::observe_owner_signed_reservation(
     };
     if(!open(grant,grant_path) || !open(signature,signature_path))return reject();
     std::string raw,encoded;
-    std::array<std::uint8_t,64> sig{};
-    NativeOwnerEnrollmentGrant parsed{};
     if(!read_stage_small(grant.h,2048,raw) ||
        !read_stage_small(signature.h,86,encoded) ||
-       !decode_native_pair_signature(encoded,sig) ||
-       !verify_native_owner_enrollment(
-           {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
-           sig,owner_public_key,parsed))return reject();
-    FILETIME ft{};
-    GetSystemTimeAsFileTime(&ft);
-    ULARGE_INTEGER ticks{};
-    ticks.LowPart=ft.dwLowDateTime;ticks.HighPart=ft.dwHighDateTime;
-    constexpr std::uint64_t epoch=116444736000000000ULL;
-    if(ticks.QuadPart<epoch)return reject();
-    const auto now=(ticks.QuadPart-epoch)/10000000ULL;
-    if(!native_owner_enrollment_matches(parsed,device,project,
-          candidate.sequence,candidate.revision,now) ||
-       !matches_elevated_native_owner_token(
-          std::wstring(parsed.owner_sid.begin(),parsed.owner_sid.end())) ||
+       !owner_grant_matches(raw,encoded,owner_public_key,device,project,candidate) ||
+       !stage_object_trusted(stage_custody_[1],slot_path,
+           root_info.dwVolumeSerialNumber,true) ||
        !stage_object_trusted(grant.h,grant_path,root_info.dwVolumeSerialNumber,false) ||
        !stage_object_trusted(signature.h,signature_path,root_info.dwVolumeSerialNumber,false) ||
        !trusted_directory(root_,true) || !trusted_directory(lock_,false) ||
@@ -301,6 +313,80 @@ bool NativeUpdateDirectoryLock::observe_owner_signed_reservation(
     stage_custody_[9]=signature.take();
     // Grant + local token + held stage only, no verified running health,
     // drain receipt, durable reservation, or SCM activation authority.
+    return true;
+  } catch (...) {return reject();}
+}
+
+bool NativeUpdateDirectoryLock::stage_owner_signed_reservation(
+    std::string_view expected_ready,std::string_view device,
+    std::string_view project,const NativeJournalReservationCandidate& candidate,
+    std::span<const std::uint8_t,32> owner_public_key,
+    std::string_view grant,std::string_view detached_signature) noexcept {
+  bool created=false;
+  const auto reject=[&]() noexcept {
+    if(created)retain_for_recovery();
+    else clear_stage_custody();
+    return false;
+  };
+  try {
+    // Validate and privately copy inputs before touching any file.
+    if(grant.empty() || grant.size()>2048 || detached_signature.size()!=86)
+      return reject();
+    const std::string raw(grant),encoded(detached_signature);
+    if(!owner_grant_matches(raw,encoded,owner_public_key,device,project,candidate) ||
+       observe_signed_reservation(expected_ready,device,project,candidate,
+           owner_public_key)!=
+           NativeJournalSignedCandidateResult::matched_signature_and_open_component_bytes_only)
+      return reject();
+    constexpr std::wstring_view suffix=L"\\KMJ\\kmj-supervisor-v2.exe";
+    std::wstring root=fixed_native_service_image_path();
+    if(root.size()<=suffix.size() || !root.ends_with(suffix))return reject();
+    root.resize(root.size()-suffix.size());
+    root+=L"\\KMJ-CodeBridge-SignedUpdate";
+    const auto slot=root+L"\\stages\\"+std::wstring(
+        candidate.native_pair_slot.begin(),candidate.native_pair_slot.end());
+    BY_HANDLE_FILE_INFORMATION info{};
+    const auto trusted=[&]() {
+      return owned_ && release_ok_ && trusted_directory(root_,true) &&
+          trusted_directory(lock_,false) && held_path(root_,root) &&
+          held_path(lock_,root+L"\\update-transaction.lock") &&
+          GetFileInformationByHandle(root_,&info) &&
+          stage_object_trusted(stage_custody_[1],slot,info.dwVolumeSerialNumber,true);
+    };
+    if(!trusted())return reject();
+    // Fresh per-release stage only. Neither existing files nor partial
+    // grants are overwritten, renamed, deleted or automatically repaired.
+    const auto write_new=[&](const std::wstring& path,const std::string& data) {
+      if(!trusted())return false;
+      PSECURITY_DESCRIPTOR sd=nullptr;
+      if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          L"O:BAG:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)",SDDL_REVISION_1,
+          &sd,nullptr))return false;
+      SECURITY_ATTRIBUTES attributes{sizeof(attributes),sd,FALSE};
+      StageHandle f;
+      f.h=CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE|READ_CONTROL,
+          0,&attributes,CREATE_NEW,FILE_FLAG_OPEN_REPARSE_POINT|
+          FILE_FLAG_WRITE_THROUGH,nullptr);
+      LocalFree(sd);
+      if(f.h==INVALID_HANDLE_VALUE)return false;
+      created=true;
+      DWORD written=0;
+      std::string back;
+      if(!stage_object_trusted(f.h,path,info.dwVolumeSerialNumber,false) ||
+         !WriteFile(f.h,data.data(),static_cast<DWORD>(data.size()),&written,nullptr) ||
+         written!=data.size() || !FlushFileBuffers(f.h) ||
+         !read_stage_small(f.h,2048,back) || back!=data ||
+         !stage_object_trusted(f.h,path,info.dwVolumeSerialNumber,false) ||
+         !trusted())return false;
+      return CloseHandle(f.take())!=FALSE;
+    };
+    if(!write_new(slot+L"\\owner-enrollment.json",raw) ||
+       !write_new(slot+L"\\owner-enrollment.sig",encoded))
+      return reject();
+    // Reopen both fixed files through the full signed admission gate;
+    // verification retains the stage and grant handles until invalidated.
+    if(!observe_owner_signed_reservation(expected_ready,device,project,
+         candidate,owner_public_key))return reject();
     return true;
   } catch (...) {return reject();}
 }

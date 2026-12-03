@@ -119,6 +119,10 @@ void exercise_journal_lifetime() {
         candidate,unknown_key));
     require(!lock->observe_owner_signed_reservation(ready,"other","codebridge",
         candidate,unknown_key));
+    require(!lock->stage_owner_signed_reservation(ready,"p520","codebridge",
+        candidate,unknown_key,"{}","bad"));
+    require(!lock->stage_owner_signed_reservation(ready,"p520","codebridge",
+        candidate,unknown_key,"{}",std::string(86,'A')));
     require(append(ready,pending)==R::flushed_readback_matches);
     require(lock->observe_signed_reservation(ready,"p520","codebridge",
         candidate,unknown_key)==S::no_eligible_pending_candidate);
