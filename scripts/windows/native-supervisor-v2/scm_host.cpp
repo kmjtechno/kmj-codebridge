@@ -1,5 +1,6 @@
 #include "supervisor_core.hpp"
 #include "owner_control.hpp"
+#include "native_broker_context.hpp"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -67,6 +68,10 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
   auto* loop = active_loop.load(std::memory_order_acquire);
   if (!loop) {
     report(SERVICE_STOPPED, ERROR_SERVICE_NOT_ACTIVE);
+    return;
+  }
+  if (!observe_native_broker_context()) {
+    report(SERVICE_STOPPED, ERROR_ACCESS_DENIED);
     return;
   }
   report(SERVICE_START_PENDING, NO_ERROR, 10000);

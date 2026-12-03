@@ -8,7 +8,7 @@ find_package(Threads REQUIRED)
 add_library(kmj_supervisor_core STATIC supervisor_core.cpp)
 target_link_libraries(kmj_supervisor_core PUBLIC Threads::Threads)
 if(WIN32)
-  target_sources(kmj_supervisor_core PRIVATE scm_host.cpp owner_pipe_security.cpp owner_pipe_transport.cpp native_process_identity.cpp native_component_digest.cpp native_pair_component_handles.cpp native_update_root_acl.cpp native_journal_snapshot.cpp native_journal_state_machine.cpp native_journal_append.cpp native_journal_file_custody.cpp native_update_lock_custody.cpp native_update_directory_lock.cpp native_journal_signed_candidate.cpp native_ed25519_verify.cpp native_signed_pair_verifier.cpp third_party/tweetnacl.c)
+  target_sources(kmj_supervisor_core PRIVATE scm_host.cpp native_broker_context.cpp owner_pipe_security.cpp owner_pipe_transport.cpp native_process_identity.cpp native_component_digest.cpp native_pair_component_handles.cpp native_update_root_acl.cpp native_journal_snapshot.cpp native_journal_state_machine.cpp native_journal_append.cpp native_journal_file_custody.cpp native_update_lock_custody.cpp native_update_directory_lock.cpp native_journal_signed_candidate.cpp native_ed25519_verify.cpp native_signed_pair_verifier.cpp third_party/tweetnacl.c)
   target_compile_definitions(kmj_supervisor_core PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj_supervisor_core PUBLIC Advapi32 Bcrypt)
   # Compile a real fixed-name SCM executable (not just the core library).

@@ -1,4 +1,5 @@
 #include "native_service_install.hpp"
+#include "native_broker_context.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <type_traits>
@@ -21,6 +22,11 @@ void acl_case(const wchar_t* text,bool directory,bool expected) {
 
 int main() {
   try {
+    static_assert(valid_native_broker_context({true,true,true,true}));
+    static_assert(!valid_native_broker_context({false,true,true,true}));
+    static_assert(!valid_native_broker_context({true,false,true,true}));
+    static_assert(!valid_native_broker_context({true,true,false,true}));
+    static_assert(!valid_native_broker_context({true,true,true,false}));
     // A CLI, RPC request or test cannot construct the authority.
     static_assert(!std::is_default_constructible_v<TrustedNativeInstallAuthority>);
     static_assert(!std::is_copy_constructible_v<TrustedNativeInstallAuthority>);
