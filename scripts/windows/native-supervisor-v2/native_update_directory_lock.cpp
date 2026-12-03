@@ -333,8 +333,10 @@ NativeUpdateDirectoryLock::provision_owner_admitted_dormant_service(
        !ledger.active_native_pair_manifest_sha256.empty() ||
        !observe_owner_signed_reservation(before,device,project,candidate,
            owner_public_key))return R::admission_unverified;
-    if(observe_native_service_removal()!=NativeServiceRemovalState::absent_read_only)
-      return R::already_present;
+    const auto existing=observe_native_service_removal();
+    if(existing==NativeServiceRemovalState::still_present)return R::already_present;
+    if(existing!=NativeServiceRemovalState::absent_read_only)
+      return R::access_denied_or_unavailable;
     // Re-verify the exact held signed bytes and grant. These handles are
     // private to the lock and cannot be supplied by a caller.
     std::string raw,encoded,grant_raw,grant_encoded;
