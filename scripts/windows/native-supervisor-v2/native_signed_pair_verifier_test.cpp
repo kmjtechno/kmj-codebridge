@@ -62,6 +62,33 @@ int main() {
             parsed.runtime_archive.bytes==0);
     require(!parse_canonical_native_pair(
         bytes(std::string(16385,'A')),parsed));
+    const std::string grant=
+        "{\"schema\":1,\"keyId\":\"kmj-release-2026\","
+        "\"purpose\":\"native-owner-enrollment-v1\",\"device\":\"p520\","
+        "\"project\":\"codebridge\",\"ownerSid\":\"S-1-5-21-1-2-3-1001\","
+        "\"enrollmentId\":\""+std::string(32,'a')+"\",\"sequence\":61,"
+        "\"revision\":\""+rev+"\",\"issuedAt\":1000,\"expiresAt\":2000}";
+    NativeOwnerEnrollmentGrant owner{};
+    require(parse_canonical_native_owner_enrollment(bytes(grant),owner));
+    require(native_owner_enrollment_matches(owner,"p520","codebridge",61,rev,1000));
+    require(!native_owner_enrollment_matches(owner,"p720","codebridge",61,rev,1000));
+    require(!native_owner_enrollment_matches(owner,"p520","other",61,rev,1000));
+    require(!native_owner_enrollment_matches(owner,"p520","codebridge",62,rev,1000));
+    require(!native_owner_enrollment_matches(owner,"p520","codebridge",61,std::string(40,'a'),1000));
+    require(!native_owner_enrollment_matches(owner,"p520","codebridge",61,rev,999));
+    require(!native_owner_enrollment_matches(owner,"p520","codebridge",61,rev,2000));
+    require(!parse_canonical_native_owner_enrollment(bytes(grant+"\n"),owner));
+    require(owner.owner_sid.empty() && owner.sequence==0);
+    auto bad_grant=grant;
+    bad_grant.replace(bad_grant.find("S-1-5-21-1-2-3-1001"),18,"S-1-5-32-544");
+    require(!parse_canonical_native_owner_enrollment(bytes(bad_grant),owner));
+    bad_grant=grant;
+    bad_grant.replace(bad_grant.find("2000}"),5,"90000}");
+    require(!parse_canonical_native_owner_enrollment(bytes(bad_grant),owner));
+    require(!parse_canonical_native_owner_enrollment(bytes(manifest),owner));
+    require(parse_canonical_native_owner_enrollment(bytes(grant),owner));
+    require(!verify_native_owner_enrollment(bytes(grant),invalid_signature,hostile_key,owner));
+    require(owner.owner_sid.empty() && owner.sequence==0);
     std::cout << "NATIVE_CANONICAL_SIGNED_PAIR_NEGATIVE=PASS\n";
     return 0;
   } catch (...) {

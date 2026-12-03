@@ -48,6 +48,13 @@ class NativeUpdateDirectoryLock final {
       std::string_view expected_ready, std::string_view device,
       std::string_view project, const NativeJournalReservationCandidate& candidate,
       std::span<const std::uint8_t,32> owner_public_key) noexcept;
+  // Stronger owner-local admission: exact signed grant, real elevated
+  // interactive TokenUser, protected grant file custody and signed stage.
+  // Read-only; does not authorize writing the journal or starting SCM.
+  bool observe_owner_signed_reservation(
+      std::string_view expected_ready,std::string_view device,
+      std::string_view project,const NativeJournalReservationCandidate& candidate,
+      std::span<const std::uint8_t,32> owner_public_key) noexcept;
  private:
   NativeJournalSignedCandidateResult observe_signed_stage_for_ledger(
       std::string_view expected_disk_journal,
@@ -64,10 +71,11 @@ class NativeUpdateDirectoryLock final {
   // until the lock is released or custody is explicitly invalidated.
   // No raw file handle is exported to a caller.
   void clear_stage_custody() noexcept;
-  std::array<HANDLE,8> stage_custody_{
+  std::array<HANDLE,10> stage_custody_{
       INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
       INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
-      INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE};
+      INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,INVALID_HANDLE_VALUE,
+      INVALID_HANDLE_VALUE};
   std::string pending_bytes_;
   bool journal_started_ = false;
   bool journal_terminal_ = false;
