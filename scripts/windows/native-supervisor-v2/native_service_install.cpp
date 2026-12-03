@@ -299,6 +299,8 @@ NativeServiceProvisionResult provision_native_service(
     if (image.empty() || authority.owner_sid_ != enrolled_owner_sid ||
         authority.image_.bytes == 0 ||
         authority.image_.bytes > 1024 * 1024 ||
+        authority.control_.bytes == 0 ||
+        authority.control_.bytes > 1024 * 1024 ||
         !matches_elevated_native_owner_token(enrolled_owner_sid))
       return NativeServiceProvisionResult::admission_unverified;
     // The owner SID is independently compared to TokenUser before building
@@ -315,18 +317,32 @@ NativeServiceProvisionResult provision_native_service(
            FILE_READ_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL,
            FILE_SHARE_READ, nullptr, OPEN_EXISTING,
            FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    const auto control_path=parent+L"\\kmj-supervisorctl.exe";
+    Handle control(CreateFileW(control_path.c_str(),
+           FILE_READ_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL,
+           FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+           FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     const auto image_custody=[&]() {
-      BY_HANDLE_FILE_INFORMATION d{},f{};
+      BY_HANDLE_FILE_INFORMATION d{},f{},c{};
       return protected_local_object(directory.get(),parent,true) &&
           protected_local_object(binary.get(),image,false) &&
+          protected_local_object(control.get(),control_path,false) &&
           GetFileInformationByHandle(directory.get(),&d) &&
           GetFileInformationByHandle(binary.get(),&f) &&
-          d.dwVolumeSerialNumber==f.dwVolumeSerialNumber;
+          GetFileInformationByHandle(control.get(),&c) &&
+          d.dwVolumeSerialNumber==f.dwVolumeSerialNumber &&
+          d.dwVolumeSerialNumber==c.dwVolumeSerialNumber &&
+          (f.nFileIndexHigh!=c.nFileIndexHigh || f.nFileIndexLow!=c.nFileIndexLow);
     };
-    if (!image_custody() ||
-        verify_native_component_sha256(
-            binary.get(), authority.image_.sha256, authority.image_.bytes,
-            1024 * 1024) != NativeComponentDigestResult::bytes_match_only)
+    const auto signed_bytes=[&]() {
+      return image_custody() &&
+          verify_native_component_sha256(binary.get(),authority.image_.sha256,
+              authority.image_.bytes,1024*1024)==NativeComponentDigestResult::bytes_match_only &&
+          verify_native_component_sha256(control.get(),authority.control_.sha256,
+              authority.control_.bytes,1024*1024)==NativeComponentDigestResult::bytes_match_only &&
+          image_custody();
+    };
+    if (!signed_bytes())
       return NativeServiceProvisionResult::admission_unverified;
 
     ServiceHandle manager(OpenSCManagerW(nullptr, nullptr,
@@ -384,7 +400,7 @@ NativeServiceProvisionResult provision_native_service(
           status.dwCurrentState == SERVICE_STOPPED &&
           status.dwProcessId == 0;
     }
-    if (complete && !image_custody()) complete=false;
+    if (complete && !signed_bytes()) complete=false;
     if (!complete) {
       // DeleteService only MARKS the service for deletion until every
       // service handle has closed. Even ERROR_SUCCESS is not durable proof
