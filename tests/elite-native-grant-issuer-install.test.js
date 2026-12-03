@@ -70,9 +70,7 @@ test("installer accepts only the existing pinned non-root signer homes", () => {
     "utf8",
   );
   assert.ok(legacy.includes('HOME = Path("/var/lib/kmj-codebridge-signer")'));
-  assert.ok(sharedFence.includes(
-    'V2_V3_SIGNER_HOME = "/home/kmjsigner"',
-  ));
+  assert.ok(sharedFence.includes('V2_V3_SIGNER_HOME = "/home/kmjsigner"'));
   assert.match(installer, /SIGNER_HOMES = frozenset/);
   assert.ok(installer.includes('"/var/lib/kmj-codebridge-signer"'));
   assert.ok(installer.includes('"/home/kmjsigner"'));
