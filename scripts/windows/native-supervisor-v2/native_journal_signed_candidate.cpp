@@ -126,7 +126,9 @@ bool matching_native_journal_active_bytes(
        journal.active_sequence!=journal.highest_accepted_sequence ||
        parsed.sequence!=journal.active_sequence ||
        parsed.revision!=journal.active_revision ||
-       journal.active_native_pair_manifest_sha256.size()!=64)
+       journal.active_native_pair_manifest_sha256.size()!=64 ||
+       journal.active_archive_bytes!=parsed.runtime_archive.bytes ||
+       journal.active_archive_sha256!=to_hex(parsed.runtime_archive.sha256))
       return false;
     std::array<std::uint8_t,32> hashed{};
     return hash_exact_manifest(exact_manifest_bytes,hashed) &&
