@@ -25,6 +25,12 @@ class NativeUpdateDirectoryLock final {
   bool release() noexcept;
   // Pending/failed transactions retain the blocking directory for recovery.
   bool retain_for_recovery() noexcept;
+  // Read the actual canonical READY preimage under the fixed live lock.
+  // No caller-selected path, journal creation, signature or write authority.
+  // Both outputs are cleared on failure. The append path must still compare
+  // these exact bytes under its own exclusive file handle before writing.
+  bool read_protected_ready_journal(std::string& bytes,
+      NativeJournalLedgerObservation& ledger) noexcept;
   // Fixed protected journal; requires this live lock AND in-process signed
   // install authority. Never expose to RPC. Ambiguous writes retain the lock.
   NativeJournalAppendResult append_protected_journal(
@@ -73,6 +79,8 @@ class NativeUpdateDirectoryLock final {
   NativeUpdateDirectoryLock() = default;
   static std::unique_ptr<NativeUpdateDirectoryLock> acquire_root(
       std::wstring_view root) noexcept;
+  bool read_ready_journal_under_lock(std::wstring_view root,
+      std::string& bytes, NativeJournalLedgerObservation& ledger) noexcept;
   NativeJournalAppendResult append_journal_under_lock(
       std::wstring_view root, std::string_view expected_before,
       std::string_view intended_record) noexcept;
@@ -103,6 +111,11 @@ struct NativeUpdateDirectoryLockTestAccess {
   // closing an invalid Win32 handle or exposing a production fault injector.
   static void poison_disposable(NativeUpdateDirectoryLock& lock) noexcept {
     lock.release_ok_=false;
+  }
+  static bool read_ready_disposable(NativeUpdateDirectoryLock& lock,
+      std::wstring_view root, std::string& bytes,
+      NativeJournalLedgerObservation& ledger) noexcept {
+    return lock.read_ready_journal_under_lock(root,bytes,ledger);
   }
   // Disposable fixture ONLY; production entrypoint requires signed authority.
   static NativeJournalAppendResult append_disposable(
