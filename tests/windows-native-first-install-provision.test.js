@@ -43,11 +43,17 @@ test("native provision invocation uses exact candidate and two stdin lines", () 
   assert.equal(command.args[6], identity.nativePairCandidateName);
   assert.equal(command.args[7], identity.nativeRuntimeCandidateName);
   assert.equal(command.args[8], "512");
-  assert.equal(command.input.toString(), "{}\n" + owner.detachedSignature + "\n");
+  assert.equal(
+    command.input.toString(),
+    "{}\n" + owner.detachedSignature + "\n",
+  );
   assert.throws(
     () =>
       buildNativeFirstProvisionInvocation(
-        { ...identity, nativeRuntimeCandidateName: identity.nativePairCandidateName },
+        {
+          ...identity,
+          nativeRuntimeCandidateName: identity.nativePairCandidateName,
+        },
         owner,
         publicKey,
       ),
