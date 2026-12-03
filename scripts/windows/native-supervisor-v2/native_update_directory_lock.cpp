@@ -575,7 +575,9 @@ bool NativeUpdateDirectoryLock::observe_installed_active_pair(
     BY_HANDLE_FILE_INFORMATION parent{};
     if(!owned_ || !release_ok_ ||
        !GetFileInformationByHandle(root_,&parent))return false;
-    StageHandle stage_dir,pair_dir,manifest,signature,archive,supervisor,control;
+    const auto runtime_slot=stages+L"\\\\"+std::wstring(
+        ledger.active_native_runtime_slot.begin(),ledger.active_native_runtime_slot.end());
+    StageHandle stage_dir,pair_dir,runtime_dir,manifest,signature,archive,supervisor,control;
     const auto open=[&](StageHandle& h,const std::wstring& path,bool directory) {
       h.h=CreateFileW(path.c_str(),READ_CONTROL|FILE_READ_ATTRIBUTES|
           (directory?0:FILE_READ_DATA),FILE_SHARE_READ,nullptr,OPEN_EXISTING,
@@ -588,9 +590,14 @@ bool NativeUpdateDirectoryLock::observe_installed_active_pair(
     const auto v=slot+L"\\kmj-supervisor-v2.exe";
     const auto c=slot+L"\\kmj-supervisorctl.exe";
     if(!open(stage_dir,stages,true) || !open(pair_dir,slot,true) ||
-       !open(manifest,m,false) || !open(signature,s,false) ||
+       !open(runtime_dir,runtime_slot,true) || !open(manifest,m,false) || !open(signature,s,false) ||
        !open(archive,a,false) || !open(supervisor,v,false) ||
        !open(control,c,false))return false;
+    BY_HANDLE_FILE_INFORMATION pair_info{},runtime_info{};
+    if(!GetFileInformationByHandle(pair_dir.h,&pair_info) ||
+       !GetFileInformationByHandle(runtime_dir.h,&runtime_info) ||
+       (pair_info.nFileIndexHigh==runtime_info.nFileIndexHigh &&
+        pair_info.nFileIndexLow==runtime_info.nFileIndexLow))return false;
     std::string raw,encoded;
     std::array<std::uint8_t,64> sig{};
     ParsedNativePairManifest parsed{};
@@ -609,6 +616,7 @@ bool NativeUpdateDirectoryLock::observe_installed_active_pair(
     // stage selection, process identity, grant or journal-write authority.
     const bool valid=stage_object_trusted(stage_dir.h,stages,parent.dwVolumeSerialNumber,true) &&
        stage_object_trusted(pair_dir.h,slot,parent.dwVolumeSerialNumber,true) &&
+       stage_object_trusted(runtime_dir.h,runtime_slot,parent.dwVolumeSerialNumber,true) &&
        stage_object_trusted(manifest.h,m,parent.dwVolumeSerialNumber,false) &&
        stage_object_trusted(signature.h,s,parent.dwVolumeSerialNumber,false) &&
        stage_object_trusted(archive.h,a,parent.dwVolumeSerialNumber,false) &&
