@@ -15,8 +15,12 @@
 
 namespace kmj::supervisor {
 namespace {
-constexpr wchar_t kServiceAccount[] =
-    L"NT SERVICE\\KMJ-CodeBridge-SupervisorV2";
+// This machine-local, signed update broker must read the protected BA/SY
+// journal and stage files. An NT SERVICE virtual account has neither SID
+// in the existing 2-ACE ACL; it cannot access the update root. Keep the
+// narrowly scoped Session-0 SCM code under LocalSystem; every interactive
+// desktop/build operation belongs in the separate owner-session agent.
+constexpr wchar_t kServiceAccount[] = L"LocalSystem";
 constexpr wchar_t kRelativeImage[] = L"\\KMJ\\kmj-supervisor-v2.exe";
 
 class ServiceHandle final {
