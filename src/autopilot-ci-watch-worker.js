@@ -1,5 +1,6 @@
 import { gitChildEnvironment } from "./git-child-env.js";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { readJsonLimited } from "./http.js";
 import { classifyCiFailureStage } from "./ci-failure-stage.js";
@@ -8,10 +9,11 @@ const SHA = /^[a-f0-9]{40}$/;
 const API = "https://api.github.com";
 const MAX_RUNS = 10;
 const MAX_JOBS = 50;
+const execGit = promisify(execFile);
 
 // Fixed git argv and local repository only. No fetch, reset, checkout or
 // mutation; source/Claude-owned uncommitted files are never touched.
-export function localCiWatchIdentity(root) {
+export async function localCiWatchIdentity(root) {
   const options = {
     cwd: root,
     encoding: "utf8",
@@ -22,17 +24,17 @@ export function localCiWatchIdentity(root) {
     env: gitChildEnvironment(),
   };
   const common = ["--no-optional-locks", "-c", "core.hooksPath=/dev/null"];
-  const head = execFileSync(
+  const head = await execGit(
     "git",
     [...common, "rev-parse", "--verify", "HEAD"],
     options,
-  ).trim();
-  const branch = execFileSync(
+  );
+  const branch = await execGit(
     "git",
     [...common, "symbolic-ref", "--quiet", "--short", "HEAD"],
     options,
-  ).trim();
-  return { head, branch };
+  );
+  return { head: head.stdout.trim(), branch: branch.stdout.trim() };
 }
 
 function matchesFailedRun(data, config, identity) {
@@ -181,7 +183,12 @@ export class GitHubCiWatchWorker {
           if (!entitlement.features.includes("execute")) continue;
           const recipes = project.autopilotRepairWorker.recipes;
           if (!Object.hasOwn(recipes, config.recipe)) continue;
-          const actual = this.identity(project.root);
+          const actual = await this.identity(project.root);
+          if (
+            !this.canStart() ||
+            !this.licenseProvider().features.includes("execute")
+          )
+            continue;
           if (!SHA.test(actual.head) || actual.branch !== config.branch)
             continue;
           const token = config.tokenEnv
@@ -213,7 +220,12 @@ export class GitHubCiWatchWorker {
             !this.licenseProvider().features.includes("execute")
           )
             continue;
-          const current = this.identity(project.root);
+          const current = await this.identity(project.root);
+          if (
+            !this.canStart() ||
+            !this.licenseProvider().features.includes("execute")
+          )
+            continue;
           if (current.head !== actual.head || current.branch !== actual.branch)
             continue;
           const failedStage = classifyCiFailureStage(failedJob);
