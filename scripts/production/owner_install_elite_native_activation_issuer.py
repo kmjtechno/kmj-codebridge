@@ -23,7 +23,7 @@ SOURCES=(
      "4ee139a81651c5e101fd71c05ec1d06096fc15d307682e07e1709d922c0160bd"),
     ("src/windows-native-activation-grant.js",
      "src/windows-native-activation-grant.js",
-     "19c24437bab3506e7f9efa6fbd2adeb2d27d533f767cfe199efdc5522b33a4cf"),
+     "cf08f907394c8adca4263a52688d047c006f076f23a530fda1b80fd92534bfaa"),
     ("src/windows-native-activation-approval.js",
      "src/windows-native-activation-approval.js",
      "071c1737aa9b6e698db23aa5a52d82075c5cb7f98df912bd6f8772a54c93b84e"),
