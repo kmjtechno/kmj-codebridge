@@ -221,31 +221,31 @@ bool parse_canonical_native_first_activation_grant(
     if(raw.empty() || raw.size()>4096)return false;
     std::string_view in(reinterpret_cast<const char*>(raw.data()),raw.size());
     NativeFirstActivationGrant grant{};
-    if(!take(in,"{\\\"schema\\\":1,\\\"keyId\\\":\\\"kmj-release-2026\\\","
-       "\\\"purpose\\\":\\\"native-scm-activation-installer-v1\\\","
-       "\\\"device\\\":\\\"") ||
+    if(!take(in,"{\"schema\":1,\"keyId\":\"kmj-release-2026\","
+       "\"purpose\":\"native-scm-activation-installer-v1\","
+       "\"device\":\"") ||
        !quoted_field(in,grant.device,1,64,true) ||
-       !take(in,",\\\"project\\\":\\\"") ||
+       !take(in,",\"project\":\"") ||
        !quoted_field(in,grant.project,1,64,true) ||
-       !take(in,",\\\"ownerSid\\\":\\\"") ||
+       !take(in,",\"ownerSid\":\"") ||
        !quoted_field(in,grant.owner_sid,1,184,false) ||
        !canonical_owner_account(grant.owner_sid) ||
-       !take(in,",\\\"sequence\\\":") ||
+       !take(in,",\"sequence\":") ||
        !parse_number(in,9007199254740991ULL,grant.sequence) ||
-       !take(in,",\\\"revision\\\":\\\"") ||
+       !take(in,",\"revision\":\"") ||
        !quoted_hex(in,grant.revision,40) ||
-       !take(in,",\\\"journalSha256\\\":\\\"") ||
+       !take(in,",\"journalSha256\":\"") ||
        !parse_digest(in,grant.journal_sha256) ||
-       !take(in,"\\\",\\\"nativePairManifestSha256\\\":\\\"") ||
+       !take(in,"\",\"nativePairManifestSha256\":\"") ||
        !parse_digest(in,grant.native_pair_sha256) ||
-       !take(in,"\\\",\\\"msiSha256\\\":\\\"") ||
+       !take(in,"\",\"msiSha256\":\"") ||
        !parse_digest(in,grant.msi_sha256) ||
-       !take(in,"\\\",\\\"msiBytes\\\":") ||
+       !take(in,"\",\"msiBytes\":") ||
        !parse_number(in,32ULL*1024*1024,grant.msi_bytes) ||
        grant.msi_bytes<1024 ||
-       !take(in,",\\\"issuedAt\\\":") ||
+       !take(in,",\"issuedAt\":") ||
        !parse_number(in,253402300799ULL,grant.issued_at) ||
-       !take(in,",\\\"expiresAt\\\":") ||
+       !take(in,",\"expiresAt\":") ||
        !parse_number(in,253402300799ULL,grant.expires_at) ||
        !take(in,"}") || !in.empty() ||
        grant.expires_at<=grant.issued_at ||
