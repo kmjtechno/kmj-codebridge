@@ -6,8 +6,34 @@ const owner =
   "SUPERVISOR_V2_ACTIVATION_OWNER_TOKEN=VERIFIED\nACTIVATION_VERIFIED=NO\n";
 const database =
   "SUPERVISOR_V2_FIXED_MSI_TABLES=VERIFIED\nACTIVATION_VERIFIED=NO\n";
+const native =
+  "NATIVE_FIRST_ACTIVATION_FRESH_ELITE_SIGNATURE=PASS\n" +
+  "NATIVE_FIRST_ACTIVATION_OWNER_AND_PAIR=PASS\n" +
+  "NATIVE_FIRST_ACTIVATION_MSI=PASS\n" +
+  "ACTIVATION_VERIFIED=NO\n" +
+  "AGENT_HEALTH_VERIFIED=NO\n";
 const fail = /WINDOWS_NATIVE_ACTIVATION_OWNER_PREFLIGHT_BLOCKED/;
 
+test("native source-matched signed grant, protected journal and MSI receipt is read-only", () => {
+  assert.equal(
+    exactNativeActivationReadback(native, "", 0, "native-grant"),
+    true,
+  );
+  for (const modified of [
+    native + "ACTIVATION_VERIFIED=YES\n",
+    native.replace("ACTIVATION_VERIFIED=NO", "ACTIVATION_VERIFIED=YES"),
+    native.replace("AGENT_HEALTH_VERIFIED=NO", "AGENT_HEALTH_VERIFIED=YES"),
+    native.replace("MSI=PASS", "MSI=FAIL"),
+    native.replace("FRESH_ELITE_SIGNATURE=PASS", "FRESH_ELITE_SIGNATURE=FAIL"),
+    native.slice(0, -1),
+    native + "\n",
+  ]) {
+    assert.throws(
+      () => exactNativeActivationReadback(modified, "", 0, "native-grant"),
+      /WINDOWS_NATIVE_ACTIVATION_OWNER_PREFLIGHT_BLOCKED/,
+    );
+  }
+});
 test("exact native owner TokenUser and MSI inspector outputs admitted as read-only", () => {
   assert.equal(exactNativeActivationReadback(owner, "", 0, "owner"), true);
   assert.equal(
