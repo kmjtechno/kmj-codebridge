@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readOfflineFirstInstallBundle } from "./provision-native-first-install.mjs";
@@ -9,6 +10,13 @@ const ACCEPTED_OWNER =
   "SUPERVISOR_V2_ACTIVATION_OWNER_TOKEN=VERIFIED\nACTIVATION_VERIFIED=NO\n";
 const ACCEPTED_DATABASE =
   "SUPERVISOR_V2_FIXED_MSI_TABLES=VERIFIED\nACTIVATION_VERIFIED=NO\n";
+const ACCEPTED_NATIVE_GRANT =
+  "NATIVE_FIRST_ACTIVATION_FRESH_ELITE_SIGNATURE=PASS\\n" +
+  "NATIVE_FIRST_ACTIVATION_OWNER_AND_PAIR=PASS\\n" +
+  "NATIVE_FIRST_ACTIVATION_MSI=PASS\\n" +
+  "ACTIVATION_VERIFIED=NO\\n" +
+  "AGENT_HEALTH_VERIFIED=NO\\n";
+
 function reject() {
   throw new Error("WINDOWS_NATIVE_ACTIVATION_OWNER_PREFLIGHT_BLOCKED");
 }
@@ -19,20 +27,22 @@ export function exactNativeActivationReadback(stdout, stderr, status, kind) {
     stderr !== "" ||
     !(
       (kind === "owner" && stdout === ACCEPTED_OWNER) ||
-      (kind === "database" && stdout === ACCEPTED_DATABASE)
+      (kind === "database" && stdout === ACCEPTED_DATABASE) ||
+      (kind === "native-grant" && stdout === ACCEPTED_NATIVE_GRANT)
     )
   )
     reject();
   return true;
 }
 
-function invokeSignedControl(exe, args, kind) {
+function invokeSignedControl(exe, args, kind, stdinBytes) {
   const result = spawnSync(exe, args, {
     windowsHide: true,
     shell: false,
     encoding: "utf8",
     timeout: 10000,
     maxBuffer: 4096,
+    input: stdinBytes,
     env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" },
   });
   if (result.error || result.signal) reject();
@@ -80,12 +90,36 @@ export async function inspectOwnerActivation() {
   // The native EXE independently verifies the actual elevated enrolled
   // interactive TokenUser and a fixed MSI table allowlist, without mutation.
   const exe = path.join(path.dirname(root), "KMJ", "kmj-supervisorctl.exe");
+  const staging = path.join(
+    root, "downloads", "native-service-activation",
+  );
+  const readFixed = (name, maximum) => {
+    const filename = path.join(staging, name);
+    const before = fs.lstatSync(filename, { bigint: true });
+    if (!before.isFile() || before.isSymbolicLink() ||
+        before.nlink !== 1n || before.size < 1n ||
+        before.size > BigInt(maximum)) reject();
+    const bytes = fs.readFileSync(filename);
+    const after = fs.lstatSync(filename, { bigint: true });
+    if (bytes.length !== Number(before.size) ||
+        after.dev !== before.dev || after.ino !== before.ino ||
+        after.mtimeNs !== before.mtimeNs ||
+        after.ctimeNs !== before.ctimeNs) reject();
+    return bytes.toString("ascii");
+  };
+  const raw = readFixed("activation-grant.json", 2048);
+  const signature = readFixed("activation-grant.sig", 86);
+  if (signature.length !== 86 || raw.includes("\\n") ||
+      signature.includes("\\n")) reject();
+  // The pinned native executable independently admits the fresh signature,
+  // actual owner TokenUser, protected genesis, signed native images and exact
+  // MSI file/table readback under the native transaction lock.
   invokeSignedControl(
     exe,
-    ["attest-activation-owner", receipt.ownerSid],
-    "owner",
+    ["attest-first-activation"],
+    "native-grant",
+    raw + "\\n" + signature + "\\n",
   );
-  invokeSignedControl(exe, ["inspect-bootstrap"], "database");
   console.log(
     JSON.stringify({
       journalSha256: receipt.journalSha256,
