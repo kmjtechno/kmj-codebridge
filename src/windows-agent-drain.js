@@ -155,3 +155,118 @@ export class WindowsAgentDrainGuard {
     this.timer = null;
   }
 }
+
+// Local admission/counters for the separately launched native owner-session
+// agent. These are observations, never Windows custody or gateway authority.
+// The native broker must authenticate the held peer and verify its own ticket.
+// This guard starts closed and keeps the legacy marker's denial semantics;
+// reopening cannot erase or override an owner maintenance marker.
+export class WindowsNativeAgentDrainGuard extends WindowsAgentDrainGuard {
+  #admissionOpen = false;
+  #closed = false;
+  #pendingResponses = 0;
+  #snapshotWork;
+  constructor(options) {
+    super(options);
+    if (typeof options?.snapshotWork !== "function")
+      fail("WINDOWS_NATIVE_ACTIVITY_UNAVAILABLE");
+    this.#snapshotWork = options.snapshotWork;
+  }
+  canStart() {
+    return !this.#closed && this.#admissionOpen && super.canStart();
+  }
+  async track(operation) {
+    if (this.#closed) fail("UPDATE_MAINTENANCE");
+    return super.track(operation);
+  }
+  async trackResponse(operation) {
+    if (this.#closed || typeof operation !== "function")
+      fail("UPDATE_MAINTENANCE");
+    this.#pendingResponses++;
+    try {
+      return await operation();
+    } finally {
+      this.#pendingResponses--;
+    }
+  }
+  snapshot() {
+    if (this.#closed) fail("WINDOWS_NATIVE_ACTIVITY_CLOSED");
+    const work = this.#snapshotWork();
+    const count = (value) =>
+      Number.isInteger(value) &&
+      !Object.is(value, -0) &&
+      value >= 0 &&
+      value <= 0xffffffff;
+    if (
+      !work ||
+      typeof work !== "object" ||
+      Array.isArray(work) ||
+      Object.keys(work).sort().join(",") !==
+        "activeJobs,queuedJobs,workersIdle" ||
+      !count(this.active) ||
+      !count(this.#pendingResponses) ||
+      !count(work.activeJobs) ||
+      !count(work.queuedJobs) ||
+      typeof work.workersIdle !== "boolean"
+    )
+      fail("WINDOWS_NATIVE_ACTIVITY_UNVERIFIED");
+    return Object.freeze({
+      admission: this.canStart() ? "open" : "closed",
+      activeRequests: this.active,
+      pendingResponses: this.#pendingResponses,
+      activeJobs: work.activeJobs,
+      queuedJobs: work.queuedJobs,
+      workersIdle: work.workersIdle,
+    });
+  }
+  closeAdmission() {
+    if (this.#closed) fail("WINDOWS_NATIVE_ACTIVITY_CLOSED");
+    this.#admissionOpen = false;
+    return this.snapshot();
+  }
+  reopenAdmission() {
+    if (this.#closed) fail("WINDOWS_NATIVE_ACTIVITY_CLOSED");
+    // A failed reopen must not retain an earlier open state and resume
+    // automatically when the denying marker is later removed.
+    this.#admissionOpen = false;
+    // Check denial before opening and again in the synchronous snapshot.
+    // An invalid or present marker always retains the native closed gate.
+    if (!super.canStart()) fail("WINDOWS_NATIVE_REOPEN_UNVERIFIED");
+    this.#admissionOpen = true;
+    try {
+      const current = this.snapshot();
+      if (current.admission !== "open")
+        fail("WINDOWS_NATIVE_REOPEN_UNVERIFIED");
+      return current;
+    } catch (error) {
+      this.#admissionOpen = false;
+      throw error;
+    }
+  }
+  refresh() {
+    if (this.#closed) return;
+    try {
+      // The legacy callback does not know the native response counter. Require
+      // the complete, strictly validated native observation before delegating
+      // marker custody/readback and the explicitly cooperative-only receipt.
+      const current = this.snapshot();
+      if (
+        current.admission !== "closed" ||
+        current.activeRequests !== 0 ||
+        current.pendingResponses !== 0 ||
+        current.activeJobs !== 0 ||
+        current.queuedJobs !== 0 ||
+        current.workersIdle !== true
+      )
+        return;
+      super.refresh();
+    } catch {
+      // An unavailable or incoherent observation cannot acknowledge idle.
+    }
+  }
+  close() {
+    this.#admissionOpen = false;
+    this.#closed = true;
+    super.close();
+  }
+}
