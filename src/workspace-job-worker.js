@@ -82,6 +82,7 @@ export class WorkspaceJobWorker {
       }),
     facts = gitFacts,
     signal,
+    canStart = () => true,
     onStatus = () => {},
     pollMs = 2000,
     heartbeatMs = 15000,
@@ -109,6 +110,7 @@ export class WorkspaceJobWorker {
     this.sleep = sleep;
     this.facts = facts;
     this.signal = signal;
+    this.canStart = canStart;
     this.onStatus = onStatus;
     this.pollMs = pollMs;
     this.heartbeatMs = heartbeatMs;
@@ -116,6 +118,23 @@ export class WorkspaceJobWorker {
     this.failures = 0;
     this.active = null;
     this.busy = false;
+  }
+
+  canAdmit() {
+    try {
+      return !this.signal?.aborted && this.canStart() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  refuseAdmission(job) {
+    return this.report(job, {
+      kind: "failed",
+      detail: "UPDATE_MAINTENANCE",
+      summary:
+        "Refused on the device: new workspace work is paused for maintenance.",
+    });
   }
 
   backoff(code, baseMs) {
@@ -237,7 +256,7 @@ export class WorkspaceJobWorker {
       this.projects.length === 0 ||
       this.busy ||
       this.active ||
-      this.signal?.aborted
+      !this.canAdmit()
     )
       return;
     if (this.now() < this.nextAt) return;
@@ -250,6 +269,7 @@ export class WorkspaceJobWorker {
   }
 
   async claimAndExecute() {
+    if (!this.canAdmit()) return;
     let result;
     try {
       result = await this.request("/api/codebridge/v1/jobs/claim", {});
@@ -299,6 +319,9 @@ export class WorkspaceJobWorker {
   }
 
   async execute(job) {
+    // A claim can arrive after admission closes. Refuse it through its existing
+    // bounded lease/report path without collecting facts or starting a command.
+    if (!this.canAdmit()) return this.refuseAdmission(job);
     const feature = job.tool === "quality_gate" ? "execute" : "read";
     // Revalidated on EVERY claim: license state and the local grant for this tool.
     const refuseLicense = () =>
@@ -313,6 +336,7 @@ export class WorkspaceJobWorker {
     if (!started.ok) return this.onStatus("START_NOT_ACCEPTED");
     // The server acknowledgment can wait on retries. Recheck local authority
     // immediately before collecting facts or launching an approved command.
+    if (!this.canAdmit()) return this.refuseAdmission(job);
     if (!this.hasLicensedFeature(feature)) return void (await refuseLicense());
     try {
       if (job.tool === "quality_gate") return await this.runGate(job);
@@ -327,6 +351,7 @@ export class WorkspaceJobWorker {
   }
 
   async runFacts(job) {
+    if (!this.canAdmit()) return this.refuseAdmission(job);
     const facts = this.facts(job.project.root);
     const summary =
       job.tool === "git_status"
@@ -341,6 +366,7 @@ export class WorkspaceJobWorker {
   }
 
   async runGate(job) {
+    if (!this.canAdmit()) return this.refuseAdmission(job);
     const root = job.project.root;
     const gate = job.project.gates[job.gate];
     let before = null;
@@ -354,6 +380,10 @@ export class WorkspaceJobWorker {
             "Refused on the device: the checkout has uncommitted changes and this project requires a clean checkout for remote gate runs.",
         }));
     }
+    // A maintenance marker can appear during the synchronous Git inspection.
+    // Once a gate is accepted, keep tracking it through result delivery; drain
+    // must wait for existing work instead of cancelling it as new work.
+    if (!this.canAdmit()) return this.refuseAdmission(job);
     const queued = this.runner.run({
       project: job.project.id,
       gate: job.gate,
@@ -424,6 +454,10 @@ export function startWorkspaceJobWorker(options, { intervalMs = 10_000 } = {}) {
   const worker = new WorkspaceJobWorker({
     ...options,
     signal: controller.signal,
+    canStart: () =>
+      !controller.signal.aborted &&
+      (options.canStart === undefined || options.canStart() === true) &&
+      (!options.activity || options.activity.canStart() === true),
   });
   const loop = (async () => {
     while (!controller.signal.aborted) {
