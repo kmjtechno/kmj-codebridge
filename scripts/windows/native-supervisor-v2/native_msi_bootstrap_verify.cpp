@@ -151,6 +151,58 @@ bool inspect_registry_anchor(MSIHANDLE database) {
   if(extra)MsiCloseHandle(extra);
   return second==ERROR_NO_MORE_ITEMS;
 }
+
+struct ExpectedAction {
+  std::wstring_view name;
+  int sequence;
+};
+bool exact_fixed_start_sequence(MSIHANDLE db) {
+  constexpr std::array<ExpectedAction,12> actions{{
+      {L"CostInitialize",800},{L"FileCost",900},
+      {L"CostFinalize",1000},{L"InstallValidate",1400},
+      {L"InstallInitialize",1500},{L"ProcessComponents",1600},
+      {L"WriteRegistryValues",5000},{L"StartServices",5900},
+      {L"RegisterProduct",6100},{L"PublishFeatures",6300},
+      {L"PublishProduct",6400},{L"InstallFinalize",6600}}};
+  if(MsiDatabaseIsTablePersistentW(db,L"InstallExecuteSequence")!=
+     MSICONDITION_TRUE)return false;
+  MSIHANDLE raw=0;
+  if(MsiDatabaseOpenViewW(db,
+      L"SELECT `Action`,`Condition`,`Sequence` FROM `InstallExecuteSequence`",
+      &raw)!=ERROR_SUCCESS)return false;
+  MsiHandle view(raw);
+  if(MsiViewExecute(view.get(),0)!=ERROR_SUCCESS)return false;
+  std::array<bool,actions.size()> seen{};
+  std::size_t count=0;
+  for(;;) {
+    MSIHANDLE item=0;
+    const UINT code=MsiViewFetch(view.get(),&item);
+    if(code==ERROR_NO_MORE_ITEMS)break;
+    if(code!=ERROR_SUCCESS || !item || ++count>actions.size()) {
+      if(item)MsiCloseHandle(item);
+      return false;
+    }
+    MsiHandle record(item);
+    std::wstring name,condition;
+    if(!read_text(record.get(),1,name) ||
+       !read_text(record.get(),2,condition) ||
+       !condition.empty())return false;
+    bool found=false;
+    for(std::size_t i=0;i<actions.size();++i)
+      if(name==actions[i].name &&
+         MsiRecordGetInteger(record.get(),3)==actions[i].sequence &&
+         !seen[i]){
+        seen[i]=true;
+        found=true;
+        break;
+      }
+    if(!found)return false;
+  }
+  if(count!=actions.size())return false;
+  for(const bool flag:seen)if(!flag)return false;
+  return true;
+}
+
 bool no_other_effects(MSIHANDLE database) {
   // Microsoft Installer has many action tables; every executable/script,
   // service configuration and filesystem mutation channel is forbidden.
@@ -165,7 +217,10 @@ bool no_other_effects(MSIHANDLE database) {
     if(bounded_table_count(database,table,0)!=0)return false;
   return bounded_table_count(database,L"Component",1)==1 &&
          bounded_table_count(database,L"Feature",1)==1 &&
-         bounded_table_count(database,L"FeatureComponents",1)==1;
+         bounded_table_count(database,L"FeatureComponents",1)==1 &&
+         bounded_table_count(database,L"Directory",3)==3 &&
+         bounded_table_count(database,L"Property",10)==10 &&
+         exact_fixed_start_sequence(database);
 }
 }  // namespace
 
