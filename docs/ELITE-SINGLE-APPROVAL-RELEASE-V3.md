@@ -39,6 +39,18 @@ preserved. Feed work reads the exact successor rather than scanning the whole
 published history, and superseded gateway overrides are archived when needed
 while retaining the active and preceding configuration.
 
+The deployment smoke resolves the public signed `stable/latest` pair, using
+the pinned owner key and the committed signed catalog as its minimum sequence.
+It requires the exact same manifest and signature in the immutable revision
+directory, then checks that the feed did not move during the observation.
+A same-sequence metadata conflict, unsigned feed, sequence below the committed
+floor, redirect or partial publication fails the smoke. This stateless smoke
+does not persist the highest previously observed V3 sequence; the installed
+updater maintains its own durable anti-replay state. The actual gateway must
+report that verified public source revision. A source push and a publication receipt remain distinct
+from that live gateway proof; V3 does not need another manifest commit for the
+smoke to recognize a newer signed release.
+
 ## Ownership and recovery
 
 V1, V2 and V3 share the installed nonroot signer's lock. Enrolling V3 causes

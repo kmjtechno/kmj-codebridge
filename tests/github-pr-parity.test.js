@@ -165,8 +165,10 @@ test("review_pull_request cannot approve and honours the expected head", async (
     if (c.method === "GET") return json({ state: "open", head: { sha: head } });
     return json({
       id: 5,
-      state: "COMMENTED",
-      html_url: "https://github.com/x/y/pull/7#pullrequestreview-5",
+      state: "CHANGES_REQUESTED",
+      commit_id: head,
+      pull_request_url: `https://api.github.com/repos/${repository}/pulls/7`,
+      html_url: `https://github.com/${repository}/pull/7#pullrequestreview-5`,
     });
   });
   const dispatch = bridge(t);

@@ -56,6 +56,175 @@ test("independent documentation review may begin during CI", () => {
   assert.equal(result.mergeAuthorized, false);
 });
 
+test("malformed outer and nested records return categorical denials", () => {
+  for (const input of [undefined, null, [], true, 1, "invalid"]) {
+    assert.deepEqual(planIndependentReview(input), {
+      state: "OWNER_POLICY_OR_PR_UNVERIFIED",
+      approvalSubmitted: false,
+      mergeAuthorized: false,
+    });
+  }
+  for (const [field, state] of [
+    ["pr", "OWNER_POLICY_OR_PR_UNVERIFIED"],
+    ["policy", "OWNER_POLICY_OR_PR_UNVERIFIED"],
+    ["evidence", "EXACT_DIFF_UNVERIFIED"],
+    ["identity", "INDEPENDENT_REVIEWER_UNVERIFIED"],
+  ]) {
+    for (const value of [null, [], true, "invalid"]) {
+      const input = fixture();
+      input[field] = value;
+      const result = planIndependentReview(input);
+      assert.equal(result.state, state, field);
+      assert.equal(result.approvalSubmitted, false);
+      assert.equal(result.mergeAuthorized, false);
+    }
+  }
+});
+
+test("malformed file records cannot throw or establish exact diff evidence", () => {
+  for (const file of [
+    null,
+    undefined,
+    [],
+    true,
+    1,
+    "docs/guide.md",
+    { path: ["docs/guide.md"], status: "modified" },
+    { path: "docs/guide.md\n", status: "modified" },
+    { path: "docs/guide.md", status: ["modified"] },
+  ]) {
+    const input = fixture();
+    input.evidence.files = [file];
+    assert.equal(planIndependentReview(input).state, "EXACT_DIFF_UNVERIFIED");
+  }
+});
+
+test("matching absent or malformed repository values do not establish scope", () => {
+  for (const repository of [
+    undefined,
+    null,
+    "",
+    ["kmjtechno/kmj-codebridge"],
+    "owner",
+    "/repo",
+    "owner/",
+    "owner/repo/extra",
+    "owner name/repo",
+    "owner/repo\n",
+    "../repo",
+    "owner/..",
+    "owner/" + "a".repeat(250),
+  ]) {
+    const input = fixture();
+    for (const part of [input.pr, input.policy, input.evidence, input.identity])
+      part.repository = repository;
+    assert.equal(
+      planIndependentReview(input).state,
+      "OWNER_POLICY_OR_PR_UNVERIFIED",
+    );
+  }
+});
+
+test("matching absent, unsafe or oversized base refs do not establish scope", () => {
+  for (const baseRef of [
+    undefined,
+    null,
+    "",
+    ["main"],
+    "HEAD",
+    "-main",
+    "/main",
+    "main/",
+    "main//docs",
+    "main..docs",
+    "main.",
+    ".main",
+    "main/.docs",
+    "main.lock",
+    "main.lock/docs",
+    "main@{1}",
+    "main~1",
+    "main^",
+    "main:docs",
+    "main?",
+    "main*",
+    "main[1]",
+    "main\\docs",
+    "main docs",
+    "main\n",
+    "a".repeat(256),
+  ]) {
+    const input = fixture();
+    input.pr.baseRef = input.policy.baseRef = baseRef;
+    assert.equal(
+      planIndependentReview(input).state,
+      "OWNER_POLICY_OR_PR_UNVERIFIED",
+    );
+  }
+  const input = fixture();
+  input.pr.baseRef = input.policy.baseRef = "release/1.2-maintenance";
+  assert.equal(
+    planIndependentReview(input).state,
+    "READY_FOR_INDEPENDENT_DOCS_REVIEW",
+  );
+});
+
+test("SHA and login values require full string matches without coercion", () => {
+  for (const field of ["head", "base"]) {
+    for (const invalid of [
+      (value) => [value],
+      (value) => value + "\n",
+      (value) => value + "\r",
+      () => null,
+    ]) {
+      const input = fixture();
+      input.pr[field] = input.evidence[field] = invalid(input.pr[field]);
+      assert.equal(
+        planIndependentReview(input).state,
+        "OWNER_POLICY_OR_PR_UNVERIFIED",
+      );
+    }
+  }
+  for (const [part, field] of [
+    ["identity", "login"],
+    ["pr", "author"],
+    ["pr", "executor"],
+    ["policy", "reviewerLogin"],
+  ]) {
+    for (const invalid of [
+      (value) => [value],
+      (value) => value + "\n",
+      (value) => value + "\r",
+      () => null,
+    ]) {
+      const input = fixture();
+      input[part][field] = invalid(input[part][field]);
+      if (part === "identity")
+        input.policy.reviewerLogin = input.identity.login;
+      assert.equal(
+        planIndependentReview(input).state,
+        "INDEPENDENT_REVIEWER_UNVERIFIED",
+      );
+    }
+  }
+});
+
+test("exact diff evidence requires a positive safe integer file count", () => {
+  for (const changedFiles of [
+    0,
+    -1,
+    1.5,
+    Number.MAX_SAFE_INTEGER + 1,
+    Infinity,
+    NaN,
+    "1",
+  ]) {
+    const input = fixture();
+    input.pr.changedFiles = changedFiles;
+    assert.equal(planIndependentReview(input).state, "EXACT_DIFF_UNVERIFIED");
+  }
+});
+
 test("executable changes always stay protected", () => {
   for (const path of [
     "src/agent.js",
