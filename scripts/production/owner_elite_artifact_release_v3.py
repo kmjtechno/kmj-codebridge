@@ -33,6 +33,7 @@ STATE_DIR = pathlib.Path("/var/lib/kmj-codebridge-release")
 STATE = STATE_DIR / "artifact-v3-state.json"
 ACKS = STATE_DIR / "v3-acknowledgments"
 LOCK = STATE_DIR / "artifact-v3.lock"
+GATEWAY_LOCK = pathlib.Path("/run/lock/kmj-codebridge-gateway-release.lock")
 DRAIN_DIR = pathlib.Path("/run/kmj-codebridge-release/gateway-maintenance")
 DRAIN_ACK = STATE_DIR / "gateway/gateway-drained.json"
 SIGNER_HOME = pathlib.Path("/var/lib/kmj-codebridge-signer")
@@ -160,6 +161,19 @@ def trusted_directory(folder, uid=0, private=False):
 def root_parents(file):
     for folder in reversed(pathlib.Path(file).parents):
         trusted_directory(folder)
+
+
+def gateway_lock_parents(file):
+    need(file == GATEWAY_LOCK, "V3_GATEWAY_LOCK_PATH_UNEXPECTED")
+    root_parents(file.parent)
+    st = os.lstat(file.parent)
+    # The legacy cutover owns a private, exclusive root file in /run/lock.
+    # Only this fixed parent may use the root-owned sticky shared mode;
+    # / and /run, all other paths, and the lock file keep strict custody.
+    need(stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode)
+         and st.st_uid == 0
+         and (not st.st_mode & 0o022 or stat.S_IMODE(st.st_mode) == 0o1777),
+         "V3_DIRECTORY_UNTRUSTED")
 
 
 def regular_bytes(file, limit, *, uid=0, private=False):
@@ -783,7 +797,7 @@ class HostAdapter:
         return observed["sequence"] == identity["sequence"] and observed["revision"] == identity["revision"]
 
     def capture_fence(self):
-        root_parents(self.r.LOCK)
+        gateway_lock_parents(self.r.LOCK)
         raw = regular_bytes(self.r.LOCK, 128, private=True)
         st = os.lstat(self.r.LOCK)
         current = process_identity(os.getpid())
@@ -794,11 +808,12 @@ class HostAdapter:
 
     def recover_live(self, identity, fence):
         validate_cutover_fence(fence)
+        gateway_lock_parents(self.r.LOCK)
         if not os.path.lexists(self.r.LOCK):
             return self.is_live(identity)
 
         def attest():
-            root_parents(self.r.LOCK)
+            gateway_lock_parents(self.r.LOCK)
             raw = regular_bytes(self.r.LOCK, 128, private=True)
             st = os.lstat(self.r.LOCK)
             need(st.st_dev == fence["device"] and st.st_ino == fence["inode"]

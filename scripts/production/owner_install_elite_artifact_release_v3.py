@@ -43,7 +43,7 @@ FILES = {
     "scripts/production/elite-v2-v3-shared-signer-fence.mjs": "e465f824614c084f4b0d059cd036ecebac70c1f9d005d6876c4a4c58ad219b3f",
     "scripts/production/owner-auto-sign-stable-v2.mjs": "179ede9ecb483ad802fd962d212ced71648b3e3421b7fbc8984148ad77e8aa41",
     "scripts/production/owner-auto-sign-stable.mjs": "3f151c9e1bc51aa337bd8c67f9c82ea6ed1614000264a3d5cd1c8b3a4107eec9",
-    "scripts/production/owner_elite_artifact_release_v3.py": "1298310464df572ed71e05dc69193757a2a9efe8e4a0f364fd0a74f4193559dc",
+    "scripts/production/owner_elite_artifact_release_v3.py": "cb6c4e730264db3f3949836ff5e5de1897995295e1e6094f1982ee5b8faa3828",
     "scripts/production/owner_elite_auto_release.py": "c2d39e7ba7da07ae5b7193165bbf6b4fe937c37a0277cbeca2aa03bc83569eb7",
     "scripts/production/owner_elite_release.py": "33bcac569e0a39e13f04949fe1d0f9991c8022e07c939e9478427ac14e189136",
     "scripts/production/owner_roll_signed_latest_feed_20261115.py": "3e0613f8826589c6b718e97cd227899f0fbc65cb97cd0a5aa5afe5de727aa509",

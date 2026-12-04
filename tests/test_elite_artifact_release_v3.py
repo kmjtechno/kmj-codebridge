@@ -1,5 +1,6 @@
 """Behavioral tests for the local release transaction; no production commands."""
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -398,8 +399,46 @@ class FilesystemTests(unittest.TestCase):
             lease.reconcile_stale()
         self.assertTrue(folder.exists())
 
+class GatewayLockFilesystemTests(unittest.TestCase):
+    def setUp(self):
+        # Use a private fixture below the checkout, not the shared /tmp parent.
+        # All ancestors, modes, file types, inodes and timestamps are real.
+        # Only the fixture uid's role is mapped to production root; neither
+        # root_parents nor trusted_directory is bypassed in these tests.
+        self.tmp = tempfile.TemporaryDirectory(prefix="v3-gateway-lock-test-", dir=ROOT)
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name)
+        self.run = self.root / "run"
+        self.run.mkdir(mode=0o755)
+        self.directory = self.run / "lock"
+        self.directory.mkdir(mode=0o755)
+        self.lock = self.directory / "kmj-codebridge-gateway-release.lock"
+        self.production_lock = getattr(a, "GATEWAY_LOCK", None)
+        self.original_identity = a.process_identity
+
+        def root_owner(st):
+            fields = {name: getattr(st, name) for name in dir(st) if name.startswith("st_")}
+            if st.st_uid == os.getuid():
+                fields["st_uid"] = 0
+            return types.SimpleNamespace(**fields)
+
+        fixture_os = types.SimpleNamespace(**vars(os))
+        fixture_os.lstat = lambda *args, **kwargs: root_owner(os.lstat(*args, **kwargs))
+        fixture_os.fstat = lambda *args, **kwargs: root_owner(os.fstat(*args, **kwargs))
+
+        def root_process(pid):
+            result = self.original_identity(pid)
+            return {**result, "uid": 0 if result["uid"] == os.getuid() else result["uid"]}
+
+        self.patches = [patch.object(a, "os", fixture_os),
+                        patch.object(a, "process_identity", root_process),
+                        patch.object(a, "GATEWAY_LOCK", self.lock, create=True)]
+        for item in self.patches:
+            item.start()
+            self.addCleanup(item.stop)
+
     def recovery_adapter(self):
-        lock = self.root / "cutover.lock"
+        lock = self.lock
         a.write_exclusive(lock, str(os.getpid()).encode() + b"\n", 0o600)
         adapter = object.__new__(a.HostAdapter)
         def live(*, attest_recovery_lock=None):
@@ -409,22 +448,140 @@ class FilesystemTests(unittest.TestCase):
                 self.assertTrue(attest_recovery_lock())
             return {"sequence": RELEASE["sequence"], "revision": RELEASE["revision"]}
         adapter.r = types.SimpleNamespace(LOCK=lock, verified_live_release=live)
-        with patch.object(a, "process_identity", lambda pid: {"identity": "a" * 36 + ":1", "uid": 0}):
-            fence = adapter.capture_fence()
+        fence = adapter.capture_fence()
         return adapter, fence, lock
+
+    def test_sticky_gateway_lock_captures_real_file_and_process_fence(self):
+        adapter, _, lock = self.recovery_adapter()
+        self.directory.chmod(0o1777)
+        try:
+            fence = adapter.capture_fence()
+        except a.Blocked as error:
+            self.fail(f"root-owned sticky gateway lock directory was rejected: {error}")
+        st = lock.lstat()
+        self.assertEqual(fence, {"pid": os.getpid(),
+                                "identity": self.original_identity(os.getpid())["identity"],
+                                "device": st.st_dev, "inode": st.st_ino,
+                                "lockSha256": hashlib.sha256(lock.read_bytes()).hexdigest()})
+        self.assertEqual(stat.S_IMODE(self.directory.lstat().st_mode), 0o1777)
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o600)
+
+    def test_strict_gateway_lock_parent_modes_still_capture(self):
+        adapter, fence, _ = self.recovery_adapter()
+        for mode in (0o700, 0o755, 0o1755):
+            with self.subTest(mode=oct(mode)):
+                self.directory.chmod(mode)
+                self.assertEqual(adapter.capture_fence(), fence)
+
+    def test_generic_parent_validation_still_rejects_sticky_shared_directory(self):
+        self.directory.chmod(0o1777)
+        with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+            a.root_parents(self.lock)
+
+    def test_foreign_owned_sticky_lock_directory_is_rejected(self):
+        adapter, fence, lock = self.recovery_adapter()
+        self.directory.chmod(0o1777)
+        observed_lstat = a.os.lstat
+        def foreign_owner(file, *args, **kwargs):
+            observed = observed_lstat(file, *args, **kwargs)
+            # Nonroot tests cannot chown; override only this custody boundary.
+            # The directory's type, mode, inode and all other metadata stay real.
+            if pathlib.Path(file) == self.directory:
+                return types.SimpleNamespace(**{**vars(observed), "st_uid": 65534})
+            return observed
+        with patch.object(a.os, "lstat", foreign_owner):
+            for call in (adapter.capture_fence, lambda: adapter.recover_live(RELEASE, fence)):
+                with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                    call()
+        self.assertTrue(lock.exists())
+
+    def test_nonsticky_or_other_shared_lock_modes_are_rejected(self):
+        adapter, fence, lock = self.recovery_adapter()
+        for mode in (0o777, 0o775, 0o1775, 0o3777):
+            with self.subTest(mode=oct(mode)):
+                self.directory.chmod(mode)
+                self.assertEqual(stat.S_IMODE(self.directory.lstat().st_mode), mode)
+                with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                    adapter.capture_fence()
+                with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                    adapter.recover_live(RELEASE, fence)
+                self.assertTrue(lock.exists())
+
+    def test_only_fixed_gateway_lock_path_can_be_captured_or_recovered(self):
+        adapter, fence, lock = self.recovery_adapter()
+        other = self.directory / "unrelated.lock"
+        a.write_exclusive(other, lock.read_bytes(), 0o600)
+        adapter.r.LOCK = other
+        with self.assertRaisesRegex(a.Blocked, "V3_GATEWAY_LOCK_PATH_UNEXPECTED"):
+            adapter.capture_fence()
+        with self.assertRaisesRegex(a.Blocked, "V3_GATEWAY_LOCK_PATH_UNEXPECTED"):
+            adapter.recover_live(RELEASE, fence)
+        self.assertTrue(other.exists())
+        other.unlink()
+        with self.assertRaisesRegex(a.Blocked, "V3_GATEWAY_LOCK_PATH_UNEXPECTED"):
+            adapter.recover_live(RELEASE, fence)
+
+    def test_production_path_contract_does_not_adopt_fixture_paths(self):
+        self.assertEqual(self.production_lock,
+                         pathlib.Path("/run/lock/kmj-codebridge-gateway-release.lock"))
+        adapter, _, _ = self.recovery_adapter()
+        with patch.object(a, "GATEWAY_LOCK", self.production_lock), \
+             self.assertRaisesRegex(a.Blocked, "V3_GATEWAY_LOCK_PATH_UNEXPECTED"):
+            adapter.capture_fence()
+
+    def test_symlink_lock_directory_is_rejected_without_touching_target(self):
+        adapter, fence, lock = self.recovery_adapter()
+        target = self.root / "actual-lock"
+        self.directory.rename(target)
+        self.directory.symlink_to(target, target_is_directory=True)
+        for call in (adapter.capture_fence, lambda: adapter.recover_live(RELEASE, fence)):
+            with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                call()
+        self.assertEqual((target / lock.name).read_bytes(), str(os.getpid()).encode() + b"\n")
+
+    def test_symlink_run_ancestor_is_rejected(self):
+        adapter, fence, lock = self.recovery_adapter()
+        target = self.root / "actual-run"
+        self.run.rename(target)
+        self.run.symlink_to(target, target_is_directory=True)
+        for call in (adapter.capture_fence, lambda: adapter.recover_live(RELEASE, fence)):
+            with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                call()
+        self.assertTrue(lock.exists())
+
+    def test_writable_ancestors_are_rejected_even_when_sticky(self):
+        adapter, fence, lock = self.recovery_adapter()
+        for folder in (self.root, self.run):
+            original_mode = stat.S_IMODE(folder.lstat().st_mode)
+            try:
+                for mode in (0o777, 0o1777):
+                    with self.subTest(folder=folder.name, mode=oct(mode)):
+                        folder.chmod(mode)
+                        with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                            adapter.capture_fence()
+                        with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                            adapter.recover_live(RELEASE, fence)
+                        self.assertTrue(lock.exists())
+            finally:
+                folder.chmod(original_mode)
 
     def test_dead_exact_cutover_fence_is_cleared_only_after_healthy_target_proof(self):
         adapter, fence, lock = self.recovery_adapter()
+        self.directory.chmod(0o1777)
         with patch.object(a, "process_identity", lambda pid: {"identity": "b" * 36 + ":2", "uid": 1000}):
-            self.assertTrue(adapter.recover_live(RELEASE, fence))
+            try:
+                recovered = adapter.recover_live(RELEASE, fence)
+            except a.Blocked as error:
+                self.fail(f"root-owned sticky gateway lock recovery was rejected: {error}")
+            self.assertTrue(recovered)
         self.assertFalse(lock.exists())
         # Crash after lock removal but before the LIVE state commit is also repeatable.
         self.assertTrue(adapter.recover_live(RELEASE, fence))
 
     def test_live_or_unknown_cutover_owner_cannot_be_unlocked(self):
         adapter, fence, lock = self.recovery_adapter()
-        with patch.object(a, "process_identity", lambda pid: {"identity": fence["identity"], "uid": 0}), \
-             self.assertRaisesRegex(a.Blocked, "OWNER_STILL_ACTIVE"):
+        self.directory.chmod(0o1777)
+        with self.assertRaisesRegex(a.Blocked, "OWNER_STILL_ACTIVE"):
             adapter.recover_live(RELEASE, fence)
         self.assertTrue(lock.exists())
         with patch.object(a, "process_identity", side_effect=a.Blocked("IDENTITY_UNAVAILABLE")), self.assertRaises(a.Blocked):
@@ -433,6 +590,7 @@ class FilesystemTests(unittest.TestCase):
 
     def test_wrong_live_target_preserves_exact_dead_cutover_lock(self):
         adapter, fence, lock = self.recovery_adapter()
+        self.directory.chmod(0o1777)
         adapter.r.verified_live_release = lambda **kw: {"sequence": 61, "revision": "b" * 40}
         with patch.object(a, "process_identity", lambda pid: {"identity": "b" * 36 + ":2", "uid": 1000}):
             self.assertFalse(adapter.recover_live(RELEASE, fence))
@@ -440,10 +598,64 @@ class FilesystemTests(unittest.TestCase):
 
     def test_replaced_cutover_lock_inode_is_never_cleared(self):
         adapter, fence, lock = self.recovery_adapter()
+        self.directory.chmod(0o1777)
         saved = self.root / "original.lock"
         lock.rename(saved)
         a.write_exclusive(lock, saved.read_bytes(), 0o600)
         with self.assertRaisesRegex(a.Blocked, "LOCK_CHANGED"):
+            adapter.recover_live(RELEASE, fence)
+        self.assertTrue(lock.exists())
+
+    def test_sticky_parent_does_not_relax_private_single_link_file_custody(self):
+        adapter, fence, lock = self.recovery_adapter()
+        self.directory.chmod(0o1777)
+        lock.chmod(0o644)
+        for call in (adapter.capture_fence, lambda: adapter.recover_live(RELEASE, fence)):
+            with self.assertRaisesRegex(a.Blocked, "V3_FILE_UNTRUSTED"):
+                call()
+        lock.chmod(0o600)
+        alias = self.root / "lock-alias"
+        os.link(lock, alias)
+        for call in (adapter.capture_fence, lambda: adapter.recover_live(RELEASE, fence)):
+            with self.assertRaisesRegex(a.Blocked, "V3_FILE_UNTRUSTED"):
+                call()
+        alias.unlink()
+        lock.rename(alias)
+        lock.symlink_to(alias)
+        for call in (adapter.capture_fence, lambda: adapter.recover_live(RELEASE, fence)):
+            with self.assertRaises(OSError):
+                call()
+        self.assertEqual(alias.read_bytes(), str(os.getpid()).encode() + b"\n")
+
+    def test_sticky_lock_with_other_pid_bytes_cannot_be_captured_or_cleared(self):
+        adapter, fence, lock = self.recovery_adapter()
+        self.directory.chmod(0o1777)
+        other_pid_bytes = str(os.getpid() + 1).encode() + b"\n"
+        lock.write_bytes(other_pid_bytes)
+        with self.assertRaisesRegex(a.Blocked, "V3_CUTOVER_FENCE_UNVERIFIED"):
+            adapter.capture_fence()
+        with self.assertRaisesRegex(a.Blocked, "V3_CUTOVER_LOCK_CHANGED"):
+            adapter.recover_live(RELEASE, fence)
+        self.assertEqual(lock.read_bytes(), other_pid_bytes)
+
+    def test_sticky_recovery_requires_recorded_device_and_digest(self):
+        adapter, fence, lock = self.recovery_adapter()
+        self.directory.chmod(0o1777)
+        for change in ({"device": fence["device"] + 1}, {"lockSha256": "f" * 64}):
+            with self.subTest(change=change), self.assertRaisesRegex(a.Blocked, "V3_CUTOVER_LOCK_CHANGED"):
+                adapter.recover_live(RELEASE, {**fence, **change})
+            self.assertTrue(lock.exists())
+
+    def test_recovery_rechecks_parent_custody_after_live_proof(self):
+        adapter, fence, lock = self.recovery_adapter()
+        self.directory.chmod(0o1777)
+        def live(*, attest_recovery_lock):
+            self.assertTrue(attest_recovery_lock())
+            self.directory.chmod(0o777)
+            return {"sequence": RELEASE["sequence"], "revision": RELEASE["revision"]}
+        adapter.r.verified_live_release = live
+        with patch.object(a, "process_identity", lambda pid: {"identity": "b" * 36 + ":2", "uid": 1000}), \
+             self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
             adapter.recover_live(RELEASE, fence)
         self.assertTrue(lock.exists())
 
