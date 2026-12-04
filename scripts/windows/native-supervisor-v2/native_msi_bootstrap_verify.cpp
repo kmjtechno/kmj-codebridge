@@ -226,6 +226,10 @@ bool no_other_effects(MSIHANDLE database) {
 }
 }  // namespace
 
+std::wstring fixed_native_activation_msi_path() {
+  return fixed_msi_path();
+}
+
 bool verify_native_bootstrap_msi_database(MSIHANDLE database) noexcept {
   try {
     if(!database)return false;
