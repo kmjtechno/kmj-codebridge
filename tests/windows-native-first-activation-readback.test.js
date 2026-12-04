@@ -10,7 +10,10 @@ const fail = /WINDOWS_NATIVE_ACTIVATION_OWNER_PREFLIGHT_BLOCKED/;
 
 test("exact native owner TokenUser and MSI inspector outputs admitted as read-only", () => {
   assert.equal(exactNativeActivationReadback(owner, "", 0, "owner"), true);
-  assert.equal(exactNativeActivationReadback(database, "", 0, "database"), true);
+  assert.equal(
+    exactNativeActivationReadback(database, "", 0, "database"),
+    true,
+  );
 });
 
 test("reject forged, mixed, truncated, errored or claimed LIVE native evidence", () => {
@@ -20,7 +23,12 @@ test("reject forged, mixed, truncated, errored or claimed LIVE native evidence",
       [valid, "", 1, kind],
       [valid, "warning", 0, kind],
       [valid + "ACTIVATION_VERIFIED=YES\n", "", 0, kind],
-      [valid.replace("ACTIVATION_VERIFIED=NO", "ACTIVATION_VERIFIED=YES"), "", 0, kind],
+      [
+        valid.replace("ACTIVATION_VERIFIED=NO", "ACTIVATION_VERIFIED=YES"),
+        "",
+        0,
+        kind,
+      ],
       [valid.slice(0, -1), "", 0, kind],
       [valid + "\n", "", 0, kind],
       [valid, "", 0, "unknown"],
@@ -28,6 +36,12 @@ test("reject forged, mixed, truncated, errored or claimed LIVE native evidence",
       assert.throws(() => exactNativeActivationReadback(...tuple), fail);
     }
   }
-  assert.throws(() => exactNativeActivationReadback(owner, "", 0, "database"), fail);
-  assert.throws(() => exactNativeActivationReadback(database, "", 0, "owner"), fail);
+  assert.throws(
+    () => exactNativeActivationReadback(owner, "", 0, "database"),
+    fail,
+  );
+  assert.throws(
+    () => exactNativeActivationReadback(database, "", 0, "owner"),
+    fail,
+  );
 });
