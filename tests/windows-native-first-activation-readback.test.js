@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { exactNativeActivationReadback } from "../scripts/windows/inspect-native-first-activation.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  exactNativeActivationReadback,
+  readFixedNativeActivationBytes,
+} from "../scripts/windows/inspect-native-first-activation.mjs";
 
 const owner =
   "SUPERVISOR_V2_ACTIVATION_OWNER_TOKEN=VERIFIED\nACTIVATION_VERIFIED=NO\n";
@@ -13,6 +19,63 @@ const native =
   "ACTIVATION_VERIFIED=NO\n" +
   "AGENT_HEALTH_VERIFIED=NO\n";
 const fail = /WINDOWS_NATIVE_ACTIVATION_OWNER_PREFLIGHT_BLOCKED/;
+
+
+test("activation grant read uses one held inode and rejects noncanonical file custody", (t) => {
+  const staging = fs.mkdtempSync(
+    path.join(os.tmpdir(), "kmj-native-activation-bytes-"),
+  );
+  t.after(() => fs.rmSync(staging, { recursive: true, force: true }));
+  const grant = path.join(staging, "activation-grant.json");
+  fs.writeFileSync(grant, '{"schema":1}', "ascii");
+  assert.equal(
+    readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
+    '{"schema":1}',
+  );
+  for (const name of ["../../secret", "foo.json", "first-start.msi"]) {
+    assert.throws(() => readFixedNativeActivationBytes(staging, name, 2048), fail);
+  }
+  for (const max of [0, 4097, -1, 0.5]) {
+    assert.throws(
+      () => readFixedNativeActivationBytes(staging, "activation-grant.json", max),
+      fail,
+    );
+  }
+  fs.writeFileSync(grant, Buffer.from([0x41, 0x80, 0x42]));
+  assert.throws(
+    () => readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
+    fail,
+  );
+  fs.writeFileSync(grant, "x".repeat(2049));
+  assert.throws(
+    () => readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
+    fail,
+  );
+  fs.writeFileSync(grant, '{"schema":1}', "ascii");
+  const alias = path.join(staging, "other-hardlink.json");
+  try {
+    fs.linkSync(grant, alias);
+    assert.throws(
+      () => readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
+      fail,
+    );
+    fs.unlinkSync(alias);
+  } catch (error) {
+    if (!["EPERM", "EACCES", "ENOTSUP"].includes(error?.code)) throw error;
+  }
+  const copy = path.join(staging, "grant-target.json");
+  fs.writeFileSync(copy, '{"schema":1}', "ascii");
+  fs.unlinkSync(grant);
+  try {
+    fs.symlinkSync(copy, grant, "file");
+    assert.throws(
+      () => readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
+      fail,
+    );
+  } catch (error) {
+    if (!["EPERM", "EACCES", "ENOTSUP"].includes(error?.code)) throw error;
+  }
+});
 
 test("native source-matched signed grant, protected journal and MSI receipt is read-only", () => {
   assert.equal(
