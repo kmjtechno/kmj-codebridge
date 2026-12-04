@@ -162,7 +162,7 @@ NativeImageReadback observe_native_supervisor_scm_image(
         reinterpret_cast<TOKEN_USER*>(user_data.data())->User.Sid,
         system_sid)!=FALSE;
 
-    constexpr wchar_t account[]=L"NT SERVICE\\\\KMJ-CodeBridge-SupervisorV2";
+    constexpr wchar_t account[]=L"NT SERVICE\\KMJ-CodeBridge-SupervisorV2";
     DWORD sid_size=0,domain_size=0;
     SID_NAME_USE sid_type{};
     LookupAccountNameW(nullptr,account,nullptr,&sid_size,nullptr,
