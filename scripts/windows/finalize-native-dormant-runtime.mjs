@@ -17,7 +17,7 @@ export function fixedDormantFinalizeWorkspace(programFiles) {
   if (
     typeof programFiles !== "string" ||
     !path.win32.isAbsolute(programFiles) ||
-    !/^[A-Za-z]:\\\\/.test(programFiles) ||
+    !/^[A-Za-z]:\\/.test(programFiles) ||
     path.win32.resolve(programFiles) !== programFiles ||
     !programFiles.endsWith("Program Files")
   )
