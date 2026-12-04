@@ -22,7 +22,12 @@ function reject() {
 
 // The genesis row is an installed dormant identity, not live health.
 // A pending, rolled-back or subsequently updated journal is not eligible.
-export function admitDormantRuntimeIdentity(snapshot, expectedSha, input, evidence) {
+export function admitDormantRuntimeIdentity(
+  snapshot,
+  expectedSha,
+  input,
+  evidence,
+) {
   const row = snapshot?.row;
   const identity = row?.nativeBootstrap;
   if (
@@ -52,7 +57,11 @@ export function admitDormantRuntimeIdentity(snapshot, expectedSha, input, eviden
 // its owner admission. This repairs the missing first-install runtime marker
 // without creating or modifying a journal, reinstallation, service startup,
 // or claiming that an owner grant alone authorizes process activation.
-export async function finalizeWindowsDormantRuntime(privateRoot, input, expectedSha) {
+export async function finalizeWindowsDormantRuntime(
+  privateRoot,
+  input,
+  expectedSha,
+) {
   if (
     process.platform !== "win32" ||
     process.arch !== "x64" ||
@@ -150,7 +159,12 @@ export async function finalizeWindowsDormantRuntime(privateRoot, input, expected
     }
     // Existing markers are never overwritten; exact signed tree and marker
     // contents must pass the same verifier even on an idempotent resume.
-    const source = verifyWindowsFinalizedSource(archive, manifest, stage, initial);
+    const source = verifyWindowsFinalizedSource(
+      archive,
+      manifest,
+      stage,
+      initial,
+    );
     const dependencies = verifyWindowsInstalledDependencyContent(
       archive,
       manifest,
