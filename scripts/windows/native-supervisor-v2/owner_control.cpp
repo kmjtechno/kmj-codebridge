@@ -8,6 +8,7 @@
 #include "native_service_install.hpp"
 #include "native_update_directory_lock.hpp"
 #include "native_owner_provision_input.hpp"
+#include "native_msi_bootstrap_verify.hpp"
 
 namespace {
 using namespace kmj::supervisor;
@@ -149,6 +150,16 @@ int provision_dormant(int argc,wchar_t** argv,bool stage_grant) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  // Exact fixed read-only Windows Installer database check. This does NOT
+  // start SCM, authorize a package or permit an arbitrary MSI path.
+  if(argc==2 && std::wstring_view(argv[1])==L"inspect-bootstrap") {
+    if(!is_elevated_owner())return blocked("ELEVATED_LOCAL_OWNER_REQUIRED");
+    if(!observe_fixed_native_activation_msi())
+      return blocked("SIGNED_NATIVE_BOOTSTRAP_MSI_TABLES_UNVERIFIED");
+    std::cout<<"SUPERVISOR_V2_FIXED_MSI_TABLES=VERIFIED\n"
+             <<"ACTIVATION_VERIFIED=NO\n";
+    return 0;
+  }
   if(argc>=2 && std::wstring_view(argv[1])==L"provision-first-with-grant")
     return provision_first_dormant(argc,argv);
   if(argc>=2 && std::wstring_view(argv[1])==L"provision-dormant")
