@@ -81,7 +81,9 @@ bool read_text(MSIHANDLE record,UINT field,std::wstring& out) {
 int bounded_table_count(MSIHANDLE database,std::wstring_view name,int maximum) {
   const std::wstring table(name);
   const auto state=MsiDatabaseIsTablePersistentW(database,table.c_str());
-  if(state==MSICONDITION_FALSE)return 0;
+  // Windows Installer returns NONE for an absent table; FALSE means a
+  // temporary table, which is never valid in this committed MSI package.
+  if(state==MSICONDITION_NONE)return 0;
   if(state!=MSICONDITION_TRUE)return -1;
   const auto statement=L"SELECT * FROM `"+table+L"`";
   MSIHANDLE raw=0;
