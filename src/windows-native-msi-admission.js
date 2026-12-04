@@ -1,22 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import {
-  verifyRetainedNativeFirstInstallEvidence,
-} from "./windows-native-first-install-offline-stage.js";
-import {
-  verifyWindowsNativeActivationGrant,
-} from "./windows-native-activation-grant.js";
+import { verifyRetainedNativeFirstInstallEvidence } from "./windows-native-first-install-offline-stage.js";
+import { verifyWindowsNativeActivationGrant } from "./windows-native-activation-grant.js";
 import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
-import {
-  observeRetainedWindowsNativePair,
-} from "./windows-native-pair-stage.js";
-import {
-  verifyDormantInstalledPairBytes,
-} from "./windows-dormant-installed-binaries.js";
-import {
-  inspectWindowsNativeWorkspace,
-} from "./windows-native-journal-flush.js";
+import { observeRetainedWindowsNativePair } from "./windows-native-pair-stage.js";
+import { verifyDormantInstalledPairBytes } from "./windows-dormant-installed-binaries.js";
+import { inspectWindowsNativeWorkspace } from "./windows-native-journal-flush.js";
 import {
   assertWindowsUpdateLockHeld,
   withWindowsUpdateLock,
@@ -26,7 +16,11 @@ function reject() {
   throw new Error("WINDOWS_NATIVE_ACTIVATION_PACKAGE_UNVERIFIED");
 }
 
-export function verifyNativeFirstActivationIdentity(snapshot, original, ownerSid) {
+export function verifyNativeFirstActivationIdentity(
+  snapshot,
+  original,
+  ownerSid,
+) {
   const row = snapshot?.row;
   const initial = row?.nativeBootstrap;
   if (
@@ -45,7 +39,8 @@ export function verifyNativeFirstActivationIdentity(snapshot, original, ownerSid
     row.active?.nativePairManifestSha256 !== initial.nativePairManifestSha256 ||
     row.device !== original?.device ||
     row.project !== original?.project
-  ) reject();
+  )
+    reject();
   return {
     sequence: initial.sequence,
     revision: initial.revision,
@@ -58,30 +53,52 @@ export function verifyNativeFirstActivationIdentity(snapshot, original, ownerSid
 }
 
 function readFixedFile(root, basename, maxBytes) {
-  const location = path.join(root, "downloads", "native-service-activation", basename);
+  const location = path.join(
+    root,
+    "downloads",
+    "native-service-activation",
+    basename,
+  );
   const parent = path.dirname(location);
   for (const p of [path.join(root, "downloads"), parent]) {
     const st = fs.lstatSync(p);
-    if (!st.isDirectory() || st.isSymbolicLink() ||
-        fs.realpathSync.native(p).toLowerCase() !== p.toLowerCase())
+    if (
+      !st.isDirectory() ||
+      st.isSymbolicLink() ||
+      fs.realpathSync.native(p).toLowerCase() !== p.toLowerCase()
+    )
       reject();
   }
   const before = fs.lstatSync(location, { bigint: true });
-  if (!before.isFile() || before.isSymbolicLink() ||
-      before.nlink !== 1n || before.size < 1n ||
-      before.size > BigInt(maxBytes)) reject();
+  if (
+    !before.isFile() ||
+    before.isSymbolicLink() ||
+    before.nlink !== 1n ||
+    before.size < 1n ||
+    before.size > BigInt(maxBytes)
+  )
+    reject();
   const fd = fs.openSync(location, "r");
   try {
     const unchanged = () => {
       const actual = fs.fstatSync(fd, { bigint: true });
       const named = fs.lstatSync(location, { bigint: true });
-      return actual.isFile() && named.isFile() &&
-        actual.nlink === 1n && named.nlink === 1n &&
-        actual.dev === before.dev && actual.ino === before.ino &&
-        named.dev === before.dev && named.ino === before.ino &&
-        actual.size === before.size && named.size === before.size &&
-        actual.mtimeNs === before.mtimeNs && named.mtimeNs === before.mtimeNs &&
-        actual.ctimeNs === before.ctimeNs && named.ctimeNs === before.ctimeNs;
+      return (
+        actual.isFile() &&
+        named.isFile() &&
+        actual.nlink === 1n &&
+        named.nlink === 1n &&
+        actual.dev === before.dev &&
+        actual.ino === before.ino &&
+        named.dev === before.dev &&
+        named.ino === before.ino &&
+        actual.size === before.size &&
+        named.size === before.size &&
+        actual.mtimeNs === before.mtimeNs &&
+        named.mtimeNs === before.mtimeNs &&
+        actual.ctimeNs === before.ctimeNs &&
+        named.ctimeNs === before.ctimeNs
+      );
     };
     if (!unchanged()) reject();
     const bytes = Buffer.alloc(Number(before.size));
@@ -102,16 +119,20 @@ function readFixedFile(root, basename, maxBytes) {
 // separately reviewed fixed MSI database table audit. No service start,
 // DACL change, auto-start, update, rollback or journal writes happen here.
 export async function inspectWindowsNativeFirstActivation(
-  privateRoot, firstInstallBundle, now,
+  privateRoot,
+  firstInstallBundle,
+  now,
 ) {
   if (
     process.platform !== "win32" ||
     process.arch !== "x64" ||
     process.versions.node.split(".")[0] !== "24"
-  ) reject();
+  )
+    reject();
   inspectWindowsNativeWorkspace(privateRoot);
   const originalVerification = verifyRetainedNativeFirstInstallEvidence(
-    firstInstallBundle, now,
+    firstInstallBundle,
+    now,
   );
   const original = {
     ...originalVerification,
@@ -123,7 +144,9 @@ export async function inspectWindowsNativeFirstActivation(
     assertWindowsUpdateLockHeld(privateRoot, capability);
     const before = readWindowsUpdateJournalFile(privateRoot);
     const identity = verifyNativeFirstActivationIdentity(
-      before, original, ownerSid,
+      before,
+      original,
+      ownerSid,
     );
     const retained = observeRetainedWindowsNativePair(
       privateRoot,
@@ -132,13 +155,17 @@ export async function inspectWindowsNativeFirstActivation(
       firstInstallBundle.trustedPublicKeyPem,
     );
     const nativeFiles = verifyDormantInstalledPairBytes(
-      privateRoot, retained.artifacts,
+      privateRoot,
+      retained.artifacts,
     );
     if (nativeFiles.installedNativePairBytesVerified !== true) reject();
     const msi = readFixedFile(privateRoot, "first-start.msi", 32 * 1024 * 1024);
     const raw = readFixedFile(privateRoot, "activation-grant.json", 4096);
-    const signature = readFixedFile(privateRoot, "activation-grant.sig", 128)
-      .toString("ascii");
+    const signature = readFixedFile(
+      privateRoot,
+      "activation-grant.sig",
+      128,
+    ).toString("ascii");
     const verified = verifyWindowsNativeActivationGrant(
       raw,
       signature,
@@ -152,8 +179,8 @@ export async function inspectWindowsNativeFirstActivation(
     );
     assertWindowsUpdateLockHeld(privateRoot, capability);
     const after = readWindowsUpdateJournalFile(privateRoot);
-    if (after.sha256 !== before.sha256 ||
-        after.records !== before.records) reject();
+    if (after.sha256 !== before.sha256 || after.records !== before.records)
+      reject();
     return {
       ...identity,
       eliteSignatureVerified: verified.eliteSignatureVerified,
