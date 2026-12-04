@@ -33,8 +33,10 @@ const grant = () => ({
 test("activation proposal has one exact signed purpose and ordered UTF8", () => {
   const raw = prepareWindowsNativeActivationGrant(grant());
   assert.equal(raw.toString("utf8"), JSON.stringify(grant()));
-  assert.equal(JSON.parse(raw.toString("utf8")).purpose,
-    "native-scm-activation-installer-v1");
+  assert.equal(
+    JSON.parse(raw.toString("utf8")).purpose,
+    "native-scm-activation-installer-v1",
+  );
   assert.throws(
     () => prepareWindowsNativeActivationGrant({ ...grant(), extra: "bypass" }),
     /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/,
@@ -43,23 +45,47 @@ test("activation proposal has one exact signed purpose and ordered UTF8", () => 
 
 test("refuse stale, oversized, dangerous or cross-device activation intent", () => {
   const mutate = [
-    (g) => { g.purpose = "native-owner-enrollment-v1"; },
-    (g) => { g.keyId = "attacker"; },
-    (g) => { g.device = "../d1"; },
-    (g) => { g.revision = "A".repeat(40); },
-    (g) => { g.journalSha256 = "0"; },
-    (g) => { g.nativePairManifestSha256 = "0"; },
-    (g) => { g.msiSha256 = "0"; },
-    (g) => { g.msiBytes = 1; },
-    (g) => { g.expiresAt = now + 4000; },
-    (g) => { g.ownerSid = "S-1-5-18"; },
-    (g) => { g.sequence = 0; },
+    (g) => {
+      g.purpose = "native-owner-enrollment-v1";
+    },
+    (g) => {
+      g.keyId = "attacker";
+    },
+    (g) => {
+      g.device = "../d1";
+    },
+    (g) => {
+      g.revision = "A".repeat(40);
+    },
+    (g) => {
+      g.journalSha256 = "0";
+    },
+    (g) => {
+      g.nativePairManifestSha256 = "0";
+    },
+    (g) => {
+      g.msiSha256 = "0";
+    },
+    (g) => {
+      g.msiBytes = 1;
+    },
+    (g) => {
+      g.expiresAt = now + 4000;
+    },
+    (g) => {
+      g.ownerSid = "S-1-5-18";
+    },
+    (g) => {
+      g.sequence = 0;
+    },
   ];
   for (const f of mutate) {
     const g = grant();
     f(g);
-    assert.throws(() => prepareWindowsNativeActivationGrant(g),
-      /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/);
+    assert.throws(
+      () => prepareWindowsNativeActivationGrant(g),
+      /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/,
+    );
   }
 });
 
@@ -73,36 +99,51 @@ test("signed activation rejects owner-signed or attacker-signed substitutes", ()
     { ...scope, journalSha256: "e".repeat(64) },
     { ...scope, ownerSid: "S-1-5-21-1-2-3-1001" },
   ]) {
-    assert.throws(() =>
-      verifyWindowsNativeActivationGrant(raw, forged, pem, expected, now),
-    /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/);
+    assert.throws(
+      () => verifyWindowsNativeActivationGrant(raw, forged, pem, expected, now),
+      /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/,
+    );
   }
-  assert.throws(() =>
-    verifyWindowsNativeActivationGrant(raw, forged, pem, scope, now + 200),
-  /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/);
-  assert.throws(() =>
-    verifyWindowsNativeActivationGrant(raw, forged, pem, scope, now - 200),
-  /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/);
-  assert.throws(() =>
-    verifyWindowsNativeActivationGrant(
-      Buffer.concat([raw, Buffer.from("\n")]), forged, pem, scope, now,
-    ), /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/);
+  assert.throws(
+    () =>
+      verifyWindowsNativeActivationGrant(raw, forged, pem, scope, now + 200),
+    /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/,
+  );
+  assert.throws(
+    () =>
+      verifyWindowsNativeActivationGrant(raw, forged, pem, scope, now - 200),
+    /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/,
+  );
+  assert.throws(
+    () =>
+      verifyWindowsNativeActivationGrant(
+        Buffer.concat([raw, Buffer.from("\n")]),
+        forged,
+        pem,
+        scope,
+        now,
+      ),
+    /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/,
+  );
 });
 
 test("MSI bootstrap source starts one fixed preinstalled service only", () => {
-  const file = fileURLToPath(new URL(
-    "../scripts/windows/native-supervisor-v2/first-activation-bootstrap.wxs",
-    import.meta.url,
-  ));
+  const file = fileURLToPath(
+    new URL(
+      "../scripts/windows/native-supervisor-v2/first-activation-bootstrap.wxs",
+      import.meta.url,
+    ),
+  );
   const xml = fs.readFileSync(file, "utf8");
-  assert.match(xml, /<ServiceControl\s+[\s\S]*?Name="KMJ-CodeBridge-SupervisorV2"/);
+  assert.match(
+    xml,
+    /<ServiceControl\s+[\s\S]*?Name="KMJ-CodeBridge-SupervisorV2"/,
+  );
   assert.match(xml, /Start="install"/);
   assert.match(xml, /Scope="perMachine"/);
   assert.doesNotMatch(xml, /<ServiceInstall\b/);
   assert.doesNotMatch(xml, /<CustomAction\b/);
   assert.doesNotMatch(xml, /\b(?:Stop|Remove)="(?:install|uninstall|both)"/);
-  assert.equal(
-    (xml.match(/<ServiceControl\b/g) ?? []).length, 1,
-  );
+  assert.equal((xml.match(/<ServiceControl\b/g) ?? []).length, 1);
   assert.equal(path.extname(file), ".wxs");
 });
