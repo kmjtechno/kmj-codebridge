@@ -27,6 +27,13 @@ int main() {
       L"C:\\KMJ\\ kmj-supervisor-v2.exe",
     })
       require(!valid_expected_native_image_path(invalid));
+    // Service account is LocalSystem; NT SERVICE is an enabled group SID.
+    // Neither component is interchangeable or sufficient by itself.
+    require(native_local_system_service_token_gate(true,true,true,true));
+    for(int mask=0;mask<15;++mask) {
+      require(!native_local_system_service_token_gate(
+          (mask&1)!=0,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0));
+    }
     // Only exact SCM RUNNING + nonzero PID + read-only image path correlation
     // may deliver a manual update tick. None of these grants signed install.
     constexpr NativeImageReadback correlated{
