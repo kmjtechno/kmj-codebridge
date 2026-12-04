@@ -156,6 +156,10 @@ if(WIN32)
     COMMAND ${CMAKE_COMMAND} -DENTRY_EXE=$<TARGET_FILE:kmj-supervisor-v2>
     -P ${CMAKE_CURRENT_SOURCE_DIR}/native_service_entry_test.cmake)
   set_tests_properties(native_service_rejects_interactive PROPERTIES TIMEOUT 20)
+  add_test(NAME native_activation_rejects_wrong_owner_token
+    COMMAND ${CMAKE_COMMAND} -DENTRY_EXE=$<TARGET_FILE:kmj-supervisorctl>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/native_activation_owner_token_negative_test.cmake)
+  set_tests_properties(native_activation_rejects_wrong_owner_token PROPERTIES TIMEOUT 20)
 endif()
 
 if(WIN32)
