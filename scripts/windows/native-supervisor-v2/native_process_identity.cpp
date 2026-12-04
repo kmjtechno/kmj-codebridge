@@ -75,7 +75,8 @@ bool valid_expected_native_image_path(std::wstring_view path) noexcept {
 }
 
 NativeImageReadback observe_native_supervisor_scm_image(
-    std::wstring_view expected_image) noexcept {
+    std::wstring_view expected_image,
+    NativeScmIdentityPurpose purpose) noexcept {
   try {
     if (!valid_expected_native_image_path(expected_image))
       return {NativeImageObservation::invalid_expected_path, 0};
@@ -112,9 +113,10 @@ NativeImageReadback observe_native_supervisor_scm_image(
     SERVICE_STATUS_PROCESS before{}, after{};
     if (!read_status(service.get(), before))
       return {NativeImageObservation::unavailable, 0};
-    if (before.dwCurrentState != SERVICE_RUNNING ||
-        before.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
-        before.dwProcessId <= 4)
+    if (!native_scm_identity_state_gate(
+            before.dwCurrentState, before.dwProcessId,
+            GetCurrentProcessId(), purpose) ||
+        before.dwServiceType != SERVICE_WIN32_OWN_PROCESS)
       return {NativeImageObservation::not_running, 0};
     WinHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE, FALSE,
                                   before.dwProcessId));
@@ -216,7 +218,9 @@ NativeImageReadback observe_native_supervisor_scm_image(
     if (!same_path(std::wstring_view(actual.data(), actual_size), expected_image))
       return {NativeImageObservation::path_mismatch, 0};
     if (!read_status(service.get(), after) ||
-        after.dwCurrentState != SERVICE_RUNNING ||
+        !native_scm_identity_state_gate(
+            after.dwCurrentState, after.dwProcessId,
+            GetCurrentProcessId(), purpose) ||
         after.dwProcessId != before.dwProcessId ||
         after.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
         WaitForSingleObject(process.get(),0)!=WAIT_TIMEOUT)
