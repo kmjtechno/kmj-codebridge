@@ -9,13 +9,15 @@ const ELITE_KEY_FINGERPRINT =
 const SCOPE = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA40 = /^[a-f0-9]{40}$/;
 const SHA64 = /^[a-f0-9]{64}$/;
-const OWNER = /^S-1-(?:5-21|12-1)-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})$/;
+const OWNER =
+  /^S-1-(?:5-21|12-1)-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})$/;
 function canonicalOwnerSid(value) {
-  if (typeof value !== "string" || value.length > 184 ||
-      !OWNER.test(value)) return false;
-  return value.split("-").slice(4).every(
-    (part) => Number(part) <= 0xffffffff,
-  );
+  if (typeof value !== "string" || value.length > 184 || !OWNER.test(value))
+    return false;
+  return value
+    .split("-")
+    .slice(4)
+    .every((part) => Number(part) <= 0xffffffff);
 }
 const FIELDS = Object.freeze([
   "schema",
