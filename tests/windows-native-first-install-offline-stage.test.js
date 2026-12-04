@@ -37,7 +37,11 @@ test("offline first install cannot stage an unsigned package", async () => {
 });
 
 test("retained bootstrap refuses invalid, unsigned and future-dated signed history", () => {
-  for (const input of [null, {}, { ownerEvidence: { rawGrant: Buffer.from("{}") } }]) {
+  for (const input of [
+    null,
+    {},
+    { ownerEvidence: { rawGrant: Buffer.from("{}") } },
+  ]) {
     assert.throws(
       () => verifyRetainedNativeFirstInstallEvidence(input, 1796290000),
       /WINDOWS_NATIVE_FIRST_STAGE_UNVERIFIED/,
