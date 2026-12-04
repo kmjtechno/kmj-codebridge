@@ -149,6 +149,9 @@ test("SDK-only MSI builder starts exactly the fixed preinstalled service", () =>
     /KMJNativeSupervisorStartOnly','KMJ-CodeBridge-SupervisorV2',1,1,'KMJNativeActivationAnchor'/,
   );
   assert.match(code, /GITHUB_ACTIONS/);
-  assert.doesNotMatch(code, /MsiInstallProduct|MsiConfigureProduct|StartServiceW|CreateServiceW/);
+  assert.doesNotMatch(
+    code,
+    /MsiInstallProduct|MsiConfigureProduct|StartServiceW|CreateServiceW/,
+  );
   assert.equal(path.extname(file), ".cpp");
 });
