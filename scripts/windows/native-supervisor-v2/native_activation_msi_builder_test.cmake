@@ -7,8 +7,9 @@ if(NOT DEFINED WORK_DIR OR NOT IS_DIRECTORY "${WORK_DIR}")
   message(FATAL_ERROR "NATIVE_ACTIVATION_MSI_WORKDIR_MISSING")
 endif()
 set(ENV{GITHUB_ACTIONS} "true")
-set(ENV{RUNNER_TEMP} "${WORK_DIR}")
-set(output "${WORK_DIR}/kmj-native-v2-first-start-unsigned-review.msi")
+file(TO_NATIVE_PATH "${WORK_DIR}" win_root)
+set(ENV{RUNNER_TEMP} "${win_root}")
+set(output "${win_root}\\kmj-native-v2-first-start-unsigned-review.msi")
 # Existing output is an error: do not delete/rewrite a previous signed or
 # partially produced artifact. Disposable CI build dirs must be fresh.
 if(EXISTS "${output}")
