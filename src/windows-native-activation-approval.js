@@ -3,9 +3,15 @@ import { prepareWindowsNativeActivationGrant } from "./windows-native-activation
 
 const CONSENT = "OWNER_APPROVES_EXACT_NATIVE_V2_ACTIVATION";
 const FIELDS = [
-  "schema", "consent", "grantSha256", "msiSha256",
-  "journalSha256", "nativePairManifestSha256", "ownerSid",
-  "sequence", "revision",
+  "schema",
+  "consent",
+  "grantSha256",
+  "msiSha256",
+  "journalSha256",
+  "nativePairManifestSha256",
+  "ownerSid",
+  "sequence",
+  "revision",
 ];
 
 function reject() {
@@ -18,7 +24,10 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 // The root-side issuer independently verifies every source file ownership and
 // mode, the installed review pin, current host and non-root signer identity.
 export function verifyExactNativeActivationApproval(
-  approvalRaw, grantRaw, msiBytes, now,
+  approvalRaw,
+  grantRaw,
+  msiBytes,
+  now,
 ) {
   if (
     !Buffer.isBuffer(approvalRaw) ||
@@ -32,17 +41,20 @@ export function verifyExactNativeActivationApproval(
     msiBytes.length > 32 * 1024 * 1024 ||
     !Number.isSafeInteger(now) ||
     now < 1
-  ) reject();
+  )
+    reject();
   let approval, grant;
   try {
     approval = JSON.parse(approvalRaw.toString("utf8"));
     grant = JSON.parse(grantRaw.toString("utf8"));
-    if (!prepareWindowsNativeActivationGrant(grant).equals(grantRaw))
-      reject();
-  } catch { reject(); }
+    if (!prepareWindowsNativeActivationGrant(grant).equals(grantRaw)) reject();
+  } catch {
+    reject();
+  }
 
   if (
-    !approval || typeof approval !== "object" ||
+    !approval ||
+    typeof approval !== "object" ||
     Array.isArray(approval) ||
     Object.keys(approval).length !== FIELDS.length ||
     FIELDS.some((key) => !Object.hasOwn(approval, key)) ||
@@ -59,7 +71,8 @@ export function verifyExactNativeActivationApproval(
     now < grant.issuedAt ||
     now >= grant.expiresAt ||
     !Buffer.from(JSON.stringify(approval), "utf8").equals(approvalRaw)
-  ) reject();
+  )
+    reject();
   return {
     ownerApprovedExactGrantAndMsi: true,
     grantSha256: approval.grantSha256,
