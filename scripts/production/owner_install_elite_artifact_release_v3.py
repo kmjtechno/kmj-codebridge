@@ -73,6 +73,18 @@ LEGACY_PINS = {
     "scripts/production/owner_elite_auto_release.py": "381fd1563b93069b72bfd12fc3c8898849599160d327ba53fc90f218ad861086",
     "scripts/production/owner_elite_release.py": "4e82dadcc9ecb25a3cbf22f748d072735c49e381e876ce4d8e01a548c8e25c06"
 }
+# Historical helpers on protected-main ancestry. Their bytes are migration
+# inputs only; the installer never imports or executes these older versions.
+LEGACY_COMPATIBLE_PINS = {
+    # a2d811f07306cb8574cd0e33e7302fa96792f99c
+    "scripts/production/owner_elite_auto_release.py": (
+        "59837def9910937b85790834d22c0f202d13278b59658d32a39ebce29d46d66b",
+    ),
+    # a97fa7128972d3728c0134a51447fa2973ed4f75
+    "scripts/production/owner_elite_release.py": (
+        "e11e9d463d432bb0f2fbbc5b0eededbfb554e0f71653dad8d005c3d16f3aafd3",
+    ),
+}
 SERVICE_UNIT = f"""[Unit]
 Description=CodeBridge automatic signed artifact release with verified drain and rollback
 After=network-online.target
@@ -343,7 +355,8 @@ def migration_plan(host, blobs):
         host.root_parents(file)
         old = host.regular_bytes(file, 1048576)
         new = blobs[source]
-        need(sha(old) in (LEGACY_PINS.get(source), sha(new)), "V3_UNKNOWN_LEGACY_SOURCE")
+        allowed = (LEGACY_PINS.get(source), *LEGACY_COMPATIBLE_PINS.get(source, ()), sha(new))
+        need(sha(old) in allowed, "V3_UNKNOWN_LEGACY_SOURCE")
         if old != new:
             changes.append((file, old, new))
     return changes

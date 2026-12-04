@@ -67,6 +67,37 @@ class ArtifactInstallerTransactionTests(unittest.TestCase):
         installer.replace_known(self.host, self.target, self.old, self.new,
                                 self.migrated, self.created)
 
+    def test_exact_compatible_legacy_source_is_planned_without_mutation(self):
+        source = "scripts/production/owner_elite_release.py"
+        with mock.patch.object(installer, "LEGACY_FILES", {str(self.target): source}), \
+             mock.patch.object(installer, "LEGACY_PINS", {source: "f" * 64}), \
+             mock.patch.object(installer, "LEGACY_COMPATIBLE_PINS", {source: (installer.sha(self.old),)}):
+            plan = installer.migration_plan(self.host, {source: self.new})
+        self.assertEqual(plan, [(self.target, self.old, self.new)])
+        self.assertEqual(self.target.read_bytes(), self.old)
+        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o755)
+
+    def test_compatible_digest_cannot_authorize_another_legacy_path(self):
+        source = "scripts/production/owner_elite_release.py"
+        other = "scripts/production/owner_elite_auto_release.py"
+        with mock.patch.object(installer, "LEGACY_FILES", {str(self.target): source}), \
+             mock.patch.object(installer, "LEGACY_PINS", {source: "f" * 64}), \
+             mock.patch.object(installer, "LEGACY_COMPATIBLE_PINS", {other: (installer.sha(self.old),)}):
+            with self.assertRaisesRegex(installer.Blocked, "V3_UNKNOWN_LEGACY_SOURCE"):
+                installer.migration_plan(self.host, {source: self.new})
+        self.assertEqual(self.target.read_bytes(), self.old)
+
+    def test_modified_compatible_source_is_refused_without_replacement(self):
+        source = "scripts/production/owner_elite_release.py"
+        modified = self.old + b"independent owner modification\n"
+        self.target.write_bytes(modified)
+        with mock.patch.object(installer, "LEGACY_FILES", {str(self.target): source}), \
+             mock.patch.object(installer, "LEGACY_PINS", {source: "f" * 64}), \
+             mock.patch.object(installer, "LEGACY_COMPATIBLE_PINS", {source: (installer.sha(self.old),)}):
+            with self.assertRaisesRegex(installer.Blocked, "V3_UNKNOWN_LEGACY_SOURCE"):
+                installer.migration_plan(self.host, {source: self.new})
+        self.assertEqual(self.target.read_bytes(), modified)
+
     def rollback(self):
         installer.rollback_installation(self.host, self.migrated, self.created)
 
