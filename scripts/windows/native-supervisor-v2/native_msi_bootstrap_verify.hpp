@@ -14,7 +14,11 @@ constexpr bool native_bootstrap_start_policy(
 } // namespace kmj::supervisor
 
 #ifdef _WIN32
+#include <msi.h>
 namespace kmj::supervisor {
+// Read-only inspection of an already-open MSI database handle. No path, MSI
+// launch, owner enrollment, signing or privileged SCM operation.
+bool verify_native_bootstrap_msi_database(MSIHANDLE database) noexcept;
 
 // Read-only, fixed-path review of the MSI database behind the installer
 // authority. This is NOT an activation, MSI signature or owner TokenUser
