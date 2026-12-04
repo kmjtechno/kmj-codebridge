@@ -35,6 +35,71 @@ export function exactNativeActivationReadback(stdout, stderr, status, kind) {
   return true;
 }
 
+// Read the actual held file descriptor, not the pathname a second time.
+// This pure, bounded helper grants no signing, launch or SCM capability.
+// The native executable independently re-admits the exact Elite signature
+// and protected journal under its own machine transaction lock.
+export function readFixedNativeActivationBytes(staging, name, maximum) {
+  if (
+    typeof staging !== "string" ||
+    !["activation-grant.json", "activation-grant.sig"].includes(name) ||
+    !Number.isSafeInteger(maximum) ||
+    maximum < 1 ||
+    maximum > 4096
+  )
+    reject();
+  const folder = fs.lstatSync(staging);
+  if (!folder.isDirectory() || folder.isSymbolicLink()) reject();
+  const filename = path.join(staging, name);
+  const before = fs.lstatSync(filename, { bigint: true });
+  if (
+    !before.isFile() ||
+    before.isSymbolicLink() ||
+    before.nlink !== 1n ||
+    before.size < 1n ||
+    before.size > BigInt(maximum)
+  )
+    reject();
+  const fd = fs.openSync(
+    filename,
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const unchanged = () => {
+      const held = fs.fstatSync(fd, { bigint: true });
+      const named = fs.lstatSync(filename, { bigint: true });
+      return (
+        held.isFile() &&
+        named.isFile() &&
+        !named.isSymbolicLink() &&
+        held.nlink === 1n &&
+        named.nlink === 1n &&
+        held.dev === before.dev &&
+        held.ino === before.ino &&
+        named.dev === before.dev &&
+        named.ino === before.ino &&
+        held.size === before.size &&
+        named.size === before.size &&
+        held.mtimeNs === before.mtimeNs &&
+        named.mtimeNs === before.mtimeNs &&
+        held.ctimeNs === before.ctimeNs &&
+        named.ctimeNs === before.ctimeNs
+      );
+    };
+    if (!unchanged()) reject();
+    const bytes = Buffer.alloc(Number(before.size));
+    for (let offset = 0; offset < bytes.length; ) {
+      const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (count < 1) reject();
+      offset += count;
+    }
+    if (!unchanged() || bytes.some((byte) => byte > 127)) reject();
+    return bytes.toString("ascii");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function invokeSignedControl(exe, args, kind, stdinBytes) {
   const result = spawnSync(exe, args, {
     windowsHide: true,
@@ -91,31 +156,16 @@ export async function inspectOwnerActivation() {
   // interactive TokenUser and a fixed MSI table allowlist, without mutation.
   const exe = path.join(path.dirname(root), "KMJ", "kmj-supervisorctl.exe");
   const staging = path.join(root, "downloads", "native-service-activation");
-  const readFixed = (name, maximum) => {
-    const filename = path.join(staging, name);
-    const before = fs.lstatSync(filename, { bigint: true });
-    if (
-      !before.isFile() ||
-      before.isSymbolicLink() ||
-      before.nlink !== 1n ||
-      before.size < 1n ||
-      before.size > BigInt(maximum)
-    )
-      reject();
-    const bytes = fs.readFileSync(filename);
-    const after = fs.lstatSync(filename, { bigint: true });
-    if (
-      bytes.length !== Number(before.size) ||
-      after.dev !== before.dev ||
-      after.ino !== before.ino ||
-      after.mtimeNs !== before.mtimeNs ||
-      after.ctimeNs !== before.ctimeNs
-    )
-      reject();
-    return bytes.toString("ascii");
-  };
-  const raw = readFixed("activation-grant.json", 2048);
-  const signature = readFixed("activation-grant.sig", 86);
+  const raw = readFixedNativeActivationBytes(
+    staging,
+    "activation-grant.json",
+    2048,
+  );
+  const signature = readFixedNativeActivationBytes(
+    staging,
+    "activation-grant.sig",
+    86,
+  );
   if (signature.length !== 86 || raw.includes("\n") || signature.includes("\n"))
     reject();
   // The pinned native executable independently admits the fresh signature,
