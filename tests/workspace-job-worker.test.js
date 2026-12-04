@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { getEventListeners } from "node:events";
 import { JobRunner } from "../src/jobs.js";
 import { agentSchema } from "../src/config.js";
 import {
@@ -408,6 +409,96 @@ test("a duplicate offer of the same job id never executes the gate twice", async
   await worker.tick();
   await worker.tick();
   assert.equal(f.runs(), 1);
+});
+
+test("polling sleep removes its abort listener after every timeout", async (t) => {
+  const f = await fixture(t);
+  const controller = new AbortController();
+  const worker = f.make({ sleep: undefined, signal: controller.signal });
+  t.after(() => controller.abort());
+  for (let count = 0; count < 3; count += 1)
+    await worker.sleep(0, controller.signal);
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+});
+
+test(
+  "polling sleep settles immediately for an already aborted signal",
+  { timeout: 1000 },
+  async (t) => {
+    const f = await fixture(t);
+    const controller = new AbortController();
+    controller.abort();
+    // Clear the old implementation's timer even when this regression fails.
+    t.after(() => controller.signal.dispatchEvent(new Event("abort")));
+    const worker = f.make({ sleep: undefined, signal: controller.signal });
+    await worker.sleep(60_000, controller.signal);
+  },
+);
+
+test("overlapping ticks share one in-flight claim and release the guard afterward", async (t) => {
+  const f = await fixture(t);
+  let claims = 0;
+  let release;
+  const pending = new Promise((resolve) => {
+    release = resolve;
+  });
+  const worker = f.make({
+    fetchImpl: async () => {
+      claims += 1;
+      await pending;
+      return new Response(JSON.stringify({ job: null }));
+    },
+  });
+  const first = worker.tick();
+  const second = worker.tick();
+  release();
+  await Promise.all([first, second]);
+  assert.equal(claims, 1);
+  assert.equal(worker.busy, false);
+  await worker.tick();
+  assert.equal(claims, 2, "completed claims do not leave a stuck worker");
+});
+
+test("shutdown during the accepted start response does not dispatch a gate", async (t) => {
+  const f = await fixture(t);
+  const controller = new AbortController();
+  const offered = f.job({ tool: "quality_gate", arguments: { gate: "fast" } });
+  const worker = f.make({
+    signal: controller.signal,
+    fetchImpl: async (url) => {
+      if (url.endsWith("/claim"))
+        return new Response(JSON.stringify({ job: offered }));
+      controller.abort();
+      return new Response(JSON.stringify({ status: "started" }));
+    },
+  });
+  await worker.tick();
+  assert.equal(f.runner.jobs.size, 0);
+});
+
+test("license revocation during start acknowledgment prevents gate dispatch", async (t) => {
+  const f = await fixture(t);
+  let allowed = true;
+  const reports = [];
+  const offered = f.job({ tool: "quality_gate", arguments: { gate: "fast" } });
+  const worker = f.make({
+    licenseProvider: () => ({ features: allowed ? ["execute"] : ["read"] }),
+    fetchImpl: async (url, options) => {
+      if (url.endsWith("/claim"))
+        return new Response(JSON.stringify({ job: offered }));
+      const report = JSON.parse(options.body);
+      reports.push(report);
+      if (report.kind === "started") allowed = false;
+      return new Response(JSON.stringify({ status: report.kind }));
+    },
+  });
+  await worker.tick();
+  assert.equal(f.runner.jobs.size, 0);
+  assert.deepEqual(
+    reports.map((report) => report.kind),
+    ["started", "failed"],
+  );
+  assert.equal(reports.at(-1).detail, "LICENSE_NOT_ACTIVE");
 });
 
 test("a network partition during reporting is bounded and never throws", async (t) => {

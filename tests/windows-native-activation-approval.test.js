@@ -51,6 +51,36 @@ test("exact root approval binds grant, MSI, journal and enrolled owner", () => {
   assert.equal(receipt.activationVerified, false);
 });
 
+test("approval refuses noncanonical grant order before the signer reads its key", () => {
+  const g = grant();
+  const raw = bytes(Object.fromEntries(Object.entries(g).reverse()));
+  assert.throws(
+    () =>
+      verifyExactNativeActivationApproval(
+        bytes(approval(g, raw)),
+        raw,
+        msi,
+        now,
+      ),
+    /WINDOWS_NATIVE_ACTIVATION_OWNER_APPROVAL_UNVERIFIED/,
+  );
+});
+
+test("approval binds the signed MSI length to the actual bytes", () => {
+  const g = { ...grant(), msiBytes: msi.length + 1 };
+  const raw = prepareWindowsNativeActivationGrant(g);
+  assert.throws(
+    () =>
+      verifyExactNativeActivationApproval(
+        bytes(approval(g, raw)),
+        raw,
+        msi,
+        now,
+      ),
+    /WINDOWS_NATIVE_ACTIVATION_OWNER_APPROVAL_UNVERIFIED/,
+  );
+});
+
 test("unsigned, stale, cross-device or wrong-MSI approval always fails", () => {
   const g = grant();
   const raw = prepareWindowsNativeActivationGrant(g);

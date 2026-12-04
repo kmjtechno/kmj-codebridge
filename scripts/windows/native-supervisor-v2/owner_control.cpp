@@ -352,8 +352,7 @@ int wmain(int argc, wchar_t** argv) {
   if(argc==3 && std::wstring_view(argv[1])==L"attest-activation-owner") {
     if(!exact_enrolled_owner_token(argv[2]))
       return blocked("ELEVATED_ENROLLED_OWNER_TOKEN_MISMATCH");
-    std::cout<<"SUPERVISOR_V2_ACTIVATION_OWNER_TOKEN=VERIFIED\\n"
-             <<"ACTIVATION_VERIFIED=NO\\n";
+    write_activation_owner_readback(std::cout);
     return 0;
   }
   // Exact fixed read-only Windows Installer database check. This does NOT

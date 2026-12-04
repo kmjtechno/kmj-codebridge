@@ -227,6 +227,52 @@ test("invalid execute entitlement does not claim or run", async (t) => {
   assert.equal(f.statusCalls(), 0);
 });
 
+for (const reason of ["maintenance", "license", "capacity"]) {
+  test(`local draft rechecks ${reason} after asynchronous model status`, async (t) => {
+    const f = fixture(t);
+    const task = f.enqueue();
+    const client = f.worker.localModel();
+    f.worker.localModel = () => ({
+      ...client,
+      status: async () => {
+        const result = await client.status();
+        if (reason === "maintenance") f.worker.canStart = () => false;
+        if (reason === "license")
+          f.worker.licenseProvider = () => ({ features: ["read"] });
+        if (reason === "capacity")
+          f.worker.runner = { capacity: () => ({ blocked: true }) };
+        return result;
+      },
+    });
+    await f.worker.tick();
+    assert.equal(f.calls(), 0);
+    assert.equal(f.journal.get(task.id, "repo").state, "queued");
+    assert.equal(f.worker.busy, false);
+  });
+}
+
+test("closing the local draft loop during model status does not begin inference", async (t) => {
+  const f = fixture(t);
+  const task = f.enqueue();
+  const client = f.worker.localModel();
+  let finishStatus;
+  const status = new Promise((resolve) => {
+    finishStatus = resolve;
+  });
+  const service = startLocalAutopilotDraftWorker({
+    projects: [f.project],
+    journal: f.journal,
+    licenseProvider: f.worker.licenseProvider,
+    localModel: () => ({ ...client, status: () => status }),
+  });
+  const closing = service.close();
+  finishStatus({ available: true, activeRequest: false, models: ["qwen3:4b"] });
+  await closing;
+  assert.equal(f.calls(), 0);
+  assert.equal(f.journal.get(task.id, "repo").state, "queued");
+  assert.equal(service.isIdle(), true);
+});
+
 test("failed inference leaves a review-required task, not a false success", async (t) => {
   const f = fixture(t, { fail: true });
   const task = f.enqueue();

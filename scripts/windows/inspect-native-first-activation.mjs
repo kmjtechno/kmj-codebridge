@@ -22,14 +22,21 @@ function reject() {
 }
 
 export function exactNativeActivationReadback(stdout, stderr, status, kind) {
+  const expected =
+    kind === "owner"
+      ? ACCEPTED_OWNER
+      : kind === "database"
+        ? ACCEPTED_DATABASE
+        : kind === "native-grant"
+          ? ACCEPTED_NATIVE_GRANT
+          : null;
+  // The Windows CRT expands LF to CRLF on text-mode stdout. Accept only
+  // either complete wire encoding, never mixed endings or extra output.
   if (
     status !== 0 ||
     stderr !== "" ||
-    !(
-      (kind === "owner" && stdout === ACCEPTED_OWNER) ||
-      (kind === "database" && stdout === ACCEPTED_DATABASE) ||
-      (kind === "native-grant" && stdout === ACCEPTED_NATIVE_GRANT)
-    )
+    expected === null ||
+    (stdout !== expected && stdout !== expected.replaceAll("\n", "\r\n"))
   )
     reject();
   return true;

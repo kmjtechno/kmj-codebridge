@@ -43,6 +43,36 @@ test("activation proposal has one exact signed purpose and ordered UTF8", () => 
   );
 });
 
+test("activation proposal uses native field order regardless of object insertion order", () => {
+  const original = grant();
+  const reordered = Object.fromEntries(Object.entries(original).reverse());
+  const expected = Buffer.from(JSON.stringify(original), "utf8");
+  assert.deepEqual(prepareWindowsNativeActivationGrant(reordered), expected);
+  assert.deepEqual(prepareWindowsNativeActivationGrant(original), expected);
+});
+
+test("activation timestamps stay inside the native parser range", () => {
+  const maximum = 253402300799;
+  const lastValid = {
+    ...grant(),
+    issuedAt: maximum - 1,
+    expiresAt: maximum,
+  };
+  assert.equal(
+    JSON.parse(prepareWindowsNativeActivationGrant(lastValid)).expiresAt,
+    maximum,
+  );
+  for (const values of [
+    { issuedAt: maximum, expiresAt: maximum + 1 },
+    { issuedAt: maximum + 1, expiresAt: maximum + 2 },
+  ]) {
+    assert.throws(
+      () => prepareWindowsNativeActivationGrant({ ...grant(), ...values }),
+      /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/,
+    );
+  }
+});
+
 test("refuse stale, oversized, dangerous or cross-device activation intent", () => {
   const mutate = [
     (g) => {
@@ -53,6 +83,24 @@ test("refuse stale, oversized, dangerous or cross-device activation intent", () 
     },
     (g) => {
       g.device = "../d1";
+    },
+    (g) => {
+      g.device = 123;
+    },
+    (g) => {
+      g.project = ["kmj-codebridge"];
+    },
+    (g) => {
+      g.revision = ["a".repeat(40)];
+    },
+    (g) => {
+      g.journalSha256 = ["a".repeat(64)];
+    },
+    (g) => {
+      g.nativePairManifestSha256 = ["a".repeat(64)];
+    },
+    (g) => {
+      g.msiSha256 = ["a".repeat(64)];
     },
     (g) => {
       g.revision = "A".repeat(40);

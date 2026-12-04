@@ -112,6 +112,26 @@ test("exact native owner TokenUser and MSI inspector outputs admitted as read-on
   );
 });
 
+test("complete native Windows CRLF receipts use the same exact readback contract", () => {
+  for (const [kind, valid] of [
+    ["owner", owner],
+    ["database", database],
+    ["native-grant", native],
+  ]) {
+    const crlf = valid.replaceAll("\n", "\r\n");
+    assert.equal(exactNativeActivationReadback(crlf, "", 0, kind), true);
+    assert.throws(
+      () =>
+        exactNativeActivationReadback(valid.replace("\n", "\r\n"), "", 0, kind),
+      fail,
+    );
+    assert.throws(
+      () => exactNativeActivationReadback(crlf + "\r\n", "", 0, kind),
+      fail,
+    );
+  }
+});
+
 test("reject forged, mixed, truncated, errored or claimed LIVE native evidence", () => {
   for (const kind of ["owner", "database"]) {
     const valid = kind === "owner" ? owner : database;
@@ -127,6 +147,7 @@ test("reject forged, mixed, truncated, errored or claimed LIVE native evidence",
       ],
       [valid.slice(0, -1), "", 0, kind],
       [valid + "\n", "", 0, kind],
+      [valid.replaceAll("\n", "\\n"), "", 0, kind],
       [valid, "", 0, "unknown"],
     ]) {
       assert.throws(() => exactNativeActivationReadback(...tuple), fail);

@@ -9,6 +9,7 @@ const ELITE_KEY_FINGERPRINT =
 const SCOPE = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA40 = /^[a-f0-9]{40}$/;
 const SHA64 = /^[a-f0-9]{64}$/;
+const MAX_NATIVE_TIMESTAMP = 253402300799;
 const OWNER =
   /^S-1-(?:5-21|12-1)-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})$/;
 function canonicalOwnerSid(value) {
@@ -53,13 +54,19 @@ function canonicalGrant(grant) {
     grant.schema !== 1 ||
     grant.keyId !== "kmj-release-2026" ||
     grant.purpose !== "native-scm-activation-installer-v1" ||
-    !SCOPE.test(grant.device ?? "") ||
-    !SCOPE.test(grant.project ?? "") ||
+    typeof grant.device !== "string" ||
+    !SCOPE.test(grant.device) ||
+    typeof grant.project !== "string" ||
+    !SCOPE.test(grant.project) ||
     !canonicalOwnerSid(grant.ownerSid) ||
-    !SHA40.test(grant.revision ?? "") ||
-    !SHA64.test(grant.journalSha256 ?? "") ||
-    !SHA64.test(grant.nativePairManifestSha256 ?? "") ||
-    !SHA64.test(grant.msiSha256 ?? "") ||
+    typeof grant.revision !== "string" ||
+    !SHA40.test(grant.revision) ||
+    typeof grant.journalSha256 !== "string" ||
+    !SHA64.test(grant.journalSha256) ||
+    typeof grant.nativePairManifestSha256 !== "string" ||
+    !SHA64.test(grant.nativePairManifestSha256) ||
+    typeof grant.msiSha256 !== "string" ||
+    !SHA64.test(grant.msiSha256) ||
     !Number.isSafeInteger(grant.sequence) ||
     grant.sequence < 1 ||
     !Number.isSafeInteger(grant.msiBytes) ||
@@ -68,11 +75,17 @@ function canonicalGrant(grant) {
     !Number.isSafeInteger(grant.issuedAt) ||
     !Number.isSafeInteger(grant.expiresAt) ||
     grant.issuedAt < 1 ||
+    grant.issuedAt > MAX_NATIVE_TIMESTAMP ||
+    grant.expiresAt > MAX_NATIVE_TIMESTAMP ||
     grant.expiresAt <= grant.issuedAt ||
     grant.expiresAt - grant.issuedAt > 3600
   )
     reject();
-  const raw = Buffer.from(JSON.stringify(grant), "utf8");
+  // The native verifier accepts exactly this field order. Proposal objects
+  // may arrive in any insertion order, but the signer and raw-byte verifier
+  // must share the native wire format before an owner approves its digest.
+  const canonical = Object.fromEntries(FIELDS.map((key) => [key, grant[key]]));
+  const raw = Buffer.from(JSON.stringify(canonical), "utf8");
   if (raw.length > 4096) reject();
   return raw;
 }

@@ -63,6 +63,7 @@ export function verifyExactNativeActivationApproval(
     approval.grantSha256 !== sha256(grantRaw) ||
     approval.msiSha256 !== sha256(msiBytes) ||
     approval.msiSha256 !== grant.msiSha256 ||
+    grant.msiBytes !== msiBytes.length ||
     approval.journalSha256 !== grant.journalSha256 ||
     approval.nativePairManifestSha256 !== grant.nativePairManifestSha256 ||
     approval.ownerSid !== grant.ownerSid ||
