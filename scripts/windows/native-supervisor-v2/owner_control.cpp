@@ -49,7 +49,7 @@ bool exact_enrolled_owner_token(std::wstring_view expected_sid) {
   if(expected_sid.size()<20 || expected_sid.size()>184 ||
      !(expected_sid.starts_with(L"S-1-5-21-") ||
        expected_sid.starts_with(L"S-1-12-1-")) ||
-     expected_sid.find(L'\\0')!=std::wstring_view::npos ||
+     expected_sid.find(L'\0')!=std::wstring_view::npos ||
      !is_elevated_owner())return false;
   for(const wchar_t ch:expected_sid)
     if(!((ch>=L'0' && ch<=L'9') || ch==L'-' || ch==L'S'))
