@@ -25,9 +25,16 @@ if(WIN32)
   add_executable(kmj_native_activation_msi_builder native_activation_msi_builder.cpp)
   target_compile_definitions(kmj_native_activation_msi_builder PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj_native_activation_msi_builder PRIVATE Msi)
+  add_executable(kmj_native_msi_bootstrap_database_test
+    native_msi_bootstrap_database_test.cpp)
+  target_compile_definitions(kmj_native_msi_bootstrap_database_test
+    PRIVATE _WIN32_WINNT=0x0A00)
+  target_link_libraries(kmj_native_msi_bootstrap_database_test
+    PRIVATE kmj_supervisor_core Msi)
   add_test(NAME native_msi_builder_unsigned_review
     COMMAND ${CMAKE_COMMAND}
       -DENTRY_EXE=$<TARGET_FILE:kmj_native_activation_msi_builder>
+      -DINSPECTOR_EXE=$<TARGET_FILE:kmj_native_msi_bootstrap_database_test>
       -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/native_activation_msi_builder_test.cmake)
   set_tests_properties(native_msi_builder_unsigned_review PROPERTIES TIMEOUT 30)
