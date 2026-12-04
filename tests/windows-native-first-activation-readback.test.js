@@ -46,12 +46,14 @@ test("activation grant read uses one held inode and rejects noncanonical file cu
   }
   fs.writeFileSync(grant, Buffer.from([0x41, 0x80, 0x42]));
   assert.throws(
-    () => readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
+    () =>
+      readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
     fail,
   );
   fs.writeFileSync(grant, "x".repeat(2049));
   assert.throws(
-    () => readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
+    () =>
+      readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
     fail,
   );
   fs.writeFileSync(grant, '{"schema":1}', "ascii");
