@@ -34,6 +34,22 @@ constexpr bool native_local_system_service_token_gate(
          session_zero && live_process;
 }
 
+// Startup is not RUNNING. A service must attest its own process identity
+// while SCM reports START_PENDING, before it can report RUNNING. This
+// exception is for the fixed native broker's own process ONLY and cannot
+// authorize owner-control updates or independent LIVE health.
+enum class NativeScmIdentityPurpose { running_only, own_start_pending };
+
+constexpr bool native_scm_identity_state_gate(
+    DWORD state, DWORD reported_pid, DWORD self_pid,
+    NativeScmIdentityPurpose purpose) noexcept {
+  if (reported_pid <= 4) return false;
+  if (purpose == NativeScmIdentityPurpose::running_only)
+    return state == SERVICE_RUNNING;
+  return state == SERVICE_START_PENDING && self_pid > 4 &&
+         reported_pid == self_pid;
+}
+
 // Read-only prerequisite for sending the fixed owner SCM manual-update
 // control. An SCM RUNNING state alone is not an image identity proof.
 // This pure gate cannot attest release signatures, immutable image bytes,
@@ -59,7 +75,9 @@ constexpr bool same_native_scm_instance(
 // Requires an independently admitted protected install path. No caller
 // controlled service name, process ID, executable launch or SCM mutation.
 NativeImageReadback observe_native_supervisor_scm_image(
-    std::wstring_view expected_image) noexcept;
+    std::wstring_view expected_image,
+    NativeScmIdentityPurpose purpose =
+        NativeScmIdentityPurpose::running_only) noexcept;
 
 // Pure syntactic gate. This is not a security assertion about parent ACL,
 // reparse points, signed bytes or the actual installed binary.
