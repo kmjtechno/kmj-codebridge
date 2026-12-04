@@ -224,6 +224,15 @@ bool no_other_effects(MSIHANDLE database) {
 }
 }  // namespace
 
+bool verify_native_bootstrap_msi_database(MSIHANDLE database) noexcept {
+  try {
+    if(!database)return false;
+    return inspect_service_control(database) &&
+           inspect_registry_anchor(database) &&
+           no_other_effects(database);
+  } catch (...) {return false;}
+}
+
 bool observe_fixed_native_activation_msi() noexcept {
   try {
     // This read-only test cannot be elevated into executable authority by
@@ -242,9 +251,7 @@ bool observe_fixed_native_activation_msi() noexcept {
     if(MsiOpenDatabaseW(filename.c_str(),nullptr,&raw)!=ERROR_SUCCESS)
       return false;
     MsiHandle database(raw);
-    return inspect_service_control(database.get()) &&
-           inspect_registry_anchor(database.get()) &&
-           no_other_effects(database.get()) &&
+    return verify_native_bootstrap_msi_database(database.get()) &&
            same_fixed_path(file.get(),filename);
   } catch (...) {return false;}
 }
