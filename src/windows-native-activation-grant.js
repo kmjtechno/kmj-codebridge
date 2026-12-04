@@ -30,11 +30,13 @@ function reject() {
   throw new Error("WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED");
 }
 function exact(value, fields) {
-  return value !== null &&
+  return (
+    value !== null &&
     typeof value === "object" &&
     !Array.isArray(value) &&
     Object.keys(value).length === fields.length &&
-    fields.every((field) => Object.hasOwn(value, field));
+    fields.every((field) => Object.hasOwn(value, field))
+  );
 }
 function canonicalGrant(grant) {
   if (
@@ -61,7 +63,8 @@ function canonicalGrant(grant) {
     grant.issuedAt < 1 ||
     grant.expiresAt <= grant.issuedAt ||
     grant.expiresAt - grant.issuedAt > 3600
-  ) reject();
+  )
+    reject();
   const raw = Buffer.from(JSON.stringify(grant), "utf8");
   if (raw.length > 4096) reject();
   return raw;
@@ -77,30 +80,58 @@ export function prepareWindowsNativeActivationGrant(request) {
 // for this exact installed sequence, not historical first-install enrollment.
 // Signature proof alone never performs an installer action or establishes LIVE.
 export function verifyWindowsNativeActivationGrant(
-  raw, detachedSignature, publicPem, expected, now,
+  raw,
+  detachedSignature,
+  publicPem,
+  expected,
+  now,
 ) {
-  if (!Buffer.isBuffer(raw) || raw.length < 1 || raw.length > 4096 ||
-      !Number.isSafeInteger(now) || now < 1 ||
-      typeof publicPem !== "string" ||
-      !publicPem.startsWith("-----BEGIN PUBLIC KEY-----") ||
-      publicPem.length > 8192 || publicPem.includes("PRIVATE KEY"))
+  if (
+    !Buffer.isBuffer(raw) ||
+    raw.length < 1 ||
+    raw.length > 4096 ||
+    !Number.isSafeInteger(now) ||
+    now < 1 ||
+    typeof publicPem !== "string" ||
+    !publicPem.startsWith("-----BEGIN PUBLIC KEY-----") ||
+    publicPem.length > 8192 ||
+    publicPem.includes("PRIVATE KEY")
+  )
     reject();
   let grant;
   try {
     grant = JSON.parse(raw.toString("utf8"));
     if (!canonicalGrant(grant).equals(raw)) reject();
-  } catch { reject(); }
+  } catch {
+    reject();
+  }
   if (
     now < grant.issuedAt ||
     now >= grant.expiresAt ||
     !exact(expected, [
-      "device", "project", "ownerSid", "sequence", "revision",
-      "journalSha256", "nativePairManifestSha256", "msiSha256", "msiBytes",
+      "device",
+      "project",
+      "ownerSid",
+      "sequence",
+      "revision",
+      "journalSha256",
+      "nativePairManifestSha256",
+      "msiSha256",
+      "msiBytes",
     ]) ||
-    ["device", "project", "ownerSid", "sequence", "revision",
-      "journalSha256", "nativePairManifestSha256", "msiSha256", "msiBytes",
+    [
+      "device",
+      "project",
+      "ownerSid",
+      "sequence",
+      "revision",
+      "journalSha256",
+      "nativePairManifestSha256",
+      "msiSha256",
+      "msiBytes",
     ].some((key) => expected[key] !== grant[key])
-  ) reject();
+  )
+    reject();
   try {
     const key = createPublicKey(publicPem);
     if (
@@ -108,9 +139,12 @@ export function verifyWindowsNativeActivationGrant(
       createHash("sha256")
         .update(key.export({ type: "spki", format: "der" }))
         .digest("hex") !== ELITE_KEY_FINGERPRINT
-    ) reject();
+    )
+      reject();
     verifyWindowsNativePairSignature(raw, detachedSignature, key);
-  } catch { reject(); }
+  } catch {
+    reject();
+  }
   return {
     eliteSignatureVerified: true,
     exactInstalledScopeVerified: true,
