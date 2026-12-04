@@ -24,6 +24,27 @@ A first DEFERRED (no verified admission) or recovery-required outcome fails
 closed to STOP_PENDING/STOPPED with an error, never advertising RUNNING. Passing this lifecycle
 gate alone does not attest an installed release or process identity.
 
+The next owner-local **retained-runtime finalization** step is
+`scripts/windows/finalize-native-dormant-runtime.mjs` with its single
+`--owner-approves-retained-runtime-finalization` argument. It verifies the
+exact initial READY journal, retained Elite-signed pair, runtime imports,
+offline dependency contents and protected candidate before creating the
+immutable release marker (or readback-verifying an existing marker).
+It never reinstalls the binaries, modifies the journal, changes the service
+DACL, starts SCM, or claims agent health. It cannot be run as an online
+gateway command and must be invoked only from an independently reviewed
+owner-local Node 24 release. A malformed/stale genesis or ambiguous lock
+fails closed. Its success is NOT production activation.
+
+**Existing P520 sequence 61 limitation:** the registered service is
+demand-start and its intentionally restricted DACL grants neither the
+administrator nor enrolled owner `SERVICE_START`. Starting the SCM service
+from a normal elevated PowerShell prompt is therefore expected to fail.
+Never reset the journal, remove the recovery fence, overwrite the installed
+binaries, or use an unreviewed SYSTEM task/DACL change to work around this.
+The approved activation design still requires an owner-authorized native
+SCM launch path plus authenticated agent process health and rollback.
+
 CI only builds/tests; it must not register, start, sign, or deploy this
 executable. A build or passing CTest does not prove owner-signed release,
 protected installation, running identity or Windows production readiness.
