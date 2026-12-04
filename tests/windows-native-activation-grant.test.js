@@ -76,6 +76,15 @@ test("refuse stale, oversized, dangerous or cross-device activation intent", () 
       g.ownerSid = "S-1-5-18";
     },
     (g) => {
+      g.ownerSid = "S-1-5-21-01-2-3-1001";
+    },
+    (g) => {
+      g.ownerSid = "S-1-5-21-4294967296-2-3-1001";
+    },
+    (g) => {
+      g.ownerSid = "S-1-5-21-1-2-3-0001";
+    },
+    (g) => {
       g.sequence = 0;
     },
   ];
@@ -127,23 +136,19 @@ test("signed activation rejects owner-signed or attacker-signed substitutes", ()
   );
 });
 
-test("MSI bootstrap source starts one fixed preinstalled service only", () => {
+test("SDK-only MSI builder starts exactly the fixed preinstalled service", () => {
   const file = fileURLToPath(
     new URL(
-      "../scripts/windows/native-supervisor-v2/first-activation-bootstrap.wxs",
+      "../scripts/windows/native-supervisor-v2/native_activation_msi_builder.cpp",
       import.meta.url,
     ),
   );
-  const xml = fs.readFileSync(file, "utf8");
+  const code = fs.readFileSync(file, "utf8");
   assert.match(
-    xml,
-    /<ServiceControl\s+[\s\S]*?Name="KMJ-CodeBridge-SupervisorV2"/,
+    code,
+    /KMJNativeSupervisorStartOnly','KMJ-CodeBridge-SupervisorV2',1,1,'KMJNativeActivationAnchor'/,
   );
-  assert.match(xml, /Start="install"/);
-  assert.match(xml, /Scope="perMachine"/);
-  assert.doesNotMatch(xml, /<ServiceInstall\b/);
-  assert.doesNotMatch(xml, /<CustomAction\b/);
-  assert.doesNotMatch(xml, /\b(?:Stop|Remove)="(?:install|uninstall|both)"/);
-  assert.equal((xml.match(/<ServiceControl\b/g) ?? []).length, 1);
-  assert.equal(path.extname(file), ".wxs");
+  assert.match(code, /GITHUB_ACTIONS/);
+  assert.doesNotMatch(code, /MsiInstallProduct|MsiConfigureProduct|StartServiceW|CreateServiceW/);
+  assert.equal(path.extname(file), ".cpp");
 });
