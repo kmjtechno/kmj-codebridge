@@ -5,6 +5,7 @@ import { observeRetainedWindowsNativePair } from "./windows-native-pair-stage.js
 import { verifyWindowsInstalledRuntimeImports } from "./windows-runtime-import-preflight.js";
 import { verifyWindowsInstalledDependencyContent } from "./windows-dependency-content.js";
 import { verifyWindowsFinalizedSource } from "./windows-runtime-materialize.js";
+import { verifyDormantInstalledPairBytes } from "./windows-dormant-installed-binaries.js";
 import { windowsReleaseMarkerBytes } from "./windows-reserved-release-marker.js";
 import {
   inspectWindowsNativeCandidate,
@@ -96,6 +97,8 @@ export async function finalizeWindowsDormantRuntime(
       initial,
       input.trustedPublicKeyPem,
     );
+    const installed = verifyDormantInstalledPairBytes(privateRoot, retained.artifacts);
+    if (installed.installedNativePairBytesVerified !== true) reject();
     const name = initial.nativeRuntimeCandidateName;
     const stage = path.join(privateRoot, "stages", name);
     const marker = path.join(stage, ".codebridge-release.json");
@@ -185,6 +188,8 @@ export async function finalizeWindowsDormantRuntime(
       journalSha256: expectedSha,
       finalizedMarkerVerified: true,
       dependencyContentVerified: true,
+      installedNativePairBytesVerified: true,
+      installedNativePairAclVerified: false,
       existingMarkerReused: Boolean(existing),
       activationAuthorized: false,
       activationAttempted: false,
