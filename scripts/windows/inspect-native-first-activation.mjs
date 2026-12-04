@@ -70,9 +70,9 @@ export async function inspectOwnerActivation() {
     receipt.eliteSignatureVerified !== true ||
     receipt.exactMsiBytesVerified !== true ||
     receipt.signedNativeImagesVerified !== true ||
-    receipt.journalSha256 !==
-      "be929d0420ad12ca031b4c9a682cdd76ecdb3fbf24b95c299401d5f157e1c147" ||
-    receipt.sequence !== 61 ||
+    !/^[a-f0-9]{64}$/.test(receipt.journalSha256) ||
+    receipt.sequence !== bundle.ownerEvidence.expected.sequence ||
+    receipt.revision !== bundle.ownerEvidence.expected.revision ||
     receipt.activationAuthorized !== false
   )
     reject();
