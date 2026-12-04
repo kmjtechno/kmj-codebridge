@@ -97,7 +97,10 @@ export async function finalizeWindowsDormantRuntime(
       initial,
       input.trustedPublicKeyPem,
     );
-    const installed = verifyDormantInstalledPairBytes(privateRoot, retained.artifacts);
+    const installed = verifyDormantInstalledPairBytes(
+      privateRoot,
+      retained.artifacts,
+    );
     if (installed.installedNativePairBytesVerified !== true) reject();
     const name = initial.nativeRuntimeCandidateName;
     const stage = path.join(privateRoot, "stages", name);
