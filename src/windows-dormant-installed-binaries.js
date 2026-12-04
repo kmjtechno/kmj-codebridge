@@ -79,8 +79,14 @@ export function verifyDormantInstalledPairBytes(privateRoot, artifacts) {
   const fold = (value) =>
     process.platform === "win32" ? value.toLowerCase() : value;
   if (fold(fs.realpathSync.native(dir)) !== fold(dir)) reject();
-  verifyExactImage(path.join(dir, "kmj-supervisor-v2.exe"), artifacts.supervisorExe);
-  verifyExactImage(path.join(dir, "kmj-supervisorctl.exe"), artifacts.ownerControlExe);
+  verifyExactImage(
+    path.join(dir, "kmj-supervisor-v2.exe"),
+    artifacts.supervisorExe,
+  );
+  verifyExactImage(
+    path.join(dir, "kmj-supervisorctl.exe"),
+    artifacts.ownerControlExe,
+  );
   return {
     installedNativePairBytesVerified: true,
     installedNativePairAclVerified: false,
