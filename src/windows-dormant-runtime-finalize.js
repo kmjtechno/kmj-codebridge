@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { verifyOfflineNativeFirstStageEvidence } from "./windows-native-first-install-offline-stage.js";
+import { verifyRetainedNativeFirstInstallEvidence } from "./windows-native-first-install-offline-stage.js";
 import { observeRetainedWindowsNativePair } from "./windows-native-pair-stage.js";
 import { verifyWindowsInstalledRuntimeImports } from "./windows-runtime-import-preflight.js";
 import { verifyWindowsInstalledDependencyContent } from "./windows-dependency-content.js";
@@ -70,7 +70,7 @@ export async function finalizeWindowsDormantRuntime(
   )
     reject();
   const verify = () =>
-    verifyOfflineNativeFirstStageEvidence(input, Math.floor(Date.now() / 1000));
+    verifyRetainedNativeFirstInstallEvidence(input, Math.floor(Date.now() / 1000));
   inspectWindowsNativeWorkspace(privateRoot);
   const initial = admitDormantRuntimeIdentity(
     readWindowsUpdateJournalFile(privateRoot),
