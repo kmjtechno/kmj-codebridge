@@ -42,7 +42,7 @@ async function bridge(t, extra = {}) {
   const gw = await startGateway({
     host: "127.0.0.1",
     port: 0,
-    deviceTimeoutMs: 1500,
+    deviceTimeoutMs: extra.deviceTimeoutMs ?? 1500,
     users: extra.users ?? [
       {
         id: "full",
@@ -463,15 +463,26 @@ test("an offline device times out with safe retry guidance", async (t) => {
 });
 
 test("retries with the same requestKey reuse one durable job", async (t) => {
-  const { connect } = await bridge(t);
+  // This test checks durable idempotence, not the 1.5s offline-device
+  // timeout contract tested separately. A busy Windows CI runner can delay
+  // even the first successful device RPC; do not mistake that timeout for
+  // an accepted job with an undefined id.
+  const { connect } = await bridge(t, { deviceTimeoutMs: 10000 });
   const client = await connect(fullToken, "claude-desktop");
   const args = { ...scoped, gate: "unit", requestKey: "retry-contract" };
-  const first = body(
-    await client.callTool({ name: "run_quality_gate", arguments: args }),
-  );
-  const second = body(
-    await client.callTool({ name: "run_quality_gate", arguments: args }),
-  );
+  const firstResponse = await client.callTool({
+    name: "run_quality_gate",
+    arguments: args,
+  });
+  assert.equal(firstResponse.isError ?? false, false, JSON.stringify(body(firstResponse)));
+  const first = body(firstResponse);
+  assert.match(first.id, /^[a-f0-9-]{36}$/i);
+  const secondResponse = await client.callTool({
+    name: "run_quality_gate",
+    arguments: args,
+  });
+  assert.equal(secondResponse.isError ?? false, false, JSON.stringify(body(secondResponse)));
+  const second = body(secondResponse);
   assert.equal(second.id, first.id);
 });
 
