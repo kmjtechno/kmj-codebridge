@@ -40,7 +40,10 @@ test("exact root approval binds grant, MSI, journal and enrolled owner", () => {
   const g = grant();
   const raw = prepareWindowsNativeActivationGrant(g);
   const receipt = verifyExactNativeActivationApproval(
-    bytes(approval(g, raw)), raw, msi, now,
+    bytes(approval(g, raw)),
+    raw,
+    msi,
+    now,
   );
   assert.equal(receipt.ownerApprovedExactGrantAndMsi, true);
   assert.equal(receipt.signingAuthorityGranted, false);
@@ -64,19 +67,35 @@ test("unsigned, stale, cross-device or wrong-MSI approval always fails", () => {
     { ...base, extra: "unexpected" },
   ];
   for (const value of modified) {
-    assert.throws(() => verifyExactNativeActivationApproval(
-      bytes(value), raw, msi, now,
-    ), /WINDOWS_NATIVE_ACTIVATION_OWNER_APPROVAL_UNVERIFIED/);
+    assert.throws(
+      () => verifyExactNativeActivationApproval(bytes(value), raw, msi, now),
+      /WINDOWS_NATIVE_ACTIVATION_OWNER_APPROVAL_UNVERIFIED/,
+    );
   }
-  assert.throws(() => verifyExactNativeActivationApproval(
-    bytes(base), raw, Buffer.alloc(2048, 0x41), now,
-  ), /WINDOWS_NATIVE_ACTIVATION_OWNER_APPROVAL_UNVERIFIED/);
+  assert.throws(
+    () =>
+      verifyExactNativeActivationApproval(
+        bytes(base),
+        raw,
+        Buffer.alloc(2048, 0x41),
+        now,
+      ),
+    /WINDOWS_NATIVE_ACTIVATION_OWNER_APPROVAL_UNVERIFIED/,
+  );
   for (const time of [now - 61, now + 180]) {
-    assert.throws(() => verifyExactNativeActivationApproval(
-      bytes(base), raw, msi, time,
-    ), /WINDOWS_NATIVE_ACTIVATION_OWNER_APPROVAL_UNVERIFIED/);
+    assert.throws(
+      () => verifyExactNativeActivationApproval(bytes(base), raw, msi, time),
+      /WINDOWS_NATIVE_ACTIVATION_OWNER_APPROVAL_UNVERIFIED/,
+    );
   }
-  assert.throws(() => verifyExactNativeActivationApproval(
-    Buffer.concat([bytes(base), Buffer.from("\n")]), raw, msi, now,
-  ), /WINDOWS_NATIVE_ACTIVATION_OWNER_APPROVAL_UNVERIFIED/);
+  assert.throws(
+    () =>
+      verifyExactNativeActivationApproval(
+        Buffer.concat([bytes(base), Buffer.from("\n")]),
+        raw,
+        msi,
+        now,
+      ),
+    /WINDOWS_NATIVE_ACTIVATION_OWNER_APPROVAL_UNVERIFIED/,
+  );
 });
