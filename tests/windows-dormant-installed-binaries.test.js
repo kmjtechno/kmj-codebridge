@@ -6,7 +6,12 @@ import path from "node:path";
 import { verifyDormantInstalledPairBytes } from "../src/windows-dormant-installed-binaries.js";
 
 function fixture(t) {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-native-installed-"));
+  // GitHub Windows TEMP may have a different spelling from the canonical
+  // volume path (short names, long names and drive letter casing).
+  // Keep production's strict realpath gate; normalize only this test fixture.
+  const base = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), "kmj-native-installed-")),
+  );
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const root = path.join(base, "KMJ-CodeBridge-SignedUpdate");
   const dir = path.join(base, "KMJ");
