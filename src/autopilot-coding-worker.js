@@ -395,7 +395,9 @@ export class LocalFirstCodingWorker {
   }
 
   async tick() {
-    if (this.busy || !this.canStart()) return;
+    // Closed admission stops new work, but already-started verification must
+    // still be reconciled or the worker can never become idle for a drain.
+    if (this.busy) return;
     this.busy = true;
     try {
       for (const project of this.projects) {
@@ -939,10 +941,17 @@ export function startLocalFirstCodingWorker(
 ) {
   if (!Number.isInteger(intervalMs) || intervalMs < 1000 || intervalMs > 60000)
     throw new Error("LOCAL_FIRST_CODING_INTERVAL_INVALID");
-  const worker = new LocalFirstCodingWorker(options);
+  const abort = new AbortController();
+  const worker = new LocalFirstCodingWorker({
+    ...options,
+    // close() also fences a tick already awaiting model readiness/generation.
+    // It must not claim, apply a patch or start a gate after that await returns.
+    canStart: () =>
+      !abort.signal.aborted &&
+      (options.canStart === undefined || options.canStart()),
+  });
   if (!worker.projects.length)
     return { enabledProjects: [], isIdle: () => true, close: async () => {} };
-  const abort = new AbortController();
   const loop = (async () => {
     while (!abort.signal.aborted) {
       try {

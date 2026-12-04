@@ -104,6 +104,21 @@ export class AutopilotGateWorker {
     for (const project of this.projects) {
       const current = this.active.get(project.id);
       if (current) {
+        const ownsLease = () => {
+          try {
+            const task = this.journal.get(current.taskId, project.id);
+            if (task.state !== "running" || !task.lease) return false;
+            this.journal.assertLease(task, current.leaseToken);
+            return true;
+          } catch (error) {
+            if (
+              error?.code === "AUTOPILOT_LEASE_LOST" ||
+              error?.code === "AUTOPILOT_TASK_NOT_FOUND"
+            )
+              return false;
+            throw error;
+          }
+        };
         let result;
         try {
           result = this.runner.get(current.jobId, project.id);
@@ -119,12 +134,13 @@ export class AutopilotGateWorker {
           // NEVER retry its command automatically; an earlier job may still
           // have executed. A stale lease must not clobber a new task owner.
           try {
-            this.journal.wait(
-              current.taskId,
-              project.id,
-              "APPROVED_GATE_JOB_RESULT_UNAVAILABLE_REVIEW_REQUIRED",
-              current.leaseToken,
-            );
+            if (ownsLease())
+              this.journal.wait(
+                current.taskId,
+                project.id,
+                "APPROVED_GATE_JOB_RESULT_UNAVAILABLE_REVIEW_REQUIRED",
+                current.leaseToken,
+              );
           } catch {
             // The journal owns durable lease recovery and fencing.
           }
@@ -132,56 +148,69 @@ export class AutopilotGateWorker {
           continue;
         }
         if (TERMINAL.has(result.state)) {
-          if (result.state === "succeeded" && result.exitCode === 0) {
-            this.journal.complete(current.taskId, project.id, {
-              state: "succeeded",
-              result: "ADMIN_APPROVED_GATE_SUCCEEDED",
-              leaseToken: current.leaseToken,
-            });
-          } else {
-            // No false success or unbounded retry. An administrator may
-            // explicitly map this failed gate to one deterministic isolated
-            // repair recipe. The repair worker still enforces SHA and scope.
-            this.journal.wait(
-              current.taskId,
-              project.id,
-              "ADMIN_APPROVED_GATE_FAILED_REVIEW_REQUIRED",
-              current.leaseToken,
-            );
-            const recipeConfig = project.autopilotRepairWorker;
-            if (recipeConfig?.enabled) {
-              const candidate = Object.entries(recipeConfig.recipes).find(
-                ([, recipe]) => recipe.triggerGate === current.gate,
+          // The runner's terminal outcome releases execution tracking even
+          // if journal persistence fails. It cannot authorize modifying a
+          // task whose lease changed while the command was running.
+          this.active.delete(project.id);
+          try {
+            if (!ownsLease()) continue;
+            if (result.state === "succeeded" && result.exitCode === 0) {
+              this.journal.complete(current.taskId, project.id, {
+                state: "succeeded",
+                result: "ADMIN_APPROVED_GATE_SUCCEEDED",
+                leaseToken: current.leaseToken,
+              });
+            } else {
+              // No false success or unbounded retry. An administrator may
+              // explicitly map this failed gate to one deterministic isolated
+              // repair recipe. The repair worker still enforces SHA and scope.
+              this.journal.wait(
+                current.taskId,
+                project.id,
+                "ADMIN_APPROVED_GATE_FAILED_REVIEW_REQUIRED",
+                current.leaseToken,
               );
-              if (candidate) {
-                try {
-                  this.journal.enqueue({
-                    project: project.id,
-                    key: `auto-repair:${candidate[0]}:${current.expectedHead}`,
-                    objective:
-                      "Auto-repair after approved quality gate failure; isolated deterministic recipe only",
-                    priority: 0,
-                  });
-                } catch {
-                  // Failed auto-enqueue never bypasses the review-required
-                  // failed gate or invents a fix completion.
+              const recipeConfig = project.autopilotRepairWorker;
+              if (recipeConfig?.enabled) {
+                const candidate = Object.entries(recipeConfig.recipes).find(
+                  ([, recipe]) => recipe.triggerGate === current.gate,
+                );
+                if (candidate) {
+                  try {
+                    this.journal.enqueue({
+                      project: project.id,
+                      key: `auto-repair:${candidate[0]}:${current.expectedHead}`,
+                      objective:
+                        "Auto-repair after approved quality gate failure; isolated deterministic recipe only",
+                      priority: 0,
+                    });
+                  } catch {
+                    // Failed auto-enqueue never bypasses the review-required
+                    // failed gate or invents a fix completion.
+                  }
                 }
               }
             }
+          } catch {
+            // The durable journal retains its own recovery/fencing state.
+            // One failed transition must not pin every project's drain.
+            continue;
           }
-          this.active.delete(project.id);
-        } else if (result) {
+        } else {
           // Renew only near lease expiration; no constant journal writes.
-          const task = this.journal.get(current.taskId, project.id);
-          if (
-            task.lease &&
-            Date.parse(task.lease.expiresAt) - this.now() < 120_000
-          )
-            this.journal.checkpoint(current.taskId, project.id, {
-              summary: "APPROVED_GATE_RUNNING",
-              next: "AWAIT_JOB_RESULT",
-              leaseToken: current.leaseToken,
-            });
+          // Lease loss never cancels or forgets the actual running command.
+          try {
+            if (!ownsLease()) continue;
+            const task = this.journal.get(current.taskId, project.id);
+            if (Date.parse(task.lease.expiresAt) - this.now() < 120_000)
+              this.journal.checkpoint(current.taskId, project.id, {
+                summary: "APPROVED_GATE_RUNNING",
+                next: "AWAIT_JOB_RESULT",
+                leaseToken: current.leaseToken,
+              });
+          } catch {
+            continue;
+          }
         }
         // If a gate finished, its completed journal state can immediately
         // release a dependency-ready successor in this same tick. A running
@@ -262,11 +291,8 @@ export class AutopilotGateWorker {
           args: gate.args,
           timeoutMs: gate.timeoutMs,
         });
-        this.journal.checkpoint(claimed.id, project.id, {
-          summary: "APPROVED_GATE_DISPATCHED",
-          next: "AWAIT_JOB_RESULT",
-          leaseToken: claimed.leaseToken,
-        });
+        // Once the runner accepts work, a failing checkpoint must not make
+        // the worker report idle, pause an executing task or dispatch again.
         this.active.set(project.id, {
           taskId: claimed.id,
           jobId: job.id,
@@ -274,7 +300,13 @@ export class AutopilotGateWorker {
           expectedHead: spec.expectedHead,
           leaseToken: claimed.leaseToken,
         });
+        this.journal.checkpoint(claimed.id, project.id, {
+          summary: "APPROVED_GATE_DISPATCHED",
+          next: "AWAIT_JOB_RESULT",
+          leaseToken: claimed.leaseToken,
+        });
       } catch {
+        if (this.active.has(project.id)) continue;
         // No retry storm; an owner can inspect and explicitly resume.
         pause("APPROVED_GATE_START_FAILED_REVIEW_REQUIRED");
       }

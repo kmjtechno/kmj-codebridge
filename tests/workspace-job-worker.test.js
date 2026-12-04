@@ -459,6 +459,156 @@ test("overlapping ticks share one in-flight claim and release the guard afterwar
   assert.equal(claims, 2, "completed claims do not leave a stuck worker");
 });
 
+test("closed or unavailable admission prevents workspace claims", async (t) => {
+  const f = await fixture(t);
+  for (const canStart of [
+    () => false,
+    () => {
+      throw new Error("unavailable");
+    },
+  ]) {
+    await f.make({ canStart }).tick();
+  }
+  assert.equal(f.server.claimRequests, 0);
+  assert.equal(f.server.reports.length, 0);
+  assert.equal(f.runner.jobs.size, 0);
+});
+
+test("admission closed during a claim refuses facts and gates before started", async (t) => {
+  const f = await fixture(t);
+  for (const tool of ["git_status", "quality_gate"]) {
+    let allowed = true;
+    let facts = 0;
+    const reports = [];
+    const offered = f.job({
+      tool,
+      arguments: tool === "quality_gate" ? { gate: "fast" } : {},
+    });
+    const worker = f.make({
+      canStart: () => allowed,
+      facts: () => {
+        facts++;
+        return { head: "a".repeat(40), changed: 0, branch: "main" };
+      },
+      fetchImpl: async (url, options) => {
+        if (url.endsWith("/claim")) {
+          allowed = false;
+          return Response.json({ job: offered });
+        }
+        reports.push(JSON.parse(options.body));
+        return Response.json({ status: reports.at(-1).kind });
+      },
+    });
+    await worker.tick();
+    assert.equal(facts, 0);
+    assert.equal(f.runner.jobs.size, 0);
+    assert.deepEqual(
+      reports.map((report) => report.kind),
+      ["failed"],
+    );
+    assert.equal(reports[0].detail, "UPDATE_MAINTENANCE");
+    assert.equal(worker.busy, false);
+    assert.equal(worker.active, null);
+  }
+});
+
+test("admission closed during start acknowledgment prevents new local work", async (t) => {
+  const f = await fixture(t);
+  for (const tool of ["git_status", "quality_gate"]) {
+    let allowed = true;
+    let facts = 0;
+    const reports = [];
+    const offered = f.job({
+      tool,
+      arguments: tool === "quality_gate" ? { gate: "fast" } : {},
+    });
+    const worker = f.make({
+      canStart: () => allowed,
+      facts: () => {
+        facts++;
+        return { head: "a".repeat(40), changed: 0, branch: "main" };
+      },
+      fetchImpl: async (url, options) => {
+        if (url.endsWith("/claim")) return Response.json({ job: offered });
+        const body = JSON.parse(options.body);
+        reports.push(body);
+        if (body.kind === "started") allowed = false;
+        return Response.json({ status: body.kind });
+      },
+    });
+    await worker.tick();
+    assert.equal(facts, 0);
+    assert.equal(f.runner.jobs.size, 0);
+    assert.deepEqual(
+      reports.map((report) => report.kind),
+      ["started", "failed"],
+    );
+    assert.equal(reports.at(-1).detail, "UPDATE_MAINTENANCE");
+  }
+});
+
+test("maintenance arriving during clean-checkout inspection prevents gate dispatch", async (t) => {
+  const f = await fixture(t);
+  let allowed = true;
+  f.server.claims.push(
+    f.job({ tool: "quality_gate", arguments: { gate: "fast" } }),
+  );
+  const worker = f.make({
+    canStart: () => allowed,
+    facts: () => {
+      allowed = false;
+      return { head: "a".repeat(40), changed: 0 };
+    },
+  });
+  await worker.tick();
+  assert.equal(f.runner.jobs.size, 0);
+  assert.equal(f.server.reports.at(-1).body.detail, "UPDATE_MAINTENANCE");
+});
+
+test("maintenance drains an already-running gate through result delivery", async (t) => {
+  const f = await fixture(t, { gateScript: "setTimeout(() => {}, 35)" });
+  let allowed = true;
+  f.server.claims.push(
+    f.job({ tool: "quality_gate", arguments: { gate: "fast" } }),
+  );
+  const worker = f.make({
+    canStart: () => allowed,
+    sleep: async (ms) => {
+      allowed = false;
+      await shortSleep(ms);
+    },
+  });
+  await worker.tick();
+  assert.equal(f.runs(), 1);
+  assert.equal(f.server.reports.at(-1).body.kind, "succeeded");
+  assert.equal(worker.busy, false);
+  assert.equal(worker.active, null);
+  const claims = f.server.claimRequests;
+  await worker.tick();
+  assert.equal(f.server.claimRequests, claims);
+});
+
+test("workspace factory observes the same activity admission gate as agent drain", async (t) => {
+  const f = await fixture(t);
+  let requests = 0;
+  const handle = startWorkspaceJobWorker({
+    origin: f.make().origin,
+    credential: CREDENTIAL,
+    projects: [f.project],
+    runner: f.runner,
+    licenseProvider: () => ({ features: ["read", "execute"] }),
+    fetchImpl: async () => {
+      requests++;
+      return Response.json({ job: null });
+    },
+    activity: { canStart: () => false, track: (operation) => operation() },
+  });
+  t.after(() => handle.close());
+  assert.equal(requests, 0);
+  await handle.close();
+  assert.equal(handle.isIdle(), true);
+});
+
 test("shutdown during the accepted start response does not dispatch a gate", async (t) => {
   const f = await fixture(t);
   const controller = new AbortController();

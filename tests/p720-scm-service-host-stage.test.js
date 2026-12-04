@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 
@@ -57,7 +59,9 @@ test("SCM lifecycle fixture is isolated from any enrolled CodeBridge agent", () 
   assert.match(fixture, /KMJ_P720_CHILD_LIFECYCLE_GRACEFUL=PASS/);
   assert.match(fixture, /KMJ_P720_CHILD_LIFECYCLE_TIMEOUT_FENCED=PASS/);
   assert.match(fixture, /KMJ_P720_CHILD_FIXTURE_FAILURE_CLASS=/);
-  assert.match(fixture, /child\.StandardOutput\.ReadToEnd\(\)\.Trim\(\)/);
+  assert.match(fixture, /child\.StandardOutput\.ReadToEndAsync\(\)/);
+  assert.match(fixture, /child\.StandardError\.ReadToEndAsync\(\)/);
+  assert.doesNotMatch(fixture, /\.ReadToEnd\(\)|\.WaitForExit\(\)/);
   assert.doesNotMatch(fixture, /BeginOutputReadLine|OutputDataReceived/);
   assert.doesNotMatch(
     fixture,
@@ -92,7 +96,7 @@ test("P720 SCM builder does not install services, change enrollment or touch cur
 test(
   "Windows host stages in a unique temporary directory and can be compiled with stock csc",
   { skip: process.platform !== "win32" },
-  () => {
+  (t) => {
     const script = "scripts/windows/BUILD-P720-AGENTSERVICE-STAGE.ps1";
     const ps = "powershell.exe";
     const ast = [
@@ -109,6 +113,23 @@ test(
       }),
       /HOST_AST=PASS/,
     );
+    // A space in this owned temporary parent also exercises native argument
+    // quoting; no enrolled service, agent or task is involved.
+    const parent = fs.mkdtempSync(
+      path.join(os.tmpdir(), "kmj-p720-stage test-"),
+    );
+    let buildFinished = false;
+    t.after(() => {
+      // An outer timeout does not prove descendants exited. Preserve that
+      // failed build's temporary files instead of deleting a held executable.
+      if (!buildFinished) return;
+      fs.rmSync(parent, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    });
     const output = execFileSync(
       ps,
       [
@@ -119,9 +140,12 @@ test(
         "-File",
         script,
         "-Build",
+        "-Destination",
+        parent,
       ],
       { encoding: "utf8", timeout: 90000 },
     );
+    buildFinished = true;
     assert.match(output, /KMJ_P720_SCM_HOST_BUILD=PASS/);
     assert.match(output, /KMJ_P720_SCM_HOST_SELFTEST=PASS/);
     assert.match(output, /KMJ_P720_SCM_HOST_GRACEFUL_FIXTURE=PASS/);
@@ -129,5 +153,25 @@ test(
     assert.match(output, /KMJ_P720_SCM_HOST_SERVICE_REGISTERED=NO/);
     assert.match(output, /KMJ_P720_SCM_HOST_SERVICE_STARTED=NO/);
     assert.match(output, /KMJ_P720_SCM_HOST_PRODUCTION_READY=NO/);
+    for (const phase of ["COMPILE", "SELFTEST", "GRACEFUL", "TIMEOUT"]) {
+      assert.match(
+        output,
+        new RegExp(`KMJ_P720_SCM_PHASE_BEGIN=${phase}\\r?\\n`),
+      );
+      assert.match(
+        output,
+        new RegExp(`KMJ_P720_SCM_PHASE_EXIT=${phase}:0:[0-9]+`),
+      );
+    }
+
+    const staged = fs.readdirSync(parent);
+    assert.equal(staged.length, 1);
+    assert.match(staged[0], /^kmj-p720-scm-stage-[a-f0-9]{32}$/);
+    const binary = path.join(
+      parent,
+      staged[0],
+      "KMJ-P720-AgentService.Stage0.exe",
+    );
+    assert.ok(fs.statSync(binary).isFile());
   },
 );
