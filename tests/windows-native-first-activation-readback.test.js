@@ -20,7 +20,6 @@ const native =
   "AGENT_HEALTH_VERIFIED=NO\n";
 const fail = /WINDOWS_NATIVE_ACTIVATION_OWNER_PREFLIGHT_BLOCKED/;
 
-
 test("activation grant read uses one held inode and rejects noncanonical file custody", (t) => {
   const staging = fs.mkdtempSync(
     path.join(os.tmpdir(), "kmj-native-activation-bytes-"),
@@ -33,11 +32,15 @@ test("activation grant read uses one held inode and rejects noncanonical file cu
     '{"schema":1}',
   );
   for (const name of ["../../secret", "foo.json", "first-start.msi"]) {
-    assert.throws(() => readFixedNativeActivationBytes(staging, name, 2048), fail);
+    assert.throws(
+      () => readFixedNativeActivationBytes(staging, name, 2048),
+      fail,
+    );
   }
   for (const max of [0, 4097, -1, 0.5]) {
     assert.throws(
-      () => readFixedNativeActivationBytes(staging, "activation-grant.json", max),
+      () =>
+        readFixedNativeActivationBytes(staging, "activation-grant.json", max),
       fail,
     );
   }
@@ -56,7 +59,8 @@ test("activation grant read uses one held inode and rejects noncanonical file cu
   try {
     fs.linkSync(grant, alias);
     assert.throws(
-      () => readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
+      () =>
+        readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
       fail,
     );
     fs.unlinkSync(alias);
@@ -69,7 +73,8 @@ test("activation grant read uses one held inode and rejects noncanonical file cu
   try {
     fs.symlinkSync(copy, grant, "file");
     assert.throws(
-      () => readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
+      () =>
+        readFixedNativeActivationBytes(staging, "activation-grant.json", 2048),
       fail,
     );
   } catch (error) {
