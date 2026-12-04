@@ -135,19 +135,22 @@ bool inspect_registry_anchor(MSIHANDLE database) {
     return false;
   MSIHANDLE raw=0;
   if(MsiDatabaseOpenViewW(database,
-      L"SELECT `Root`,`Key`,`Name`,`Value`,`Component_` FROM `Registry`",
+      L"SELECT `Registry`,`Root`,`Key`,`Name`,`Value`,"
+      L"`Component_` FROM `Registry`",
       &raw)!=ERROR_SUCCESS)return false;
   MsiHandle view(raw);
   if(MsiViewExecute(view.get(),0)!=ERROR_SUCCESS)return false;
   MSIHANDLE item=0;
   if(MsiViewFetch(view.get(),&item)!=ERROR_SUCCESS || !item)return false;
   MsiHandle rec(item);
-  std::wstring key,name,value,component;
-  if(MsiRecordGetInteger(rec.get(),1)!=2 ||
-     !read_text(rec.get(),2,key) ||
-     !read_text(rec.get(),3,name) ||
-     !read_text(rec.get(),4,value) ||
-     !read_text(rec.get(),5,component) ||
+  std::wstring record_id,key,name,value,component;
+  if(!read_text(rec.get(),1,record_id) ||
+     MsiRecordGetInteger(rec.get(),2)!=2 ||
+     !read_text(rec.get(),3,key) ||
+     !read_text(rec.get(),4,name) ||
+     !read_text(rec.get(),5,value) ||
+     !read_text(rec.get(),6,component) ||
+     record_id!=L"KMJNativeActivationRegistry" ||
      key!=L"Software\\KMJ TECHNO\\CodeBridge\\NativeSupervisorV2" ||
      name!=L"ActivationBootstrapVersion" ||
      value!=L"#1" ||
