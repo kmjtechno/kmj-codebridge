@@ -459,3 +459,28 @@ test("distinct job IDs with the same exact-head name cannot admit a repair", asy
   await f.worker.tick();
   assert.equal(f.journal.state.tasks.length, 1);
 });
+
+test("async identity does not block worker admission or permit stale grants", async (t) => {
+  for (const revokeOn of [1, 2]) {
+    const f = fixture(t);
+    let reads = 0;
+    f.worker.identity = async () => {
+      await Promise.resolve();
+      reads += 1;
+      if (reads === revokeOn) f.worker.canStart = () => false;
+      return { head: HEAD, branch: "main" };
+    };
+    await f.worker.tick();
+    assert.equal(f.calls.length, revokeOn === 1 ? 0 : 2);
+    assert.equal(f.journal.state.tasks.length, 0);
+    assert.equal(f.worker.busy, false);
+  }
+});
+
+test("async identity preserves exact-head repair admission", async (t) => {
+  const f = fixture(t);
+  f.worker.identity = async () => ({ head: HEAD, branch: "main" });
+  await f.worker.tick();
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.journal.state.tasks.length, 1);
+});
