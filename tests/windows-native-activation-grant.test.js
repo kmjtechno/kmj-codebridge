@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import {
+  prepareWindowsNativeActivationGrant,
+  verifyWindowsNativeActivationGrant,
+} from "../src/windows-native-activation-grant.js";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const now = 1796372400;
+const scope = {
+  device: "p520-codebridge",
+  project: "kmj-codebridge",
+  ownerSid: "S-1-5-21-2734629729-2540821879-3715402744-1001",
+  sequence: 61,
+  revision: "a".repeat(40),
+  journalSha256: "b".repeat(64),
+  nativePairManifestSha256: "c".repeat(64),
+  msiSha256: "d".repeat(64),
+  msiBytes: 4096,
+};
+const grant = () => ({
+  schema: 1,
+  keyId: "kmj-release-2026",
+  purpose: "native-scm-activation-installer-v1",
+  ...scope,
+  issuedAt: now - 120,
+  expiresAt: now + 120,
+});
+
+test("activation proposal has one exact signed purpose and ordered UTF8", () => {
+  const raw = prepareWindowsNativeActivationGrant(grant());
+  assert.equal(raw.toString("utf8"), JSON.stringify(grant()));
+  assert.equal(JSON.parse(raw.toString("utf8")).purpose,
+    "native-scm-activation-installer-v1");
+  assert.throws(
+    () => prepareWindowsNativeActivationGrant({ ...grant(), extra: "bypass" }),
+    /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/,
+  );
+});
+
+test("refuse stale, oversized, dangerous or cross-device activation intent", () => {
+  const mutate = [
+    (g) => { g.purpose = "native-owner-enrollment-v1"; },
+    (g) => { g.keyId = "attacker"; },
+    (g) => { g.device = "../d1"; },
+    (g) => { g.revision = "A".repeat(40); },
+    (g) => { g.journalSha256 = "0"; },
+    (g) => { g.nativePairManifestSha256 = "0"; },
+    (g) => { g.msiSha256 = "0"; },
+    (g) => { g.msiBytes = 1; },
+    (g) => { g.expiresAt = now + 4000; },
+    (g) => { g.ownerSid = "S-1-5-18"; },
+    (g) => { g.sequence = 0; },
+  ];
+  for (const f of mutate) {
+    const g = grant();
+    f(g);
+    assert.throws(() => prepareWindowsNativeActivationGrant(g),
+      /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/);
+  }
+});
+
+test("signed activation rejects owner-signed or attacker-signed substitutes", () => {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const raw = prepareWindowsNativeActivationGrant(grant());
+  const forged = sign(null, raw, privateKey).toString("base64url");
+  const pem = publicKey.export({ format: "pem", type: "spki" });
+  for (const expected of [
+    scope,
+    { ...scope, journalSha256: "e".repeat(64) },
+    { ...scope, ownerSid: "S-1-5-21-1-2-3-1001" },
+  ]) {
+    assert.throws(() =>
+      verifyWindowsNativeActivationGrant(raw, forged, pem, expected, now),
+    /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/);
+  }
+  assert.throws(() =>
+    verifyWindowsNativeActivationGrant(raw, forged, pem, scope, now + 200),
+  /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/);
+  assert.throws(() =>
+    verifyWindowsNativeActivationGrant(raw, forged, pem, scope, now - 200),
+  /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/);
+  assert.throws(() =>
+    verifyWindowsNativeActivationGrant(
+      Buffer.concat([raw, Buffer.from("\n")]), forged, pem, scope, now,
+    ), /WINDOWS_NATIVE_ACTIVATION_GRANT_UNVERIFIED/);
+});
+
+test("MSI bootstrap source starts one fixed preinstalled service only", () => {
+  const file = fileURLToPath(new URL(
+    "../scripts/windows/native-supervisor-v2/first-activation-bootstrap.wxs",
+    import.meta.url,
+  ));
+  const xml = fs.readFileSync(file, "utf8");
+  assert.match(xml, /<ServiceControl\s+[\s\S]*?Name="KMJ-CodeBridge-SupervisorV2"/);
+  assert.match(xml, /Start="install"/);
+  assert.match(xml, /Scope="perMachine"/);
+  assert.doesNotMatch(xml, /<ServiceInstall\b/);
+  assert.doesNotMatch(xml, /<CustomAction\b/);
+  assert.doesNotMatch(xml, /\b(?:Stop|Remove)="(?:install|uninstall|both)"/);
+  assert.equal(
+    (xml.match(/<ServiceControl\b/g) ?? []).length, 1,
+  );
+  assert.equal(path.extname(file), ".wxs");
+});
