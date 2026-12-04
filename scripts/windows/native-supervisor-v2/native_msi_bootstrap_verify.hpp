@@ -1,4 +1,18 @@
 #pragma once
+#include <string_view>
+
+namespace kmj::supervisor {
+// Exact fixed-service policy shared with the native MSI table observer.
+// Win32 implementation and signing/owner authorization are separate.
+constexpr bool native_bootstrap_start_policy(
+    std::wstring_view service, int event, int wait,
+    std::wstring_view component) noexcept {
+  return service == L"KMJ-CodeBridge-SupervisorV2" &&
+         event == 1 && wait == 1 &&
+         component == L"KMJNativeActivationAnchor";
+}
+} // namespace kmj::supervisor
+
 #ifdef _WIN32
 namespace kmj::supervisor {
 
