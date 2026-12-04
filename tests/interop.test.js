@@ -42,7 +42,9 @@ async function bridge(t, extra = {}) {
   const gw = await startGateway({
     host: "127.0.0.1",
     port: 0,
-    deviceTimeoutMs: extra.deviceTimeoutMs ?? 1500,
+    // Successful interop contracts must tolerate a busy Windows runner. The
+    // offline-device test explicitly supplies its separate short deadline.
+    deviceTimeoutMs: extra.deviceTimeoutMs ?? 10000,
     users: extra.users ?? [
       {
         id: "full",
@@ -65,6 +67,26 @@ async function bridge(t, extra = {}) {
     ],
     ...(extra.oauth ? { oauth: extra.oauth } : {}),
   });
+  let delayedAgentResults = 0;
+  if (extra.delayFirstAgentResultMs) {
+    const fetchNormally = globalThis.fetch;
+    const resultUrl = new URL("/agent/result", gw.url).href;
+    t.mock.method(globalThis, "fetch", async (input, init) => {
+      const requestUrl =
+        typeof input === "string" || input instanceof URL
+          ? String(input)
+          : input.url;
+      if (requestUrl === resultUrl && delayedAgentResults === 0) {
+        delayedAgentResults++;
+        // Delay only transport delivery after the real agent has executed
+        // its first tool. No queue/journal/lease result is fabricated here.
+        await new Promise((resolve) =>
+          setTimeout(resolve, extra.delayFirstAgentResultMs),
+        );
+      }
+      return fetchNormally(input, init);
+    });
+  }
   const agent = await startAgent({
     gateway: gw.url,
     token: agentToken,
@@ -113,9 +135,14 @@ async function bridge(t, extra = {}) {
     clients.push(client);
     return client;
   }
-  return { gw, root, connect };
+  return { gw, root, connect, delayedAgentResults: () => delayedAgentResults };
 }
 const body = (r) => JSON.parse(r.content[0].text);
+const successfulBody = (response) => {
+  const result = body(response);
+  assert.equal(response.isError ?? false, false, JSON.stringify(result));
+  return result;
+};
 const scoped = { device: "d1", project: "p1" };
 async function expectRejected(promise, code) {
   let result;
@@ -185,7 +212,12 @@ test("tools/list exposes one canonical contract with schemas and annotations", a
 });
 
 test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced lease tokens", async (t) => {
-  const { connect } = await bridge(t);
+  // Reproduce an enqueue that commits before its response arrives, slower
+  // than the former 1.5s fixture timeout. The actual gateway, agent and MCP
+  // clients must still complete the full lease-fencing contract successfully.
+  const { connect, delayedAgentResults } = await bridge(t, {
+    delayFirstAgentResultMs: 2000,
+  });
   const claude = await connect(fullToken, "claude-code");
   const chatgpt = await connect(fullToken, "openai-mcp");
   for (const client of [claude, chatgpt]) {
@@ -201,7 +233,7 @@ test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced 
     assert.equal(complete.inputSchema.properties.leaseToken.type, "string");
   }
 
-  const queued = body(
+  const queued = successfulBody(
     await claude.callTool({
       name: "autopilot_enqueue",
       arguments: {
@@ -212,7 +244,14 @@ test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced 
       },
     }),
   );
-  const claimed = body(
+  assert.match(queued.id, /^[a-f0-9-]{36}$/i);
+  assert.equal(queued.state, "queued");
+  assert.equal(
+    delayedAgentResults(),
+    1,
+    "the real enqueue response was delayed",
+  );
+  const claimed = successfulBody(
     await claude.callTool({
       name: "autopilot_claim",
       arguments: { ...scoped, holder: "Claude Code/P720 #1" },
@@ -223,7 +262,7 @@ test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced 
   assert.equal(claimed.lease.holder, "Claude Code/P720 #1");
   assert.match(claimed.leaseToken, /^[a-f0-9-]{36}$/i);
 
-  const status = body(
+  const status = successfulBody(
     await chatgpt.callTool({
       name: "autopilot_status",
       arguments: { ...scoped, limit: 2 },
@@ -243,7 +282,7 @@ test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced 
   assert.equal(refused.isError, true);
   assert.equal(body(refused).error, "AUTOPILOT_LEASE_LOST");
 
-  const done = body(
+  const done = successfulBody(
     await claude.callTool({
       name: "autopilot_complete",
       arguments: {
@@ -444,7 +483,7 @@ test("stale write preconditions conflict instead of overwriting", async (t) => {
 });
 
 test("an offline device times out with safe retry guidance", async (t) => {
-  const { connect } = await bridge(t);
+  const { connect } = await bridge(t, { deviceTimeoutMs: 1500 });
   const client = await connect(fullToken);
   const started = Date.now();
   const result = await client.callTool({

@@ -73,6 +73,15 @@ if(WIN32)
   target_link_libraries(kmj_owner_pipe_security_test PRIVATE kmj_supervisor_core)
   add_test(NAME native_owner_pipe_security COMMAND kmj_owner_pipe_security_test)
   set_tests_properties(native_owner_pipe_security PROPERTIES TIMEOUT 20)
+  add_executable(kmj_native_owner_session_frame_transport_test
+    native_owner_session_frame_transport_test.cpp)
+  target_compile_definitions(kmj_native_owner_session_frame_transport_test
+    PRIVATE _WIN32_WINNT=0x0A00)
+  target_link_libraries(kmj_native_owner_session_frame_transport_test
+    PRIVATE kmj_supervisor_core)
+  add_test(NAME native_owner_session_frame_transport
+    COMMAND kmj_native_owner_session_frame_transport_test)
+  set_tests_properties(native_owner_session_frame_transport PROPERTIES TIMEOUT 30)
 endif()
 if(WIN32)
   target_sources(kmj_supervisor_core PRIVATE owner_service_security.cpp native_service_install.cpp)

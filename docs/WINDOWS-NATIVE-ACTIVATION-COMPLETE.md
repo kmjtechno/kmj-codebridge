@@ -283,12 +283,30 @@ length-prefixed transport is reused, with an application bound of 4096 bytes.
 Canonical field order, exact types and a fixed version are required. Reject
 extra fields, duplicate keys, embedded NULs, invalid UTF8, partial/oversized
 frames, timeout, wrong peer or an unexpected message for the current state.
-The future owner-session transport adapter must enforce the 4096-byte bound
-when it reads the length header, before allocating or receiving the payload,
-and impose a bounded read timeout. The existing generic `read_owner_frame()`
-64 KiB limit does not implement this application limit. Transport failure must
-close the session, abort pending requests and leave admission closed; codec
-tests alone do not prove those transport behaviors.
+The source-level `NativeOwnerSessionFrameTransport` primitive in
+`owner_pipe_transport.*` enforces the 4096-byte bound when it reads the length
+header, before allocating or receiving the payload, and before emitting a
+write header. The generic `read_owner_frame()` / `write_owner_frame()` API
+retains its 64 KiB limit and caller-owned handle contract for existing users.
+The new primitive takes sole ownership of an already connected overlapped
+byte-pipe handle from the existing native pipe factories. It closes that
+handle on every frame exception and rejects all later reads and writes; no
+partial payload escapes. Each frame shares one 1..30000 ms monotonic I/O
+deadline and optional stop event. On cancellation, it joins the outstanding
+overlapped operation before releasing its buffer/event; that kernel completion
+join is not a hard wall-clock guarantee. The handle must not have an IOCP
+association or concurrent I/O, cancellation, close, reconnect or aliases.
+
+Disposable Windows pipe tests exercise the exact application boundary,
+header-only oversize rejection, partial/disconnected/timed-out reads, stopping
+a pending read, shared header/payload deadline, failed writes, permanent
+close-on-failure and the unchanged legacy 64 KiB behavior. The constructor
+checks pipe kind, not opening flags, peer identity or process custody; bytes
+returned by the primitive remain unauthenticated. This source component is
+not the owner-session host. Its eventual adapter must separately validate
+the codec/peer/transcript, close on those failures, abort pending protocol
+requests and leave admission closed. Codec tests alone prove none of the
+Windows transport behavior, and these transport tests prove no activation.
 Every connection is bound to a fresh 256-bit broker nonce, a per-launch UUID,
 the exact transaction, tenant/device/project set, release manifest, source
 revision and native-pair identities. Native process creation times are fixed

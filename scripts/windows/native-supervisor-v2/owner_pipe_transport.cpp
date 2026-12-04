@@ -1,4 +1,5 @@
 #include "owner_pipe_transport.hpp"
+#include "native_owner_session_protocol.hpp"
 #include <sddl.h>
 #include <array>
 #include <stdexcept>
@@ -77,6 +78,41 @@ void exact(HANDLE pipe, std::uint8_t* bytes, std::size_t size,
   static_cast<void>(deadline.remaining());
 }
 
+void write_bounded_frame(HANDLE pipe, std::span<const std::uint8_t> payload,
+                         std::size_t max_payload, DWORD timeout_ms,
+                         HANDLE stop_event) {
+  if (payload.empty() || payload.size() > max_payload)
+    throw std::invalid_argument("WINDOWS_PIPE_FRAME_SIZE");
+  Deadline deadline(timeout_ms, stop_event);
+  const auto size = static_cast<std::uint32_t>(payload.size());
+  std::array<std::uint8_t, 4> header{
+      static_cast<std::uint8_t>(size),
+      static_cast<std::uint8_t>(size >> 8),
+      static_cast<std::uint8_t>(size >> 16),
+      static_cast<std::uint8_t>(size >> 24)};
+  // Use a private buffer so the caller cannot change the bytes mid-write.
+  std::vector<std::uint8_t> copy(payload.begin(), payload.end());
+  exact(pipe, header.data(), header.size(), true, deadline);
+  exact(pipe, copy.data(), copy.size(), true, deadline);
+}
+
+std::vector<std::uint8_t> read_bounded_frame(
+    HANDLE pipe, std::size_t max_payload, DWORD timeout_ms, HANDLE stop_event) {
+  Deadline deadline(timeout_ms, stop_event);
+  std::array<std::uint8_t, 4> header{};
+  exact(pipe, header.data(), header.size(), false, deadline);
+  const auto size = static_cast<std::uint32_t>(header[0]) |
+                    (static_cast<std::uint32_t>(header[1]) << 8) |
+                    (static_cast<std::uint32_t>(header[2]) << 16) |
+                    (static_cast<std::uint32_t>(header[3]) << 24);
+  // Reject the header before allocating any payload or waiting for its bytes.
+  if (size == 0 || size > max_payload)
+    throw std::runtime_error("WINDOWS_PIPE_FRAME_SIZE");
+  std::vector<std::uint8_t> payload(size);
+  exact(pipe, payload.data(), payload.size(), false, deadline);
+  return payload;
+}
+
 class Impersonation final {
  public:
   explicit Impersonation(HANDLE pipe) {
@@ -103,35 +139,69 @@ class Impersonation final {
 
 void write_owner_frame(HANDLE pipe, std::span<const std::uint8_t> payload,
                        DWORD timeout_ms, HANDLE stop_event) {
-  if (payload.empty() || payload.size() > kNativePipeFrameMax)
-    throw std::invalid_argument("WINDOWS_PIPE_FRAME_SIZE");
-  Deadline deadline(timeout_ms, stop_event);
-  const auto size = static_cast<std::uint32_t>(payload.size());
-  std::array<std::uint8_t, 4> header{
-      static_cast<std::uint8_t>(size),
-      static_cast<std::uint8_t>(size >> 8),
-      static_cast<std::uint8_t>(size >> 16),
-      static_cast<std::uint8_t>(size >> 24)};
-  // Use a private buffer so the caller cannot change the bytes mid-write.
-  std::vector<std::uint8_t> copy(payload.begin(), payload.end());
-  exact(pipe, header.data(), header.size(), true, deadline);
-  exact(pipe, copy.data(), copy.size(), true, deadline);
+  write_bounded_frame(pipe, payload, kNativePipeFrameMax, timeout_ms, stop_event);
 }
 
 std::vector<std::uint8_t> read_owner_frame(HANDLE pipe, DWORD timeout_ms,
                                           HANDLE stop_event) {
-  Deadline deadline(timeout_ms, stop_event);
-  std::array<std::uint8_t, 4> header{};
-  exact(pipe, header.data(), header.size(), false, deadline);
-  const auto size = static_cast<std::uint32_t>(header[0]) |
-                    (static_cast<std::uint32_t>(header[1]) << 8) |
-                    (static_cast<std::uint32_t>(header[2]) << 16) |
-                    (static_cast<std::uint32_t>(header[3]) << 24);
-  if (size == 0 || size > kNativePipeFrameMax)
-    throw std::runtime_error("WINDOWS_PIPE_FRAME_SIZE");
-  std::vector<std::uint8_t> payload(size);
-  exact(pipe, payload.data(), payload.size(), false, deadline);
-  return payload;
+  return read_bounded_frame(pipe, kNativePipeFrameMax, timeout_ms, stop_event);
+}
+
+NativeOwnerSessionFrameTransport::NativeOwnerSessionFrameTransport(
+    HANDLE owned_pipe) : pipe_(owned_pipe) {
+  DWORD flags = 0, mode = 0;
+  if (!is_open() || GetFileType(pipe_) != FILE_TYPE_PIPE ||
+      !GetNamedPipeInfo(pipe_, &flags, nullptr, nullptr, nullptr) ||
+      !GetNamedPipeHandleStateW(pipe_, &mode, nullptr, nullptr, nullptr,
+                                nullptr, 0) ||
+      (flags & PIPE_TYPE_MESSAGE) != 0 ||
+      (mode & (PIPE_READMODE_MESSAGE | PIPE_NOWAIT)) != 0) {
+    close();
+    throw std::invalid_argument("WINDOWS_OWNER_SESSION_PIPE_INVALID");
+  }
+}
+
+NativeOwnerSessionFrameTransport::~NativeOwnerSessionFrameTransport() {
+  close();
+}
+
+bool NativeOwnerSessionFrameTransport::is_open() const noexcept {
+  return pipe_ && pipe_ != INVALID_HANDLE_VALUE;
+}
+
+HANDLE NativeOwnerSessionFrameTransport::borrowed_pipe() const noexcept {
+  return pipe_;
+}
+
+void NativeOwnerSessionFrameTransport::close() noexcept {
+  if (is_open()) CloseHandle(pipe_);
+  pipe_ = INVALID_HANDLE_VALUE;
+}
+
+std::vector<std::uint8_t> NativeOwnerSessionFrameTransport::read_frame(
+    DWORD timeout_ms, HANDLE stop_event) {
+  if (!is_open())
+    throw std::runtime_error("WINDOWS_OWNER_SESSION_TRANSPORT_CLOSED");
+  try {
+    return read_bounded_frame(pipe_, kNativeOwnerSessionFrameMax,
+                              timeout_ms, stop_event);
+  } catch (...) {
+    close();
+    throw;
+  }
+}
+
+void NativeOwnerSessionFrameTransport::write_frame(
+    std::span<const std::uint8_t> payload, DWORD timeout_ms, HANDLE stop_event) {
+  if (!is_open())
+    throw std::runtime_error("WINDOWS_OWNER_SESSION_TRANSPORT_CLOSED");
+  try {
+    write_bounded_frame(pipe_, payload, kNativeOwnerSessionFrameMax,
+                        timeout_ms, stop_event);
+  } catch (...) {
+    close();
+    throw;
+  }
 }
 
 void require_owner_pipe_peer(HANDLE pipe, std::wstring_view owner_sid,
