@@ -24,6 +24,16 @@ struct NativeImageReadback {
   ULONGLONG creation_time = 0;
 };
 
+// SCM runs this native broker as LocalSystem with the independently
+// configured per-service SID in TokenGroups, not as an NT SERVICE TokenUser.
+// This predicate is necessary but never sufficient for signed LIVE health.
+constexpr bool native_local_system_service_token_gate(
+    bool local_system_user, bool exact_service_group_enabled,
+    bool session_zero, bool live_process) noexcept {
+  return local_system_user && exact_service_group_enabled &&
+         session_zero && live_process;
+}
+
 // Read-only prerequisite for sending the fixed owner SCM manual-update
 // control. An SCM RUNNING state alone is not an image identity proof.
 // This pure gate cannot attest release signatures, immutable image bytes,
