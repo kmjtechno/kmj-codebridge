@@ -83,7 +83,7 @@ int bounded_table_count(MSIHANDLE database,std::wstring_view name,int maximum) {
   const auto state=MsiDatabaseIsTablePersistentW(database,table.c_str());
   if(state==MSICONDITION_FALSE)return 0;
   if(state!=MSICONDITION_TRUE)return -1;
-  const auto statement=L"SELECT * FROM \`"+table+L"\`";
+  const auto statement=L"SELECT * FROM `"+table+L"`";
   MSIHANDLE raw=0;
   if(MsiDatabaseOpenViewW(database,statement.c_str(),&raw)!=ERROR_SUCCESS)
     return -1;
@@ -104,7 +104,7 @@ bool inspect_service_control(MSIHANDLE database) {
     return false;
   MSIHANDLE raw=0;
   if(MsiDatabaseOpenViewW(database,
-      L"SELECT \`Name\`,\`Event\`,\`Wait\`,\`Component_\` FROM \`ServiceControl\`",
+      L"SELECT `Name`,`Event`,`Wait`,`Component_` FROM `ServiceControl`",
       &raw)!=ERROR_SUCCESS)return false;
   MsiHandle view(raw);
   if(MsiViewExecute(view.get(),0)!=ERROR_SUCCESS)return false;
@@ -114,10 +114,9 @@ bool inspect_service_control(MSIHANDLE database) {
   std::wstring service,component;
   if(!read_text(rec.get(),1,service) ||
      !read_text(rec.get(),4,component) ||
-     service!=L"KMJ-CodeBridge-SupervisorV2" ||
-     component!=L"KMJNativeActivationAnchor" ||
-     MsiRecordGetInteger(rec.get(),2)!=1 ||
-     MsiRecordGetInteger(rec.get(),3)!=1)
+     !native_bootstrap_start_policy(service,
+          MsiRecordGetInteger(rec.get(),2),
+          MsiRecordGetInteger(rec.get(),3),component))
     return false;
   MSIHANDLE extra=0;
   const UINT second=MsiViewFetch(view.get(),&extra);
@@ -129,7 +128,7 @@ bool inspect_registry_anchor(MSIHANDLE database) {
     return false;
   MSIHANDLE raw=0;
   if(MsiDatabaseOpenViewW(database,
-      L"SELECT \`Root\`,\`Key\`,\`Name\`,\`Value\`,\`Component_\` FROM \`Registry\`",
+      L"SELECT `Root`,`Key`,`Name`,`Value`,`Component_` FROM `Registry`",
       &raw)!=ERROR_SUCCESS)return false;
   MsiHandle view(raw);
   if(MsiViewExecute(view.get(),0)!=ERROR_SUCCESS)return false;
