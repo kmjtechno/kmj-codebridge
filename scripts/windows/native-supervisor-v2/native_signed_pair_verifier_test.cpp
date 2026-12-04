@@ -89,6 +89,57 @@ int main() {
     require(parse_canonical_native_owner_enrollment(bytes(grant),owner));
     require(!verify_native_owner_enrollment(bytes(grant),invalid_signature,hostile_key,owner));
     require(owner.owner_sid.empty() && owner.sequence==0);
+    // Separate short-lived first-activation grant cannot be substituted with
+    // the historical enrollment, a native-pair manifest or a stale MSI.
+    const std::string activation =
+        "{\"schema\":1,\"keyId\":\"kmj-release-2026\","
+        "\"purpose\":\"native-scm-activation-installer-v1\","
+        "\"device\":\"p520\",\"project\":\"codebridge\","
+        "\"ownerSid\":\"S-1-5-21-1-2-3-1001\",\"sequence\":61,"
+        "\"revision\":\""+rev+"\",\"journalSha256\":\""+sha+"\","
+        "\"nativePairManifestSha256\":\""+sha+"\",\"msiSha256\":\""+sha+"\","
+        "\"msiBytes\":2048,\"issuedAt\":1000,\"expiresAt\":1300}";
+    NativeFirstActivationGrant activation_output{};
+    require(parse_canonical_native_first_activation_grant(
+        bytes(activation),activation_output));
+    require(activation_output.sequence==61 &&
+            activation_output.revision==rev &&
+            activation_output.msi_bytes==2048);
+    const auto invalid_activation=[&](std::string altered) {
+      require(!parse_canonical_native_first_activation_grant(
+          bytes(altered),activation_output));
+      require(activation_output.sequence==0 &&
+              activation_output.revision.empty() &&
+              activation_output.owner_sid.empty());
+    };
+    invalid_activation(activation+"\n");
+    invalid_activation(" "+activation);
+    invalid_activation(activation+" ");
+    modified=activation;
+    modified.replace(modified.find("native-scm-activation-installer-v1"),
+                     34,"native-owner-enrollment-v1");
+    invalid_activation(modified);
+    modified=activation;
+    modified.replace(modified.find("\"msiBytes\":2048"),15,
+                     "\"msiBytes\":1");
+    invalid_activation(modified);
+    modified=activation;
+    modified.replace(modified.find("\"expiresAt\":1300"),16,
+                     "\"expiresAt\":5000");
+    invalid_activation(modified);
+    modified=activation;
+    modified.replace(modified.find("\"ownerSid\":\"S-1-5-21-1-2-3-1001\""),
+                     35,"\"ownerSid\":\"S-1-5-18\"");
+    invalid_activation(modified);
+    modified=activation;
+    modified.replace(modified.find("\"sequence\":61"),13,"\"sequence\":061");
+    invalid_activation(modified);
+    // Pinned Elite key plus real detached signature are mandatory. No fake
+    // signer, expired signed intent or previous owner enrollment is accepted.
+    require(!verify_native_first_activation_grant(bytes(activation),
+        invalid_signature,hostile_key,1100,activation_output));
+    require(activation_output.sequence==0 &&
+            activation_output.owner_sid.empty());
     std::cout << "NATIVE_CANONICAL_SIGNED_PAIR_NEGATIVE=PASS\n";
     return 0;
   } catch (...) {
