@@ -11,11 +11,11 @@ const ACCEPTED_OWNER =
 const ACCEPTED_DATABASE =
   "SUPERVISOR_V2_FIXED_MSI_TABLES=VERIFIED\nACTIVATION_VERIFIED=NO\n";
 const ACCEPTED_NATIVE_GRANT =
-  "NATIVE_FIRST_ACTIVATION_FRESH_ELITE_SIGNATURE=PASS\\n" +
-  "NATIVE_FIRST_ACTIVATION_OWNER_AND_PAIR=PASS\\n" +
-  "NATIVE_FIRST_ACTIVATION_MSI=PASS\\n" +
-  "ACTIVATION_VERIFIED=NO\\n" +
-  "AGENT_HEALTH_VERIFIED=NO\\n";
+  "NATIVE_FIRST_ACTIVATION_FRESH_ELITE_SIGNATURE=PASS\n" +
+  "NATIVE_FIRST_ACTIVATION_OWNER_AND_PAIR=PASS\n" +
+  "NATIVE_FIRST_ACTIVATION_MSI=PASS\n" +
+  "ACTIVATION_VERIFIED=NO\n" +
+  "AGENT_HEALTH_VERIFIED=NO\n";
 
 function reject() {
   throw new Error("WINDOWS_NATIVE_ACTIVATION_OWNER_PREFLIGHT_BLOCKED");
@@ -109,8 +109,8 @@ export async function inspectOwnerActivation() {
   };
   const raw = readFixed("activation-grant.json", 2048);
   const signature = readFixed("activation-grant.sig", 86);
-  if (signature.length !== 86 || raw.includes("\\n") ||
-      signature.includes("\\n")) reject();
+  if (signature.length !== 86 || raw.includes("\n") ||
+      signature.includes("\n")) reject();
   // The pinned native executable independently admits the fresh signature,
   // actual owner TokenUser, protected genesis, signed native images and exact
   // MSI file/table readback under the native transaction lock.
@@ -118,7 +118,7 @@ export async function inspectOwnerActivation() {
     exe,
     ["attest-first-activation"],
     "native-grant",
-    raw + "\\n" + signature + "\\n",
+    raw + "\n" + signature + "\n",
   );
   console.log(
     JSON.stringify({
