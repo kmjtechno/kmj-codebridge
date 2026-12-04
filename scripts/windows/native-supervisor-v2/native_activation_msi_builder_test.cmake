@@ -27,6 +27,20 @@ if(NOT result STREQUAL "0" OR
    NOT EXISTS "${output}")
   message(FATAL_ERROR "NATIVE_ACTIVATION_REVIEW_MSI_BUILD_FAILED: ${receipt}")
 endif()
+if(NOT DEFINED INSPECTOR_EXE OR NOT EXISTS "${INSPECTOR_EXE}")
+  message(FATAL_ERROR "NATIVE_ACTIVATION_MSI_INSPECTOR_MISSING")
+endif()
+execute_process(
+  COMMAND "${INSPECTOR_EXE}" "${output}"
+  RESULT_VARIABLE inspection_result
+  OUTPUT_VARIABLE inspection_receipt
+  ERROR_VARIABLE inspection_errors
+  TIMEOUT 15
+)
+if(NOT inspection_result STREQUAL "0" OR
+   NOT inspection_receipt MATCHES "NATIVE_MSI_TABLES_EXACT=PASS")
+  message(FATAL_ERROR "NATIVE_ACTIVATION_MSI_DATABASE_REJECTED")
+endif()
 file(SIZE "${output}" bytes)
 if(bytes LESS 1024 OR bytes GREATER 33554432)
   message(FATAL_ERROR "NATIVE_ACTIVATION_REVIEW_MSI_SIZE_UNVERIFIED")
