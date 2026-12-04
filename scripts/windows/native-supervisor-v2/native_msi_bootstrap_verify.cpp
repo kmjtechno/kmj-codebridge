@@ -106,19 +106,24 @@ bool inspect_service_control(MSIHANDLE database) {
     return false;
   MSIHANDLE raw=0;
   if(MsiDatabaseOpenViewW(database,
-      L"SELECT `Name`,`Event`,`Wait`,`Component_` FROM `ServiceControl`",
+      L"SELECT `ServiceControl`,`Name`,`Event`,`Arguments`,`Wait`,"
+      L"`Component_` FROM `ServiceControl`",
       &raw)!=ERROR_SUCCESS)return false;
   MsiHandle view(raw);
   if(MsiViewExecute(view.get(),0)!=ERROR_SUCCESS)return false;
   MSIHANDLE item=0;
   if(MsiViewFetch(view.get(),&item)!=ERROR_SUCCESS || !item)return false;
   MsiHandle rec(item);
-  std::wstring service,component;
-  if(!read_text(rec.get(),1,service) ||
-     !read_text(rec.get(),4,component) ||
+  std::wstring action_id,service,arguments,component;
+  if(!read_text(rec.get(),1,action_id) ||
+     !read_text(rec.get(),2,service) ||
+     !read_text(rec.get(),4,arguments) ||
+     !read_text(rec.get(),6,component) ||
+     action_id!=L"KMJNativeSupervisorStartOnly" ||
+     !arguments.empty() ||
      !native_bootstrap_start_policy(service,
-          MsiRecordGetInteger(rec.get(),2),
-          MsiRecordGetInteger(rec.get(),3),component))
+          MsiRecordGetInteger(rec.get(),3),
+          MsiRecordGetInteger(rec.get(),5),component))
     return false;
   MSIHANDLE extra=0;
   const UINT second=MsiViewFetch(view.get(),&extra);
