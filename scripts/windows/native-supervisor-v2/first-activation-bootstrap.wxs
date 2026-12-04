@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Candidate build input ONLY. This MSI is never an install authorization.
+  Windows Installer's ServiceControl transaction can invoke the fixed
+  pre-existing service under its legitimate per-machine install authority.
+  It does NOT replace either native binary or modify its protected DACL.
+  Only a separately Elite-signed MSI plus fresh signed exact owner grant,
+  verified local journal and working agent-health backend can be released.
+
+  On an unverified candidate the SCM executable must fail closed; an MSI
+  'installed' state is not proof of native LIVE. Do not install this source
+  package as a workaround for the current seq61 STOPPED service.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="KMJ CodeBridge Native Supervisor V2 Activation"
+    Manufacturer="KMJ TECHNO"
+    Version="1.0.0"
+    Language="1033"
+    UpgradeCode="{B3C3B94F-A9EF-4938-BB00-5EB0A4CB32C1}"
+    Scope="perMachine"
+    InstallerVersion="500">
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="KMJActivationAnchorDirectory" Name="KMJ">
+        <Component
+          Id="KMJNativeActivationAnchor"
+          Guid="{D7182F45-B74A-4B33-AADB-01262A7525AE}"
+          Bitness="always64">
+          <RegistryValue
+            Root="HKLM"
+            Key="Software\KMJ TECHNO\CodeBridge\NativeSupervisorV2"
+            Name="ActivationBootstrapVersion"
+            Value="1"
+            Type="integer"
+            KeyPath="yes" />
+          <ServiceControl
+            Id="KMJNativeSupervisorStartOnly"
+            Name="KMJ-CodeBridge-SupervisorV2"
+            Start="install"
+            Wait="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="KMJNativeActivationOnly" Title="KMJ Native Supervisor Activation" Level="1">
+      <ComponentRef Id="KMJNativeActivationAnchor" />
+    </Feature>
+  </Package>
+</Wix>
