@@ -62,20 +62,24 @@ test("abort cancels wake without mutating tasks", async (t) => {
   assert.equal(j.status("project1").counts.queued, 0);
 });
 
-test("abort during subscription wakes promptly and unsubscribes", { timeout: 1000 }, async () => {
-  const controller = new AbortController();
-  let unsubscribed = false;
-  const j = {
-    subscribe() {
-      controller.abort();
-      return () => {
-        unsubscribed = true;
-      };
-    },
-  };
-  await waitForTaskChange(j, 10_000, controller.signal);
-  assert.equal(unsubscribed, true);
-});
+test(
+  "abort during subscription wakes promptly and unsubscribes",
+  { timeout: 1000 },
+  async () => {
+    const controller = new AbortController();
+    let unsubscribed = false;
+    const j = {
+      subscribe() {
+        controller.abort();
+        return () => {
+          unsubscribed = true;
+        };
+      },
+    };
+    await waitForTaskChange(j, 10_000, controller.signal);
+    assert.equal(unsubscribed, true);
+  },
+);
 
 test("poll-only worker cancellation resolves without throwing", async () => {
   const controller = new AbortController();
