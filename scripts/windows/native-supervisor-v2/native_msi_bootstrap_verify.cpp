@@ -184,7 +184,7 @@ bool observe_fixed_native_activation_msi() noexcept {
         FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     if(!same_fixed_path(file.get(),filename))return false;
     MSIHANDLE raw=0;
-    if(MsiOpenDatabaseW(filename.c_str(),MSIDBOPEN_READONLY,&raw)!=ERROR_SUCCESS)
+    if(MsiOpenDatabaseW(filename.c_str(),nullptr,&raw)!=ERROR_SUCCESS)
       return false;
     MsiHandle database(raw);
     return inspect_service_control(database.get()) &&
