@@ -29,7 +29,7 @@ FILES = (
      '74014d9ca667d73997f0286cabf294679906317916892784ce9d9e7da1338bea'),
     ('elite-onehost-release.mjs', WRAPPER,
      'cd3198b1f07ea5d24d4ac07c003a314fb76d7fdfea6bfa7c5cc4bf86dd2836c9',
-     '9b291b59d5be85c1b050c89b8ec79b2ca8cb1ccdf59055717ecb54e068bcdc1e'),
+     '880a8d807910097f298603b2bb71a62bb72efa2a33c62833812d2c4c85aee59c'),
 )
 
 class Blocked(Exception):

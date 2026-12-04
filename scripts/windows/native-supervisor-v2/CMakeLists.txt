@@ -20,6 +20,24 @@ if(WIN32)
   add_executable(kmj-supervisorctl owner_control.cpp)
   target_compile_definitions(kmj-supervisorctl PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj-supervisorctl PRIVATE kmj_supervisor_core)
+  # Review-only MSI authoring via Microsoft's built-in msi.dll API.
+  # No WiX, shell installer execution, private signing key or SCM mutation.
+  add_executable(kmj_native_activation_msi_builder native_activation_msi_builder.cpp)
+  target_compile_definitions(kmj_native_activation_msi_builder PRIVATE _WIN32_WINNT=0x0A00)
+  target_link_libraries(kmj_native_activation_msi_builder PRIVATE Msi)
+  add_executable(kmj_native_msi_bootstrap_database_test
+    native_msi_bootstrap_database_test.cpp)
+  target_compile_definitions(kmj_native_msi_bootstrap_database_test
+    PRIVATE _WIN32_WINNT=0x0A00)
+  target_link_libraries(kmj_native_msi_bootstrap_database_test
+    PRIVATE kmj_supervisor_core Msi)
+  add_test(NAME native_msi_builder_unsigned_review
+    COMMAND ${CMAKE_COMMAND}
+      -DENTRY_EXE=$<TARGET_FILE:kmj_native_activation_msi_builder>
+      -DINSPECTOR_EXE=$<TARGET_FILE:kmj_native_msi_bootstrap_database_test>
+      -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/native_activation_msi_builder_test.cmake)
+  set_tests_properties(native_msi_builder_unsigned_review PROPERTIES TIMEOUT 30)
   if(MSVC)
     target_compile_options(kmj-supervisorctl PRIVATE /W4 /permissive-)
   endif()
@@ -38,6 +56,10 @@ add_executable(kmj_native_transaction_coordinator_test native_transaction_coordi
 target_link_libraries(kmj_native_transaction_coordinator_test PRIVATE kmj_supervisor_core)
 add_test(NAME native_transaction_coordinator COMMAND kmj_native_transaction_coordinator_test)
 set_tests_properties(native_transaction_coordinator PROPERTIES TIMEOUT 20)
+add_executable(kmj_native_msi_bootstrap_policy_test native_msi_bootstrap_policy_test.cpp)
+add_test(NAME native_msi_bootstrap_exact_service_only
+  COMMAND kmj_native_msi_bootstrap_policy_test)
+set_tests_properties(native_msi_bootstrap_exact_service_only PROPERTIES TIMEOUT 20)
 add_executable(kmj_native_current_health_gate_test native_current_health_gate_test.cpp)
 add_test(NAME native_current_requires_authenticated_health COMMAND kmj_native_current_health_gate_test)
 set_tests_properties(native_current_requires_authenticated_health PROPERTIES TIMEOUT 20)
@@ -50,6 +72,9 @@ if(WIN32)
 endif()
 if(WIN32)
   target_sources(kmj_supervisor_core PRIVATE owner_service_security.cpp native_service_install.cpp)
+  # Built-in Windows Installer read-only database inspection, no custom CA.
+  target_sources(kmj_supervisor_core PRIVATE native_msi_bootstrap_verify.cpp)
+  target_link_libraries(kmj_supervisor_core PUBLIC Msi)
   target_link_libraries(kmj_supervisor_core PUBLIC Shell32 Ole32)
   add_executable(kmj_owner_service_security_test owner_service_security_test.cpp)
   target_compile_definitions(kmj_owner_service_security_test PRIVATE _WIN32_WINNT=0x0A00)
@@ -131,6 +156,10 @@ if(WIN32)
     COMMAND ${CMAKE_COMMAND} -DENTRY_EXE=$<TARGET_FILE:kmj-supervisor-v2>
     -P ${CMAKE_CURRENT_SOURCE_DIR}/native_service_entry_test.cmake)
   set_tests_properties(native_service_rejects_interactive PROPERTIES TIMEOUT 20)
+  add_test(NAME native_activation_rejects_wrong_owner_token
+    COMMAND ${CMAKE_COMMAND} -DENTRY_EXE=$<TARGET_FILE:kmj-supervisorctl>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/native_activation_owner_token_negative_test.cmake)
+  set_tests_properties(native_activation_rejects_wrong_owner_token PROPERTIES TIMEOUT 20)
 endif()
 
 if(WIN32)

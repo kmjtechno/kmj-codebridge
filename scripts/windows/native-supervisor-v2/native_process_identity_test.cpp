@@ -27,6 +27,38 @@ int main() {
       L"C:\\KMJ\\ kmj-supervisor-v2.exe",
     })
       require(!valid_expected_native_image_path(invalid));
+    // Service account is LocalSystem; NT SERVICE is an enabled group SID.
+    // Neither component is interchangeable or sufficient by itself.
+    require(native_local_system_service_token_gate(true,true,true,true));
+    for(int mask=0;mask<15;++mask) {
+      require(!native_local_system_service_token_gate(
+          (mask&1)!=0,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0));
+    }
+    // During the SCM startup transition a service can only attest its
+    // own START_PENDING process, never somebody else's or a RUNNING service.
+    using Purpose = NativeScmIdentityPurpose;
+    require(native_scm_identity_state_gate(
+        SERVICE_START_PENDING,4321,4321,Purpose::own_start_pending));
+    for(const DWORD state : {
+      SERVICE_STOPPED,SERVICE_START_PENDING,SERVICE_STOP_PENDING,
+      SERVICE_RUNNING,SERVICE_PAUSED}) {
+      if(state!=SERVICE_START_PENDING)require(
+          !native_scm_identity_state_gate(
+              state,4321,4321,Purpose::own_start_pending));
+    }
+    require(!native_scm_identity_state_gate(
+        SERVICE_START_PENDING,4321,4322,Purpose::own_start_pending));
+    require(!native_scm_identity_state_gate(
+        SERVICE_START_PENDING,0,0,Purpose::own_start_pending));
+    require(!native_scm_identity_state_gate(
+        SERVICE_START_PENDING,4,4,Purpose::own_start_pending));
+    require(!native_scm_identity_state_gate(
+        SERVICE_RUNNING,4321,4321,Purpose::own_start_pending));
+    require(!native_scm_identity_state_gate(
+        SERVICE_START_PENDING,4321,4321,Purpose::running_only));
+    require(native_scm_identity_state_gate(
+        SERVICE_RUNNING,4321,0,Purpose::running_only));
+    // Owner manual update remains RUNNING-only despite the startup exception.
     // Only exact SCM RUNNING + nonzero PID + read-only image path correlation
     // may deliver a manual update tick. None of these grants signed install.
     constexpr NativeImageReadback correlated{

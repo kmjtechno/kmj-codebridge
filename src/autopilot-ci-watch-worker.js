@@ -1,5 +1,6 @@
 import { gitChildEnvironment } from "./git-child-env.js";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { readJsonLimited } from "./http.js";
 import { classifyCiFailureStage } from "./ci-failure-stage.js";
@@ -8,31 +9,33 @@ const SHA = /^[a-f0-9]{40}$/;
 const API = "https://api.github.com";
 const MAX_RUNS = 10;
 const MAX_JOBS = 50;
+const execGit = promisify(execFile);
 
 // Fixed git argv and local repository only. No fetch, reset, checkout or
 // mutation; source/Claude-owned uncommitted files are never touched.
-export function localCiWatchIdentity(root) {
+export async function localCiWatchIdentity(root, { signal } = {}) {
   const options = {
     cwd: root,
     encoding: "utf8",
     timeout: 5000,
     maxBuffer: 16384,
     windowsHide: true,
+    signal,
     stdio: ["ignore", "pipe", "pipe"],
     env: gitChildEnvironment(),
   };
   const common = ["--no-optional-locks", "-c", "core.hooksPath=/dev/null"];
-  const head = execFileSync(
+  const head = await execGit(
     "git",
     [...common, "rev-parse", "--verify", "HEAD"],
     options,
-  ).trim();
-  const branch = execFileSync(
+  );
+  const branch = await execGit(
     "git",
     [...common, "symbolic-ref", "--quiet", "--short", "HEAD"],
     options,
-  ).trim();
-  return { head, branch };
+  );
+  return { head: head.stdout.trim(), branch: branch.stdout.trim() };
 }
 
 function matchesFailedRun(data, config, identity) {
@@ -114,6 +117,7 @@ export class GitHubCiWatchWorker {
     fetchImpl = fetch,
     identity = localCiWatchIdentity,
     now = Date.now,
+    signal,
   }) {
     this.projects = projects.filter(
       (p) =>
@@ -127,12 +131,22 @@ export class GitHubCiWatchWorker {
     this.fetchImpl = fetchImpl;
     this.identity = identity;
     this.now = now;
+    this.signal = signal;
     this.nextCheck = new Map();
     this.lastObservedTime = new Map();
     this.busy = false;
   }
 
+  admitted() {
+    return (
+      !this.signal?.aborted &&
+      this.canStart() &&
+      this.licenseProvider().features.includes("execute")
+    );
+  }
+
   async get(url, token) {
+    this.signal?.throwIfAborted();
     const headers = {
       accept: "application/vnd.github+json",
       "x-github-api-version": "2022-11-28",
@@ -143,17 +157,21 @@ export class GitHubCiWatchWorker {
       method: "GET",
       headers,
       redirect: "error",
-      signal: AbortSignal.timeout(10000),
+      signal: this.signal
+        ? AbortSignal.any([this.signal, AbortSignal.timeout(10000)])
+        : AbortSignal.timeout(10000),
     });
+    this.signal?.throwIfAborted();
     if (!response.ok) throw new Error("CI_WATCH_API_UNAVAILABLE");
     return readJsonLimited(response.body, 512 * 1024);
   }
 
   async tick() {
-    if (this.busy || !this.canStart()) return;
+    if (this.busy || this.signal?.aborted || !this.canStart()) return;
     this.busy = true;
     try {
       for (const project of this.projects) {
+        if (this.signal?.aborted || !this.canStart()) break;
         const config = project.autopilotCiWatch;
         const observedNow = this.now();
         if (!Number.isFinite(observedNow)) continue;
@@ -177,11 +195,13 @@ export class GitHubCiWatchWorker {
           observedNow + config.intervalSeconds * 1000,
         );
         try {
-          const entitlement = this.licenseProvider();
-          if (!entitlement.features.includes("execute")) continue;
+          if (!this.admitted()) continue;
           const recipes = project.autopilotRepairWorker.recipes;
           if (!Object.hasOwn(recipes, config.recipe)) continue;
-          const actual = this.identity(project.root);
+          const actual = await this.identity(project.root, {
+            signal: this.signal,
+          });
+          if (!this.admitted()) continue;
           if (!SHA.test(actual.head) || actual.branch !== config.branch)
             continue;
           const token = config.tokenEnv
@@ -197,6 +217,7 @@ export class GitHubCiWatchWorker {
             `${prefix}/actions/runs?${params}`,
             token,
           );
+          if (!this.admitted()) continue;
           const run = matchesFailedRun(runs, config, actual);
           if (!run) continue;
           const jobs = await this.get(
@@ -208,12 +229,11 @@ export class GitHubCiWatchWorker {
           // Network observation can outlive an update drain, revoked execute
           // grant or a changed checkout. Re-admit immediately before writing
           // the durable task; an old failure must not enqueue new work.
-          if (
-            !this.canStart() ||
-            !this.licenseProvider().features.includes("execute")
-          )
-            continue;
-          const current = this.identity(project.root);
+          if (!this.admitted()) continue;
+          const current = await this.identity(project.root, {
+            signal: this.signal,
+          });
+          if (!this.admitted()) continue;
           if (current.head !== actual.head || current.branch !== actual.branch)
             continue;
           const failedStage = classifyCiFailureStage(failedJob);
@@ -244,12 +264,15 @@ export class GitHubCiWatchWorker {
 export function startGitHubCiWatchWorker(options, { intervalMs = 30000 } = {}) {
   if (!Number.isInteger(intervalMs) || intervalMs < 1000 || intervalMs > 60000)
     throw new Error("CI_WATCH_INTERVAL_INVALID");
-  const worker = new GitHubCiWatchWorker(options);
+  const controller = new AbortController();
+  const signal = options.signal
+    ? AbortSignal.any([controller.signal, options.signal])
+    : controller.signal;
+  const worker = new GitHubCiWatchWorker({ ...options, signal });
   if (!worker.projects.length)
     return { enabledProjects: [], isIdle: () => true, close: async () => {} };
-  const controller = new AbortController();
   const loop = (async () => {
-    while (!controller.signal.aborted) {
+    while (!signal.aborted) {
       try {
         if (options.activity) await options.activity.track(() => worker.tick());
         else await worker.tick();
@@ -257,7 +280,7 @@ export function startGitHubCiWatchWorker(options, { intervalMs = 30000 } = {}) {
         // Never crash the long-lived device agent for an external CI outage.
       }
       try {
-        await delay(intervalMs, undefined, { signal: controller.signal });
+        await delay(intervalMs, undefined, { signal });
       } catch {
         break;
       }

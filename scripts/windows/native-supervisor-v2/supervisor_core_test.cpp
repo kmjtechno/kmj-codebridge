@@ -222,8 +222,23 @@ void dormant_grant_transport_contract() {
   }
 }
 
+void activation_owner_readback_contract() {
+  std::ostringstream output;
+  write_activation_owner_readback(output);
+  const auto receipt=output.str();
+  std::istringstream lines(receipt);
+  std::string owner,activation,extra;
+  require(std::getline(lines,owner) &&
+      owner=="SUPERVISOR_V2_ACTIVATION_OWNER_TOKEN=VERIFIED");
+  require(std::getline(lines,activation) && activation=="ACTIVATION_VERIFIED=NO");
+  require(!std::getline(lines,extra));
+  require(!receipt.empty() && receipt.back()=='\n');
+  require(receipt.find('\\')==std::string::npos);
+}
+
 int main() {
   try {
+    activation_owner_readback_contract();
     dormant_grant_transport_contract();
     dormant_provision_input_contract();
     require(parse_owner_command(L"status") == OwnerCommand::status);

@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 CODEBRIDGE_REPO = 'kmjtechno/kmj-codebridge'
 CODEBRIDGE_OPERATOR = 'scripts/production/elite_fast_release.py'
 # Change together with the reviewed program source. NEVER accept a caller hash.
-CODEBRIDGE_OPERATOR_SHA256 = '21433d147dcd26ce16cfa7cb7dc05ada9a23e05a8e79258888e7287f2efc839b'
+CODEBRIDGE_OPERATOR_SHA256 = '0075d5b2a14036f4225eb6326abbd103e9696dec7f377c1f7f2ac383d0f78b0f'
 MAIN_COMMIT = '7d8cc8d9e5c5a3d94bcaad520674c1e596730470'
 MAIN_FILE = 'scripts/operations/owner-release-main-platform.sh'
 MAIN_SHA256 = '325b24d32ebcf01b42994276a7beb550ed72c69cb044f8ffab03db6f1e218cec'

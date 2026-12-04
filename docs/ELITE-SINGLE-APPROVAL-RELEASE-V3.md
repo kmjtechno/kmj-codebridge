@@ -1,69 +1,108 @@
-# Elite single-approval release V3
+# Automatic signed artifact releases V3
 
-Status: admission, evidence acquisition and private spool candidate. V2 remains the active path. This
-change does not authorize publication, sign a new sequence, or alter a live
-service, GitHub rule, signing key, or device.
+Status: implementation candidate. The source and its tests do not establish
+host installation, policy enrollment, a signed release, or a live deployment.
 
-## Target
+## Routine release flow
 
-One independent review of the source PR, exact main push CI, then an
-artifact-only release transaction on KMJ-elite. A second source PR containing
-only a signed manifest should not be required by the future V3 channel.
-The main branch remains protected with independent human review and strict CI.
-No fake approval, privileged merge, or broad GitHub bypass token is allowed.
+V3 removes the second PR that previously carried only a signed release
+manifest. After a source change reaches protected main and its exact commit
+passes the required checks, a fixed nonroot signer and a root publication
+service perform one bounded transaction:
 
-## Implemented admission kernel
+1. Acquire current main, source PR, independent review, protection, required
+   checks and local ancestry evidence from their fixed sources.
+2. Intersect the existing signing policy with the enabled, expiring V3 owner
+   policy. Check both policies again immediately before key use.
+3. Reserve the next sequence in a durable shared ledger, package immutable
+   Git objects without running source hooks or build scripts, and sign the
+   exact manifest with the existing pinned owner key.
+4. Stage the complete signed bundle privately. The root publisher independently
+   verifies signature, identity, archive digest and size, current policy,
+   key-free source preflight and current main before its first public write.
+5. Publish the complete immutable directory atomically, verify the exact bytes
+   through the fixed HTTPS origin, acknowledge publication and advance the
+   existing signed feed atomically.
+6. Wait for the signed updater to install the runtime. Drain gateway tool
+   requests, complete in-flight responses, perform the existing guarded
+   cutover, and verify the actual process and both local gateway origins.
 
-The pure verifier consumes evidence acquired by a trusted local adapter. It
-requires an enabled, expiring, bounded V3 owner policy, exact protected main,
-a merged source PR, independent exact-head owner approval, complete review
-evidence and all required CI checks. It verifies the existing pinned Ed25519
-owner key, signed predecessor and candidate manifests, exact next sequence,
-source ancestry evidence, manifest identity, archive digest and size. It
-returns an admission result only. It cannot write a file or start a service.
+Normal artifact releases require no second manifest PR, manual SHA entry,
+per-release root command, or second manual release approval. Source PR rules
+remain enforced by GitHub and by the signing admission checks. This system
+does not submit approvals, change branch rules or grant a merge bypass.
 
-The test seam accepts a fixture key and clock; only the pinned
-`assessEliteArtifactPublication` wrapper is eligible for the host adapter.
-Neither function is a remote tool or an authorization token. Caller-provided
-GitHub evidence is not trusted. The positive test uses actual Ed25519 signing
-with an ephemeral fixture key, never the owner key.
+The timer does not wait inside a tick for CI or updater readiness. It defers
+and obtains fresh evidence on a later tick. A pending gateway cutover must
+finish before another release is signed. The existing cutover cooldown is
+preserved. Feed work reads the exact successor rather than scanning the whole
+published history, and superseded gateway overrides are archived when needed
+while retaining the active and preceding configuration.
 
-## Additional implemented slices
+## Ownership and recovery
 
-The fixed GitHub evidence adapter reads exact main, branch protection, merged
-PR, reviews, complete exact-commit CI and bounded ancestry; it rechecks main
-before returning. Pagination, source drift and incomplete evidence fail closed.
-The private Linux spool stages the verified artifact in a dedicated private
-account directory, with exclusive lock, no-overwrite writes, fsync and a
-sticky failure fence. No public artifact or runtime is modified.
+V1, V2 and V3 share the installed nonroot signer's lock. Enrolling V3 causes
+the updated legacy signing and release entrypoints to defer. Unknown installed
+source bytes are not overwritten by migration. The installer preserves the
+known previous bytes for recovery and does not copy keys or credentials.
 
-The CI watcher rejects truncated run and job listings. Consolidated #1330
-readiness diagnostics are included in the same candidate; they report worker,
-command, entitlement and browser gaps without granting privileges.
+The ledger reserves a sequence before the private key is read. An existing
+reservation cannot be skipped or reused. Complete signed bundles can recover
+from interrupted staging after proving the old process is gone, verifying the
+pinned signature and reacquiring current policy, source, review and CI
+evidence. Recovery replays existing signed bytes; it never signs the same
+reservation again. A publication acknowledgment is exact root-owned metadata
+bound to sequence, revision, manifest digest and archive digest. It proves
+publication only.
 
-## Remaining installation and migration gates
+Root publication resumes only an exact signed prefix in its private staging
+directory. Conflicting private bytes and all conflicting public files remain
+blocked. State, publication, acknowledgment and lock transitions include
+directory durability checks. A policy digest is bound to each pending root
+transaction, so changing the standing policy cannot silently reauthorize it.
 
-1. Install and independently verify the fixed-origin acquisition adapter with
-   a scoped GitHub identity; add local Git ancestry and an immediate source
-   recheck at publication. Oversized or paginated evidence remains blocked.
-2. Integrate the private spool with the reviewed nonroot Elite signer and
-   a shared cross-version sequence ledger and single-flight lock. Intersect the V3 policy with the existing signer
-   expiry and sequence cap; preserve sticky failure locks. Never export the
-   private key or execute source-controlled scripts as root.
-3. Build a root-owned publisher with an immutable artifact-only channel,
-   atomic no-overwrite publication and independently verified HTTPS readback.
-   Recheck signed bytes at the point of use; do not treat the kernel receipt
-   or any caller-supplied SHA as permission to publish.
-4. Migrate the feed discovery and existing root cutover logic together.
-   Current V2 reads signed manifests from protected main and GitHub release
-   archives; it must not silently switch to unreviewed branch contents.
-   Verify consistent signed history across both channels, reject duplicate or
-   skipped sequences, prevent simultaneous V2/V3 signing, and preserve rollback,
-   cooldown and kill switches. First rehearse with a nonlive artifact.
-5. Install only reviewed, hash-pinned adapters on Elite. Verify signed runtime,
-   actual gateway and agent identities, mail RPC and Windows updater canaries.
-   Keep the previous healthy runtime and restore path. Do not describe signing,
-   publication or a queued job as a live deployment.
+Gateway drain uses a live root process identity and a fresh nonce. The gateway
+blocks new authenticated tool calls while allowing health, discovery, agent
+polls and existing results. It acknowledges only after both outstanding work
+and response delivery have finished. A stale nonce, reused PID, malformed
+intent or unsafe filesystem entry cannot authorize a restart.
 
-V3 policy enrollment is an explicit owner operation. No root or GitHub
-permissions are changed by this candidate; no additional service is purchased.
+An interrupted cutover can be reconciled only from the exact recorded lock
+identity, a proven dead previous owner and actual healthy target runtime.
+Unknown locks and failed or ambiguous rollback outcomes remain fenced. A
+release file, printed success message, queued command or publication ACK never
+counts as a live receipt.
+
+## One-time enrollment
+
+`owner_install_elite_artifact_release_v3.py` installs pinned adapters and a
+separate service/timer. Its bounded arguments select allowed source reviewers,
+a sequence ceiling and a validity period. The V3 policy cannot exceed the
+existing signing policy's expiry or ceiling. Dry-run source/policy preflight
+does not prove that the running gateway supports drain.
+
+Enrollment requires the existing owner-controlled account, signing policy,
+public trust, signed updater and healthy gateway. The installer verifies the
+running gateway's drain capability before the channel handoff. The first
+deployment of drain-capable gateway code is therefore a bootstrap prerequisite;
+copying the new source or starting a timer does not satisfy it. No remote MCP
+request can install these root adapters or supply arbitrary keys, URLs, paths,
+commands or approval evidence.
+
+After enrollment, disabling either applicable kill switch or disabling or
+expiring the policy stops the transaction at its next authority check. Pending
+source CI is routinely retryable. Main moving after signing but before first
+publication, an incomplete uncertain signing result, an unknown installed
+file, an interrupted override-retention transaction or a failed rollback
+requires deliberate reconciliation. The automatic
+path preserves exact-source and no-sequence-reuse guarantees in those cases.
+
+## Validation
+
+The regression suites exercise actual disposable Ed25519 signatures, real Git
+archives, filesystem durability and subprocess crash boundaries. Gateway
+integration tests hold real MCP results and delayed HTTP responses across a
+drain request. Root host tests exercise immutable publication, partial-write
+replay, policy changes, state recovery and cutover-lock reconciliation. These
+are local verification results; final CI, installation and live health must be
+reported separately.

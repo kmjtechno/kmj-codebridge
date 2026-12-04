@@ -88,7 +88,7 @@ test("V3 denies root execution, unsafe inputs and untrusted filesystem", () => {
   for (const overrides of [
     { platform: "win32" },
     { uid: 0 },
-    { uid: undefined },
+    { uid: null },
     { expectedSha: "main" },
     { previousRevision: sha },
     { realpath: () => "/tmp/other" },
@@ -104,6 +104,17 @@ test("V3 denies root execution, unsafe inputs and untrusted filesystem", () => {
     const f = fixture(overrides);
     assert.throws(f.inspect, /V3_LOCAL_GIT_ANCESTRY_UNVERIFIED/);
   }
+});
+
+test("V3 denies an unavailable process UID independently of the test runner", (t) => {
+  // An explicit undefined option intentionally selects the real process UID.
+  // Make that default unavailable instead of depending on the host UID being
+  // different from the fixture's valid non-root directory owner (1000).
+  if (typeof process.getuid === "function")
+    t.mock.method(process, "getuid", () => undefined);
+  const f = fixture({ uid: undefined });
+  assert.throws(f.inspect, /V3_LOCAL_GIT_ANCESTRY_UNVERIFIED/);
+  assert.equal(f.calls.length, 0);
 });
 
 test("V3 refuses a local Git failure without leaking process output", () => {

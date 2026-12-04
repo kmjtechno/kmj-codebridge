@@ -31,6 +31,20 @@ export class LocalAutopilotDraftWorker {
     this.busy = false;
   }
 
+  canGenerate(project) {
+    if (!this.canStart()) return false;
+    const entitlement = this.licenseProvider();
+    if (!entitlement.features.includes("execute")) return false;
+    const capacity = this.runner?.capacity(project.root);
+    return !(
+      capacity &&
+      (capacity.blocked ||
+        capacity.constrained ||
+        capacity.effectiveMaxConcurrent < 1 ||
+        capacity.activeJobs > 0)
+    );
+  }
+
   async tick() {
     if (this.busy || !this.canStart()) return;
     this.busy = true;
@@ -45,18 +59,8 @@ export class LocalAutopilotDraftWorker {
             )
           )
             continue;
-          const entitlement = this.licenseProvider();
-          if (!entitlement.features.includes("execute")) continue;
           // Do not compete with active project gates or resource pressure.
-          const capacity = this.runner?.capacity(project.root);
-          if (
-            capacity &&
-            (capacity.blocked ||
-              capacity.constrained ||
-              capacity.effectiveMaxConcurrent < 1 ||
-              capacity.activeJobs > 0)
-          )
-            continue;
+          if (!this.canGenerate(project)) continue;
           const model = project.autopilotLocalWorker.model;
           const client = this.localModel();
           // Do not claim work unless the exact owner-approved local model is
@@ -68,6 +72,10 @@ export class LocalAutopilotDraftWorker {
             !status.models.includes(model)
           )
             continue;
+
+          // Status is asynchronous. A maintenance drain, revoked license or
+          // resource pressure may have begun while the model was answering.
+          if (!this.canGenerate(project)) continue;
 
           const claimed = this.journal.claim(project.id, {
             holder: "autopilot-local-worker",
@@ -159,10 +167,14 @@ export function startLocalAutopilotDraftWorker(
     intervalMs > 300_000
   )
     throw new Error("LOCAL_AUTOPILOT_INTERVAL_INVALID");
-  const worker = new LocalAutopilotDraftWorker(options);
+  const controller = new AbortController();
+  const worker = new LocalAutopilotDraftWorker({
+    ...options,
+    canStart: () =>
+      !controller.signal.aborted && (options.canStart?.() ?? true),
+  });
   if (worker.projects.length === 0)
     return { enabledProjects: [], isIdle: () => true, close: async () => {} };
-  const controller = new AbortController();
   const loop = (async () => {
     while (!controller.signal.aborted) {
       if (options.activity) await options.activity.track(() => worker.tick());
