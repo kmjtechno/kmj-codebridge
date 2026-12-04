@@ -7,7 +7,10 @@ import {
   verifyWindowsNativeSignedPair,
   verifyWindowsNativePairBytes,
 } from "./windows-native-signed-pair.js";
-import { verifyNativeOwnerGrant } from "./windows-native-owner-grant.js";
+import {
+  parseNativeOwnerGrant,
+  verifyNativeOwnerGrant,
+} from "./windows-native-owner-grant.js";
 import { prepareWindowsNativeFirstInstallJournal } from "./windows-native-first-install.js";
 import { stageWindowsNativePairUnderLock } from "./windows-native-pair-stage.js";
 import { materializeWindowsRuntimeArchive } from "./windows-runtime-materialize.js";
@@ -82,6 +85,36 @@ export function verifyOfflineNativeFirstStageEvidence(input, now) {
     )
       reject();
     return { release, plan, pairDigest: pair.manifestSha256 };
+  } catch {
+    reject();
+  }
+}
+
+// Historical verification is NOT a new enrollment or renewed owner grant.
+// Once the native installer has accepted an immutable genesis and installed
+// the dormant SCM service, the retained signed artifacts may be verified
+// after the grant's expiry. A reviewer must still bind them to the protected
+// exact genesis under lock. Only the original install path above is allowed
+// to enforce the grant's *current* time window as a fresh authorization.
+export function verifyRetainedNativeFirstInstallEvidence(input, now) {
+  try {
+    const grant = parseNativeOwnerGrant(input?.ownerEvidence?.rawGrant);
+    if (
+      !Number.isSafeInteger(now) ||
+      now < grant.issuedAt ||
+      grant.issuedAt >= grant.expiresAt
+    )
+      reject();
+    const verified = verifyOfflineNativeFirstStageEvidence(
+      input,
+      grant.issuedAt,
+    );
+    return {
+      ...verified,
+      historicalOwnerGrantSignatureVerified: true,
+      newOwnerEnrollmentAuthorized: false,
+      activationAuthorized: false,
+    };
   } catch {
     reject();
   }
