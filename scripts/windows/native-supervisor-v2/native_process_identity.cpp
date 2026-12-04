@@ -131,35 +131,82 @@ NativeImageReadback observe_native_supervisor_scm_image(
     creation.HighPart=created.dwHighDateTime;
     if(!creation.QuadPart)return {NativeImageObservation::process_unavailable,0};
 
-    // Independently correlate the actual process token to the fixed virtual
-    // service account; a same-path process running under another account
-    // cannot satisfy this observation. Never select an account from input.
-    constexpr wchar_t account[]=L"NT SERVICE\\KMJ-CodeBridge-SupervisorV2";
-    DWORD sid_size=0,domain_size=0;
-    SID_NAME_USE sid_type{};
-    LookupAccountNameW(nullptr,account,nullptr,&sid_size,nullptr,&domain_size,&sid_type);
-    if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER || !sid_size ||
-       sid_size>SECURITY_MAX_SID_SIZE || !domain_size || domain_size>1024)
-      return {NativeImageObservation::process_unavailable,0};
-    std::vector<BYTE> expected_sid(sid_size);
-    std::vector<wchar_t> domain(domain_size);
-    if(!LookupAccountNameW(nullptr,account,expected_sid.data(),&sid_size,
-          domain.data(),&domain_size,&sid_type) || !IsValidSid(expected_sid.data()))
-      return {NativeImageObservation::process_unavailable,0};
+    // SCM registers this service as LocalSystem with an unrestricted
+    // NT SERVICE\\KMJ-CodeBridge-SupervisorV2 group SID. The NT SERVICE
+    // SID is NOT TokenUser. Require BOTH the LocalSystem TokenUser and
+    // the exact enabled service SID in TokenGroups; otherwise another
+    // LocalSystem process with the same path could be mistaken for this
+    // service. Service registration admission must have already verified
+    // SERVICE_SID_TYPE_UNRESTRICTED on the fixed SCM entry.
     HANDLE raw_token=nullptr;
     if(!OpenProcessToken(process.get(),TOKEN_QUERY,&raw_token))
       return {NativeImageObservation::process_unavailable,0};
     WinHandle token(raw_token);
-    DWORD token_bytes=0;
-    GetTokenInformation(token.get(),TokenUser,nullptr,0,&token_bytes);
-    if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
-       token_bytes<sizeof(TOKEN_USER) || token_bytes>65536)
+    BYTE system_sid[SECURITY_MAX_SID_SIZE]{};
+    DWORD system_sid_bytes=sizeof(system_sid);
+    if(!CreateWellKnownSid(WinLocalSystemSid,nullptr,system_sid,
+                          &system_sid_bytes))
       return {NativeImageObservation::process_unavailable,0};
-    std::vector<BYTE> token_data(token_bytes);
-    if(!GetTokenInformation(token.get(),TokenUser,token_data.data(),
-        token_bytes,&token_bytes) ||
-       !EqualSid(reinterpret_cast<TOKEN_USER*>(token_data.data())->User.Sid,
-          expected_sid.data()))
+    DWORD user_bytes=0;
+    GetTokenInformation(token.get(),TokenUser,nullptr,0,&user_bytes);
+    if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+       user_bytes<sizeof(TOKEN_USER) || user_bytes>65536)
+      return {NativeImageObservation::process_unavailable,0};
+    std::vector<BYTE> user_data(user_bytes);
+    if(!GetTokenInformation(token.get(),TokenUser,user_data.data(),
+                            user_bytes,&user_bytes) ||
+       user_bytes<sizeof(TOKEN_USER) ||
+       !IsValidSid(reinterpret_cast<TOKEN_USER*>(user_data.data())->User.Sid))
+      return {NativeImageObservation::process_unavailable,0};
+    const bool system_user=EqualSid(
+        reinterpret_cast<TOKEN_USER*>(user_data.data())->User.Sid,
+        system_sid)!=FALSE;
+
+    constexpr wchar_t account[]=L"NT SERVICE\\\\KMJ-CodeBridge-SupervisorV2";
+    DWORD sid_size=0,domain_size=0;
+    SID_NAME_USE sid_type{};
+    LookupAccountNameW(nullptr,account,nullptr,&sid_size,nullptr,
+                       &domain_size,&sid_type);
+    if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER || !sid_size ||
+       sid_size>SECURITY_MAX_SID_SIZE || !domain_size || domain_size>1024)
+      return {NativeImageObservation::process_unavailable,0};
+    std::vector<BYTE> service_sid(sid_size);
+    std::vector<wchar_t> domain(domain_size);
+    if(!LookupAccountNameW(nullptr,account,service_sid.data(),&sid_size,
+          domain.data(),&domain_size,&sid_type) ||
+       !IsValidSid(service_sid.data()))
+      return {NativeImageObservation::process_unavailable,0};
+    DWORD groups_bytes=0;
+    GetTokenInformation(token.get(),TokenGroups,nullptr,0,&groups_bytes);
+    if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+       groups_bytes<sizeof(TOKEN_GROUPS) || groups_bytes>65536)
+      return {NativeImageObservation::process_unavailable,0};
+    std::vector<BYTE> group_data(groups_bytes);
+    if(!GetTokenInformation(token.get(),TokenGroups,group_data.data(),
+                            groups_bytes,&groups_bytes) ||
+       groups_bytes<sizeof(TOKEN_GROUPS))
+      return {NativeImageObservation::process_unavailable,0};
+    const auto* groups=reinterpret_cast<const TOKEN_GROUPS*>(
+        group_data.data());
+    const std::size_t max_groups=
+        (groups_bytes-FIELD_OFFSET(TOKEN_GROUPS,Groups))/
+        sizeof(SID_AND_ATTRIBUTES);
+    if(groups->GroupCount==0 || groups->GroupCount>max_groups)
+      return {NativeImageObservation::process_unavailable,0};
+    bool service_group_enabled=false;
+    for(DWORD i=0;i<groups->GroupCount;++i) {
+      const auto& group=groups->Groups[i];
+      if(group.Sid && IsValidSid(group.Sid) &&
+         EqualSid(group.Sid,service_sid.data())) {
+        service_group_enabled=
+            (group.Attributes & SE_GROUP_ENABLED)!=0 &&
+            (group.Attributes & SE_GROUP_USE_FOR_DENY_ONLY)==0;
+        break;
+      }
+    }
+    if(!native_local_system_service_token_gate(
+         system_user,service_group_enabled,session==0,
+         creation.QuadPart!=0))
       return {NativeImageObservation::process_unavailable,0};
 
     std::vector<wchar_t> actual(32768);
