@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <msi.h>
 #include <msiquery.h>
+#include <propidl.h>
 #include <shlobj.h>
 #include <objbase.h>
 #include <array>
@@ -42,13 +43,13 @@ bool summary(MSIHANDLE db){
   const auto number=[&](UINT id,INT v){
     return MsiSummaryInfoSetPropertyW(info.value,id,VT_I4,v,nullptr,nullptr)==ERROR_SUCCESS;
   };
-  return string(PID_TITLE,L"Installation Database") &&
-         string(PID_SUBJECT,L"KMJ CodeBridge native V2 fixed SCM start") &&
-         string(PID_AUTHOR,L"KMJ TECHNO") &&
-         string(PID_TEMPLATE,L"x64;1033") &&
-         string(PID_REVNUMBER,L"{8C0361A0-727E-4583-BE03-7C1430155402}") &&
-         number(PID_PAGECOUNT,500) &&
-         number(PID_WORDCOUNT,0) &&
+  return string(PIDSI_TITLE,L"Installation Database") &&
+         string(PIDSI_SUBJECT,L"KMJ CodeBridge native V2 fixed SCM start") &&
+         string(PIDSI_AUTHOR,L"KMJ TECHNO") &&
+         string(PIDSI_TEMPLATE,L"x64;1033") &&
+         string(PIDSI_REVNUMBER,L"{8C0361A0-727E-4583-BE03-7C1430155402}") &&
+         number(PIDSI_PAGECOUNT,500) &&
+         number(PIDSI_WORDCOUNT,0) &&
          MsiSummaryInfoPersist(info.value)==ERROR_SUCCESS;
 }
 bool create(const std::wstring& output){
