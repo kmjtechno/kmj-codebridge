@@ -41,9 +41,7 @@ test("installed native image mismatch or missing file fails closed", (t) => {
   );
   fs.writeFileSync(f.control, f.artifacts.ownerControlExe);
   fs.unlinkSync(f.supervisor);
-  assert.throws(
-    () => verifyDormantInstalledPairBytes(f.root, f.artifacts),
-  );
+  assert.throws(() => verifyDormantInstalledPairBytes(f.root, f.artifacts));
 });
 
 test("installed native images reject links and nonfixed roots", (t) => {
@@ -52,7 +50,8 @@ test("installed native images reject links and nonfixed roots", (t) => {
     () => verifyDormantInstalledPairBytes(path.dirname(f.root), f.artifacts),
     /WINDOWS_DORMANT_INSTALLED_PAIR_BYTES_UNVERIFIED/,
   );
-  if (process.platform === "win32") return t.skip("Link creation requires host privileges on Windows");
+  if (process.platform === "win32")
+    return t.skip("Link creation requires host privileges on Windows");
   fs.renameSync(f.supervisor, f.supervisor + ".bak");
   fs.symlinkSync(f.supervisor + ".bak", f.supervisor);
   assert.throws(
