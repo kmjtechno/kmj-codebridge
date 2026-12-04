@@ -21,9 +21,30 @@ for (const [name, guard] of [
     fs.writeFileSync(policy, "malformed\n");
     assert.throws(invoke, /V3_ARTIFACT_CHANNEL_ENROLLED_OR_UNCERTAIN/);
     fs.unlinkSync(policy);
-    fs.symlinkSync(path.join(root, "missing"), policy);
-    assert.throws(invoke, /V3_ARTIFACT_CHANNEL_ENROLLED_OR_UNCERTAIN/);
-    fs.unlinkSync(policy);
+    // A dangling link is lexically present even though following it yields
+    // ENOENT. Exercise lstat directly without requiring Windows symlink rights.
+    const lexicalReads = [];
+    assert.throws(
+      () =>
+        guard({
+          filesystem: {
+            lstatSync(file) {
+              lexicalReads.push(file);
+              assert.equal(file, policy);
+              return { isSymbolicLink: () => true };
+            },
+            statSync() {
+              const error = Error("dangling target");
+              error.code = "ENOENT";
+              throw error;
+            },
+          },
+          stateDirectory: root,
+          enrollmentPolicy: policy,
+        }),
+      /V3_ARTIFACT_CHANNEL_ENROLLED_OR_UNCERTAIN/,
+    );
+    assert.deepEqual(lexicalReads, [policy]);
     fs.writeFileSync(ledger, "{}\n");
     assert.throws(invoke, /V3_ARTIFACT_CHANNEL_ENROLLED_OR_UNCERTAIN/);
     fs.unlinkSync(ledger);

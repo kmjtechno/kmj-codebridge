@@ -33,6 +33,7 @@ class FixtureHost:
         st = os.lstat(folder)
         assert stat.S_ISDIR(st.st_mode) and st.st_uid == uid
         assert not st.st_mode & (0o077 if private else 0o022)
+        return st
 
     def sync_directory(self, folder):
         fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
@@ -303,6 +304,162 @@ else:
         self.assertEqual(child.returncode, 0, child.stderr)
         self.assertEqual(child.stdout.strip(), "FIFO_REJECTED")
         self.assertTrue(stat.S_ISFIFO(fifo.stat().st_mode))
+
+
+@unittest.skipUnless(os.name == "posix" and hasattr(os, "O_NOFOLLOW")
+                     and Path("/usr/bin/git").is_file(), "Linux owner installer with Git")
+class SourceRepositoryBootstrapTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="kmj-v3-source-bootstrap-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.folder = self.root / "private-source"
+        self.host = FixtureHost(self.root)
+        self.calls = []
+        self.environment = {"PATH": "/usr/bin:/bin", "HOME": str(self.root), "LC_ALL": "C",
+                            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+                            "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
+
+    def run_git(self, arguments, data=None):
+        result = subprocess.run(["/usr/bin/git", *arguments], input=data,
+                                capture_output=True, text=True, check=False,
+                                cwd=self.root, env=self.environment, timeout=5)
+        installer.need(result.returncode == 0, "V3_INSTALL_COMMAND_FAILED")
+        return result.returncode, result.stdout.strip()
+
+    def local_command(self, *arguments, **_):
+        # Only the fixed nonroot command is translated to this disposable UID.
+        self.assertEqual(arguments[:6], ("/usr/sbin/runuser", "-u", "kmjsigner",
+                                        "--", "/usr/bin/env", "-i"))
+        at = arguments.index("/usr/bin/git")
+        self.assertEqual(set(arguments[6:at]), {
+            "PATH=/usr/bin:/bin", "HOME=" + str(installer.SIGNER_HOME), "LC_ALL=C",
+            "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+            "GIT_OPTIONAL_LOCKS=0", "GIT_NO_REPLACE_OBJECTS=1"})
+        self.assertEqual(arguments[at + 1:at + 6], (
+            "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"))
+        self.calls.append(arguments[at + 1:])
+        return self.run_git(list(arguments[at + 1:]))
+
+    def prepare(self):
+        with mock.patch.object(installer, "command", self.local_command):
+            installer.prepare_source_repository(self.host, self.folder, os.geteuid())
+
+    def test_fresh_repository_is_initialized_and_verified_as_actual_bare_git(self):
+        self.prepare()
+        self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o700)
+        self.assertEqual(len(self.calls), 2)
+        self.assertIn("--template=", self.calls[0])
+        self.assertEqual(self.calls[1][-2:], ("rev-parse", "--is-bare-repository"))
+        self.assertEqual(self.run_git(["--git-dir=" + str(self.folder), "rev-parse",
+                                      "--is-bare-repository"])[1], "true")
+        self.assertFalse((self.folder / "hooks").exists())
+
+    def test_interrupted_init_after_mkdir_retries_only_the_empty_owned_directory(self):
+        with mock.patch.object(installer, "command", side_effect=OSError("interrupted init")):
+            with self.assertRaisesRegex(OSError, "interrupted init"):
+                installer.prepare_source_repository(self.host, self.folder, os.geteuid())
+        self.assertTrue(self.folder.is_dir())
+        self.assertEqual(list(self.folder.iterdir()), [])
+        original_inode = self.folder.stat().st_ino
+        self.prepare()
+        self.assertEqual(self.folder.stat().st_ino, original_inode)
+        self.assertEqual(len(self.calls), 2)
+        self.assertTrue((self.folder / "config").is_file())
+
+    def test_initialization_keeps_metadata_private_under_a_permissive_owner_umask(self):
+        previous = os.umask(0)
+        try:
+            self.prepare()
+            for name in ("config", "HEAD"):
+                self.assertEqual(self.folder.joinpath(name).stat().st_mode & 0o077, 0)
+            self.assertEqual(os.umask(0), 0, "the installer's prior umask is restored")
+        finally:
+            os.umask(previous)
+
+    def test_partial_initialization_is_preserved_and_never_blindly_reinitialized(self):
+        partial = b"[core]\n\trepositoryformatversion ="
+        def interrupted(*_args, **_kwargs):
+            (self.folder / "config").write_bytes(partial)
+            raise OSError("interrupted partial init")
+        with mock.patch.object(installer, "command", interrupted):
+            with self.assertRaisesRegex(OSError, "interrupted partial init"):
+                installer.prepare_source_repository(self.host, self.folder, os.geteuid())
+        with mock.patch.object(installer, "command") as command:
+            with self.assertRaisesRegex(installer.Blocked, "CONFIG_UNTRUSTED"):
+                installer.prepare_source_repository(self.host, self.folder, os.geteuid())
+            command.assert_not_called()
+        self.assertEqual((self.folder / "config").read_bytes(), partial)
+        self.assertEqual(list(self.folder.iterdir()), [self.folder / "config"])
+
+    def test_reused_valid_repository_preserves_commit_objects_and_refs_without_reinit(self):
+        self.prepare()
+        prefix = ["--git-dir=" + str(self.folder)]
+        tree = self.run_git([*prefix, "mktree"], "")[1]
+        commit = self.run_git([*prefix, "-c", "user.name=Fixture", "-c",
+                               "user.email=fixture@example.invalid", "commit-tree", tree,
+                               "-m", "retained source fixture"])[1]
+        self.run_git([*prefix, "update-ref", "refs/heads/main", commit])
+        self.run_git([*prefix, "pack-refs", "--all"])
+        before = {str(file.relative_to(self.folder)): file.read_bytes()
+                  for file in self.folder.rglob("*") if file.is_file()}
+        self.calls.clear()
+        self.prepare()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][-2:], ("rev-parse", "--is-bare-repository"))
+        after = {str(file.relative_to(self.folder)): file.read_bytes()
+                 for file in self.folder.rglob("*") if file.is_file()}
+        self.assertEqual(after, before)
+        self.assertEqual(self.run_git([*prefix, "rev-parse", "refs/heads/main"])[1], commit)
+
+    def test_unknown_config_is_rejected_before_any_git_command(self):
+        self.prepare()
+        file = self.folder / "config"
+        original = file.read_bytes()
+        for raw in (original.replace(b"bare = true", b"bare = false"),
+                    original + b"[include]\n\tpath = /untrusted/config\n",
+                    original + b"[core]\n\tfsmonitor = /untrusted/command\n"):
+            with self.subTest(config=raw), mock.patch.object(installer, "command") as command:
+                file.write_bytes(raw)
+                with self.assertRaisesRegex(installer.Blocked, "CONFIG_UNTRUSTED"):
+                    installer.prepare_source_repository(self.host, self.folder, os.geteuid())
+                command.assert_not_called()
+                self.assertEqual(file.read_bytes(), raw)
+        file.write_bytes(original)
+
+    def test_hooks_alternates_and_graph_redirects_are_rejected_without_removal(self):
+        self.prepare()
+        for name in ("hooks", "commondir", "gitdir", "shallow", "info/grafts",
+                     "objects/info/alternates", "objects/info/http-alternates"):
+            with self.subTest(path=name), mock.patch.object(installer, "command") as command:
+                file = self.folder / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.symlink_to(self.root / "unknown-owner-file")
+                with self.assertRaisesRegex(installer.Blocked, "LOCAL_OVERRIDE"):
+                    installer.prepare_source_repository(self.host, self.folder, os.geteuid())
+                command.assert_not_called()
+                self.assertTrue(file.is_symlink())
+                file.unlink()
+
+    def test_valid_config_alone_cannot_prove_a_real_bare_repository(self):
+        self.prepare()
+        (self.folder / "HEAD").write_text("invalid Git HEAD\n")
+        self.calls.clear()
+        with self.assertRaisesRegex(installer.Blocked, "COMMAND_FAILED"):
+            self.prepare()
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][-2:], ("rev-parse", "--is-bare-repository"))
+        self.assertEqual((self.folder / "HEAD").read_text(), "invalid Git HEAD\n")
+
+    def test_repository_metadata_changed_during_bare_probe_is_rejected(self):
+        self.prepare()
+        def changed(*arguments, **kwargs):
+            result = self.local_command(*arguments, **kwargs)
+            (self.folder / "HEAD").write_text("ref: refs/heads/independent-owner-change\n")
+            return result
+        with mock.patch.object(installer, "command", changed):
+            with self.assertRaisesRegex(installer.Blocked, "METADATA_CHANGED"):
+                installer.prepare_source_repository(self.host, self.folder, os.geteuid())
 
 
 if __name__ == "__main__":

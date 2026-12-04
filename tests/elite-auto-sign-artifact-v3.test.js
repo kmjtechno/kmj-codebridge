@@ -933,13 +933,17 @@ test(
 test("V3 archive contains exact committed source without running candidate hooks or package scripts", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-v3-archive-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Git for Windows cannot use Node's \\.\nul device path as a config file.
+  // A real empty file isolates the fixture from user settings on every host.
+  const globalConfig = path.join(root, "fixture-global.gitconfig");
+  fs.writeFileSync(globalConfig, "");
   const git = (args) =>
     execFileSync("git", ["-C", root, ...args], {
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
         GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: os.devNull,
+        GIT_CONFIG_GLOBAL: globalConfig,
         GIT_AUTHOR_NAME: "Fixture",
         GIT_AUTHOR_EMAIL: "fixture@example.invalid",
         GIT_COMMITTER_NAME: "Fixture",
@@ -975,6 +979,7 @@ test("V3 archive contains exact committed source without running candidate hooks
   const tar = gunzipSync(archive).toString("utf8");
   assert.match(tar, /EXACT_COMMITTED_SOURCE/);
   assert.doesNotMatch(tar, /UNCOMMITTED_WORKTREE_CHANGE/);
+  assert.doesNotMatch(tar, /fixture-global\.gitconfig/);
   assert.match(
     tar,
     new RegExp("kmj-codebridge-0\\.3\\.2-" + source.slice(0, 12) + "/"),

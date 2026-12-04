@@ -227,7 +227,38 @@ test("the new gateway catalog must be a superset of the live catalog", () => {
 });
 
 const LIVE_FIXTURE = `
-import pathlib, hashlib, os, tempfile
+import pathlib, hashlib, os, tempfile, types
+# These fixtures model Linux systemd paths, including when Python runs on
+# Windows. Preserve the native Path implementation for temporary file I/O,
+# but serialize paths with the POSIX spelling required by the real parser.
+def fixture_path_type(base):
+    class FixturePath(base):
+        def __str__(self):
+            return super().__str__().replace(chr(92), "/")
+    return FixturePath
+pathlib = types.SimpleNamespace(**vars(pathlib))
+pathlib.Path = fixture_path_type(type(pathlib.Path()))
+m.pathlib = pathlib
+for field in ("STATIC_ROOT", "ARTIFACT_V3_POLICY", "RELEASES", "STABLE_CURRENT",
+              "UNIT_PATH", "DIR", "COMMIT_CONF", "LOCK"):
+    setattr(m, field, pathlib.Path(getattr(m, field)))
+def fixture_os(source):
+    adapter = types.SimpleNamespace(**vars(source))
+    adapter.path = types.SimpleNamespace(**vars(source.path))
+    if not hasattr(adapter, "O_NOFOLLOW"):
+        # The Windows host lacks this Linux flag. Only the fixture's private
+        # lock may use the adapter, and O_CREAT|O_EXCL still refuses any
+        # existing file or link. Never adapt production filesystem checks.
+        adapter.O_NOFOLLOW = 1 << 29
+        expected = adapter.O_WRONLY | adapter.O_CREAT | adapter.O_EXCL | adapter.O_NOFOLLOW
+        def open_lock(file, flags, mode=0o777):
+            assert file == m.LOCK and flags == expected and mode == 0o600
+            return source.open(file, flags & ~adapter.O_NOFOLLOW, mode)
+        adapter.open = open_lock
+    return adapter
+native_os = os
+os = fixture_os(native_os)
+m.os = os
 revision = ${JSON.stringify(REV)}
 directory = pathlib.Path("/opt/kmj-codebridge-stable/releases/0.3.2-" + revision[:12])
 config = "/etc/kmj-codebridge-stage/gateway.json"
@@ -260,6 +291,63 @@ def probe(origin, port, baseline=None):
     return {"count": 100, "names": ["tool-" + str(n) for n in range(100)], "commit": revision}
 m.origin_probe = probe
 `;
+
+test("live fixture preserves POSIX override bytes and process paths on Windows", () => {
+  const r = py(
+    LIVE_FIXTURE +
+      `
+windows_directory = pathlib.PureWindowsPath(directory)
+bad = m.override_content(windows_directory, revision, m.NODE, config)
+try:
+    m.parse_override(bad.decode())
+    before = "unexpectedly accepted"
+except m.Blocked as error:
+    before = str(error)
+WindowsFixturePath = fixture_path_type(pathlib.PureWindowsPath)
+normalized = WindowsFixturePath(windows_directory)
+fixed = m.override_content(normalized, revision, m.NODE, config)
+parsed = m.parse_override(fixed.decode())
+process = WindowsFixturePath("/proc/1234/cwd")
+with tempfile.TemporaryDirectory(prefix="cb-portable-path-") as folder:
+    local = pathlib.Path(folder) / "proof.txt"
+    local.write_bytes(b"native filesystem")
+    readback = local.read_bytes().decode()
+out(lambda: [before, fixed == raw, str(parsed[0]) == str(directory),
+             str(process).startswith("/proc/") and str(process).endswith("/cwd"), readback])`,
+  );
+  assert.deepEqual(r.ok, [
+    "SIGNED_OVERRIDE_EXEC_UNEXPECTED",
+    true,
+    true,
+    true,
+    "native filesystem",
+  ]);
+});
+
+test("Windows fixture lock adapter preserves exclusive creation and rejects other paths or flags", () => {
+  const r = py(
+    LIVE_FIXTURE +
+      `
+without_nofollow = types.SimpleNamespace(**vars(native_os))
+if hasattr(without_nofollow, "O_NOFOLLOW"): del without_nofollow.O_NOFOLLOW
+adapter = fixture_os(without_nofollow)
+with tempfile.TemporaryDirectory(prefix="cb-portable-lock-") as folder:
+    m.LOCK = pathlib.Path(folder) / "cutover.lock"
+    flags = adapter.O_WRONLY | adapter.O_CREAT | adapter.O_EXCL | adapter.O_NOFOLLOW
+    fd = adapter.open(m.LOCK, flags, 0o600)
+    adapter.close(fd)
+    refused = []
+    for file, requested in [(m.LOCK, flags), (m.LOCK.parent / "other", flags),
+                            (m.LOCK, flags & ~adapter.O_EXCL)]:
+        try:
+            adapter.open(file, requested, 0o600)
+            refused.append(False)
+        except (FileExistsError, AssertionError):
+            refused.append(True)
+    out(lambda: [refused, m.LOCK.exists(), (m.LOCK.parent / "other").exists()])`,
+  );
+  assert.deepEqual(r.ok, [[true, true, true], true, false]);
+});
 
 test("live release proof binds effective unit, actual process and both local gateway origins", () => {
   const r = py(
@@ -622,15 +710,21 @@ m.step_publish = m.step_feed = m.step_cutover = m.step_retention = forbidden
 results = []
 with tempfile.TemporaryDirectory(prefix="cb-v3-cli-handoff-") as folder:
     m.ARTIFACT_V3_POLICY = pathlib.Path(folder) / "artifact-v3-policy.json"
+    original_lexists = m.os.path.lexists
     for kind in ["invalid-marker", "dangling-link"]:
         if kind == "invalid-marker": m.ARTIFACT_V3_POLICY.write_text("{invalid")
-        else: m.ARTIFACT_V3_POLICY.symlink_to(pathlib.Path(folder) / "absent")
+        else:
+            # Model a lexical link with no target without requiring the
+            # Windows test runner to hold the symlink creation privilege.
+            assert not m.ARTIFACT_V3_POLICY.exists()
+            m.os.path.lexists = lambda file: file == m.ARTIFACT_V3_POLICY or original_lexists(file)
         for step in ["publish", "feed", "cutover", "retention", "all"]:
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 m.run([${JSON.stringify(REV)}, "--manifest-sha256", ${JSON.stringify(HASH)}, "--step", step, "--apply", "--confirm-no-active-jobs"])
             results.append(output.getvalue().strip())
-        m.ARTIFACT_V3_POLICY.unlink()
+        if kind == "invalid-marker": m.ARTIFACT_V3_POLICY.unlink()
+    m.os.path.lexists = original_lexists
 out(lambda: results)`);
   assert.deepEqual(
     r.ok,

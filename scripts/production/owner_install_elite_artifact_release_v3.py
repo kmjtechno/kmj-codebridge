@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import pwd
+import re
 import socket
 import stat
 import subprocess
@@ -284,6 +285,55 @@ def make_dir(host, folder, uid=0, mode=0o755, *, allow_private_existing=False):
              "V3_DIRECTORY_NOT_READABLE_BY_SIGNER")
 
 
+def prepare_source_repository(host, folder, signer_uid):
+    """Retry only an empty private repository; never repair unknown Git metadata."""
+    host.root_parents(folder)
+    make_dir(host, folder, signer_uid, 0o700)
+    initial = os.lstat(folder)
+    git = ("/usr/sbin/runuser", "-u", "kmjsigner", "--", "/usr/bin/env", "-i",
+           "PATH=/usr/bin:/bin", "HOME=" + str(SIGNER_HOME), "LC_ALL=C",
+           "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+           "GIT_OPTIONAL_LOCKS=0", "GIT_NO_REPLACE_OBJECTS=1",
+           "/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+           "-c", "core.hooksPath=/dev/null")
+    # mkdir can survive a failed/interrupted git init. Existence alone is not
+    # initialization, and a later retry must not enroll an unusable signer.
+    if not os.listdir(folder):
+        previous_mask = os.umask(0o077)
+        try:
+            command(*git, "init", "--bare", "--template=", str(folder))
+        finally:
+            os.umask(previous_mask)
+
+    def verify_files():
+        host.root_parents(folder)
+        current = host.trusted_directory(folder, signer_uid, private=True)
+        need((initial.st_dev, initial.st_ino) == (current.st_dev, current.st_ino),
+             "V3_SOURCE_GIT_DIRECTORY_CHANGED")
+        # Match the signer's closed config policy before invoking Git on an
+        # existing directory. Includes, filters and local code stay unavailable.
+        config = host.regular_bytes(folder / "config", 4096, uid=signer_uid)
+        need(re.fullmatch(r"\[core\]\n\s*repositoryformatversion = 0\n"
+                          r"\s*filemode = true\n\s*bare = true",
+                          config.decode("utf8").replace("\r\n", "\n").strip()),
+             "V3_SOURCE_GIT_CONFIG_UNTRUSTED")
+        head = host.regular_bytes(folder / "HEAD", 1024, uid=signer_uid)
+        for name in ("objects", "refs"):
+            host.trusted_directory(folder / name, signer_uid)
+        for name in ("info", "objects/info", "objects/pack", "refs/heads", "refs/tags"):
+            if os.path.lexists(folder / name):
+                host.trusted_directory(folder / name, signer_uid)
+        for name in ("hooks", "commondir", "gitdir", "shallow", "info/grafts",
+                     "objects/info/alternates", "objects/info/http-alternates"):
+            need(not os.path.lexists(folder / name), "V3_SOURCE_GIT_LOCAL_OVERRIDE")
+        return config, head
+
+    before = verify_files()
+    need(command(*git, "--git-dir=" + str(folder), "rev-parse", "--is-bare-repository")[1]
+         == "true", "V3_SOURCE_GIT_NOT_BARE")
+    need(verify_files() == before, "V3_SOURCE_GIT_METADATA_CHANGED")
+
+
 def migration_plan(host, blobs):
     changes = []
     for destination, source in LEGACY_FILES.items():
@@ -487,13 +537,7 @@ def main(argv):
         need(old_run_mode in (0o700, 0o755), "V3_RUNTIME_DIRECTORY_MODE_UNEXPECTED")
         os.chmod(host.DRAIN_DIR.parent, 0o755)
         source_git = pathlib.Path("/var/lib/kmj-codebridge-v3-source")
-        if not os.path.lexists(source_git):
-            make_dir(host, source_git, signer.pw_uid, 0o700)
-            command("/usr/sbin/runuser", "-u", "kmjsigner", "--", "/usr/bin/env", "-i",
-                    "PATH=/usr/bin:/bin", "HOME=" + str(SIGNER_HOME), "LC_ALL=C",
-                    "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-                    "/usr/bin/git", "-c", "core.hooksPath=/dev/null", "init", "--bare", "--template=", str(source_git))
-        host.trusted_directory(source_git, signer.pw_uid, private=True)
+        prepare_source_repository(host, source_git, signer.pw_uid)
         for name, data in blobs.items():
             install_file(host, INSTALL / name, data, created)
         pins = {name: FILES[name] for name in host.SOURCE_FILES}
