@@ -7,7 +7,8 @@
 
 using namespace kmj::supervisor;
 namespace {
-void require(bool yes) { if (!yes) throw std::runtime_error("SIGNED_PAIR_PARSE_TEST_FAILED"); }
+unsigned check_count=0;
+void require(bool yes) { if (!yes) throw std::runtime_error("SIGNED_PAIR_PARSE_TEST_FAILED_CHECK_"+std::to_string(check_count)); ++check_count; }
 std::span<const std::uint8_t> bytes(const std::string& text) {
   return {reinterpret_cast<const std::uint8_t*>(text.data()),text.size()};
 }
@@ -142,8 +143,9 @@ int main() {
             activation_output.owner_sid.empty());
     std::cout << "NATIVE_CANONICAL_SIGNED_PAIR_NEGATIVE=PASS\n";
     return 0;
-  } catch (...) {
-    std::cerr << "NATIVE_CANONICAL_SIGNED_PAIR_NEGATIVE=FAIL\n";
+  } catch (const std::exception& e) {
+    std::cerr << "NATIVE_CANONICAL_SIGNED_PAIR_NEGATIVE=FAIL "
+              << e.what() << "\n";
     return 1;
   }
 }
