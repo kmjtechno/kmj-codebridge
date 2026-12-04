@@ -90,27 +90,34 @@ export async function inspectOwnerActivation() {
   // The native EXE independently verifies the actual elevated enrolled
   // interactive TokenUser and a fixed MSI table allowlist, without mutation.
   const exe = path.join(path.dirname(root), "KMJ", "kmj-supervisorctl.exe");
-  const staging = path.join(
-    root, "downloads", "native-service-activation",
-  );
+  const staging = path.join(root, "downloads", "native-service-activation");
   const readFixed = (name, maximum) => {
     const filename = path.join(staging, name);
     const before = fs.lstatSync(filename, { bigint: true });
-    if (!before.isFile() || before.isSymbolicLink() ||
-        before.nlink !== 1n || before.size < 1n ||
-        before.size > BigInt(maximum)) reject();
+    if (
+      !before.isFile() ||
+      before.isSymbolicLink() ||
+      before.nlink !== 1n ||
+      before.size < 1n ||
+      before.size > BigInt(maximum)
+    )
+      reject();
     const bytes = fs.readFileSync(filename);
     const after = fs.lstatSync(filename, { bigint: true });
-    if (bytes.length !== Number(before.size) ||
-        after.dev !== before.dev || after.ino !== before.ino ||
-        after.mtimeNs !== before.mtimeNs ||
-        after.ctimeNs !== before.ctimeNs) reject();
+    if (
+      bytes.length !== Number(before.size) ||
+      after.dev !== before.dev ||
+      after.ino !== before.ino ||
+      after.mtimeNs !== before.mtimeNs ||
+      after.ctimeNs !== before.ctimeNs
+    )
+      reject();
     return bytes.toString("ascii");
   };
   const raw = readFixed("activation-grant.json", 2048);
   const signature = readFixed("activation-grant.sig", 86);
-  if (signature.length !== 86 || raw.includes("\n") ||
-      signature.includes("\n")) reject();
+  if (signature.length !== 86 || raw.includes("\n") || signature.includes("\n"))
+    reject();
   // The pinned native executable independently admits the fresh signature,
   // actual owner TokenUser, protected genesis, signed native images and exact
   // MSI file/table readback under the native transaction lock.
