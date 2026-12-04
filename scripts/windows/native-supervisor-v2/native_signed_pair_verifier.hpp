@@ -46,6 +46,25 @@ bool verify_native_owner_enrollment(
     std::span<const std::uint8_t,32> public_key,
     NativeOwnerEnrollmentGrant& output) noexcept;
 
+// Fresh, single-purpose activation grant, not the expired original owner
+// enrollment. The MSI, signed pair and protected READY journal hashes are
+// distinct and must be compared under the held machine transaction fence.
+struct NativeFirstActivationGrant {
+  std::string device, project, owner_sid, revision;
+  std::array<std::uint8_t,32> journal_sha256{}, native_pair_sha256{},
+                              msi_sha256{};
+  std::uint64_t sequence=0, msi_bytes=0, issued_at=0, expires_at=0;
+};
+bool parse_canonical_native_first_activation_grant(
+    std::span<const std::uint8_t> raw,
+    NativeFirstActivationGrant& output) noexcept;
+bool verify_native_first_activation_grant(
+    std::span<const std::uint8_t> raw,
+    std::span<const std::uint8_t,64> signature,
+    std::span<const std::uint8_t,32> public_key,
+    std::uint64_t now,
+    NativeFirstActivationGrant& output) noexcept;
+
 // The Elite source-runtime publisher emits this exact pretty-printed JSON
 // envelope. Bind its release fields to the independently parsed native pair.
 // Parsing alone is NOT authorization.
