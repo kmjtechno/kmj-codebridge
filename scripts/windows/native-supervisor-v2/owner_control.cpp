@@ -250,11 +250,11 @@ int attest_first_activation_native() {
   if(!lock->read_protected_ready_journal(after,now) ||
      after!=journal || !lock->release())
     return blocked("NATIVE_ACTIVATION_READBACK_OR_FENCE_UNVERIFIED");
-  std::cout<<"NATIVE_FIRST_ACTIVATION_FRESH_ELITE_SIGNATURE=PASS\\n"
-           <<"NATIVE_FIRST_ACTIVATION_OWNER_AND_PAIR=PASS\\n"
-           <<"NATIVE_FIRST_ACTIVATION_MSI=PASS\\n"
-           <<"ACTIVATION_VERIFIED=NO\\n"
-           <<"AGENT_HEALTH_VERIFIED=NO\\n";
+  std::cout<<"NATIVE_FIRST_ACTIVATION_FRESH_ELITE_SIGNATURE=PASS\n"
+           <<"NATIVE_FIRST_ACTIVATION_OWNER_AND_PAIR=PASS\n"
+           <<"NATIVE_FIRST_ACTIVATION_MSI=PASS\n"
+           <<"ACTIVATION_VERIFIED=NO\n"
+           <<"AGENT_HEALTH_VERIFIED=NO\n";
   return 0;
 }
 
