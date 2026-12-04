@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-test("legacy signed17 owner recovery preserves the running release and rejects uncertain changes", () => {
+test("legacy signed14/17 recovery preserves the running release and effective environment", () => {
   const result = spawnSync(
     "python3",
     [
