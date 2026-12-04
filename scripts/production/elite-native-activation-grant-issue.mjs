@@ -107,7 +107,11 @@ async function main() {
   const out=os.homedir()+
     "/.local/state/kmj-codebridge/native-activation-grants";
   // Root must pre-create this directory with signer ownership and 0700.
-  admitAncestors(out+"/entry",uid,true);
+  // Create only the fixed signer-owned output directory, never a parent
+  // path or an owner-selected location. No key or enrollment is generated.
+  admitAncestors(out,uid,true);
+  try {fs.mkdirSync(out,{mode:0o700});flushDirectory(path.dirname(out));}
+  catch(error) {if(error?.code!=="EEXIST")reject();}
   const st=fs.lstatSync(out);
   if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||
      (st.mode&0o077)!==0)reject();
