@@ -474,14 +474,22 @@ test("retries with the same requestKey reuse one durable job", async (t) => {
     name: "run_quality_gate",
     arguments: args,
   });
-  assert.equal(firstResponse.isError ?? false, false, JSON.stringify(body(firstResponse)));
+  assert.equal(
+    firstResponse.isError ?? false,
+    false,
+    JSON.stringify(body(firstResponse)),
+  );
   const first = body(firstResponse);
   assert.match(first.id, /^[a-f0-9-]{36}$/i);
   const secondResponse = await client.callTool({
     name: "run_quality_gate",
     arguments: args,
   });
-  assert.equal(secondResponse.isError ?? false, false, JSON.stringify(body(secondResponse)));
+  assert.equal(
+    secondResponse.isError ?? false,
+    false,
+    JSON.stringify(body(secondResponse)),
+  );
   const second = body(secondResponse);
   assert.equal(second.id, first.id);
 });
