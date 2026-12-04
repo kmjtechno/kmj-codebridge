@@ -1,5 +1,6 @@
 #pragma once
 #include <string_view>
+#include <string>
 
 namespace kmj::supervisor {
 // Exact fixed-service policy shared with the native MSI table observer.
@@ -19,6 +20,10 @@ constexpr bool native_bootstrap_start_policy(
 #include <windows.h>
 #include <msi.h>
 namespace kmj::supervisor {
+// Derive the only allowed MSI path from the OS Program Files known folder.
+// It never accepts an external path or follows an untrusted request.
+std::wstring fixed_native_activation_msi_path();
+
 // Read-only inspection of an already-open MSI database handle. No path, MSI
 // launch, owner enrollment, signing or privileged SCM operation.
 bool verify_native_bootstrap_msi_database(MSIHANDLE database) noexcept;
