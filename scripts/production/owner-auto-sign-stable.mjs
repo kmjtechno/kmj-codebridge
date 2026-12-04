@@ -427,6 +427,27 @@ function lockOnce() {
   }
 }
 
+// V3 enrollment permanently fences legacy sequence allocation. Do not parse
+// a missing/invalid migration marker as permission to use the signing key.
+export function requireLegacyReleaseChannel({
+  filesystem = fs,
+  stateDirectory = STATE,
+  enrollmentPolicy = "/etc/kmj-codebridge-release/artifact-v3-policy.json",
+} = {}) {
+  for (const file of [
+    enrollmentPolicy,
+    path.join(stateDirectory, "release-sequence-ledger-v3.json"),
+  ]) {
+    try {
+      filesystem.lstatSync(file);
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw new Blocked("V3_ARTIFACT_CHANNEL_ENROLLED_OR_UNCERTAIN");
+    }
+    throw new Blocked("V3_ARTIFACT_CHANNEL_ENROLLED_OR_UNCERTAIN");
+  }
+}
+
 function runOnce() {
   let locked = false;
   let signingStarted = false;
@@ -454,8 +475,10 @@ function runOnce() {
         !withinSourceTree(root, fs.realpathSync(p.publicKeyFile)),
       "SIGNER_KEY_INSIDE_SOURCE",
     );
+    requireLegacyReleaseChannel();
     lockOnce();
     locked = true;
+    requireLegacyReleaseChannel();
     // On Elite the reviewed signer files are root-owned and read-only.
     // Create empty Git hook sandboxes only in the dedicated signer's 0700
     // private state directory, never beside trusted installed code.

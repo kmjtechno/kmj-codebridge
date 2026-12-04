@@ -13,7 +13,7 @@ const ROOT = "/usr/local/libexec/kmj-codebridge-elite-signer";
 const SIGNER = path.join(ROOT, "production/owner-auto-sign-stable-v2.mjs");
 const GATE = path.join(ROOT, "release-ci-gate.mjs");
 const SIGNER_PIN =
-  "86ad48d666eeecbf7cac955011b59397c91cef52f32e3deb80fa321c349b37bf";
+  "179ede9ecb483ad802fd962d212ced71648b3e3421b7fbc8984148ad77e8aa41";
 const GATE_PIN =
   "74014d9ca667d73997f0286cabf294679906317916892784ce9d9e7da1338bea";
 const TIMER = "kmj-codebridge-auto-release.timer";

@@ -26,7 +26,7 @@ MAIN_HELPER = ROOT / 'owner-release-main-platform.sh'
 MAIN_HELPER_SHA256 = '325b24d32ebcf01b42994276a7beb550ed72c69cb044f8ffab03db6f1e218cec'
 SIGNER = Path('/usr/local/libexec/kmj-codebridge-elite-signer/production/elite-onehost-release.mjs')
 # Reviewed 2026-11-23 signer CI-gate upgrade; never trust a runtime-supplied hash.
-SIGNER_SHA256 = '9b291b59d5be85c1b050c89b8ec79b2ca8cb1ccdf59055717ecb54e068bcdc1e'
+SIGNER_SHA256 = '880a8d807910097f298603b2bb71a62bb72efa2a33c62833812d2c4c85aee59c'
 RUNUSER = '/usr/sbin/runuser'
 SELF = ROOT / 'elite_fast_release.py'
 SHA = re.compile(r'^[0-9a-f]{40}$')

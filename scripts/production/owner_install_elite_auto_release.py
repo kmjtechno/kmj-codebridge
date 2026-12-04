@@ -31,8 +31,8 @@ SERVICE = "kmj-codebridge-auto-release.service"
 TIMER = "kmj-codebridge-auto-release.timer"
 CONFIRM = "--confirm-unattended-release-owner-go"
 FILES = {
-    "owner_elite_auto_release.py": "381fd1563b93069b72bfd12fc3c8898849599160d327ba53fc90f218ad861086",
-    "owner_elite_release.py": "4e82dadcc9ecb25a3cbf22f748d072735c49e381e876ce4d8e01a548c8e25c06",
+    "owner_elite_auto_release.py": "c2d39e7ba7da07ae5b7193165bbf6b4fe937c37a0277cbeca2aa03bc83569eb7",
+    "owner_elite_release.py": "33bcac569e0a39e13f04949fe1d0f9991c8022e07c939e9478427ac14e189136",
     "owner_roll_signed_latest_feed_20261115.py":
         "3e0613f8826589c6b718e97cd227899f0fbc65cb97cd0a5aa5afe5de727aa509",
 }

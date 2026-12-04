@@ -67,7 +67,9 @@ function protectedChecksPass(protection, response, expectedSha) {
   );
 }
 
-function readSignedManifest(raw, signature, key) {
+// Pure signature/schema reader; the caller must separately verify the public
+// key pin. Reading a manifest never authorizes signing or publication.
+export function readSignedManifest(raw, signature, key) {
   if (
     !Buffer.isBuffer(raw) ||
     raw.length < 2 ||
@@ -132,13 +134,12 @@ function readSignedManifest(raw, signature, key) {
   return m;
 }
 
-// Pure test seam. Only the pinned wrapper below is eligible for integration.
-// Input is trusted acquisition evidence, NOT a remote MCP request contract.
-// The acquisition adapter must prove source ancestry itself and must never
-// accept caller-supplied GitHub responses or policy files.
-export function evaluateArtifactPublication(evidence, { now, expectedSpki }) {
+// The signer must pass these exact policy/source/review/CI checks BEFORE
+// reading its private key or reserving a release sequence. The full artifact
+// verifier below reuses the same checks after signing. No synthetic signature
+// or caller-provided admission boolean can substitute for this gate.
+export function evaluateArtifactOwnerPolicy(policy, { now }) {
   try {
-    const { policy, snapshot, previous, candidate, publicKey } = evidence;
     if (
       !exactFields(policy, [
         "schema",
@@ -173,6 +174,16 @@ export function evaluateArtifactPublication(evidence, { now, expectedSpki }) {
         policy.reviewers.length
     )
       return denied("V3_POLICY_NOT_APPROVED");
+    return { ready: true, reason: "V3_OWNER_POLICY_PASS" };
+  } catch {
+    return denied("V3_POLICY_NOT_APPROVED");
+  }
+}
+
+export function evaluateArtifactSourceAdmission({ policy, snapshot }, { now }) {
+  try {
+    const approvedPolicy = evaluateArtifactOwnerPolicy(policy, { now });
+    if (!approvedPolicy.ready) return approvedPolicy;
     if (
       !snapshot ||
       snapshot.repository !== REPO ||
@@ -260,6 +271,34 @@ export function evaluateArtifactPublication(evidence, { now, expectedSpki }) {
       )
     )
       return denied("V3_PROTECTED_CHECKS_UNVERIFIED");
+
+    return {
+      ready: true,
+      reason: "SOURCE_ADMISSION_PASS",
+      revision: snapshot.mainSha,
+    };
+  } catch {
+    return denied("V3_EVIDENCE_INVALID");
+  }
+}
+
+export function assessEliteArtifactSourceAdmission(evidence) {
+  return evaluateArtifactSourceAdmission(evidence, { now: Date.now() });
+}
+
+// Pure test seam. Only the pinned wrapper below is eligible for integration.
+// Input is trusted acquisition evidence, NOT a remote MCP request contract.
+// The acquisition adapter must prove source ancestry itself and must never
+// accept caller-supplied GitHub responses or policy files.
+export function evaluateArtifactPublication(evidence, { now, expectedSpki }) {
+  try {
+    const { policy, snapshot, previous, candidate, publicKey } = evidence;
+    const source = evaluateArtifactSourceAdmission(
+      { policy, snapshot },
+      { now },
+    );
+    if (!source.ready) return source;
+    const pr = snapshot.pullRequest;
 
     const key = createPublicKey(publicKey);
     if (

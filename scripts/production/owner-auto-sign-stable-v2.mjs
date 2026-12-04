@@ -427,6 +427,28 @@ function lockOnce() {
   }
 }
 
+// The V3 artifact channel owns sequence allocation after owner enrollment.
+// Even malformed/symlink markers block the legacy channel; parsing a marker
+// cannot turn an unreadable or incomplete migration into signing authority.
+export function requireLegacyReleaseChannel({
+  filesystem = fs,
+  stateDirectory = STATE,
+  enrollmentPolicy = "/etc/kmj-codebridge-release/artifact-v3-policy.json",
+} = {}) {
+  for (const file of [
+    enrollmentPolicy,
+    path.join(stateDirectory, "release-sequence-ledger-v3.json"),
+  ]) {
+    try {
+      filesystem.lstatSync(file);
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw new Blocked("V3_ARTIFACT_CHANNEL_ENROLLED_OR_UNCERTAIN");
+    }
+    throw new Blocked("V3_ARTIFACT_CHANNEL_ENROLLED_OR_UNCERTAIN");
+  }
+}
+
 export function exactApprovedSource(expected, fetched, remote) {
   return (
     typeof expected === "string" &&
@@ -464,8 +486,10 @@ function runOnce(expectedSource, preflight) {
         !withinSourceTree(root, fs.realpathSync(p.publicKeyFile)),
       "SIGNER_KEY_INSIDE_SOURCE",
     );
+    requireLegacyReleaseChannel();
     lockOnce();
     locked = true;
+    requireLegacyReleaseChannel();
     // On Elite the reviewed signer files are root-owned and read-only.
     // Create empty Git hook sandboxes only in the dedicated signer's 0700
     // private state directory, never beside trusted installed code.
