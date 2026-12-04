@@ -66,7 +66,7 @@ try {
   Write-Output 'KMJ_P720_SCM_HOST_MODE=BUILD_ONLY'
   New-Item -ItemType Directory -Path $OutDir -ErrorAction Stop | Out-Null
   $Output = Join-Path $OutDir 'KMJ-P720-AgentService.Stage0.exe'
-  $args = @(
+  $compilerArguments = @(
     '/nologo',
     '/target:exe',
     '/optimize+',
@@ -75,19 +75,35 @@ try {
     $Source,
     $FixtureSource
   )
-  $compilerResult = & $Compiler @args
-  if ($LASTEXITCODE -ne 0 -or
+  # Fixed phase markers locate a future runner stall without printing child
+  # output. The existing outer 90-second test bound owns the total deadline.
+  Write-Output 'KMJ_P720_SCM_PHASE_BEGIN=COMPILE'
+  $phaseClock = [Diagnostics.Stopwatch]::StartNew()
+  $compilerResult = & $Compiler @compilerArguments
+  $compilerCode = $LASTEXITCODE
+  Write-Output ('KMJ_P720_SCM_PHASE_EXIT=COMPILE:{0}:{1}' -f
+    $compilerCode,$phaseClock.ElapsedMilliseconds)
+  if ($compilerCode -ne 0 -or
       -not (Test-Path -LiteralPath $Output -PathType Leaf)) {
     throw 'SCM_HOST_COMPILATION_FAILED'
   }
+  Write-Output 'KMJ_P720_SCM_PHASE_BEGIN=SELFTEST'
+  $phaseClock = [Diagnostics.Stopwatch]::StartNew()
   $selfTestOutput = & $Output '--self-test'
-  if ($LASTEXITCODE -ne 0 -or
+  $selfTestCode = $LASTEXITCODE
+  Write-Output ('KMJ_P720_SCM_PHASE_EXIT=SELFTEST:{0}:{1}' -f
+    $selfTestCode,$phaseClock.ElapsedMilliseconds)
+  if ($selfTestCode -ne 0 -or
       [string]::Join([char]10,[string[]]@($selfTestOutput)) -notmatch
       'KMJ_P720_SERVICE_HOST_AGENT_STARTED=NO') {
     throw 'SCM_HOST_SELFTEST_FAILED'
   }
+  Write-Output 'KMJ_P720_SCM_PHASE_BEGIN=GRACEFUL'
+  $phaseClock = [Diagnostics.Stopwatch]::StartNew()
   $gracefulOutput = & $Output '--lifecycle-self-test'
   $gracefulCode = $LASTEXITCODE
+  Write-Output ('KMJ_P720_SCM_PHASE_EXIT=GRACEFUL:{0}:{1}' -f
+    $gracefulCode,$phaseClock.ElapsedMilliseconds)
   if ($gracefulCode -ne 0 -or
       [string]::Join([char]10,[string[]]@($gracefulOutput)) -notmatch
       'KMJ_P720_CHILD_LIFECYCLE_GRACEFUL=PASS') {
@@ -100,8 +116,12 @@ try {
     }
     throw 'SCM_HOST_GRACEFUL_FIXTURE_FAILED'
   }
+  Write-Output 'KMJ_P720_SCM_PHASE_BEGIN=TIMEOUT'
+  $phaseClock = [Diagnostics.Stopwatch]::StartNew()
   $timeoutOutput = & $Output '--lifecycle-timeout-self-test'
   $timeoutCode = $LASTEXITCODE
+  Write-Output ('KMJ_P720_SCM_PHASE_EXIT=TIMEOUT:{0}:{1}' -f
+    $timeoutCode,$phaseClock.ElapsedMilliseconds)
   if ($timeoutCode -ne 0 -or
       [string]::Join([char]10,[string[]]@($timeoutOutput)) -notmatch
       'KMJ_P720_CHILD_LIFECYCLE_TIMEOUT_FENCED=PASS') {
