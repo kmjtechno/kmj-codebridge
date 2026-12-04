@@ -3,6 +3,9 @@
 #include <windows.h>
 #include <winsvc.h>
 #include <iostream>
+#include <sddl.h>
+#include <string>
+#include <vector>
 #include "owner_control.hpp"
 #include "native_process_identity.hpp"
 #include "native_service_install.hpp"
@@ -36,6 +39,55 @@ bool is_elevated_owner() {
   const BOOL checked = CheckTokenMembership(nullptr, administrators, &member);
   FreeSid(administrators);
   return checked && member;
+}
+
+// A fresh Elite-signed grant's ownerSid is supplied by the locally pinned
+// Node admission code. This native readback independently authenticates the
+// actual elevated interactive Windows TokenUser; it neither starts a service
+// nor validates the grant's signature and therefore cannot act alone.
+bool exact_enrolled_owner_token(std::wstring_view expected_sid) {
+  if(expected_sid.size()<20 || expected_sid.size()>184 ||
+     !(expected_sid.starts_with(L"S-1-5-21-") ||
+       expected_sid.starts_with(L"S-1-12-1-")) ||
+     expected_sid.find(L'\\0')!=std::wstring_view::npos ||
+     !is_elevated_owner())return false;
+  for(const wchar_t ch:expected_sid)
+    if(!((ch>=L'0' && ch<=L'9') || ch==L'-' || ch==L'S'))
+      return false;
+  DWORD session=0xffffffff;
+  if(!ProcessIdToSessionId(GetCurrentProcessId(),&session) ||
+     session==0 || session==0xffffffff)return false;
+  HANDLE raw=nullptr;
+  if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&raw))return false;
+  struct TokenHandle final{
+    HANDLE h;
+    ~TokenHandle(){if(h)CloseHandle(h);}
+  } token{raw};
+  TOKEN_ELEVATION elevation{};
+  DWORD returned=0;
+  if(!GetTokenInformation(token.h,TokenElevation,&elevation,
+       sizeof(elevation),&returned) ||
+     returned!=sizeof(elevation) || !elevation.TokenIsElevated)
+    return false;
+  DWORD token_session=0xffffffff;
+  if(!GetTokenInformation(token.h,TokenSessionId,&token_session,
+        sizeof(token_session),&returned) ||
+     returned!=sizeof(token_session) || token_session!=session)return false;
+  DWORD needed=0;
+  GetTokenInformation(token.h,TokenUser,nullptr,0,&needed);
+  if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+     needed<sizeof(TOKEN_USER) || needed>65536)return false;
+  std::vector<BYTE> bytes(needed);
+  if(!GetTokenInformation(token.h,TokenUser,bytes.data(),needed,&needed) ||
+     needed<sizeof(TOKEN_USER))return false;
+  auto* user=reinterpret_cast<TOKEN_USER*>(bytes.data());
+  if(!IsValidSid(user->User.Sid))return false;
+  LPWSTR observed=nullptr;
+  if(!ConvertSidToStringSidW(user->User.Sid,&observed))return false;
+  const std::wstring_view actual(observed);
+  const bool accepted=actual==expected_sid;
+  LocalFree(observed);
+  return accepted;
 }
 
 const char* state_name(DWORD value) {
@@ -150,6 +202,15 @@ int provision_dormant(int argc,wchar_t** argv,bool stage_grant) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  // Read-only owner TokenUser admission for exact fresh signed activation.
+  // Neither this result nor admin privilege alone authorizes MSI execution.
+  if(argc==3 && std::wstring_view(argv[1])==L"attest-activation-owner") {
+    if(!exact_enrolled_owner_token(argv[2]))
+      return blocked("ELEVATED_ENROLLED_OWNER_TOKEN_MISMATCH");
+    std::cout<<"SUPERVISOR_V2_ACTIVATION_OWNER_TOKEN=VERIFIED\\n"
+             <<"ACTIVATION_VERIFIED=NO\\n";
+    return 0;
+  }
   // Exact fixed read-only Windows Installer database check. This does NOT
   // start SCM, authorize a package or permit an arbitrary MSI path.
   if(argc==2 && std::wstring_view(argv[1])==L"inspect-bootstrap") {
