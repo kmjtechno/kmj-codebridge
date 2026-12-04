@@ -88,8 +88,14 @@ export function readFixedNativeActivationBytes(staging, name, maximum) {
     };
     if (!unchanged()) reject();
     const bytes = Buffer.alloc(Number(before.size));
-    for (let offset = 0; offset < bytes.length; ) {
-      const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+    for (let offset = 0; offset < bytes.length;) {
+      const count = fs.readSync(
+        fd,
+        bytes,
+        offset,
+        bytes.length - offset,
+        offset,
+      );
       if (count < 1) reject();
       offset += count;
     }
