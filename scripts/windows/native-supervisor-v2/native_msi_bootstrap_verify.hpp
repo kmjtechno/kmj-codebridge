@@ -14,6 +14,9 @@ constexpr bool native_bootstrap_start_policy(
 } // namespace kmj::supervisor
 
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 #include <msi.h>
 namespace kmj::supervisor {
 // Read-only inspection of an already-open MSI database handle. No path, MSI
