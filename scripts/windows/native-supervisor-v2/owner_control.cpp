@@ -12,6 +12,15 @@
 #include "native_update_directory_lock.hpp"
 #include "native_owner_provision_input.hpp"
 #include "native_msi_bootstrap_verify.hpp"
+#include "native_trusted_elite_key.hpp"
+#include "native_signed_pair_verifier.hpp"
+#include "native_journal_signed_candidate.hpp"
+#include "native_component_digest.hpp"
+#include "owner_service_security.hpp"
+#include <bcrypt.h>
+#include <array>
+#include <span>
+#include <vector>
 
 namespace {
 using namespace kmj::supervisor;
@@ -115,6 +124,140 @@ int blocked(const char* reason) {
 // True first install is separate from legacy-journal upgrade and cannot
 // invent a preexisting READY. It accepts only the fixed signed candidate
 // tuple and an independently Elite-signed owner grant on local stdin.
+bool protected_sha256(std::string_view bytes,
+    std::array<std::uint8_t,32>& digest) noexcept {
+  BCRYPT_ALG_HANDLE algorithm=nullptr;
+  if(!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(
+        &algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)))return false;
+  const bool matched=bytes.size()<=1024*1024 &&
+      BCRYPT_SUCCESS(BCryptHash(algorithm,nullptr,0,
+        reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.data())),
+        static_cast<ULONG>(bytes.size()),digest.data(),
+        static_cast<ULONG>(digest.size())));
+  BCryptCloseAlgorithmProvider(algorithm,0);
+  return matched;
+}
+
+bool same_digest_hex(std::string_view hex,
+    const std::array<std::uint8_t,32>& digest) noexcept {
+  if(hex.size()!=64)return false;
+  constexpr char alphabet[]="0123456789abcdef";
+  unsigned delta=0;
+  for(std::size_t i=0;i<32;++i) {
+    delta|=static_cast<unsigned char>(
+        hex[2*i]^alphabet[digest[i]>>4]);
+    delta|=static_cast<unsigned char>(
+        hex[2*i+1]^alphabet[digest[i]&15]);
+  }
+  return delta==0;
+}
+
+std::uint64_t current_unix_seconds() noexcept {
+  FILETIME now{};
+  GetSystemTimeAsFileTime(&now);
+  ULARGE_INTEGER stamp{};
+  stamp.LowPart=now.dwLowDateTime;
+  stamp.HighPart=now.dwHighDateTime;
+  constexpr std::uint64_t difference=116444736000000000ULL;
+  return stamp.QuadPart>difference
+      ? (stamp.QuadPart-difference)/10000000ULL : 0;
+}
+
+// A native owner-signed FIRST activation check under the machine's existing
+// protected update lock. Never calls StartService, MSI execution, DACL
+// changes, runtime replacement or journal append. Any mismatch stays closed.
+int attest_first_activation_native() {
+  if(!is_elevated_owner())
+    return blocked("ELEVATED_ENROLLED_OWNER_REQUIRED");
+  std::string raw,encoded_signature;
+  if(!read_dormant_owner_grant(std::cin,raw,encoded_signature))
+    return blocked("SIGNED_FRESH_ACTIVATION_GRANT_REQUIRED");
+  std::array<std::uint8_t,64> detached_signature{};
+  if(!decode_native_pair_signature(encoded_signature,detached_signature))
+    return blocked("NATIVE_ACTIVATION_SIGNATURE_NONCANONICAL");
+  NativeFirstActivationGrant grant{};
+  if(!verify_native_first_activation_grant(
+       {reinterpret_cast<const std::uint8_t*>(raw.data()),raw.size()},
+       detached_signature,kTrustedEliteReleasePublicKey,
+       current_unix_seconds(),grant))
+    return blocked("NATIVE_ACTIVATION_SIGNATURE_OR_EXPIRY_INVALID");
+  const std::wstring owner(grant.owner_sid.begin(),grant.owner_sid.end());
+  if(!exact_enrolled_owner_token(owner))
+    return blocked("NATIVE_ACTIVATION_OWNER_TOKEN_MISMATCH");
+  auto lock=NativeUpdateDirectoryLock::acquire();
+  if(!lock)return blocked("NATIVE_ACTIVATION_LOCK_UNAVAILABLE");
+  std::string journal;
+  NativeJournalLedgerObservation ledger{};
+  const bool read=lock->read_protected_ready_journal(journal,ledger);
+  std::array<std::uint8_t,32> journal_digest{};
+  if(!read || ledger.state!=NativeJournalState::ready ||
+     ledger.records!=1 || !ledger.canonical_state_transitions_verified ||
+     ledger.device!=grant.device || ledger.project!=grant.project ||
+     ledger.active_sequence!=grant.sequence ||
+     ledger.active_revision!=grant.revision ||
+     ledger.highest_accepted_sequence!=grant.sequence ||
+     !same_digest_hex(ledger.active_native_pair_manifest_sha256,
+                      grant.native_pair_sha256) ||
+     !protected_sha256(journal,journal_digest) ||
+     journal_digest!=grant.journal_sha256 ||
+     !lock->observe_installed_active_pair(kTrustedEliteReleasePublicKey)) {
+    lock->release();
+    return blocked("NATIVE_ACTIVATION_PROTECTED_GENESIS_OR_PAIR_UNVERIFIED");
+  }
+  const auto image=fixed_native_service_image_path();
+  if(image.empty() || readback_supervisor_service(
+       owner,image,L"LocalSystem",
+       NativeServiceStartExpectation::provisioned_dormant)!=
+       ServiceReadback::verified) {
+    lock->release();
+    return blocked("NATIVE_ACTIVATION_DORMANT_SERVICE_UNVERIFIED");
+  }
+  ServiceHandle manager(OpenSCManagerW(nullptr,nullptr,SC_MANAGER_CONNECT));
+  ServiceHandle service(manager.get()?
+      OpenServiceW(manager.get(),kServiceName,SERVICE_QUERY_STATUS):nullptr);
+  SERVICE_STATUS_PROCESS service_status{};
+  DWORD used=0;
+  if(!service.get() || !QueryServiceStatusEx(service.get(),
+        SC_STATUS_PROCESS_INFO,reinterpret_cast<BYTE*>(&service_status),
+        sizeof(service_status),&used) ||
+     used<sizeof(service_status) ||
+     service_status.dwServiceType!=SERVICE_WIN32_OWN_PROCESS ||
+     service_status.dwCurrentState!=SERVICE_STOPPED ||
+     service_status.dwProcessId!=0) {
+    lock->release();
+    return blocked("NATIVE_ACTIVATION_SERVICE_NOT_DORMANT");
+  }
+  const auto filename=fixed_native_activation_msi_path();
+  HANDLE raw_msi=filename.empty()?INVALID_HANDLE_VALUE:
+      CreateFileW(filename.c_str(),GENERIC_READ|READ_CONTROL,
+          FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+          FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+  struct HeldFile final {
+    HANDLE file;
+    ~HeldFile(){if(file && file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
+  } msi{raw_msi};
+  if(raw_msi==INVALID_HANDLE_VALUE ||
+     verify_native_component_sha256(raw_msi,grant.msi_sha256,
+         grant.msi_bytes,32ULL*1024*1024)!=
+         NativeComponentDigestResult::bytes_match_only ||
+     !observe_fixed_native_activation_msi() ||
+     !exact_enrolled_owner_token(owner)) {
+    lock->release();
+    return blocked("NATIVE_ACTIVATION_FIXED_MSI_HASH_OR_TABLES_UNVERIFIED");
+  }
+  std::string after;
+  NativeJournalLedgerObservation now{};
+  if(!lock->read_protected_ready_journal(after,now) ||
+     after!=journal || !lock->release())
+    return blocked("NATIVE_ACTIVATION_READBACK_OR_FENCE_UNVERIFIED");
+  std::cout<<"NATIVE_FIRST_ACTIVATION_FRESH_ELITE_SIGNATURE=PASS\\n"
+           <<"NATIVE_FIRST_ACTIVATION_OWNER_AND_PAIR=PASS\\n"
+           <<"NATIVE_FIRST_ACTIVATION_MSI=PASS\\n"
+           <<"ACTIVATION_VERIFIED=NO\\n"
+           <<"AGENT_HEALTH_VERIFIED=NO\\n";
+  return 0;
+}
+
 int provision_first_dormant(int argc,wchar_t** argv) {
   if(argc!=11 || !is_elevated_owner())
     return blocked("FIRST_INSTALL_REQUIRES_ELEVATED_OWNER");
@@ -202,6 +345,8 @@ int provision_dormant(int argc,wchar_t** argv,bool stage_grant) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+  if(argc==2 && std::wstring_view(argv[1])==L"attest-first-activation")
+    return attest_first_activation_native();
   // Read-only owner TokenUser admission for exact fresh signed activation.
   // Neither this result nor admin privilege alone authorizes MSI execution.
   if(argc==3 && std::wstring_view(argv[1])==L"attest-activation-owner") {
