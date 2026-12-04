@@ -7,7 +7,10 @@ import {
   verifyWindowsNativeSignedPair,
   verifyWindowsNativePairBytes,
 } from "./windows-native-signed-pair.js";
-import { parseNativeOwnerGrant, verifyNativeOwnerGrant } from "./windows-native-owner-grant.js";
+import {
+  parseNativeOwnerGrant,
+  verifyNativeOwnerGrant,
+} from "./windows-native-owner-grant.js";
 import { prepareWindowsNativeFirstInstallJournal } from "./windows-native-first-install.js";
 import { stageWindowsNativePairUnderLock } from "./windows-native-pair-stage.js";
 import { materializeWindowsRuntimeArchive } from "./windows-runtime-materialize.js";
