@@ -70,7 +70,10 @@ export async function finalizeWindowsDormantRuntime(
   )
     reject();
   const verify = () =>
-    verifyRetainedNativeFirstInstallEvidence(input, Math.floor(Date.now() / 1000));
+    verifyRetainedNativeFirstInstallEvidence(
+      input,
+      Math.floor(Date.now() / 1000),
+    );
   inspectWindowsNativeWorkspace(privateRoot);
   const initial = admitDormantRuntimeIdentity(
     readWindowsUpdateJournalFile(privateRoot),
