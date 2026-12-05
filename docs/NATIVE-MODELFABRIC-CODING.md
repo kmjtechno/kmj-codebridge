@@ -65,6 +65,26 @@ worker, reserve quota for a task or prove the live signed runtime. Each actual
 coding request still requires fresh request-bound admission. Exit 2 is a
 blocker, not permission to use another inference route.
 
+## Guarded native pilot configuration preparation
+
+The owner-side `stageAdmittedNativePilot` helper in
+`src/native-coding-pilot-stage.js` reuses the fixed Elite pilot plan and
+candidate schema. It requires exact device/project, reviewed source revision,
+explicit source-transfer consent for `src/skill-packs.js`, and the exact
+reviewed `native_pilot_check` test gate. The protected scoped token must pass
+a fresh read-only native admission GET. Missing consent, token, quota,
+changed preimages or configuration conflicts fail closed.
+
+The result `ADMITTED_CANDIDATE_ONLY` is an in-memory private configuration
+candidate, not a live worker. Never serialize it into chat, a tool receipt,
+Git, or job output. This helper does not validate installed runtime
+provenance, acquire a worktree, install the protected service credential,
+write the active configuration, restart a service, reserve inference quota
+or run inference. The owner must still independently verify the exact
+reviewed checkout, signed runtime schema, idle/drained agent, available lane,
+entitlement, protected backup and rollback before applying the candidate.
+Each actual model request independently obtains fresh request-bound admission.
+
 ## First real coding task
 
 The worker recognizes only keys of the form
