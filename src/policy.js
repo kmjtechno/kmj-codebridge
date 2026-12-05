@@ -1241,7 +1241,8 @@ export class ProjectFiles {
 
         let file;
         try {
-          file = this.read(rel, { includeHash: false });
+          // Graph metadata is content-addressed; never skip this hash.
+          file = this.read(rel);
         } catch {
           continue;
         }

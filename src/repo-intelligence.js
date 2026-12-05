@@ -293,6 +293,18 @@ export class GraphMetadataCache {
   #misses = 0;
 
   summarize(file, language, maxSymbols) {
+    // A missing digest must not collapse different files into one cache key.
+    // Such callers may still request uncached lexical metadata.
+    if (
+      typeof file.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/.test(file.sha256)
+    ) {
+      this.#misses++;
+      return {
+        symbols: extractLexicalSymbols(file.content, maxSymbols),
+        dependencyHints: relativeDependencyHints(file.content, language),
+      };
+    }
     const key = JSON.stringify([file.sha256, language, maxSymbols]);
     const cached = this.#entries.get(key);
     if (cached) {
