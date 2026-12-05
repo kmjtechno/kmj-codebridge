@@ -673,7 +673,7 @@ test("CI accepts only a demonstrably superseded cancelled exact-head workflow", 
   assert.equal(calls.filter((call) => call.method === "PUT").length, 1);
 });
 
-test("CI never treats ambiguous historical cancellations as superseded", async (t) => {
+test("CI rejects ambiguous cancelled workflow supersession", async (t) => {
   let active;
   let puts = 0;
   t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -721,11 +721,11 @@ test("CI never treats ambiguous historical cancellations as superseded", async (
   const variants = [
     ["different workflow", { workflow_id: 82 }, {}, "failed"],
     ["missing cancellation time", {}, { created_at: null }, "failed"],
-    ["later run time is earlier", { created_at: "2026-12-05T16:30:00Z" }, {}, "failed"],
+    ["later time earlier", { created_at: "2026-12-05T16:30:00Z" }, {}, "failed"],
     ["later run id is not greater", { id: 300 }, {}, "failed"],
-    ["cancelled workflow was a dispatch", {}, { event: "workflow_dispatch" }, "failed"],
-    ["replacement workflow was a dispatch", { event: "workflow_dispatch" }, {}, "failed"],
-    ["real test failure cannot be superseded", {}, { conclusion: "failure" }, "failed"],
+    ["old dispatch", {}, { event: "workflow_dispatch" }, "failed"],
+    ["new dispatch", { event: "workflow_dispatch" }, {}, "failed"],
+    ["real failure not forgiven", {}, { conclusion: "failure" }, "failed"],
     ["newer run queued", { status: "queued", conclusion: null }, {}, "pending"],
     ["stale cancelled head", {}, { head_sha: "b".repeat(40) }, "unverified"],
     ["duplicate run identity", { id: 301 }, {}, "unverified"],
