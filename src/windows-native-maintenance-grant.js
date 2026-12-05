@@ -4,8 +4,7 @@ import { verifyWindowsNativePairSignature } from "./windows-native-signed-pair.j
 // Data-only maintenance authorization contract. A signed enrollment or first
 // activation grant is NOT an SCM deletion/restore capability. No signer,
 // private key, file access, service operation or release promotion lives here.
-const PIN =
-  "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
+const PIN = "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
 const SCOPE = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA40 = /^[a-f0-9]{40}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -59,11 +58,12 @@ function ownerAccountSid(value) {
     )
   )
     return false;
-  return segments.slice(4).every(
-    (part) =>
-      /^(0|[1-9][0-9]{0,9})$/.test(part) &&
-      Number(part) <= 0xffffffff,
-  );
+  return segments
+    .slice(4)
+    .every(
+      (part) =>
+        /^(0|[1-9][0-9]{0,9})$/.test(part) && Number(part) <= 0xffffffff,
+    );
 }
 function validTime(value) {
   return Number.isSafeInteger(value) && value > 0 && value <= MAX_TIME;
