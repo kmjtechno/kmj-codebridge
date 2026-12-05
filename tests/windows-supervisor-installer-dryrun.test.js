@@ -37,6 +37,7 @@ function quotePs(value) {
 function runDisposableDryRun(
   t,
   { token = false, proposed = false, bound = false, taskMock = "" },
+  blocked = false,
 ) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-sup-dryrun-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -102,8 +103,13 @@ function runDisposableDryRun(
     ],
     { encoding: "utf8", timeout: 20000, windowsHide: true },
   );
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(result.stderr.trim(), "", result.stderr);
+  assert.equal(result.status, blocked ? 1 : 0, result.stdout + result.stderr);
+  if (blocked) {
+    assert.match(result.stderr, /SUPERVISOR_INSTALL_DRY_RUN_HOLD/);
+    assert.doesNotMatch(result.stderr, /synthetic\.token|synthetic-fixture-owner/);
+  } else {
+    assert.equal(result.stderr.trim(), "", result.stderr);
+  }
   return result.stdout;
 }
 
@@ -116,7 +122,7 @@ test(
       ["proposed", { proposed: true }, "PROPOSED_AGENT_CONFIG_EXISTS"],
       ["agent binding", { bound: true }, "AGENT_SUPERVISOR_ALREADY_CONFIGURED"],
     ]) {
-      const output = runDisposableDryRun(t, opts);
+      const output = runDisposableDryRun(t, opts, true);
       assert.match(output, /SUPERVISOR_INSTALL_DRY_RUN=HOLD/, name);
       assert.ok(output.includes("SUPERVISOR_INSTALL_BLOCKER=" + blocker), name);
       assert.match(output, /SUPERVISOR_INSTALL_APPLY=NOT_AUTHORIZED/, name);
@@ -133,16 +139,22 @@ test(
   "legacy installer dry-run rejects cross-namespace task collision and denied enumeration",
   { skip: process.platform !== "win32" },
   (t) => {
-    const collision = runDisposableDryRun(t, {
-      taskMock:
-        "[pscustomobject]@{ TaskName = 'KMJ-CodeBridge-Supervisor'; TaskPath = '\\Other\\' }",
-    });
+    const collision = runDisposableDryRun(
+      t,
+      {
+        taskMock:
+          "[pscustomobject]@{ TaskName = 'KMJ-CodeBridge-Supervisor'; TaskPath = '\\Other\\' }",
+      },
+      true,
+    );
     assert.match(collision, /SUPERVISOR_INSTALL_BLOCKER=TASK_ALREADY_EXISTS/);
     assert.match(collision, /SUPERVISOR_INSTALL_APPLY=NOT_AUTHORIZED/);
 
-    const denied = runDisposableDryRun(t, {
-      taskMock: "throw 'synthetic-denied-task-namespace'",
-    });
+    const denied = runDisposableDryRun(
+      t,
+      { taskMock: "throw 'synthetic-denied-task-namespace'" },
+      true,
+    );
     assert.match(
       denied,
       /SUPERVISOR_INSTALL_BLOCKER=TASK_INVENTORY_UNVERIFIED/,
