@@ -1,0 +1,90 @@
+# P520 native recovery admission
+
+Status on 2026-12-05: NOT RECOVERED. This branch does not authorize activation.
+
+## Consolidated implementation
+
+The recovery branch based on e4edcedb imports the nine RPC/CLI source and
+regression files exactly from reviewed PR #1505 commit
+5b2de5e207127c749e4ff14a204649f2a31175cd. This preserves mutual Supervisor reply
+authentication, rejects truncated RPC streams, and executes CLI validation through
+Windows managed-worktree aliases. Both standalone pinned signing verifiers remain
+unchanged. No native ACL, grant, journal, service or installer code is changed by
+this import. Independent review found no actionable findings in the import.
+
+## Signed bundle evidence
+
+Read-only verification at 2026-12-05T08:08:28Z used the production pinned
+verifiers. All three detached signatures, all component sizes/digests, release
+scope and current Windows owner identity passed. Sequence 61 binds revision
+5f9963eba3dddc189c0fc01ea69811b33f30f234. The supplied grant digest matches
+8bb71bad0c6d5fddf000a2a4003222db94252b82dd0f456493c1979c7657e85a.
+The enrollment grant expires 2026-12-06T07:27:41Z. Recheck time at actual use;
+do not renew or download merely because recovery is incomplete. Verification did
+not consume the grant or modify installed state. Its purpose is
+native-owner-enrollment-v1, not teardown or activation.
+
+## Qualified Windows security review requirements
+
+1. Resolve #1498 independently before launching an owner child. A proposed
+   creation-time process quarantine is not yet a proven implementation. It must
+   exclude owner query-information, query-limited-information, duplicate-handle,
+   descriptor-write and equivalent token acquisition paths from creation until
+   token validation completes. Review inherited/external handles, thread paths,
+   impersonation and privileged principals. Concurrent adversarial tests and
+   independent omission controls are required. Do not reuse the blocked local
+   experiment or relax existing child-token assertions.
+2. Define and implement a separate pinned, canonical, expiring, single-use signed
+   maintenance authority. Bind enrolled scope and exact stopped SCM preimage,
+   protected journal digest/high-water state, held predecessor backup,
+   replacement signed pair and exact privileged installer payload. An enrollment
+   grant, caller boolean, administrator token or serialization lock is not this
+   authority. Official issuer support is required; no local signing substitute.
+3. Implement the real Windows backend for NativeCleanReinstallBackend. The
+   existing header/tests are transaction orchestration only. Use a reviewed
+   Windows Installer privilege channel with fixed trusted payload and protected
+   action data. A signed MSI alone does not establish authorization. Do not use
+   a SYSTEM scheduled task or weaken the service DACL to obtain DELETE.
+4. Verify protected predecessor backup and full offline dependency custody before
+   mutation. Record durable separate intent before removal. Preserve the normal
+   update journal and enrollment throughout. Prove stopped state and actual
+   service deletion completion, then create the exact dormant replacement.
+   Read back service identity, configuration, DACL and image hashes. On known
+   failure verify exact dormant rollback; uncertain state retains the fence.
+5. Pass Windows CMake/CTest, full Node/Linux/Windows CI and independent security
+   review at the exact implementation SHA. Have the official Elite workflow
+   sign the complete reviewed runtime/installer, then obtain separately scoped
+   owner activation admission. Current sequence 61 media does not contain this
+   unfinished implementation. Do not request signing of the current branch as
+   though it were activation-ready.
+
+## Preserved runtime and next acceptance
+
+The existing service is stopped; the current caller is not an elevated Windows
+token. Restricted SCM queries deny access. Elevation alone does not grant the
+service DELETE right. No install, removal, journal reset, token access, enrollment
+change, worker enablement or signing configuration change was performed.
+
+The private node-m1-receipt sibling contains a non-Git project tree including
+source and dependencies. Do not delete or silently ignore it to make the lane
+scan pass. Preserve its entire contents and establish origin/ownership and job
+references before any supported quarantine transaction. The dirty enrolled
+checkout is outside this source worktree and remains untouched.
+
+After all gates, the operator must record real service-running evidence,
+authenticated challenge/response against its exact identity, enrolled agent
+readiness, bounded project read/write and command jobs, isolated worktree
+creation, one approved autonomous coding execution, signed update, verified
+rollback and restart/crash/reconnect checks. Only their actual receipts can
+establish the requested P520 acceptance results. SOURCE/TEST/CI evidence alone
+cannot establish AGENT_RUNTIME or PRODUCTION recovery. Mail Engine, KMJ-elite
+VPS and other applications are outside the mutation scope.
+
+## Validation of the consolidated import
+
+Focused Windows RPC/CLI regressions: 23 passed, zero failures. MSVC/CMake native
+build passed. Local Windows CTest: 23 of 24 passed; the exclusive-directory-lock
+fixture failed with WIN32_1307 while assigning the fixture owner, consistent with
+the non-elevated token. The security test remains enabled and unchanged. This is
+a failing local native gate, not an activation approval. Full Node and remote CI
+results must be read from their exact-head run receipts before release review.
