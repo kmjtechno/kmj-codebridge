@@ -165,17 +165,17 @@ test("admitted staging prepares only the fixed native pilot after real GET admis
   const target = result.candidate.projects[0];
   assert.equal(target.autopilotCodingWorker.enabled, true);
   assert.equal(target.autopilotCodingWorker.nativeModelFabricApproved, true);
-  assert.equal(
-    target.autopilotCodingWorker.cloudSourceTransferApproved,
-    true,
-  );
+  assert.equal(target.autopilotCodingWorker.cloudSourceTransferApproved, true);
   assert.equal(target.autopilotCodingWorker.cloudProxyApproved, false);
   assert.equal(target.autopilotCodingWorker.localProcessingApproved, false);
   assert.deepEqual(target.autopilotCodingWorker.recipes.pilot.paths, [
     "src/skill-packs.js",
   ]);
   assert.equal(target.gates.native_pilot_check.autopilotCodingSafe, true);
-  assert.equal(target.autopilotCodingWorker.recipes.pilot.approvedSourceHead, head);
+  assert.equal(
+    target.autopilotCodingWorker.recipes.pilot.approvedSourceHead,
+    head,
+  );
   assert.deepEqual(target.gates.existing, before.projects[0].gates.existing);
   assert.deepEqual(result.candidate.projects[1], before.projects[1]);
   assert.equal(result.candidate.token, before.token);
