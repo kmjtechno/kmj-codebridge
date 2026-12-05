@@ -43,3 +43,17 @@ test("V3 installer source pins match every installed dependency", () => {
     assert.equal(actual, expected, file);
   }
 });
+
+for (const file of [
+  "tests/test_elite_artifact_upgrade_v3.py",
+  "tests/test_elite_artifact_upgrade_plan_v3.py",
+]) {
+  test(`V3 controller-only upgrade: ${file}`, (t) => {
+    if (process.platform !== "linux") return t.skip("Linux owner-host upgrade");
+    const result = spawnSync("python3", ["-I", "-B", file], {
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  });
+}
