@@ -35,6 +35,14 @@ unrelated process. Callback completion and direct-child close are reported
 separately; neither attests descendant cleanup. Offline tests spawn a fixed
 Node DAP fixture without a debuggee or network access.
 
+Optional pause requests are disabled unless the trusted host supplies a separate
+`authorizePause` policy. Pause is available only after the session itself
+issued a step/continue for a known stopped thread and a correlated real
+`continued` event was observed for that same thread. It has no caller
+arguments or arbitrary thread selection. A pause response alone never
+establishes a stopped state; only a fresh observed stop does. Denied or
+ambiguous requests never replay.
+
 Optional passive local inspection is disabled unless the trusted host
 supplies a separate `authorizeLocals` policy. An approved source frame receives
 an opaque stop-generation key; the host must independently establish passive

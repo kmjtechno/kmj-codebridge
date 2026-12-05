@@ -18,6 +18,7 @@ const METHODS = new Set([
   "stackTrace",
   "setBreakpoints",
   "inspectLocals",
+  "pause",
   ...STEPS,
 ]);
 
@@ -154,6 +155,7 @@ export function createScopedDapSession({
   authorizeSession,
   authorizeSources,
   authorizeLocals,
+  authorizePause,
 } = {}) {
   if (
     !connection ||
@@ -162,12 +164,16 @@ export function createScopedDapSession({
     ) ||
     typeof authorizeSession !== "function" ||
     typeof authorizeSources !== "function" ||
-    (authorizeLocals !== undefined && typeof authorizeLocals !== "function")
+    (authorizeLocals !== undefined && typeof authorizeLocals !== "function") ||
+    (authorizePause !== undefined && typeof authorizePause !== "function")
   )
     throw Error("DAP_SESSION_INVALID");
 
   let state = "AWAITING_STOP";
   let stoppedThread = null;
+  let runningThread = null;
+  let continuationThread = null;
+  let pauseAvailable = false;
   let epoch = 0;
   let busy = false;
   const inspectionFrames = new Map();
@@ -181,6 +187,9 @@ export function createScopedDapSession({
     if (state === "CLOSED") return;
     state = "CLOSED";
     stoppedThread = null;
+    runningThread = null;
+    continuationThread = null;
+    pauseAvailable = false;
     advanceEpoch();
     connection.close();
   }
@@ -215,16 +224,26 @@ export function createScopedDapSession({
       if (event.event === "stopped") {
         advanceEpoch();
         stoppedThread = positive(event.threadId) ? event.threadId : null;
+        runningThread = null;
+        continuationThread = null;
+        pauseAvailable = stoppedThread !== null;
         state = stoppedThread === null ? "AWAITING_STOP" : "STOPPED";
       } else if (event.event === "continued") {
         advanceEpoch();
         stoppedThread = null;
+        runningThread =
+          positive(event.threadId) && event.threadId === continuationThread
+            ? event.threadId
+            : null;
         state = "RUNNING";
       } else if (event.event === "thread" || event.event === "invalidated") {
         // Conservative: a thread-list change or invalidation invalidates the
         // stop ticket. Require a new observed stopped event before inspection.
         advanceEpoch();
         stoppedThread = null;
+        runningThread = null;
+        continuationThread = null;
+        pauseAvailable = false;
         state = "AWAITING_STOP";
       }
     }
@@ -308,12 +327,65 @@ export function createScopedDapSession({
     }
   }
 
+  async function pauseRunning(options) {
+    if (Object.keys(options).length)
+      throw Error("DAP_PAUSE_ARGUMENTS_DENIED");
+    if (
+      state !== "RUNNING" ||
+      !positive(runningThread) ||
+      !pauseAvailable
+    )
+      throw Error("DAP_RUNNING_THREAD_NOT_VERIFIED");
+
+    let permitted = false;
+    try {
+      permitted = authorizePause?.() === true;
+    } catch {
+      // A failed host authorization is not a debugger permission.
+    }
+    if (!permitted) throw Error("DAP_PAUSE_NOT_APPROVED");
+    const thread = runningThread;
+    const ticket = epoch;
+    checkAuthorization();
+    syncEvents();
+    if (state !== "RUNNING" || runningThread !== thread || epoch !== ticket)
+      throw Error("DAP_RUNNING_THREAD_STALE");
+    try {
+      permitted = authorizePause?.() === true;
+    } catch {
+      permitted = false;
+    }
+    if (!permitted) throw Error("DAP_PAUSE_NOT_APPROVED");
+
+    busy = true;
+    pauseAvailable = false;
+    runningThread = null;
+    continuationThread = null;
+    state = "TRANSITION";
+    advanceEpoch();
+    try {
+      await connection.request("pause", { threadId: thread });
+      checkAuthorization();
+      syncEvents();
+      // A response is not a stopped event. A new observed stopped event
+      // alone can re-enable stack/variable inspection or another pause.
+      if (state === "TRANSITION") state = "AWAITING_STOP";
+      return { state };
+    } catch {
+      close();
+      throw Error("DAP_SESSION_REQUEST_UNVERIFIED");
+    } finally {
+      busy = false;
+    }
+  }
+
   async function request(method, options = {}) {
     if (busy) throw Error("DAP_SESSION_BUSY");
     if (!METHODS.has(method) || !record(options))
       throw Error("DAP_SESSION_METHOD_DENIED");
     checkAuthorization();
     syncEvents();
+    if (method === "pause") return pauseRunning(options);
     if (state !== "STOPPED") throw Error("DAP_STOP_REQUIRED");
     if (method === "inspectLocals") return inspectLocals(options);
 
@@ -365,6 +437,8 @@ export function createScopedDapSession({
     if (stepping) {
       state = "TRANSITION";
       stoppedThread = null;
+      runningThread = null;
+      continuationThread = thread;
       advanceEpoch();
     }
     try {

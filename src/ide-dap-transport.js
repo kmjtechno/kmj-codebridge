@@ -167,7 +167,7 @@ export function createDapConnection({
           const threadId = message.body?.threadId;
           events.push({
             event: message.event,
-            ...(message.event === "stopped" &&
+            ...((message.event === "stopped" || message.event === "continued") &&
             Number.isSafeInteger(threadId) &&
             threadId > 0 &&
             threadId <= 2147483647

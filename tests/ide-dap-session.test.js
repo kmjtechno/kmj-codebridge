@@ -21,7 +21,7 @@ function frame(value) {
   ]);
 }
 
-function fixture(authorizeLocals) {
+function fixture(authorizeLocals, authorizePause) {
   let approved = true;
   let sources = [source];
   let closed = 0;
@@ -40,6 +40,7 @@ function fixture(authorizeLocals) {
     authorizeSession: () => approved,
     authorizeSources: () => sources,
     authorizeLocals,
+    authorizePause,
   });
   function stop(threadId = 7) {
     session.receive(
@@ -383,6 +384,114 @@ test("without explicit passive-inspection policy no frame key is issued", async 
   await assert.rejects(
     f.session.request("inspectLocals", { inspectionKey: "not-issued" }),
     /DAP_LOCAL_INSPECTION_DENIED/,
+  );
+  assert.equal(f.writes.length, 1);
+  f.session.close();
+});
+
+
+test("pause requires observed continued event and separate host approval", async () => {
+  const denied = fixture();
+  denied.stop();
+  const first = denied.session.request("next");
+  denied.reply({}, {
+    type: "event",
+    event: "continued",
+    body: { threadId: 7 },
+  });
+  assert.deepEqual(await first, { state: "RUNNING" });
+  await assert.rejects(
+    denied.session.request("pause"),
+    /DAP_PAUSE_NOT_APPROVED/,
+  );
+  assert.equal(denied.writes.length, 1);
+  denied.session.close();
+
+  const approved = fixture(undefined, () => true);
+  approved.stop();
+  const step = approved.session.request("next");
+  approved.reply({}, {
+    type: "event",
+    event: "continued",
+    body: { threadId: 7 },
+  });
+  assert.deepEqual(await step, { state: "RUNNING" });
+  const pause = approved.session.request("pause");
+  assert.equal(approved.writes.at(-1).command, "pause");
+  assert.deepEqual(approved.writes.at(-1).arguments, { threadId: 7 });
+  approved.reply({}, {
+    type: "event",
+    event: "stopped",
+    body: { threadId: 7 },
+  });
+  assert.deepEqual(await pause, { state: "STOPPED" });
+  assert.equal(approved.session.status().stoppedThread, 7);
+  approved.session.close();
+});
+
+test("pause response does not imply a stopped thread or allow a replay", async () => {
+  const f = fixture(undefined, () => true);
+  f.stop();
+  const step = f.session.request("continue");
+  f.reply({}, {
+    type: "event",
+    event: "continued",
+    body: { threadId: 7 },
+  });
+  await step;
+  await assert.rejects(
+    f.session.request("pause", { threadId: 9 }),
+    /DAP_PAUSE_ARGUMENTS_DENIED/,
+  );
+  const pause = f.session.request("pause");
+  f.reply({});
+  assert.deepEqual(await pause, { state: "AWAITING_STOP" });
+  await assert.rejects(f.session.request("threads"), /DAP_STOP_REQUIRED/);
+  await assert.rejects(
+    f.session.request("pause"),
+    /DAP_RUNNING_THREAD_NOT_VERIFIED/,
+  );
+  assert.equal(f.writes.length, 2);
+  f.session.close();
+});
+
+test("missing or foreign continued-thread ID cannot authorize a pause", async () => {
+  for (const variant of ["missing", "foreign", "reply-only"]) {
+    const f = fixture(undefined, () => true);
+    f.stop();
+    const step = f.session.request("next");
+    if (variant === "reply-only") f.reply({});
+    else
+      f.reply({}, {
+        type: "event",
+        event: "continued",
+        body: variant === "missing" ? {} : { threadId: 8 },
+      });
+    await step;
+    await assert.rejects(
+      f.session.request("pause"),
+      /DAP_RUNNING_THREAD_NOT_VERIFIED/,
+    );
+    assert.equal(f.writes.length, 1);
+    f.session.close();
+  }
+});
+
+test("revoking pause grant denies without contacting the adapter", async () => {
+  let allowed = true;
+  const f = fixture(undefined, () => allowed);
+  f.stop();
+  const step = f.session.request("continue");
+  f.reply({}, {
+    type: "event",
+    event: "continued",
+    body: { threadId: 7 },
+  });
+  await step;
+  allowed = false;
+  await assert.rejects(
+    f.session.request("pause"),
+    /DAP_PAUSE_NOT_APPROVED/,
   );
   assert.equal(f.writes.length, 1);
   f.session.close();
