@@ -48,6 +48,21 @@ the installed signed schema and stage only after the owner has approved the
 recipe and source scope. Do not restart a busy agent; use the job-drained
 activation path and preserve the previous config for rollback.
 
+## Native free-price proof contract
+
+A ModelFabric admission is no longer accepted from a ticket, quota counter
+or planned free-route catalog alone. The fixed authenticated ModelFabric
+endpoint must return a request-bound `native_admission` for
+`modelfabric-auto` with route type `verified-free-cloud`, explicit
+account no-charge verification, exact route binding, no paid fallback,
+private-source approval, and **numeric zero** input/output USD-per-token
+prices. Any absent, false, string `"0"` or positive price field blocks
+both readiness and generation. The client passes those actual server
+fields into the generation gate instead of synthesizing `true` and
+`0` from ticket availability. The owner backend must independently
+substantiate these account-specific statements before activation; an
+older endpoint without this contract is intentionally unavailable.
+
 ## Owner-only read-only admission check
 
 From a trusted exact-head checkout with locked dependencies, an owner can run
