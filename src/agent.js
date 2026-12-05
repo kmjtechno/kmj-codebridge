@@ -24,10 +24,8 @@ import {
   startLocalFirstCodingWorker,
   codingRouteApproved,
 } from "./autopilot-coding-worker.js";
-import { createVerifiedFreeCloudCodingModel } from "./cloud-coding-model.js";
 import { createNativeModelFabricWorkerModel } from "./native-modelfabric-worker-model.js";
 import { modelFabricOnlyCodingProjects } from "./native-modelfabric-runtime-policy.js";
-import { createConfiguredFreeLlmApiClient } from "./freellmapi-runtime.js";
 import { createLocalModelClient } from "./local-model.js";
 import { AuditLedger } from "./audit.js";
 import {
@@ -351,7 +349,11 @@ export async function startAgent(
       const approvedConfig = project.autopilotCodingWorker;
       if (!modelFabricOnlyCodingProjects([project]).length) {
         return {
-          status: async () => ({ available: false, activeRequest: false, models: [] }),
+          status: async () => ({
+            available: false,
+            activeRequest: false,
+            models: [],
+          }),
           generate: async () => {
             throw new Error("MODELFABRIC_ONLY_CODING_POLICY_REQUIRED");
           },
