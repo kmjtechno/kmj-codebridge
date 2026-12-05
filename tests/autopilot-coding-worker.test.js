@@ -17,7 +17,10 @@ import { WorktreeLanes } from "../src/worktree-lanes.js";
 import { reviewRepairCandidate } from "../src/autopilot-repair-review.js";
 import { agentSchema } from "../src/config.js";
 import { canQueueAutopilotGate } from "../src/autopilot-gate-worker.js";
-import { cloudCodingReceipt } from "../src/model-attribution.js";
+import {
+  cloudCodingReceipt,
+  nativeCloudCodingReceipt,
+} from "../src/model-attribution.js";
 import { createVerifiedFreeCloudCodingModel } from "../src/cloud-coding-model.js";
 import { createFreeLlmApiClient } from "../src/freellmapi-client.js";
 
@@ -350,6 +353,7 @@ test("coding worker applies a local patch only in a fresh exact-SHA lane and pau
     includePatch: true,
   });
   assert.equal(review.candidateType, "local-first-code");
+  assert.equal(review.modelUsage.provider, "local-ollama");
   assert.equal(review.publishStatus, "NOT_PUBLISHED");
   assert.equal(review.expectedHead, f.head);
   assert.deepEqual(review.files, ["src/app.js"]);
@@ -1252,6 +1256,7 @@ test("cloud-only coding never contacts a local LLM and labels the reviewed patch
     includePatch: false,
   });
   assert.equal(review.candidateType, "verified-free-cloud-code");
+  assert.deepEqual(review.modelUsage, cloudCodingReceipt("auto:code"));
   assert.equal(review.publishStatus, "NOT_PUBLISHED");
   assert.equal(
     fs.readFileSync(path.join(f.root, "src", "app.js"), "utf8"),
@@ -1726,6 +1731,71 @@ test("cloud coding rejects same-size context bytes not present at the approved c
     fs.readFileSync(path.join(f.root, "src", "app.js"), "utf8"),
     "export const value = 1;\n",
   );
+});
+
+test("native coding review attributes the persisted ModelFabric receipt without claiming billing", async (t) => {
+  const f = fixture(t, {
+    onStatus: () => assert.fail("LOCAL_MODEL_MUST_NOT_RUN"),
+    cloudModel: () => ({
+      status: async () => ({
+        available: true,
+        activeRequest: false,
+        models: ["modelfabric-auto"],
+      }),
+      generate: async () => ({
+        response: PATCH,
+        truncated: false,
+        hitTokenLimit: false,
+        modelUsage: nativeCloudCodingReceipt(),
+      }),
+    }),
+  });
+  Object.assign(f.project.autopilotCodingWorker, {
+    inferenceRoute: "native-verified-free-cloud-only",
+    localProcessingApproved: false,
+    cloudProxyApproved: false,
+    nativeModelFabricApproved: true,
+    cloudSourceTransferApproved: true,
+    nativeTokenEnv: "CODEBRIDGE_KMJ_MODELFABRIC_TOKEN",
+    model: "modelfabric-auto",
+  });
+  const worker = f.makeWorker();
+  const task = f.enqueue();
+  await worker.tick();
+  assert.equal(f.generated(), 0);
+  assert.equal(f.starts.length, 1);
+  f.jobs.get("job-1").state = "succeeded";
+  f.jobs.get("job-1").exitCode = 0;
+  await worker.tick();
+
+  const input = {
+    project: f.project,
+    journal: f.journal,
+    lanes: f.lanes,
+    taskId: task.id,
+  };
+  const review = reviewRepairCandidate(input);
+  assert.equal(review.candidateType, "verified-free-cloud-code");
+  assert.deepEqual(review.modelUsage, nativeCloudCodingReceipt());
+  assert.equal(review.modelUsage.paidInference, null);
+  assert.equal(review.publishStatus, "NOT_PUBLISHED");
+
+  // Test a legacy missing receipt and an invalid readback without corrupting
+  // the real journal. Neither can be substituted with the configured model.
+  for (const invalid of [
+    undefined,
+    { provider: "kmj-modelfabric" },
+    { ...nativeCloudCodingReceipt(), paidInference: false },
+  ]) {
+    const record = structuredClone(f.journal.get(task.id, "repo"));
+    record.checkpoint.modelUsage = invalid;
+    const unverified = reviewRepairCandidate({
+      ...input,
+      journal: { get: () => record },
+    });
+    assert.equal(unverified.candidateType, "coding-model-unverified");
+    assert.equal(unverified.modelUsage, null);
+  }
 });
 
 test("a pinned coding recipe only admits its owner-approved revision", () => {
