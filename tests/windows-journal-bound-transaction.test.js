@@ -317,11 +317,9 @@ test("unverified native Supervisor process after activation rolls back", async (
 test("post-resume native pair identity drift never returns LIVE success", async (t) => {
   const { options, calls, read, lock } = fixture(t);
   const original = options.native.readHealth;
-  let reads = 0;
   options.native.readHealth = async () => {
     const health = await original();
-    reads++;
-    return reads >= 4
+    return calls.includes("resume")
       ? { ...health, nativePairManifestSha256: "e".repeat(64) }
       : health;
   };
@@ -331,6 +329,57 @@ test("post-resume native pair identity drift never returns LIVE success", async 
   );
   assert.deepEqual(calls, ["activate", "resume"]);
   assert.equal(read().row.active.sequence, 43);
+  assert.equal(fs.existsSync(lock), true);
+});
+
+test("terminal candidate drift prevents resume and retains the real journal lock", async (t) => {
+  for (const mismatch of [
+    { nativePairManifestSha256: "e".repeat(64) },
+    { nativeSupervisorProcessIdentityVerified: false },
+    { freshObservationVerified: false },
+    { admissionOpen: true, admissionClosed: false },
+    { activeJobs: 1 },
+    { queuedJobs: 1 },
+  ]) {
+    const { options, calls, read, lock } = fixture(t);
+    const original = options.native.readHealth;
+    options.native.readHealth = async () => {
+      const health = await original();
+      return read().records === 3 ? { ...health, ...mismatch } : health;
+    };
+    await assert.rejects(
+      runWindowsJournalBoundTransaction(options),
+      /WINDOWS_UPDATE_PRE_RESUME_HEALTH_UNVERIFIED/,
+    );
+    assert.deepEqual(calls, ["activate"]);
+    assert.equal(read().row.state, "READY");
+    assert.equal(read().row.highestAcceptedSequence, 43);
+    assert.equal(read().records, 3);
+    assert.equal(fs.existsSync(lock), true);
+  }
+});
+
+test("terminal rollback drift cannot resume an unverified predecessor", async (t) => {
+  const { options, calls, read, lock } = fixture(t, {
+    rollback: true,
+    nativeBaseline: true,
+  });
+  const original = options.native.readHealth;
+  options.native.readHealth = async () => {
+    const health = await original();
+    return read().records === 3
+      ? { ...health, nativeRuntimeProcessIdentityVerified: false }
+      : health;
+  };
+  await assert.rejects(
+    runWindowsJournalBoundTransaction(options),
+    /WINDOWS_UPDATE_PRE_RESUME_HEALTH_UNVERIFIED/,
+  );
+  assert.deepEqual(calls, ["activate", "restore"]);
+  assert.equal(read().row.state, "ROLLED_BACK");
+  assert.equal(read().row.active.sequence, 42);
+  assert.equal(read().row.highestAcceptedSequence, 43);
+  assert.equal(read().records, 3);
   assert.equal(fs.existsSync(lock), true);
 });
 

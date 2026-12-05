@@ -49,6 +49,13 @@ test("P520 VSS policy reporting permits only owner-bound limited S4U and interac
   assert.match(script, /INTERACTIVE_TRIGGER_POLICY_DIFFERENT/);
   assert.match(script, /INTERACTIVE_TRIGGER_OWNER_DIFFERENT/);
   assert.match(script, /TASK_NOT_DISABLED/);
+  assert.match(script, /Exact-ScalarFields/);
+  assert.match(script, /ACTION_FIELDS_DIFFERENT/);
+  assert.match(script, /PRINCIPAL_FIELDS_DIFFERENT/);
+  assert.match(script, /ACTION_CONTEXT_DIFFERENT/);
+  assert.match(script, /PRINCIPAL_ID_DIFFERENT/);
+  assert.match(script, /Classify-TaskXml \$wrongContext/);
+  assert.match(script, /Classify-TaskXml \$validContext/);
   assert.match(script, /Classify-TaskXml \$validS4U/);
   assert.match(script, /Classify-TaskXml \$validInteractive/);
   assert.doesNotMatch(script, /'P520_RESTORE_ELIGIBLE' 'TRUE'/);

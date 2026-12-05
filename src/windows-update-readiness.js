@@ -78,6 +78,13 @@ export function boundedWindowsUpdaterStatus(status) {
   )
     throw new Error("WINDOWS_UPDATE_STATUS_UNVERIFIED");
 
+  // A git revision identifies a checkout, not an installed release marker.
+  const marker =
+    status.runtime?.source === "release-marker" &&
+    typeof status.runtime.commit === "string" &&
+    HEX40.test(status.runtime.commit)
+      ? status.runtime.commit
+      : null;
   const info = status.update.readiness;
   if (
     info !== undefined &&
@@ -85,6 +92,7 @@ export function boundedWindowsUpdaterStatus(status) {
       info.activationAuthorized !== false ||
       info.restartAuthorized !== false ||
       info.nativeAdapterInstalled !== false ||
+      info.installedMarkerPresent !== (marker !== null) ||
       !["p520-studio", "not-allowlisted"].includes(info.scope) ||
       !Array.isArray(info.blockers) ||
       info.blockers.length < 1 ||
@@ -99,11 +107,7 @@ export function boundedWindowsUpdaterStatus(status) {
     platform: "win32",
     source: "HMAC_WINDOWS_NATIVE_SUPERVISOR",
     status: "BLOCKED",
-    installedReleaseMarker:
-      typeof status.runtime?.commit === "string" &&
-      HEX40.test(status.runtime.commit)
-        ? status.runtime.commit
-        : null,
+    installedReleaseMarker: marker,
     activeProcessRuntimeVerified: false,
     updateSupported: false,
     restartAuthorized: false,

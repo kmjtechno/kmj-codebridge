@@ -111,13 +111,17 @@ void first_transaction_gates_scm_running() {
 }
 
 void deferred_first_observation_cannot_report_scm_running() {
-  Fixture f(1h, false, Outcome::deferred);
+  Fixture f(30ms, false, Outcome::deferred);
   eventually([&] {
-    return f.calls == 1 && f.loop.state() == State::idle;
+    return f.calls == 1 && f.loop.state() == State::recovery_required;
   });
   // A deferred admission has not established a signed current image,
   // installation or process health; SCM must refuse healthy startup.
+  // No manual or timer retry may start before the host stops this instance.
   require(f.loop.startup_result() == StartupResult::failed);
+  require(f.loop.request_update() == Request::recovery_required);
+  std::this_thread::sleep_for(100ms);
+  require(f.calls == 1 && !f.overlap);
   f.loop.request_stop();
 }
 
@@ -137,12 +141,13 @@ void later_deferred_preserves_established_startup() {
 }
 
 void timer_and_manual_share_transaction() {
-  Fixture f(30ms, true, Outcome::deferred);
+  Fixture f(30ms, true, Outcome::current);
   eventually([&] { return f.calls == 1; });
   require(f.loop.request_update() == Request::coalesced);
   std::this_thread::sleep_for(90ms);
   require(f.calls == 1 && !f.overlap);
   f.unblock();
+  eventually([&] { return f.loop.startup_result() == StartupResult::accepted; });
   eventually([&] { return f.calls >= 2; });
   require(!f.overlap);
 }

@@ -52,6 +52,9 @@ function openCard(initialOutput = null) {
   };
   const window = {
     parent,
+    crypto: {
+      randomUUID: () => "11111111-1111-4111-8111-111111111111",
+    },
     openai: initialOutput ? { toolOutput: initialOutput } : {},
     addEventListener(name, callback) {
       handlers[name] = callback;
@@ -74,7 +77,11 @@ function openCard(initialOutput = null) {
   };
   const script = KMJ_STATUS_HTML.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script, "The widget must contain its local UI controller");
-  vm.runInNewContext(script, { window, document }, { timeout: 1000 });
+  vm.runInNewContext(
+    script,
+    { window, document, TextEncoder },
+    { timeout: 1000 },
+  );
   return {
     element,
     parentMessages,
@@ -1703,4 +1710,816 @@ test("native admission is rendered as cached readiness, never live inference", (
     /ModelFabric: not verified/,
   );
   assert.doesNotMatch(view.element("worker-state-4").textContent, /cached/);
+});
+
+test("Workspace pages expose all bounded snapshot files without requesting more access", () => {
+  const view = openCard();
+  const entries = Array.from({ length: 30 }, (_, i) => ({
+    path: "src/file-" + String(i).padStart(2, "0") + ".js",
+    type: "file",
+    depth: 1,
+  }));
+  view.send({
+    product: "KMJ CodeBridge",
+    project: "project1",
+    device: "device1",
+    workspace: {
+      source: "AUTHORIZED_PROJECT_READS",
+      tree: { status: "AVAILABLE", entries, truncated: true },
+      diff: { status: "AVAILABLE", patch: "" },
+    },
+  });
+  assert.equal(view.element("workspacePage").textContent, "1 / 3");
+  assert.equal(view.element("workspacePrev").disabled, true);
+  const before = view.parentMessages.length;
+  view.element("workspaceNext").handlers.click();
+  assert.equal(view.element("workspacePage").textContent, "2 / 3");
+  assert.equal(view.element("workspace-file-0").textContent, "src/file-12.js");
+  view.element("workspaceNext").handlers.click();
+  assert.equal(view.element("workspacePage").textContent, "3 / 3");
+  assert.equal(view.element("workspace-file-5").textContent, "src/file-29.js");
+  assert.equal(view.element("workspace-file-6").hidden, true);
+  assert.equal(view.element("workspaceNext").disabled, true);
+  view.element("workspaceNext").handlers.click();
+  assert.equal(view.element("workspacePage").textContent, "3 / 3");
+  view.element("workspacePrev").handlers.click();
+  assert.equal(view.element("workspacePage").textContent, "2 / 3");
+  assert.match(
+    view.element("workspaceFilesHint").textContent,
+    /partial snapshot/,
+  );
+  assert.equal(view.parentMessages.length, before);
+});
+
+test("Workspace literal search reaches later pages and resets on scope changes", () => {
+  const view = openCard();
+  const entries = Array.from({ length: 24 }, (_, i) => ({
+    path: "src/item-" + i + ".js",
+    type: "file",
+  }));
+  const patch = "diff --git a/src/item-23.js b/src/item-23.js\n+changed\n";
+  view.send({
+    product: "KMJ CodeBridge",
+    project: "project1",
+    device: "device1",
+    workspace: {
+      source: "AUTHORIZED_PROJECT_READS",
+      tree: { status: "AVAILABLE", entries },
+      diff: { status: "AVAILABLE", patch },
+    },
+  });
+  const filter = view.element("workspaceFileFilter");
+  filter.value = "ITEM-23";
+  filter.handlers.input();
+  assert.equal(view.element("workspace-file-0").textContent, "src/item-23.js");
+  assert.equal(view.element("workspace-file-1").hidden, true);
+  view.element("workspace-file-0").handlers.click();
+  assert.match(view.element("workspaceDiff").textContent, /changed/);
+  filter.value = ".*";
+  filter.handlers.input();
+  assert.equal(view.element("workspace-file-0").hidden, true);
+  assert.match(
+    view.element("workspaceFilesHint").textContent,
+    /No matching files/,
+  );
+  view.send({ product: "KMJ CodeBridge", project: "other", device: "device2" });
+  assert.equal(filter.value, "");
+  assert.equal(filter.disabled, true);
+  assert.equal(view.element("workspace-file-0").textContent, "");
+  assert.equal(view.element("workspaceDiff").textContent, "");
+  assert.equal(view.element("workspacePage").textContent, "—");
+  assert.equal(view.element("workspaceNext").disabled, true);
+});
+
+test("Mission Control shows dedicated process measurements and clears them on unavailable scope", () => {
+  const view = openCard();
+  const workers = {
+    source: "AUTHORIZED_AGENT_WORKER_HANDLES",
+    status: "AVAILABLE",
+    items: ["gate", "repair", "githubCiWatch", "localDraft", "coding"].map(
+      (kind) => ({ kind, configured: true, loopStarted: false }),
+    ),
+    processMetrics: {
+      scope: "DEDICATED_AGENT_PROCESS",
+      uptimeSeconds: 120,
+      cpuUserMs: 2500,
+      cpuSystemMs: 500,
+      rssBytes: 64 * 1048576,
+      heapUsedBytes: 10 * 1048576,
+      heapTotalBytes: 20 * 1048576,
+    },
+  };
+  view.send({
+    product: "KMJ CodeBridge",
+    project: "project1",
+    device: "device1",
+    workers,
+  });
+  assert.equal(view.element("processMetricsPanel").hidden, false);
+  assert.equal(view.element("processRss").textContent, "64.0 MiB");
+  assert.equal(view.element("processUserCpu").textContent, "2.50 s");
+  assert.equal(view.element("processHeap").textContent, "10.0 / 20.0 MiB");
+  assert.equal(view.element("processUptime").textContent, "120 s");
+  workers.processMetrics.scope = "SHARED_AGENT";
+  view.send({ product: "KMJ CodeBridge", workers });
+  assert.equal(view.element("processMetricsPanel").hidden, true);
+  assert.equal(view.element("processRss").textContent, "—");
+  view.send({ product: "KMJ CodeBridge", project: "other", device: "d2" });
+  assert.equal(view.element("processMetricsPanel").hidden, true);
+  assert.equal(view.element("processUptime").textContent, "—");
+});
+
+function editorCard() {
+  const view = openCard();
+  view.handshake();
+  view.send({
+    product: "KMJ CodeBridge",
+    device: "device1",
+    project: "project1",
+    workspace: {
+      source: "AUTHORIZED_PROJECT_READS",
+      tree: {
+        status: "AVAILABLE",
+        entries: [
+          { path: "src/example.js", type: "file" },
+          { path: "src/other.js", type: "file" },
+        ],
+      },
+      diff: { status: "AVAILABLE", patch: "" },
+    },
+  });
+  view.element("workspace-file-0").handlers.click();
+  return view;
+}
+
+function editorRead(view, data) {
+  view.element("workspaceLoadFile").handlers.click();
+  const message = view.parentMessages.at(-1).message;
+  assert.equal(message.params.name, "read_file");
+  view.replyResult(message.id, { structuredContent: data });
+  return message;
+}
+
+test("Workspace editor uses explicit exact-hash edit and independent readback", () => {
+  const view = editorCard();
+  const original = "const value = 1;\n";
+  const after = "const value = 2;\n";
+  const hash = "a".repeat(64);
+  const read = editorRead(view, {
+    path: "src/example.js",
+    content: original,
+    bytes: original.length,
+    sha256: hash,
+    redacted: false,
+  });
+  assert.equal(read.params.arguments.device, "device1");
+  assert.equal(read.params.arguments.project, "project1");
+  assert.equal(read.params.arguments.path, "src/example.js");
+  assert.equal(view.element("workspaceEditorOriginal").textContent, original);
+  view.element("workspaceOldText").value = "value = 1";
+  view.element("workspaceNewText").value = "value = 2";
+  const beforePreview = view.parentMessages.length;
+  view.element("workspacePreviewEdit").handlers.click();
+  assert.equal(view.parentMessages.length, beforePreview);
+  assert.equal(view.element("workspaceEditorPreview").textContent, after);
+  assert.equal(view.element("workspaceApplyEdit").disabled, false);
+  view.element("workspaceApplyEdit").handlers.click();
+  const write = view.parentMessages.at(-1).message;
+  assert.equal(write.params.name, "edit_file");
+  assert.equal(write.params.arguments.expectedHash, hash);
+  assert.equal(write.params.arguments.oldText, "value = 1");
+  assert.equal(write.params.arguments.newText, "value = 2");
+  view.element("workspaceApplyEdit").handlers.click();
+  assert.equal(view.parentMessages.length, beforePreview + 1);
+  const nextHash = "b".repeat(64);
+  view.replyResult(write.id, {
+    structuredContent: {
+      path: "src/example.js",
+      previous_sha256: hash,
+      sha256: nextHash,
+      bytes: after.length,
+      changed: true,
+    },
+  });
+  const verify = view.parentMessages.at(-1).message;
+  assert.equal(verify.params.name, "read_file");
+  assert.notEqual(verify.id, read.id);
+  assert.notEqual(verify.id, write.id);
+  view.replyResult(verify.id, {
+    structuredContent: {
+      path: "src/example.js",
+      content: after,
+      bytes: after.length,
+      sha256: nextHash,
+      redacted: false,
+    },
+  });
+  assert.equal(view.element("workspaceEditorOriginal").textContent, after);
+  assert.equal(
+    view.element("workspaceEditorStatus").textContent,
+    "Edit applied and fresh file readback matched.",
+  );
+  assert.equal(view.element("workspaceApplyEdit").disabled, true);
+});
+
+test("Workspace editor rejects redacted, ambiguous and changed previews", () => {
+  const view = editorCard();
+  const data = {
+    path: "src/example.js",
+    content: "same same",
+    bytes: 9,
+    sha256: "a".repeat(64),
+    redacted: true,
+  };
+  editorRead(view, data);
+  assert.equal(view.element("workspacePreviewEdit").disabled, true);
+  editorRead(view, { ...data, redacted: false });
+  view.element("workspaceOldText").value = "same";
+  view.element("workspaceNewText").value = "new";
+  view.element("workspacePreviewEdit").handlers.click();
+  assert.equal(view.element("workspaceApplyEdit").disabled, true);
+  view.element("workspaceOldText").value = "same same";
+  view.element("workspacePreviewEdit").handlers.click();
+  assert.equal(view.element("workspaceApplyEdit").disabled, false);
+  view.element("workspaceNewText").value = "different";
+  const before = view.parentMessages.length;
+  view.element("workspaceApplyEdit").handlers.click();
+  assert.equal(view.parentMessages.length, before);
+  view.element("workspaceNewText").handlers.input();
+  assert.equal(view.element("workspaceApplyEdit").disabled, true);
+});
+
+test("Workspace editor ignores stale read responses after file or scope changes", () => {
+  const view = editorCard();
+  view.element("workspaceLoadFile").handlers.click();
+  const read = view.parentMessages.at(-1).message;
+  view.element("workspace-file-1").handlers.click();
+  assert.equal(view.element("workspaceLoadFile").disabled, true);
+  view.replyResult(read.id, {
+    structuredContent: {
+      path: "src/example.js",
+      content: "private old selection",
+      bytes: 21,
+      sha256: "a".repeat(64),
+      redacted: false,
+    },
+  });
+  assert.equal(view.element("workspaceEditorOriginal").textContent, "");
+  assert.equal(view.element("workspaceLoadFile").disabled, false);
+  view.element("workspaceLoadFile").handlers.click();
+  const next = view.parentMessages.at(-1).message;
+  view.send({ product: "KMJ CodeBridge", device: "other", project: "other" });
+  view.replyResult(next.id, {
+    structuredContent: {
+      path: "src/other.js",
+      content: "secret",
+      bytes: 6,
+      sha256: "a".repeat(64),
+      redacted: false,
+    },
+  });
+  assert.equal(view.element("workspaceEditorOriginal").textContent, "");
+  assert.equal(view.element("workspaceLoadFile").disabled, true);
+});
+
+test("Workspace editor requires a fresh load after ambiguous write outcome", () => {
+  const view = editorCard();
+  editorRead(view, {
+    path: "src/example.js",
+    content: "old",
+    bytes: 3,
+    sha256: "a".repeat(64),
+    redacted: false,
+  });
+  view.element("workspaceOldText").value = "old";
+  view.element("workspaceNewText").value = "new";
+  view.element("workspacePreviewEdit").handlers.click();
+  view.element("workspaceApplyEdit").handlers.click();
+  const write = view.parentMessages.at(-1).message;
+  const before = view.parentMessages.length;
+  view.replyHost(write.id, "denied or uncertain");
+  view.element("workspaceApplyEdit").handlers.click();
+  assert.equal(view.parentMessages.length, before);
+  assert.match(
+    view.element("workspaceEditorStatus").textContent,
+    /Reload before any retry/,
+  );
+  assert.equal(view.element("workspaceLoadFile").disabled, false);
+  assert.equal(view.element("workspacePreviewEdit").disabled, true);
+});
+
+function stageWorkspaceEdit(view, path, oldText, newText, hash) {
+  editorRead(view, {
+    path,
+    content: oldText,
+    bytes: oldText.length,
+    sha256: hash,
+    redacted: false,
+  });
+  view.element("workspaceOldText").value = oldText;
+  view.element("workspaceNewText").value = newText;
+  view.element("workspacePreviewEdit").handlers.click();
+  assert.equal(view.element("workspaceStageEdit").disabled, false);
+  const before = view.parentMessages.length;
+  view.element("workspaceStageEdit").handlers.click();
+  assert.equal(view.parentMessages.length, before);
+}
+
+test("staged previews survive file selection and use one exact-hash batch", () => {
+  const view = editorCard();
+  const firstHash = "a".repeat(64);
+  const secondHash = "b".repeat(64);
+  stageWorkspaceEdit(view, "src/example.js", "old-a", "new-a", firstHash);
+  view.element("workspace-file-1").handlers.click();
+  stageWorkspaceEdit(view, "src/other.js", "old-b", "new-b", secondHash);
+  const review = view.element("workspaceBatchReview").textContent;
+  assert.match(review, /src\/example\.js/);
+  assert.match(review, /src\/other\.js/);
+  assert.equal(view.element("workspaceApplyEdit").disabled, true);
+  assert.equal(view.element("workspaceApplyBatch").disabled, false);
+  const before = view.parentMessages.length;
+  view.element("workspaceApplyBatch").handlers.click();
+  const write = view.parentMessages.at(-1).message;
+  assert.equal(write.params.name, "write_files_atomic");
+  assert.equal(write.params.arguments.device, "device1");
+  assert.equal(write.params.arguments.project, "project1");
+  assert.equal(
+    JSON.stringify(write.params.arguments.changes),
+    JSON.stringify([
+      { path: "src/example.js", content: "new-a", expectedHash: firstHash },
+      { path: "src/other.js", content: "new-b", expectedHash: secondHash },
+    ]),
+  );
+  view.element("workspaceApplyBatch").handlers.click();
+  assert.equal(view.parentMessages.length, before + 1);
+  const nextHashes = ["c".repeat(64), "d".repeat(64)];
+  view.replyResult(write.id, {
+    structuredContent: {
+      count: 2,
+      changed: write.params.arguments.changes.map((entry, index) => ({
+        path: entry.path,
+        previous_sha256: entry.expectedHash,
+        sha256: nextHashes[index],
+        bytes: entry.content.length,
+        changed: true,
+      })),
+    },
+  });
+  const readback = view.parentMessages.at(-1).message;
+  assert.equal(readback.params.name, "read_files_batch");
+  assert.notEqual(readback.id, write.id);
+  view.replyResult(readback.id, {
+    structuredContent: {
+      count: 2,
+      files: write.params.arguments.changes.map((entry, index) => ({
+        path: entry.path,
+        content: entry.content,
+        bytes: entry.content.length,
+        sha256: nextHashes[index],
+        redacted: false,
+      })),
+    },
+  });
+  assert.equal(
+    view.element("workspaceBatchStatus").textContent,
+    "2 file(s) applied and fresh readback matched.",
+  );
+  assert.equal(view.element("workspaceApplyBatch").disabled, true);
+  assert.equal(view.element("workspaceBatchReview").textContent, "");
+});
+
+test("a new snapshot discards staged drafts and cannot reuse an old write", () => {
+  const view = editorCard();
+  stageWorkspaceEdit(view, "src/example.js", "old", "new", "a".repeat(64));
+  view.send({ product: "KMJ CodeBridge", device: "other", project: "other" });
+  assert.equal(view.element("workspaceBatchReview").textContent, "");
+  assert.equal(view.element("workspaceApplyBatch").disabled, true);
+  const before = view.parentMessages.length;
+  view.element("workspaceApplyBatch").handlers.click();
+  assert.equal(view.parentMessages.length, before);
+});
+
+test("a rejected batch receipt never triggers a readback or an automatic retry", () => {
+  const view = editorCard();
+  stageWorkspaceEdit(view, "src/example.js", "old", "new", "a".repeat(64));
+  view.element("workspaceApplyBatch").handlers.click();
+  const write = view.parentMessages.at(-1).message;
+  const before = view.parentMessages.length;
+  view.replyResult(write.id, {
+    structuredContent: { count: 1, changed: [] },
+  });
+  assert.match(
+    view.element("workspaceBatchStatus").textContent,
+    /Reload every affected file/,
+  );
+  view.element("workspaceApplyBatch").handlers.click();
+  assert.equal(view.parentMessages.length, before);
+  assert.equal(view.element("workspaceBatchReview").textContent, "");
+  assert.equal(view.element("workspaceLoadFile").disabled, false);
+});
+
+test("an in-flight batch cannot publish old-scope data after a snapshot change", () => {
+  const view = editorCard();
+  stageWorkspaceEdit(view, "src/example.js", "old", "new", "a".repeat(64));
+  view.element("workspaceApplyBatch").handlers.click();
+  const write = view.parentMessages.at(-1).message;
+  const before = view.parentMessages.length;
+  view.send({ product: "KMJ CodeBridge", device: "other", project: "other" });
+  view.replyResult(write.id, {
+    structuredContent: {
+      count: 1,
+      changed: [
+        {
+          path: "src/example.js",
+          previous_sha256: "a".repeat(64),
+          sha256: "b".repeat(64),
+          bytes: 3,
+          changed: true,
+        },
+      ],
+    },
+  });
+  assert.equal(view.parentMessages.length, before);
+  assert.match(
+    view.element("workspaceBatchStatus").textContent,
+    /Previous batch outcome not shown/,
+  );
+  assert.equal(view.element("workspaceApplyBatch").disabled, true);
+});
+
+function qaReceiptCard() {
+  const view = openCard();
+  const gate = "command:node_verify:test:build@qa#" + "a".repeat(40);
+  view.handshake();
+  view.send({
+    product: "KMJ CodeBridge",
+    device: "device1",
+    project: "project1",
+    activity: {
+      source: "AUTHORIZED_PROJECT_JOB_RECEIPTS",
+      status: "AVAILABLE",
+      items: [
+        {
+          id: "job-123",
+          gate,
+          state: "running",
+          at: "2026-10-16T02:00:00Z",
+        },
+      ],
+    },
+  });
+  return { view, gate };
+}
+
+function qaReceipt(gate) {
+  return {
+    job: "job-123",
+    gate,
+    state: "failed",
+    exitCode: 1,
+    terminal: true,
+    executionSucceeded: false,
+    approvalOrDeploymentProven: false,
+    evidenceScope: "LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT",
+    receiptSha256: "b".repeat(64),
+    truncated: false,
+    testSummariesVerified: false,
+    testSummaries: [{ framework: "node", total: 8, passed: 7, failed: 1 }],
+    output: "private raw log",
+  };
+}
+
+test("QA inspector reads only a selected scoped job and displays reported counts", () => {
+  const { view, gate } = qaReceiptCard();
+  assert.equal(view.element("activity-inspect-0").disabled, false);
+  const before = view.parentMessages.length;
+  view.element("activity-inspect-0").handlers.click();
+  const request = view.parentMessages.at(-1).message;
+  assert.equal(request.params.name, "ide_job_receipt");
+  assert.equal(request.params.arguments.device, "device1");
+  assert.equal(request.params.arguments.project, "project1");
+  assert.equal(request.params.arguments.job, "job-123");
+  assert.equal(request.params.arguments.waitMs, 0);
+  view.element("activity-inspect-0").handlers.click();
+  assert.equal(view.parentMessages.length, before + 1);
+  view.replyResult(request.id, { structuredContent: qaReceipt(gate) });
+  const details = view.element("qaReceiptDetails").textContent;
+  assert.match(details, /Runner state: failed/);
+  assert.match(details, /node: total: 8 · passed: 7 · failed: 1/);
+  assert.match(details, /not independently verified/);
+  assert.doesNotMatch(details, /private raw log/);
+  assert.equal(view.element("activity-inspect-0").disabled, false);
+});
+
+test("QA inspector refuses mismatched job receipts and stale scope results", () => {
+  const { view, gate } = qaReceiptCard();
+  view.element("activity-inspect-0").handlers.click();
+  const first = view.parentMessages.at(-1).message;
+  view.replyResult(first.id, {
+    structuredContent: { ...qaReceipt(gate), job: "foreign" },
+  });
+  assert.equal(view.element("qaReceiptDetails").textContent, "");
+  view.element("activity-inspect-0").handlers.click();
+  const next = view.parentMessages.at(-1).message;
+  view.send({ product: "KMJ CodeBridge", device: "other", project: "other" });
+  view.replyResult(next.id, { structuredContent: qaReceipt(gate) });
+  assert.equal(view.element("qaReceiptDetails").textContent, "");
+  assert.equal(view.element("activity-inspect-0").disabled, true);
+});
+
+test("QA inspector does not treat hostile test summaries as verified results", () => {
+  const { view, gate } = qaReceiptCard();
+  view.element("activity-inspect-0").handlers.click();
+  const first = view.parentMessages.at(-1).message;
+  view.replyResult(first.id, {
+    structuredContent: {
+      ...qaReceipt(gate),
+      testSummaries: [{ framework: "node", total: "private value" }],
+    },
+  });
+  const details = view.element("qaReceiptDetails").textContent;
+  assert.match(details, /No validated numeric summary/);
+  assert.doesNotMatch(details, /private value/);
+});
+
+function qaFileTreeCard() {
+  const view = openCard();
+  view.handshake();
+  view.send({
+    product: "KMJ CodeBridge",
+    device: "device1",
+    project: "project1",
+  });
+  return view;
+}
+
+function qaTreeReply(view, entries, truncated = false) {
+  view.element("qaTestDiscover").handlers.click();
+  const message = view.parentMessages.at(-1).message;
+  assert.equal(message.params.name, "project_tree");
+  assert.deepEqual(JSON.parse(JSON.stringify(message.params.arguments)), {
+    device: "device1",
+    project: "project1",
+    path: "tests",
+    maxDepth: 3,
+    maxEntries: 200,
+  });
+  view.replyResult(message.id, {
+    structuredContent: {
+      path: "tests",
+      entries,
+      truncated,
+      maxDepth: 3,
+      maxEntries: 200,
+    },
+  });
+  return message;
+}
+
+test("Test Explorer discovers bounded project test files without running tests", () => {
+  const view = qaFileTreeCard();
+  const entries = Array.from({ length: 25 }, (_, i) => ({
+    path: "tests/fixture-" + i + ".test.js",
+    type: "file",
+    depth: 0,
+  }));
+  entries.push({ path: "tests/README.md", type: "file", depth: 0 });
+  const before = view.parentMessages.length;
+  qaTreeReply(view, entries, true);
+  assert.equal(view.parentMessages.length, before + 1);
+  assert.equal(view.element("qaTestPage").textContent, "1 / 3");
+  assert.equal(
+    view.element("qa-test-file-0").textContent,
+    "tests/fixture-0.test.js",
+  );
+  assert.match(
+    view.element("qaTestDiscoverStatus").textContent,
+    /partial project tree/,
+  );
+  view.element("qaTestNext").handlers.click();
+  assert.equal(view.element("qaTestPage").textContent, "2 / 3");
+  view.element("qaTestNext").handlers.click();
+  assert.equal(view.element("qaTestPage").textContent, "3 / 3");
+  assert.equal(view.element("qa-test-file-1").hidden, true);
+  const filter = view.element("qaTestFilter");
+  filter.value = "FIXTURE-24";
+  filter.handlers.input();
+  assert.equal(
+    view.element("qa-test-file-0").textContent,
+    "tests/fixture-24.test.js",
+  );
+  filter.value = ".*";
+  filter.handlers.input();
+  assert.equal(view.element("qa-test-file-0").hidden, true);
+  assert.equal(view.parentMessages.length, before + 1);
+});
+
+test("Test Explorer refuses foreign paths, duplicates and symlink entries", () => {
+  for (const entries of [
+    [{ path: "outside/other.test.js", type: "file", depth: 0 }],
+    [{ path: "tests/../private.test.js", type: "file", depth: 0 }],
+    [
+      { path: "tests/ok.test.js", type: "file", depth: 0 },
+      { path: "tests/ok.test.js", type: "file", depth: 0 },
+    ],
+    [{ path: "tests/secret.test.js", type: "symlink", depth: 0 }],
+  ]) {
+    const view = qaFileTreeCard();
+    qaTreeReply(view, entries);
+    assert.equal(view.element("qaTestFilter").disabled, true);
+    assert.equal(view.element("qa-test-file-0").hidden, true);
+    assert.match(
+      view.element("qaTestDiscoverStatus").textContent,
+      /unavailable or invalid/,
+    );
+  }
+});
+
+test("Test Explorer discards stale replies after a device or project change", () => {
+  const view = qaFileTreeCard();
+  view.element("qaTestDiscover").handlers.click();
+  const pending = view.parentMessages.at(-1).message;
+  view.send({
+    product: "KMJ CodeBridge",
+    device: "other",
+    project: "other",
+  });
+  view.replyResult(pending.id, {
+    structuredContent: {
+      path: "tests",
+      entries: [{ path: "tests/private.test.js", type: "file", depth: 0 }],
+      truncated: false,
+      maxDepth: 3,
+      maxEntries: 200,
+    },
+  });
+  assert.equal(view.element("qa-test-file-0").hidden, true);
+  assert.equal(view.element("qaTestFilter").value, "");
+  assert.equal(view.element("qaTestPage").textContent, "—");
+  assert.equal(view.element("qaTestDiscover").disabled, false);
+});
+
+function qaRunnerCard() {
+  const view = openCard();
+  view.handshake();
+  view.send({
+    product: "KMJ CodeBridge",
+    device: "device1",
+    project: "project1",
+  });
+  return view;
+}
+
+function qaLoadProfiles(view) {
+  view.element("qaProfileLoad").handlers.click();
+  const request = view.parentMessages.at(-1).message;
+  assert.equal(request.params.name, "list_project_commands");
+  view.replyResult(request.id, {
+    structuredContent: {
+      commands: [
+        {
+          id: "node_verify",
+          category: "build",
+          risk: "TEST",
+          approvalRequired: false,
+          variants: ["test", "check", "build"],
+        },
+        {
+          id: "node_deps",
+          category: "network",
+          risk: "SERVICE",
+          approvalRequired: false,
+          variants: ["locked"],
+        },
+      ],
+    },
+  });
+  assert.equal(view.element("qaProfile-0").textContent, "node_verify:test");
+  assert.equal(view.element("qaProfile-1").textContent, "node_verify:check");
+  assert.equal(view.element("qaProfile-2").hidden, true);
+  assert.equal(view.element("qaRunIsolated").disabled, true);
+  view.element("qaProfile-0").handlers.click();
+  assert.equal(view.element("qaRunIsolated").disabled, false);
+}
+
+test("approved QA suite checks exact head and lane before execution", () => {
+  const view = qaRunnerCard();
+  qaLoadProfiles(view);
+  const before = view.parentMessages.length;
+  view.element("qaRunIsolated").handlers.click();
+  const head = view.parentMessages.at(-1).message;
+  assert.equal(head.params.name, "git_log");
+  assert.equal(head.params.arguments.limit, 1);
+  assert.equal(view.parentMessages.length, before + 1);
+  const sha = "a".repeat(40);
+  view.replyResult(head.id, {
+    structuredContent: { log: sha + "\t2026-12-05T11:00:00Z\towner\tcommit" },
+  });
+  const prepared = view.parentMessages.at(-1).message;
+  assert.equal(prepared.params.name, "worktree_lane_prepare");
+  assert.equal(prepared.params.arguments.expectedHead, sha);
+  assert.equal(prepared.params.arguments.approveLocalGitCheckout, true);
+  const lane = prepared.params.arguments.laneId;
+  view.replyResult(prepared.id, {
+    structuredContent: {
+      device: "device1",
+      project: "project1",
+      laneId: lane,
+      head: sha,
+      dirty: false,
+      reused: false,
+    },
+  });
+  const run = view.parentMessages.at(-1).message;
+  assert.equal(run.params.name, "ide_run_project_task");
+  assert.equal(run.params.arguments.command, "node_verify");
+  assert.equal(run.params.arguments.variant, "test");
+  assert.equal(run.params.arguments.laneId, lane);
+  assert.equal(run.params.arguments.expectedHead, sha);
+  assert.equal(run.params.arguments.waitMs, 0);
+  view.replyResult(run.id, {
+    structuredContent: {
+      job: "job-123",
+      gate: "command:node_verify:test:build@" + lane + "#" + sha,
+      state: "running",
+      evidenceScope: "LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT",
+      approvalOrDeploymentProven: false,
+    },
+  });
+  assert.match(view.element("qaRunReceipt").textContent, /Runner job: job-123/);
+  assert.match(view.element("qaRunStatus").textContent, /job submitted/);
+  assert.equal(view.element("qaRunIsolated").disabled, true);
+});
+
+test("full worktree capacity never falls back to shared checkout", () => {
+  const view = qaRunnerCard();
+  qaLoadProfiles(view);
+  view.element("qaRunIsolated").handlers.click();
+  const head = view.parentMessages.at(-1).message;
+  view.replyResult(head.id, {
+    structuredContent: {
+      log: "a".repeat(40) + "\t2026-12-05T11:00:00Z\towner\tcommit",
+    },
+  });
+  const prepare = view.parentMessages.at(-1).message;
+  const before = view.parentMessages.length;
+  view.replyHost(prepare.id, "WORKTREE_LIMIT_EXCEEDED");
+  assert.equal(view.parentMessages.length, before);
+  assert.match(view.element("qaRunStatus").textContent, /lane unavailable/);
+  assert.equal(view.element("qaRunIsolated").disabled, true);
+});
+
+test("stale QA head response cannot create a new lane or test job", () => {
+  const view = qaRunnerCard();
+  qaLoadProfiles(view);
+  view.element("qaRunIsolated").handlers.click();
+  const head = view.parentMessages.at(-1).message;
+  view.send({ product: "KMJ CodeBridge", device: "other", project: "other" });
+  const before = view.parentMessages.length;
+  view.replyResult(head.id, {
+    structuredContent: {
+      log: "a".repeat(40) + "\t2026-12-05T11:00:00Z\towner\tcommit",
+    },
+  });
+  assert.equal(view.parentMessages.length, before);
+  assert.match(view.element("qaRunStatus").textContent, /result unverified/);
+  assert.equal(view.element("qaRunIsolated").disabled, true);
+});
+
+test("QA rejects an unrelated command receipt even for the approved lane and HEAD", () => {
+  const view = qaRunnerCard();
+  qaLoadProfiles(view);
+  view.element("qaRunIsolated").handlers.click();
+  const head = view.parentMessages.at(-1).message;
+  const sha = "a".repeat(40);
+  view.replyResult(head.id, {
+    structuredContent: { log: sha + "\t2026-12-05T11:00:00Z\towner\tcommit" },
+  });
+  const prepare = view.parentMessages.at(-1).message;
+  const lane = prepare.params.arguments.laneId;
+  view.replyResult(prepare.id, {
+    structuredContent: {
+      device: "device1",
+      project: "project1",
+      laneId: lane,
+      head: sha,
+      dirty: false,
+      reused: false,
+    },
+  });
+  const run = view.parentMessages.at(-1).message;
+  const before = view.parentMessages.length;
+  view.replyResult(run.id, {
+    structuredContent: {
+      job: "job-123",
+      gate: "command:foreign:test:build@" + lane + "#" + sha,
+      state: "succeeded",
+      evidenceScope: "LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT",
+      approvalOrDeploymentProven: false,
+    },
+  });
+  assert.equal(view.parentMessages.length, before);
+  assert.equal(view.element("qaRunReceipt").textContent, "");
+  assert.match(view.element("qaRunStatus").textContent, /outcome unverified/);
+  assert.equal(view.element("qaRunIsolated").disabled, true);
 });

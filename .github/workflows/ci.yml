@@ -1,9 +1,18 @@
 name: CodeBridge CI
 on:
+  # Full CI for every branch PR; one identical push+PR source SHA must not
+  # spend two runner matrices or leave cancelled duplicate check noise.
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
+# An owner-approved source push/PR automatically runs the full QA matrix.
+# Keep only the newest SHA of each exact source-repository branch; preserve
+# fork isolation and never cancel a separate branch or signing workflow.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 jobs:
   registry_manifest:
     runs-on: ubuntu-24.04

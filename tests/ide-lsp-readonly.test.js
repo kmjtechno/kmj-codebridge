@@ -141,3 +141,28 @@ test("LSP decoder rejects oversized batches and unsupported protocol version", (
     /LSP_FRAME_INVALID/,
   );
 });
+
+test("pull diagnostics requests carry only the authorized document URI", () => {
+  const { frame, ticket } = buildLspReadOnlyRequest({
+    id: 9,
+    method: "textDocument/diagnostic",
+    document,
+  });
+  assert.deepEqual(new LspFrameDecoder().push(frame), [
+    {
+      jsonrpc: "2.0",
+      id: 9,
+      method: "textDocument/diagnostic",
+      params: { textDocument: { uri: document.uri } },
+    },
+  ]);
+  assert.deepEqual(ticket, { id: 9, ...document });
+  assert.throws(
+    () =>
+      buildLspReadOnlyRequest({
+        ...request,
+        method: "textDocument/diagnostic",
+      }),
+    /LSP_POSITION_UNEXPECTED/,
+  );
+});

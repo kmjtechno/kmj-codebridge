@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMainModule } from "../../src/is-main-module.js";
 
 const DEVICE = "kmj-homeoffice-desktop-5fvjmet";
 const PROJECT = "kmj-calibration-pro";
@@ -306,10 +307,7 @@ async function main() {
   throw Error("AUTHENTICATED_HEARTBEAT_TIMEOUT");
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
-) {
+if (isMainModule(import.meta.url)) {
   main().catch((error) => {
     // Only allow bounded internal error codes, never paths, credentials,
     // stack traces, private filenames, HTTP bodies or local agent logs.

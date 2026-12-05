@@ -74,6 +74,14 @@ export function createNativeModelFabricWorkerModel({
         meta?.scope !== "private-source-coding" ||
         meta?.policy !== POLICY ||
         a?.source !== "kmj_native_provider_admission" ||
+        a.route_model !== MODEL ||
+        a.route_kind !== "verified-free-cloud" ||
+        a.account_no_charge_verified !== true ||
+        a.exact_route_binding_verified !== true ||
+        a.no_paid_fallback !== true ||
+        a.private_source_approved !== true ||
+        a.input_price_usd_per_token !== 0 ||
+        a.output_price_usd_per_token !== 0 ||
         a.request_digest !== requestDigest ||
         typeof a.ticket !== "string" ||
         a.ticket.length !== 64 ||
@@ -94,12 +102,14 @@ export function createNativeModelFabricWorkerModel({
         policy: POLICY,
         requestDigest,
         admissionTicket: a.ticket,
-        accountNoChargeVerified: true,
-        exactRouteBindingVerified: true,
-        noPaidFallback: true,
-        privateSourceApproved: true,
-        inputPriceUsdPerToken: 0,
-        outputPriceUsdPerToken: 0,
+        // Carry the native account verifier's actual facts into the
+        // generation gate, never fabricate a free-price attestation.
+        accountNoChargeVerified: a.account_no_charge_verified,
+        exactRouteBindingVerified: a.exact_route_binding_verified,
+        noPaidFallback: a.no_paid_fallback,
+        privateSourceApproved: a.private_source_approved,
+        inputPriceUsdPerToken: a.input_price_usd_per_token,
+        outputPriceUsdPerToken: a.output_price_usd_per_token,
         requestsRemaining: a.requests_remaining,
         observedAtEpochMs: a.issued_at_ms,
         expiresAtEpochMs: a.expires_at_ms,

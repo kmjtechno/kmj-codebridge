@@ -2,7 +2,8 @@
 // The gateway authenticates user/device/project before forwarding list_project_jobs.
 // We never expose job output, arguments, environment, arbitrary metadata or secrets.
 const JOB_ID = /^[A-Za-z0-9-]{1,128}$/;
-const GATE = /^[A-Za-z0-9_.:-]{1,100}$/;
+const GATE =
+  /^[A-Za-z0-9_.:-]{1,100}(?:@[A-Za-z0-9][A-Za-z0-9_-]{0,47})?(?:#[a-f0-9]{40})?$/;
 const STATES = new Set([
   "queued",
   "running",
@@ -61,6 +62,7 @@ export function buildMissionActivity({ project, jobs, now = Date.now() }) {
       !JOB_ID.test(job.id) ||
       seen.has(job.id) ||
       typeof job.gate !== "string" ||
+      job.gate.length > 128 ||
       !GATE.test(job.gate) ||
       !STATES.has(job.state)
     )
