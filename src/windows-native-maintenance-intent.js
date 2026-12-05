@@ -7,6 +7,18 @@ import { parseNativeMaintenanceGrant } from "./windows-native-maintenance-grant.
 // signer, exclusive lock, grants, durable preimages and rollback custody.
 const MAX_BYTES = 1024 * 1024;
 const MAX_ROWS = 1024;
+// Reserve the largest possible canonical terminal before admitting an intent.
+// A pending grant with no room for a durable terminal cannot be consumed.
+const MAX_TERMINAL_BYTES = Buffer.byteLength(
+  JSON.stringify({
+    schema: 1,
+    kind: "terminal",
+    grantId: "f".repeat(32),
+    outcome: "reinstalled",
+    receiptSha256: "f".repeat(64),
+    completedAt: 253402300799,
+  }) + "\n",
+);
 const HASH = /^[a-f0-9]{64}$/;
 const NONCE = /^[a-f0-9]{32}$/;
 const SCOPE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -231,7 +243,7 @@ export function planUnsignedNativeMaintenanceIntent(rawLedger, rawGrant) {
   const grant = parseNativeMaintenanceGrant(rawGrant);
   if (
     state.pending ||
-    state.rows >= MAX_ROWS ||
+    state.rows >= MAX_ROWS - 1 ||
     state.usedGrantIds.has(grant.grantId) ||
     state.genesis.device !== grant.device ||
     state.genesis.project !== grant.project ||
@@ -259,7 +271,8 @@ export function planUnsignedNativeMaintenanceIntent(rawLedger, rawGrant) {
     expiresAt: grant.expiresAt,
   };
   const plan = appendPlan(row);
-  if (rawLedger.length + plan.proposedAppend.length > MAX_BYTES) reject();
+  if (rawLedger.length + plan.proposedAppend.length + MAX_TERMINAL_BYTES > MAX_BYTES)
+    reject();
   return plan;
 }
 

@@ -109,6 +109,53 @@ test("completed or restored grant IDs cannot be replayed", () => {
   }
 });
 
+test("new intent reserves room for a terminal record at the row cap", () => {
+  const rows = [seed];
+  for (let sequence = 1; sequence <= 511; sequence++) {
+    const grantId = sequence.toString(16).padStart(32, "0");
+    const issuedAt = 1000 + sequence * 2;
+    const intent = {
+      schema: 1,
+      kind: "intent",
+      grantId,
+      grantSha256: "a".repeat(64),
+      sequence,
+      revision: "f".repeat(40),
+      originalJournalSha256: "a".repeat(64),
+      stoppedServicePreimageSha256: "b".repeat(64),
+      predecessorBackupSha256: "c".repeat(64),
+      replacementPairSha256: "d".repeat(64),
+      installerSha256: "e".repeat(64),
+      issuedAt,
+      expiresAt: issuedAt + 300,
+    };
+    const terminal = {
+      schema: 1,
+      kind: "terminal",
+      grantId,
+      outcome: "restored",
+      receiptSha256: "f".repeat(64),
+      completedAt: issuedAt + 1,
+    };
+    rows.push(
+      Buffer.from(JSON.stringify(intent) + "\n"),
+      Buffer.from(JSON.stringify(terminal) + "\n"),
+    );
+  }
+  const almostFull = join(...rows);
+  const observed = inspectNativeMaintenanceIntentLedger(almostFull);
+  assert.equal(observed.rows, 1023);
+  assert.equal(observed.pending, null);
+  const next = prepareNativeMaintenanceGrant({
+    ...request,
+    sequence: 512,
+    grantId: "f".repeat(32),
+    issuedAt: 2024,
+    expiresAt: 2324,
+  });
+  assert.throws(() => planUnsignedNativeMaintenanceIntent(almostFull, next));
+});
+
 test("maintenance journal enforces exact enrolled identity and monotonic release", () => {
   for (const changed of [
     { device: "p720" },

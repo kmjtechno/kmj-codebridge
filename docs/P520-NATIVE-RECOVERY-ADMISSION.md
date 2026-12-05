@@ -92,7 +92,14 @@ sequence, no signed issuance before the prior terminal completion,
 no repeated grant IDs, exactly one pending intent at a time and a single
 matching `reinstalled` or `restored` terminal record. Pending,
 duplicated, conflicted or incomplete records cannot silently become a
-new maintenance admission. The proposal binds the exact canonical grant
+new maintenance admission. An intent admission also reserves room for its mandatory terminal record
+**before** accepting the new grant. At a 1024-row ledger limit, a history
+with 1023 rows cannot accept another intent, even if that intent alone would
+fit. The byte limit similarly reserves the maximum canonical terminal row
+to avoid leaving an unrecoverable permanently pending intent. A disposable
+1023-row fixture checks this fail-closed reservation boundary.
+
+The proposal binds the exact canonical grant
 SHA-256 and original journal, stopped service, predecessor backup,
 replacement pair and fixed installer digests. Regression tests check
 replay, mismatched identities, partial tails, duplicate fields, altered
