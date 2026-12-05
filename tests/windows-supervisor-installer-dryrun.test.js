@@ -106,7 +106,10 @@ function runDisposableDryRun(
   assert.equal(result.status, blocked ? 1 : 0, result.stdout + result.stderr);
   if (blocked) {
     assert.match(result.stderr, /SUPERVISOR_INSTALL_DRY_RUN_HOLD/);
-    assert.doesNotMatch(result.stderr, /synthetic\.token|synthetic-fixture-owner/);
+    assert.doesNotMatch(
+      result.stderr,
+      /synthetic\.token|synthetic-fixture-owner/,
+    );
   } else {
     assert.equal(result.stderr.trim(), "", result.stderr);
   }
