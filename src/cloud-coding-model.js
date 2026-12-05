@@ -49,32 +49,54 @@ export function createVerifiedFreeCloudCodingModel({
       }
       // Never consider an advertised but unapproved proxy chain eligible.
       if (!approved()) return unavailable();
-      if (
-        !status ||
-        typeof status !== "object" ||
-        status.available !== true ||
-        !Array.isArray(status.approvedFreeChains)
-      )
+      // Inspect a bounded catalog snapshot without calling methods supplied
+      // by discovery data. Unreadable or malformed catalogs fail closed.
+      const candidates = [];
+      try {
+        if (
+          !status ||
+          typeof status !== "object" ||
+          status.available !== true ||
+          !approved()
+        )
+          return unavailable();
+        const chains = status.approvedFreeChains;
+        if (!Array.isArray(chains)) return unavailable();
+        const length = chains.length;
+        if (!Number.isSafeInteger(length) || length < 0) return unavailable();
+        const seen = new Set();
+        for (
+          let index = 0;
+          index < Math.min(length, MAX_ADVERTISED) &&
+          candidates.length < MAX_VERIFIED;
+          index++
+        ) {
+          if (!approved()) return unavailable();
+          const name = chains[index];
+          if (typeof name !== "string" || !CHAIN.test(name) || seen.has(name))
+            continue;
+          seen.add(name);
+          candidates.push(name);
+        }
+      } catch {
         return unavailable();
-      const candidates = [
-        ...new Set(
-          status.approvedFreeChains
-            .slice(0, MAX_ADVERTISED)
-            .filter((name) => typeof name === "string" && CHAIN.test(name)),
-        ),
-      ].slice(0, MAX_VERIFIED);
+      }
+      if (!approved()) return unavailable();
       // Proxy discovery alone is NOT a no-cost proof. Without trusted
       // account+route verification do not even claim work or read source.
       const models = [];
       for (const chain of candidates) {
+        if (!approved()) return unavailable();
         try {
           const proof = await getClient().checkZeroCostChain({ chain });
           // Consent revoked (or its check throwing) discards ALL admissions.
           if (!approved()) return unavailable();
-          if (proof?.admitted === true && proof.chain === chain)
-            models.push(chain);
+          const admitted = proof?.admitted === true && proof.chain === chain;
+          if (!approved()) return unavailable();
+          if (admitted) models.push(chain);
         } catch {
-          // No verifier or expired/free-quota evidence => fail closed.
+          // A failing verifier may also have revoked consent.
+          if (!approved()) return unavailable();
         }
       }
       // Final consent re-check: nothing is reported if consent ended meanwhile.
@@ -122,25 +144,52 @@ export function createVerifiedFreeCloudCodingModel({
       // applying its returned patch, even though already sent bytes cannot
       // be recalled.
       if (!requestApproved()) deny();
-      if (
-        result?.provider !== "freellmapi-loopback" ||
-        result?.chain !== model ||
-        result?.zeroCostRouteAdmissionVerified !== true ||
-        result?.billingVerified !== false ||
-        result?.paidInference !== null ||
-        result?.actualUpstreamModel !== null ||
-        result?.cloudFallback !== null ||
-        result?.outputIsUntrusted !== true ||
-        typeof result?.response !== "string" ||
-        result.response.trim().length === 0 ||
-        result.response.length > 1_048_576 ||
-        result.response.includes("\0")
-      )
+      // Validate and return the same captured values, never a second read of
+      // an untrusted receipt field. Normalize exceptions from receipt reads.
+      let response;
+      let hitTokenLimit;
+      let truncated;
+      try {
+        const {
+          provider,
+          chain,
+          zeroCostRouteAdmissionVerified,
+          billingVerified,
+          paidInference,
+          actualUpstreamModel,
+          cloudFallback,
+          outputIsUntrusted,
+          response: output,
+          hitTokenLimit: limit,
+          truncated: incomplete,
+        } = result;
+        if (
+          provider !== "freellmapi-loopback" ||
+          chain !== model ||
+          zeroCostRouteAdmissionVerified !== true ||
+          billingVerified !== false ||
+          paidInference !== null ||
+          actualUpstreamModel !== null ||
+          cloudFallback !== null ||
+          outputIsUntrusted !== true ||
+          typeof output !== "string" ||
+          output.trim().length === 0 ||
+          output.length > 1_048_576 ||
+          output.includes("\0")
+        )
+          throw new Error("CLOUD_CODING_ATTESTATION_INVALID");
+        response = output;
+        hitTokenLimit = limit === true;
+        truncated = incomplete === true;
+      } catch {
         throw new Error("CLOUD_CODING_ATTESTATION_INVALID");
+      }
+      // The receipt itself may have revoked consent while being read.
+      if (!requestApproved()) deny();
       return {
-        response: result.response,
-        hitTokenLimit: result.hitTokenLimit === true,
-        truncated: result.truncated === true,
+        response,
+        hitTokenLimit,
+        truncated,
         modelUsage: cloudCodingReceipt(model),
       };
     },
