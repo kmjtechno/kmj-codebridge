@@ -102,9 +102,16 @@ export function parseCodingTask(key, recipes) {
     typeof key === "string"
       ? (TASK.exec(key) ?? MISSION_CODING_TASK.exec(key))
       : null;
-  return match && match[0] === key && Object.hasOwn(recipes ?? {}, match[1])
-    ? { recipe: match[1], expectedHead: match[2] }
-    : null;
+  if (!match || match[0] !== key || !Object.hasOwn(recipes ?? {}, match[1]))
+    return null;
+  const recipe = recipes[match[1]];
+  if (
+    !recipe ||
+    (Object.hasOwn(recipe, "approvedSourceHead") &&
+      recipe.approvedSourceHead !== match[2])
+  )
+    return null;
+  return { recipe: match[1], expectedHead: match[2] };
 }
 
 // Model output may edit existing, regular tracked text files only. No new,
@@ -355,6 +362,7 @@ function codingApprovalFingerprint(config, recipe, gate) {
     maxTokens: config?.maxTokens,
     timeoutSeconds: config?.timeoutSeconds,
     verifyGate: recipe?.verifyGate,
+    approvedSourceHead: recipe?.approvedSourceHead,
     paths: recipe?.paths,
     contextPaths: recipe?.contextPaths,
     safe: gate?.autopilotCodingSafe,
@@ -625,8 +633,8 @@ export class LocalFirstCodingWorker {
             continue;
           }
 
-          const parsed = parseCodingTask(task.key, recipes),
-            recipe = recipes[parsed.recipe];
+          const parsed = parseCodingTask(task.key, recipes);
+          const recipe = parsed ? recipes[parsed.recipe] : null;
           if (
             !recipe ||
             project.gates?.[recipe.verifyGate]?.autopilotCodingSafe !== true ||
