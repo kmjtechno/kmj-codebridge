@@ -11,6 +11,7 @@ enum class NativeDrain { drained, busy_unchanged, uncertain };
 enum class NativeReservation { durable_pending, rejected, uncertain };
 enum class NativeActivation { verified_candidate, failed_reconcilable, uncertain };
 enum class NativeTerminal { activated, rolled_back };
+enum class NativeNoMutation { current_verified, preflight_busy, drain_busy_unchanged };
 
 class NativeTransactionBackend {
  public:
@@ -18,6 +19,12 @@ class NativeTransactionBackend {
   // Acquire and keep one exclusive protected transaction fence. Current
   // means the signed installed pair AND authenticated running health match.
   virtual NativePreflight inspect_under_lock() = 0;
+  // A no-mutation return is not permission to release the protected fence.
+  // Independently re-read the original protected journal and active signed
+  // process identity while the same fence is held. For a busy deferral, also
+  // prove that admission remained open and the original job state unchanged.
+  // A false/ambiguous result retains the fence, never reserves or restarts.
+  virtual bool verify_no_mutation_before_release(NativeNoMutation reason) = 0;
   // Close admission and drain without interrupting an active owner job.
   // busy_unchanged means the gate was never closed and nothing changed.
   virtual NativeDrain close_admission_and_drain() = 0;
@@ -60,8 +67,12 @@ inline Outcome run_native_transaction(NativeTransactionBackend& backend) noexcep
     const auto preflight = backend.inspect_under_lock();
     switch (preflight) {
       case NativePreflight::verified_current:
+        if (!backend.verify_no_mutation_before_release(
+                NativeNoMutation::current_verified)) return fail();
         return backend.release_completed_fence() ? Outcome::current : fail();
       case NativePreflight::busy:
+        if (!backend.verify_no_mutation_before_release(
+                NativeNoMutation::preflight_busy)) return fail();
         return backend.release_completed_fence() ? Outcome::deferred : fail();
       case NativePreflight::admitted_candidate:
         break;
@@ -69,8 +80,11 @@ inline Outcome run_native_transaction(NativeTransactionBackend& backend) noexcep
         return fail();
     }
     const auto drain = backend.close_admission_and_drain();
-    if (drain == NativeDrain::busy_unchanged)
+    if (drain == NativeDrain::busy_unchanged) {
+      if (!backend.verify_no_mutation_before_release(
+              NativeNoMutation::drain_busy_unchanged)) return fail();
       return backend.release_completed_fence() ? Outcome::deferred : fail();
+    }
     if (drain != NativeDrain::drained) return fail();
     if (backend.reserve_exact_candidate() != NativeReservation::durable_pending)
       return fail();

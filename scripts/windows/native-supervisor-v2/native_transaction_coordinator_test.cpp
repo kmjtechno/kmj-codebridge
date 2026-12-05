@@ -12,8 +12,19 @@ struct Fixture final : NativeTransactionBackend {
   NativeActivation activation=NativeActivation::verified_candidate;
   bool rollback=true, terminal=true, release=true, reopen=true;
   bool terminalFresh=true, terminalSigned=true, terminalClosed=true, terminalIdle=true;
+  bool noMutationVerified=true, noMutationThrows=false;
   bool throws=false, terminalThrows=false;
   NativePreflight inspect_under_lock() override {calls+="I";return preflight;}
+  bool verify_no_mutation_before_release(NativeNoMutation reason) override {
+    switch(reason) {
+      case NativeNoMutation::current_verified: calls+="C";break;
+      case NativeNoMutation::preflight_busy: calls+="B";break;
+      case NativeNoMutation::drain_busy_unchanged: calls+="U";break;
+      default: calls+="?";return false;
+    }
+    if(noMutationThrows)throw std::runtime_error("no mutation readback");
+    return noMutationVerified;
+  }
   NativeDrain close_admission_and_drain() override {calls+="D";return drain;}
   NativeReservation reserve_exact_candidate() override {calls+="P";return reservation;}
   NativeActivation activate_and_verify_candidate() override {
@@ -37,10 +48,23 @@ void check(Fixture& f,Outcome expected,const char* calls) {
 }
 int main() {
   {Fixture f;check(f,Outcome::activated,"IDPATVOL");}
-  {Fixture f;f.preflight=NativePreflight::verified_current;check(f,Outcome::current,"IL");}
-  {Fixture f;f.preflight=NativePreflight::busy;check(f,Outcome::deferred,"IL");}
+  {Fixture f;f.preflight=NativePreflight::verified_current;check(f,Outcome::current,"ICL");}
+  {Fixture f;f.preflight=NativePreflight::busy;check(f,Outcome::deferred,"IBL");}
   {Fixture f;f.preflight=NativePreflight::blocked;check(f,Outcome::recovery_required,"IF");}
-  {Fixture f;f.drain=NativeDrain::busy_unchanged;check(f,Outcome::deferred,"IDL");}
+  {Fixture f;f.drain=NativeDrain::busy_unchanged;check(f,Outcome::deferred,"IDUL");}
+  // CURRENT and both BUSY/UNCHANGED exits require a fresh verified readback
+  // under the same held fence. Drift and read exceptions must retain it.
+  for (int attempt=0;attempt<2;++attempt) {
+    Fixture current;current.preflight=NativePreflight::verified_current;
+    current.noMutationVerified=attempt!=0;current.noMutationThrows=attempt!=0;
+    check(current,Outcome::recovery_required,"ICF");
+    Fixture busy;busy.preflight=NativePreflight::busy;
+    busy.noMutationVerified=attempt!=0;busy.noMutationThrows=attempt!=0;
+    check(busy,Outcome::recovery_required,"IBF");
+    Fixture afterDrain;afterDrain.drain=NativeDrain::busy_unchanged;
+    afterDrain.noMutationVerified=attempt!=0;afterDrain.noMutationThrows=attempt!=0;
+    check(afterDrain,Outcome::recovery_required,"IDUF");
+  }
   {Fixture f;f.drain=NativeDrain::uncertain;check(f,Outcome::recovery_required,"IDF");}
   {Fixture f;f.reservation=NativeReservation::rejected;check(f,Outcome::recovery_required,"IDPF");}
   {Fixture f;f.reservation=NativeReservation::uncertain;check(f,Outcome::recovery_required,"IDPF");}
