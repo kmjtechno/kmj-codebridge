@@ -1737,7 +1737,10 @@ test("Workspace pages expose all bounded snapshot files without requesting more 
   assert.equal(view.element("workspacePage").textContent, "3 / 3");
   view.element("workspacePrev").handlers.click();
   assert.equal(view.element("workspacePage").textContent, "2 / 3");
-  assert.match(view.element("workspaceFilesHint").textContent, /partial snapshot/);
+  assert.match(
+    view.element("workspaceFilesHint").textContent,
+    /partial snapshot/,
+  );
   assert.equal(view.parentMessages.length, before);
 });
 
@@ -1768,7 +1771,10 @@ test("Workspace literal search reaches later pages and resets on scope changes",
   filter.value = ".*";
   filter.handlers.input();
   assert.equal(view.element("workspace-file-0").hidden, true);
-  assert.match(view.element("workspaceFilesHint").textContent, /No matching files/);
+  assert.match(
+    view.element("workspaceFilesHint").textContent,
+    /No matching files/,
+  );
   view.send({ product: "KMJ CodeBridge", project: "other", device: "device2" });
   assert.equal(filter.value, "");
   assert.equal(filter.disabled, true);
@@ -1776,4 +1782,42 @@ test("Workspace literal search reaches later pages and resets on scope changes",
   assert.equal(view.element("workspaceDiff").textContent, "");
   assert.equal(view.element("workspacePage").textContent, "—");
   assert.equal(view.element("workspaceNext").disabled, true);
+});
+
+test("Mission Control shows dedicated process measurements and clears them on unavailable scope", () => {
+  const view = openCard();
+  const workers = {
+    source: "AUTHORIZED_AGENT_WORKER_HANDLES",
+    status: "AVAILABLE",
+    items: ["gate", "repair", "githubCiWatch", "localDraft", "coding"].map(
+      (kind) => ({ kind, configured: true, loopStarted: false }),
+    ),
+    processMetrics: {
+      scope: "DEDICATED_AGENT_PROCESS",
+      uptimeSeconds: 120,
+      cpuUserMs: 2500,
+      cpuSystemMs: 500,
+      rssBytes: 64 * 1048576,
+      heapUsedBytes: 10 * 1048576,
+      heapTotalBytes: 20 * 1048576,
+    },
+  };
+  view.send({
+    product: "KMJ CodeBridge",
+    project: "project1",
+    device: "device1",
+    workers,
+  });
+  assert.equal(view.element("processMetricsPanel").hidden, false);
+  assert.equal(view.element("processRss").textContent, "64.0 MiB");
+  assert.equal(view.element("processUserCpu").textContent, "2.50 s");
+  assert.equal(view.element("processHeap").textContent, "10.0 / 20.0 MiB");
+  assert.equal(view.element("processUptime").textContent, "120 s");
+  workers.processMetrics.scope = "SHARED_AGENT";
+  view.send({ product: "KMJ CodeBridge", workers });
+  assert.equal(view.element("processMetricsPanel").hidden, true);
+  assert.equal(view.element("processRss").textContent, "—");
+  view.send({ product: "KMJ CodeBridge", project: "other", device: "d2" });
+  assert.equal(view.element("processMetricsPanel").hidden, true);
+  assert.equal(view.element("processUptime").textContent, "—");
 });

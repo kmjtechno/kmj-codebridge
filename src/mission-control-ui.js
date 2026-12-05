@@ -294,6 +294,15 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
     <li id="worker-3" hidden><i aria-hidden="true"></i><strong id="worker-title-3"></strong><span id="worker-state-3"></span></li>
     <li id="worker-4" hidden><i aria-hidden="true"></i><strong id="worker-title-4"></strong><span id="worker-state-4"></span></li>
   </ol>
+  <h2 class="sectiontitle" style="margin-top:19px">Agent process resources</h2>
+  <p class="note" id="processMetricsNotice" role="status">Dedicated agent counters not verified.</p>
+  <div class="list" id="processMetricsPanel" hidden>
+    <div class="cell"><small>Resident RAM</small><strong id="processRss">—</strong></div>
+    <div class="cell"><small>Heap used</small><strong id="processHeap">—</strong></div>
+    <div class="cell"><small>User CPU time</small><strong id="processUserCpu">—</strong></div>
+    <div class="cell"><small>System CPU time</small><strong id="processSystemCpu">—</strong></div>
+    <div class="cell"><small>Process uptime</small><strong id="processUptime">—</strong></div>
+  </div>
   <h2 class="sectiontitle" style="margin-top:19px">Verified operation receipts</h2>
   <p class="note" id="activityNotice">No recent job receipts requested.</p>
   <ol class="timeline" aria-label="Recent authorized project jobs">
@@ -437,6 +446,19 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      tab(view);document.getElementById("tab-"+view).focus();
    });
  });
+ function renderProcessMetrics(metrics){
+   var fields=["uptimeSeconds","cpuUserMs","cpuSystemMs","rssBytes","heapUsedBytes","heapTotalBytes"];
+   var okay=metrics&&metrics.scope==="DEDICATED_AGENT_PROCESS"&&
+     fields.every(function(key){return Number.isSafeInteger(metrics[key])&&metrics[key]>=0;})&&
+     metrics.heapUsedBytes<=metrics.heapTotalBytes;
+   document.getElementById("processMetricsPanel").hidden=!okay;
+   text("processMetricsNotice",okay?"Current process snapshot · CPU times since start, not CPU load or child jobs.":"Dedicated agent counters not verified.");
+   text("processRss",okay?(metrics.rssBytes/1048576).toFixed(1)+" MiB":"—");
+   text("processHeap",okay?(metrics.heapUsedBytes/1048576).toFixed(1)+" / "+(metrics.heapTotalBytes/1048576).toFixed(1)+" MiB":"—");
+   text("processUserCpu",okay?(metrics.cpuUserMs/1000).toFixed(2)+" s":"—");
+   text("processSystemCpu",okay?(metrics.cpuSystemMs/1000).toFixed(2)+" s":"—");
+   text("processUptime",okay?metrics.uptimeSeconds+" s":"—");
+ }
  function renderWorkers(workers){
    var kinds=["gate","repair","githubCiWatch","localDraft","coding"];
    var labels=["Quality gates","Repair","GitHub CI watch","Local draft","Coding"];
@@ -445,6 +467,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      workers.items.every(function(item,index){
        return item&&item.kind===kinds[index]&&typeof item.configured==="boolean"&&typeof item.loopStarted==="boolean";
      });
+   renderProcessMetrics(okay?workers.processMetrics:null);
    text("workerNotice",okay?"Observed worker-loop handles only; active inference and task completion not verified.":"Worker handles not verified.");
    for(var i=0;i<5;i++){
      var row=document.getElementById("worker-"+i);

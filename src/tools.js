@@ -17,6 +17,7 @@ import { identifier } from "./config.js";
 import { commandRequiresIsolatedLane } from "./command-presets.js";
 import { approvedPowerShellInvocation } from "./windows-powershell-profile.js";
 import { compactIdeJobReceipt } from "./ide-job-receipt.js";
+import { sampleAgentProcessMetrics } from "./agent-process-metrics.js";
 import { auditFreeFirst } from "./free-first.js";
 import { ProjectFiles } from "./policy.js";
 import { FileCheckpoints } from "./checkpoints.js";
@@ -1986,7 +1987,7 @@ export const definitions = {
   autopilot_worker_runtime_status: {
     title: "Read real agent worker startup status",
     description:
-      "Report configured versus actually started CodeBridge gate, isolated repair, GitHub CI watcher, offline draft and local-first coding worker loops for this enrolled project. No secrets, tokens, commands or false deployment claims.",
+      "Report configured versus actually started CodeBridge gate, isolated repair, GitHub CI watcher, offline draft and local-first coding worker loops for this enrolled project. Dedicated single-project agents also report current process memory and lifetime CPU counters. No secrets, tokens, commands or false deployment claims.",
     input: scoped,
     access: "read",
   },
@@ -3829,6 +3830,11 @@ export function createDispatcher(
           nativeReadiness = "NOT_VERIFIED";
         }
       }
+      const processMetrics = sampleAgentProcessMetrics({
+        projects: config.projects,
+        project: p.id,
+        running: source?.agentRunning === true,
+      });
       return {
         device: config.id,
         project: p.id,
@@ -3836,6 +3842,7 @@ export function createDispatcher(
         processAvailable: source !== null && source.agentRunning === true,
         evidence:
           source === null ? "NOT_INSTRUMENTED" : "ACTIVE_AGENT_WORKER_HANDLES",
+        ...(processMetrics ? { processMetrics } : {}),
         workers: {
           gate: {
             configured: p.autopilotGateWorker?.enabled === true,
