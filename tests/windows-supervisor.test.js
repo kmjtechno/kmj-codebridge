@@ -775,6 +775,50 @@ test("unauthenticated partial frames cannot hold listener slots indefinitely", a
   assert.equal(calls, 1);
 });
 
+test("listener shutdown waits for a handler after its client disconnects", async (t) => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const sock = listenAddress(t);
+  let entered = false;
+  const server = await startWindowsSupervisor({
+    pipePath: sock,
+    token: TOKEN,
+    handler: async () => {
+      entered = true;
+      await gate;
+      return { response: { completed: true } };
+    },
+  });
+  t.after(async () => {
+    release();
+    await server.close();
+  });
+  await assert.rejects(
+    challengeResponseRequest({
+      socketPath: sock,
+      token: TOKEN,
+      request: { op: "device_status" },
+      timeoutMs: 150,
+    }),
+    /SUPERVISOR_TIMEOUT/,
+  );
+  assert.equal(entered, true);
+  let closed = false;
+  const closing = server.close().then(() => {
+    closed = true;
+  });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(closed, false);
+  } finally {
+    release();
+    await closing;
+  }
+  assert.equal(closed, true);
+});
+
 test("pipe protocol: authenticated request works, wrong secret and replay fail", async (t) => {
   const handler = async (request) => ({ response: { echoed: request.op } });
   const sock = await withServer(t, handler);
