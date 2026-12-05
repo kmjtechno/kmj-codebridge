@@ -159,6 +159,10 @@ bool valid_supervisor_service_config(const QUERY_SERVICE_CONFIGW& config,
                                      std::wstring_view expected_account,
                                      NativeServiceStartExpectation mode) noexcept {
   try {
+    // An unknown enum must never silently become activated_autostart.
+    if (mode != NativeServiceStartExpectation::activated_autostart &&
+        mode != NativeServiceStartExpectation::provisioned_dormant)
+      return false;
     if (!absolute_local_executable(expected_image) ||
         expected_account.empty() || expected_account.size() > 256 ||
         expected_account.find(L'\0') != std::wstring_view::npos ||

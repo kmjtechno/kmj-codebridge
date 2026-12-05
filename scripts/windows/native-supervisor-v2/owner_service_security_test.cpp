@@ -48,6 +48,8 @@ void verify_service_config() {
   config.lpBinaryPathName = command;
   config.lpServiceStartName = account;
   require(valid_supervisor_service_config(config, image, account));
+  require(!valid_supervisor_service_config(config, image, account,
+      static_cast<NativeServiceStartExpectation>(255)));
   config.dwServiceType |= SERVICE_INTERACTIVE_PROCESS;
   require(!valid_supervisor_service_config(config, image, account));
   config.dwServiceType = SERVICE_WIN32_OWN_PROCESS;

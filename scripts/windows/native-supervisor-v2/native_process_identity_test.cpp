@@ -58,12 +58,23 @@ int main() {
         SERVICE_START_PENDING,4321,4321,Purpose::running_only));
     require(native_scm_identity_state_gate(
         SERVICE_RUNNING,4321,0,Purpose::running_only));
+    // A future/invalid purpose may never inherit the START_PENDING exception.
+    require(!native_scm_identity_state_gate(
+        SERVICE_START_PENDING,4321,4321,static_cast<Purpose>(255)));
+    require(!native_scm_identity_state_gate(
+        SERVICE_RUNNING,4321,4321,static_cast<Purpose>(255)));
     // Owner manual update remains RUNNING-only despite the startup exception.
     // Only exact SCM RUNNING + nonzero PID + read-only image path correlation
     // may deliver a manual update tick. None of these grants signed install.
     constexpr NativeImageReadback correlated{
         NativeImageObservation::path_correlated_only, 4321, 123456};
     require(native_scm_update_path_gate(SERVICE_RUNNING, 4321, correlated));
+    // PID 0-4 are not acceptable service instances, even if a forged
+    // path-correlated observation echoes the same reserved PID.
+    require(!native_scm_update_path_gate(SERVICE_RUNNING,1,
+        {NativeImageObservation::path_correlated_only,1,123456}));
+    require(!native_scm_update_path_gate(SERVICE_RUNNING,4,
+        {NativeImageObservation::path_correlated_only,4,123456}));
     require(same_native_scm_instance(correlated,correlated));
     require(!same_native_scm_instance(correlated,
         {NativeImageObservation::path_correlated_only,4321,123457}));
