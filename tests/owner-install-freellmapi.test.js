@@ -6,8 +6,10 @@ import { spawnSync } from "node:child_process";
 const file = "scripts/production/owner_install_freellmapi_loopback_20261117.py";
 const script = fs.readFileSync(file, "utf8");
 
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+
 test("script compiles", () => {
-  const result = spawnSync("python3", [
+  const result = spawnSync(PYTHON, [
     "-I",
     "-B",
     "-c",
