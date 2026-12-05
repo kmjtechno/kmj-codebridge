@@ -36,6 +36,19 @@ function healthy(receipt, release, scope) {
   );
 }
 
+// The candidate's exact signed artifact and native pair must agree at every
+// observation, not merely when the terminal outcome is first recorded.
+function candidateArtifactMatches(receipt, plan, pairIdentity) {
+  return (
+    receipt?.signedArtifactIdentityVerified === true &&
+    receipt.archiveSha256 === plan.archiveSha256 &&
+    receipt.manifestSha256 === plan.manifestSha256 &&
+    receipt.archiveBytes === plan.archiveBytes &&
+    (!pairIdentity ||
+      nativePairHealthMatches(receipt, { ...plan, ...pairIdentity }))
+  );
+}
+
 function admissionHeld(receipt, scope) {
   return (
     scopeMatches(receipt, scope) &&
@@ -238,18 +251,7 @@ export async function runWindowsUpdateTransaction(adapter) {
       const after = await adapter.readHealth();
       requireEvidence(
         healthy(after, plan, baseline) &&
-          after.signedArtifactIdentityVerified === true &&
-          after.archiveSha256 === plan.archiveSha256 &&
-          after.manifestSha256 === plan.manifestSha256 &&
-          after.archiveBytes === plan.archiveBytes &&
-          (!nativePairRequired ||
-            (after.nativePairManifestSha256 === nativePairSha &&
-              after.nativePairCandidateName === stage.nativePairCandidateName &&
-              after.nativeRuntimeCandidateName ===
-                stage.nativeRuntimeCandidateName &&
-              after.nativeSupervisorProcessIdentityVerified === true &&
-              after.nativeRuntimeProcessIdentityVerified === true &&
-              after.nativeOwnerControlFileIdentityVerified === true)),
+          candidateArtifactMatches(after, plan, pairIdentity),
         "WINDOWS_UPDATE_CANDIDATE_HEALTH_UNVERIFIED",
       );
       requireEvidence(
@@ -307,6 +309,18 @@ export async function runWindowsUpdateTransaction(adapter) {
               stage.nativeRuntimeCandidateName)),
       "WINDOWS_UPDATE_OUTCOME_UNVERIFIED",
     );
+    // A durable terminal row is not a fresh process/admission observation.
+    // If finalization changed or invalidated the observed identity, leave
+    // admission closed and preserve the recovery fence. Never retry or undo
+    // the already consumed terminal write.
+    const beforeResume = await adapter.readHealth();
+    requireEvidence(
+      healthy(beforeResume, result.active, baseline) &&
+        admissionHeld(beforeResume, baseline) &&
+        (result.state === "ROLLED_BACK" ||
+          candidateArtifactMatches(beforeResume, plan, pairIdentity)),
+      "WINDOWS_UPDATE_PRE_RESUME_HEALTH_UNVERIFIED",
+    );
     const resumed = await adapter.resumeJobs();
     requireEvidence(
       resumed?.admissionOpen === true &&
@@ -323,19 +337,7 @@ export async function runWindowsUpdateTransaction(adapter) {
         finalHealth.admissionOpen === true &&
         finalHealth.admissionClosed === false &&
         (result.state === "ROLLED_BACK" ||
-          (finalHealth.signedArtifactIdentityVerified === true &&
-            finalHealth.archiveSha256 === plan.archiveSha256 &&
-            finalHealth.manifestSha256 === plan.manifestSha256 &&
-            finalHealth.archiveBytes === plan.archiveBytes &&
-            (!nativePairRequired ||
-              (finalHealth.nativePairManifestSha256 === nativePairSha &&
-                finalHealth.nativePairCandidateName ===
-                  stage.nativePairCandidateName &&
-                finalHealth.nativeRuntimeCandidateName ===
-                  stage.nativeRuntimeCandidateName &&
-                finalHealth.nativeSupervisorProcessIdentityVerified === true &&
-                finalHealth.nativeRuntimeProcessIdentityVerified === true &&
-                finalHealth.nativeOwnerControlFileIdentityVerified === true)))),
+          candidateArtifactMatches(finalHealth, plan, pairIdentity)),
       "WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED",
     );
     return {
