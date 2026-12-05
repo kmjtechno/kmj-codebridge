@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
 import { verifyWindowsDrainReceipt } from "./windows-drain-receipt.js";
+import { nativePairHealthMatches } from "./windows-update-recovery.js";
 
 function reject() {
   throw new Error("WINDOWS_DRAIN_RESUME_UNVERIFIED");
@@ -117,7 +118,9 @@ export async function releaseWindowsDrainAfterOutcome({
     native.revision !== row.active.revision ||
     native.admissionClosed !== true ||
     native.admissionOpen !== false ||
-    native.activeJobs !== 0
+    native.activeJobs !== 0 ||
+    native.queuedJobs !== 0 ||
+    !nativePairHealthMatches(native, row.active)
   )
     reject();
   if (

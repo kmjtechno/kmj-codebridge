@@ -2330,6 +2330,10 @@ export function createSupervisorHandler({
         healthCheck: "kmj-elite-health-check.service",
         offsiteBackupTimer: "kmj-elite-offsite-backup.timer",
         healthCheckTimer: "kmj-elite-health-check.timer",
+        // V3 has its own fixed recurring schedule. An inactive legacy timer
+        // alone does not establish whether encrypted backup runs are scheduled.
+        v3DualLocalBackupService: "kmj-v3-dual-local-health.service",
+        v3DualLocalBackupTimer: "kmj-v3-dual-local-health.timer",
       };
       const services = Object.fromEntries(
         Object.entries(targets).map(([name, unit]) => [

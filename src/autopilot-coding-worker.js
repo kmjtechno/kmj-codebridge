@@ -7,6 +7,11 @@ import { localModelReceipt } from "./model-attribution.js";
 import { verifyRepairCandidate } from "./autopilot-repair-worker.js";
 
 const TASK = /^auto-code:([A-Za-z0-9_-]{1,40}):([a-f0-9]{40})$/;
+// Mission task keys are deliberately bounded to 64 characters. Only an
+// explicit coding recipe plus immutable revision may be executed; generic
+// roadmap items remain manual. The existing worker admission still applies.
+const MISSION_CODING_TASK =
+  /^mission:[a-f0-9]{12}:code\.([A-Za-z0-9_-]{1,18})\.([a-f0-9]{40})$/;
 const TERMINAL = new Set([
   "succeeded",
   "failed",
@@ -93,8 +98,11 @@ function allowedPath(file, paths) {
 }
 
 export function parseCodingTask(key, recipes) {
-  const match = typeof key === "string" ? TASK.exec(key) : null;
-  return match && Object.hasOwn(recipes ?? {}, match[1])
+  const match =
+    typeof key === "string"
+      ? (TASK.exec(key) ?? MISSION_CODING_TASK.exec(key))
+      : null;
+  return match && match[0] === key && Object.hasOwn(recipes ?? {}, match[1])
     ? { recipe: match[1], expectedHead: match[2] }
     : null;
 }
@@ -387,7 +395,9 @@ export class LocalFirstCodingWorker {
   }
 
   async tick() {
-    if (this.busy || !this.canStart()) return;
+    // Closed admission stops new work, but already-started verification must
+    // still be reconciled or the worker can never become idle for a drain.
+    if (this.busy) return;
     this.busy = true;
     try {
       for (const project of this.projects) {
@@ -931,10 +941,17 @@ export function startLocalFirstCodingWorker(
 ) {
   if (!Number.isInteger(intervalMs) || intervalMs < 1000 || intervalMs > 60000)
     throw new Error("LOCAL_FIRST_CODING_INTERVAL_INVALID");
-  const worker = new LocalFirstCodingWorker(options);
+  const abort = new AbortController();
+  const worker = new LocalFirstCodingWorker({
+    ...options,
+    // close() also fences a tick already awaiting model readiness/generation.
+    // It must not claim, apply a patch or start a gate after that await returns.
+    canStart: () =>
+      !abort.signal.aborted &&
+      (options.canStart === undefined || options.canStart()),
+  });
   if (!worker.projects.length)
     return { enabledProjects: [], isIdle: () => true, close: async () => {} };
-  const abort = new AbortController();
   const loop = (async () => {
     while (!abort.signal.aborted) {
       try {

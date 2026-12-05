@@ -6,6 +6,7 @@ import {
   downloadVerifiedReleaseArchive,
   releaseManifestSchema,
   verifyReleaseManifest,
+  verifyReleaseArchive,
 } from "./update.js";
 import { inspectWindowsRuntimeArchive } from "./windows-runtime-archive.js";
 import { fetchWindowsNativeSignedPair } from "./windows-native-pair-feed.js";
@@ -14,6 +15,8 @@ import { installWindowsOfflineDependencies } from "./windows-offline-dependencie
 import { verifyWindowsOfflineCache } from "./windows-offline-cache.js";
 import { verifyWindowsInstalledRuntimeImports } from "./windows-runtime-import-preflight.js";
 import { writeWindowsReservedReleaseMarker } from "./windows-reserved-release-marker.js";
+import { assertWindowsUpdateLockHeld } from "./windows-update-lock.js";
+import { readWindowsNativeRetainedIdentities } from "./windows-update-journal-storage.js";
 import {
   inspectWindowsNativeCandidate,
   inspectWindowsNativeWorkspace,
@@ -154,7 +157,50 @@ async function readVerifiedWindowsFeed({
     }),
     manifestSha256: createHash("sha256").update(raw).digest("hex"),
   };
-  return { manifest, plan };
+  return { manifest, plan, rawManifest: raw, detachedSignature: text };
+}
+
+// Offline exact-release verification. The identity must be obtained from
+// the independently protected journal, never chosen from the retained files.
+// No latest-feed lookup, sequence reservation, process launch or rollback.
+export function verifyRetainedWindowsRuntime(
+  evidence,
+  archive,
+  identity,
+  trustedPublicKeyPem,
+) {
+  const key = ownerPublicKey(trustedPublicKeyPem);
+  const raw = evidence?.rawManifest;
+  const signature = evidence?.detachedSignature;
+  if (
+    !Buffer.isBuffer(raw) ||
+    raw.length < 2 ||
+    raw.length > 65536 ||
+    typeof signature !== "string" ||
+    !/^[A-Za-z0-9_-]{86}$/.test(signature) ||
+    Buffer.from(signature, "base64url").toString("base64url") !== signature
+  )
+    blocked("WINDOWS_UPDATE_RETAINED_MANIFEST_UNVERIFIED");
+  const manifest = verifyReleaseManifest(raw, signature, {
+    [OWNER_KEY_ID]: key,
+  });
+  const plan = planVerifiedWindowsRelease(manifest, {
+    accepted: { sequence: identity?.sequence, revision: identity?.revision },
+    runningRevision: identity?.revision,
+    nodeMajor: 24,
+  });
+  if (
+    plan.state !== "CURRENT_ACCEPTED_REVISION" ||
+    plan.sequence !== identity.sequence ||
+    plan.revision !== identity.revision ||
+    plan.archiveSha256 !== identity.archiveSha256 ||
+    plan.archiveBytes !== identity.archiveBytes ||
+    plan.archiveBytes > 64 * 1024 * 1024 ||
+    createHash("sha256").update(raw).digest("hex") !== identity.manifestSha256
+  )
+    blocked("WINDOWS_UPDATE_RETAINED_MANIFEST_UNVERIFIED");
+  verifyReleaseArchive(archive, manifest);
+  return manifest;
 }
 
 export async function inspectWindowsSignedFeed(options) {
@@ -189,14 +235,18 @@ export function assertWindowsCandidateUnchanged(expected, actual) {
 // A fresh signature and exact identity check precede archive download.
 // This does not materialize a runtime, run npm or activate any process.
 async function withVerifiedWindowsArchive(options, expected, workDir, use) {
-  const { manifest, plan } = await readVerifiedWindowsFeed(options);
+  const { manifest, plan, rawManifest, detachedSignature } =
+    await readVerifiedWindowsFeed(options);
   assertWindowsCandidateUnchanged(expected, plan);
   if (manifest.bytes > 64 * 1024 * 1024)
     blocked("WINDOWS_UPDATE_ARCHIVE_TOO_LARGE");
   const downloaded = await downloadVerifiedReleaseArchive(manifest, workDir);
   try {
     const archive = fs.readFileSync(downloaded.path);
-    return await use(archive, manifest, plan);
+    return await use(archive, manifest, plan, {
+      rawManifest,
+      detachedSignature,
+    });
   } finally {
     fs.unlinkSync(downloaded.path);
   }
@@ -368,6 +418,7 @@ export async function finalizeWindowsSignedOfflineStage(
   privateRoot,
   candidateName,
   expectedJournalSha,
+  binding,
 ) {
   if (
     process.platform !== "win32" ||
@@ -383,36 +434,97 @@ export async function finalizeWindowsSignedOfflineStage(
     !/^[a-f0-9]{64}$/.test(expectedJournalSha)
   )
     blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
+  const finalize = (archive, manifest, plan) => {
+    const imports = verifyWindowsInstalledRuntimeImports(
+      archive,
+      manifest,
+      privateRoot,
+      candidateName,
+    );
+    if (
+      imports.revision !== plan.revision ||
+      imports.sequence !== plan.sequence ||
+      imports.postInstallSourceVerified !== true ||
+      imports.dependencyInventoryVerified !== true ||
+      imports.dependencyContentVerified !== true ||
+      imports.runtimeImportsVerified !== true
+    )
+      blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
+    return {
+      ...imports,
+      ...writeWindowsReservedReleaseMarker(
+        privateRoot,
+        candidateName,
+        expectedJournalSha,
+        {
+          ...plan,
+          ...(expected.nativePairManifestSha256
+            ? {
+                nativePairManifestSha256: expected.nativePairManifestSha256,
+                nativePairCandidateName: expected.nativePairCandidateName,
+                nativeRuntimeCandidateName: expected.nativeRuntimeCandidateName,
+              }
+            : {}),
+        },
+        binding,
+      ),
+    };
+  };
+  if (expected.nativePairManifestSha256) {
+    assertWindowsUpdateLockHeld(privateRoot, binding?.capability);
+    const snapshot = readWindowsNativeRetainedIdentities(privateRoot);
+    if (
+      snapshot.sha256 !== expectedJournalSha ||
+      snapshot.state !== "PENDING" ||
+      snapshot.device !== binding?.device ||
+      snapshot.project !== binding?.project ||
+      snapshot.pending?.nativeRuntimeCandidateName !== candidateName ||
+      ![
+        "sequence",
+        "revision",
+        "archiveSha256",
+        "archiveBytes",
+        "manifestSha256",
+        "nativePairManifestSha256",
+        "nativePairCandidateName",
+        "nativeRuntimeCandidateName",
+      ].every((key) => snapshot.pending[key] === expected[key])
+    )
+      blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
+    const {
+      observeRetainedWindowsNativePair,
+      observeRetainedWindowsFinalizedRuntime,
+    } = await import("./windows-native-pair-stage.js");
+    const retained = observeRetainedWindowsNativePair(
+      privateRoot,
+      binding.capability,
+      expected,
+      options?.trustedPublicKeyPem,
+    );
+    inspectWindowsNativeCandidate(privateRoot, candidateName);
+    if (
+      readWindowsNativeRetainedIdentities(privateRoot).sha256 !==
+      expectedJournalSha
+    )
+      blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
+    const receipt = finalize(
+      retained.artifacts.runtimeArchive,
+      retained.runtimeManifest,
+      expected,
+    );
+    const readback = observeRetainedWindowsFinalizedRuntime(
+      privateRoot,
+      binding.capability,
+      expected,
+      options?.trustedPublicKeyPem,
+    );
+    return { ...receipt, ...readback };
+  }
   return withVerifiedWindowsArchive(
     options,
     expected,
     path.join(privateRoot, "downloads"),
-    (archive, manifest, plan) => {
-      const imports = verifyWindowsInstalledRuntimeImports(
-        archive,
-        manifest,
-        privateRoot,
-        candidateName,
-      );
-      if (
-        imports.revision !== plan.revision ||
-        imports.sequence !== plan.sequence ||
-        imports.postInstallSourceVerified !== true ||
-        imports.dependencyInventoryVerified !== true ||
-        imports.dependencyContentVerified !== true ||
-        imports.runtimeImportsVerified !== true
-      )
-        blocked("WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE");
-      return {
-        ...imports,
-        ...writeWindowsReservedReleaseMarker(
-          privateRoot,
-          candidateName,
-          expectedJournalSha,
-          plan,
-        ),
-      };
-    },
+    finalize,
   );
 }
 
@@ -428,7 +540,13 @@ export async function prepareWindowsNativeSignedPair(
     options,
     expected,
     workDir,
-    (archive, _manifest, plan) =>
-      fetchWindowsNativeSignedPair(plan, archive, options.trustedPublicKeyPem),
+    async (archive, _manifest, plan, runtimeEvidence) => ({
+      ...(await fetchWindowsNativeSignedPair(
+        plan,
+        archive,
+        options.trustedPublicKeyPem,
+      )),
+      runtimeEvidence,
+    }),
   );
 }

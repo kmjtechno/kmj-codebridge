@@ -16,15 +16,15 @@ test("scheduled deployment smoke checks the owner VPS and not Render", () => {
   assert.match(gateway, /node scripts\/verify-vps-catalog\.mjs/);
   // A green gateway gate must attest current code, not merely an older
   // healthy MCP process with the right public catalog.
-  // The live gateway must run exactly the newest owner-signed release; main may
-  // legitimately be ahead with docs/tests/metadata-only merges.
+  // The live gateway must run the verified public owner-signed release. V3
+  // artifacts can be newer than Git's catalog; source main may also be ahead.
   assert.ok(
     gateway.includes(
       "EXPECT_DEPLOYED_COMMIT: ${{ steps.release.outputs.revision }}",
     ),
   );
   assert.ok(!gateway.includes("EXPECT_DEPLOYED_COMMIT: ${{ github.sha }}"));
-  assert.match(gateway, /node scripts\/latest-signed-release\.mjs/);
+  assert.match(gateway, /node scripts\/latest-public-signed-release\.mjs/);
   assert.match(gateway, /exact deployed signed release commit/);
   assert.doesNotMatch(workflow, /onrender\.com|verify-render-deployment\.mjs/);
   assert.doesNotMatch(production, /needs:\s*gateway/);
@@ -81,6 +81,8 @@ test("scheduled and on-push VPS deployment surveillance stays enabled", () => {
   assert.match(workflow, /- "\.github\/workflows\/hosted-smoke\.yml"/);
   assert.match(workflow, /cancel-in-progress: true/);
   assert.match(workflow, /scripts\/verify-vps-catalog\.mjs/);
+  assert.match(workflow, /- "scripts\/latest-public-signed-release\.mjs"/);
+  assert.match(workflow, /- "releases\/stable\/\*\*"/);
 });
 
 test("VPS smoke requires a real catalog, schemas, and known running commit", () => {

@@ -68,9 +68,24 @@ function freshCatalog(t) {
 test("highest valid OWNER SIGNED sequence wins, irrespective of readdir order", (t) => {
   const f = freshCatalog(t);
   f.signed(fullSha("a"), 23);
-  f.signed(fullSha("b"), 26);
+  const newest = f.signed(fullSha("b"), 26);
   f.signed(fullSha("0"), 25);
   assert.deepEqual(f.resolve(), { sequence: 26, revision: fullSha("b") });
+  assert.deepEqual(
+    latestSignedRelease(f.root, {
+      trustedPublicKeyPem: f.publicKeyPem,
+      trustedSpkiSha256: f.trustedSpkiSha256,
+      includeManifestDigest: true,
+    }),
+    {
+      sequence: 26,
+      revision: fullSha("b"),
+      manifestSha256: crypto
+        .createHash("sha256")
+        .update(newest.raw)
+        .digest("hex"),
+    },
+  );
 });
 
 test("an unsigned higher sequence does NOT override a valid lower signed release", (t) => {

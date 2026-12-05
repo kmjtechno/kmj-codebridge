@@ -12,7 +12,7 @@ void require(bool value) {
 void verify_service_config() {
   wchar_t image[] = L"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe";
   wchar_t command[] = L"\"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe\"";
-  wchar_t account[] = L"NT SERVICE\\KMJ-CodeBridge-SupervisorV2";
+  wchar_t account[] = L"LocalSystem";
   QUERY_SERVICE_CONFIGW config{};
   config.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
   config.dwStartType = SERVICE_AUTO_START;
@@ -25,13 +25,26 @@ void verify_service_config() {
   config.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
   config.dwStartType = SERVICE_DEMAND_START;
   require(!valid_supervisor_service_config(config, image, account));
+  require(valid_supervisor_service_config(
+      config, image, account,
+      NativeServiceStartExpectation::provisioned_dormant));
+  config.dwStartType = SERVICE_AUTO_START;
+  require(!valid_supervisor_service_config(
+      config, image, account,
+      NativeServiceStartExpectation::provisioned_dormant));
+  config.dwStartType = SERVICE_DISABLED;
+  require(!valid_supervisor_service_config(config, image, account));
+  require(!valid_supervisor_service_config(
+      config, image, account,
+      NativeServiceStartExpectation::provisioned_dormant));
   config.dwStartType = SERVICE_AUTO_START;
   wchar_t arguments[] =
       L"\"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe\" --unexpected";
   config.lpBinaryPathName = arguments;
   require(!valid_supervisor_service_config(config, image, account));
   config.lpBinaryPathName = command;
-  require(!valid_supervisor_service_config(config, image, L"LocalSystem"));
+  require(!valid_supervisor_service_config(
+      config, image, L"NT SERVICE\\KMJ-CodeBridge-SupervisorV2"));
   require(!valid_supervisor_service_config(config,
       L"C:\\Program Files\\..\\KMJ\\kmj-supervisor-v2.exe", account));
   require(!valid_supervisor_service_config(config,

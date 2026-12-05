@@ -62,6 +62,7 @@ import { fleetLane, fleetSummary } from "./fleet-overview.js";
 import { runtimeRevision } from "./runtime-revision.js";
 import { buildContextResume, unchangedResume } from "./context-resume.js";
 import { buildDevelopmentFlow } from "./development-flow.js";
+import { createGatewayReleaseDrain } from "./gateway-release-drain.js";
 const GIT_SHA = /^[0-9a-f]{7,40}$/;
 // The critical workflow and lease tools reject extra top-level arguments
 // at runtime, exactly as both public MCP catalogs advertise.
@@ -268,7 +269,32 @@ function json(res, status, data) {
   }
 }
 const body = readJsonLimited;
-export async function startGateway(rawConfig) {
+function trackReleaseResponse(releaseDrain, response) {
+  const finish = releaseDrain.begin();
+  let handlerFinished = false;
+  let responseFinished = response.writableFinished || response.destroyed;
+  const releaseWhenComplete = () => {
+    if (!handlerFinished || !responseFinished) return;
+    response.off("finish", onResponseFinished);
+    response.off("close", onResponseFinished);
+    finish();
+  };
+  const onResponseFinished = () => {
+    responseFinished = true;
+    releaseWhenComplete();
+  };
+  response.once("finish", onResponseFinished);
+  response.once("close", onResponseFinished);
+  return () => {
+    handlerFinished = true;
+    releaseWhenComplete();
+  };
+}
+
+export async function startGateway(
+  rawConfig,
+  { releaseDrainFactory = createGatewayReleaseDrain } = {},
+) {
   const config = gatewaySchema.parse(rawConfig);
   const meter = createHostedMeteringPilot(
     config.hostedMeteringPilot,
@@ -328,6 +354,10 @@ export async function startGateway(rawConfig) {
     agentHealth = new Map(),
     nativeResumeAgents = new Map(),
     rate = new Map();
+  const releaseDrain = releaseDrainFactory({
+    revision: deployedCommit(),
+    pendingRequests: () => pending.size,
+  });
   const membershipFor = (user, tenant) =>
     user.memberships?.find((membership) => membership.tenant === tenant) ??
     (user.tenant === tenant ? user : undefined);
@@ -1138,6 +1168,7 @@ export async function startGateway(rawConfig) {
           capabilities: {
             github: Boolean(githubDispatch),
             githubReady: githubReadiness.state === "ready",
+            ...(releaseDrain.available ? { releaseDrain: true } : {}),
           },
           githubReadiness,
           ...(commit !== null ? { commit } : {}),
@@ -1424,6 +1455,7 @@ export async function startGateway(rawConfig) {
             },
           },
           async (args, extra) => {
+            let finishReleaseActivity;
             try {
               if (!user) {
                 const authenticate = config.oauth
@@ -1462,6 +1494,9 @@ export async function startGateway(rawConfig) {
                   ],
                   ...insufficientScopeMeta(config.oauth, user, d.access),
                 };
+              // A settled mutation still needs its HTTP/SSE response flushed.
+              // A closed client alone cannot release a running async handler.
+              finishReleaseActivity = trackReleaseResponse(releaseDrain, res);
               const withProgress = async (operation) => {
                 if (!streamProgress) return operation();
                 authorize(user, args, "read");
@@ -1855,6 +1890,8 @@ export async function startGateway(rawConfig) {
                   },
                 ],
               };
+            } finally {
+              finishReleaseActivity?.();
             }
           },
         );
@@ -1949,9 +1986,11 @@ export async function startGateway(rawConfig) {
     server.once("error", reject);
     server.listen(config.port, config.host, resolve);
   });
+  releaseDrain.start();
   return {
     url: `http://${config.host}:${server.address().port}`,
     close: async () => {
+      releaseDrain.close();
       for (const wake of waiting.values()) wake();
       for (const p of pending.values()) p.reject();
       server.closeAllConnections();

@@ -16,7 +16,7 @@ const SCRIPT = fileURLToPath(
   ),
 );
 const SCRIPT_SHA256 =
-  "d8ba27e68b278bc0e22d4dd4a30182dc94d10197fc54b5fd4bbdd0e7b3d5efa3";
+  "13a5d59b2a833511dad80595431001dbe9742f691589e40000ec3d42a254436c";
 const POWERSHELL =
   "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
 const SHA = /^[a-f0-9]{64}$/;

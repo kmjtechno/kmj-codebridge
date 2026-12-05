@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
+import { assertWindowsUpdateLockHeld } from "./windows-update-lock.js";
 
 function reject() {
   throw new Error("WINDOWS_UPDATE_MARKER_UNVERIFIED");
@@ -20,6 +21,29 @@ function sameDirectory(before, directory) {
   if (before.dev !== after.dev || before.ino !== after.ino) reject();
 }
 
+// Canonical representation shared by create-only writing and exact readback.
+// The trusted caller must derive candidate identity from the journal.
+export function windowsReleaseMarkerBytes(candidate) {
+  return Buffer.from(
+    JSON.stringify({
+      schema: 1,
+      revision: candidate.revision,
+      sequence: candidate.sequence,
+      manifestSha256: candidate.manifestSha256,
+      archiveSha256: candidate.archiveSha256,
+      archiveBytes: candidate.archiveBytes,
+      ...(candidate.nativePairManifestSha256
+        ? {
+            nativePairManifestSha256: candidate.nativePairManifestSha256,
+            nativePairCandidateName: candidate.nativePairCandidateName,
+            nativeRuntimeCandidateName: candidate.nativeRuntimeCandidateName,
+          }
+        : {}),
+    }) + "\n",
+    "utf8",
+  );
+}
+
 // Local-only finalization primitive. The trusted native adapter owns the
 // exclusive transaction lock and independently verifies the ACL, durable
 // reservation, signed archive and installed dependency/import evidence.
@@ -29,6 +53,7 @@ export function writeWindowsReservedReleaseMarker(
   candidateName,
   expectedJournalSha,
   plan,
+  binding,
 ) {
   if (
     typeof privateRoot !== "string" ||
@@ -45,20 +70,40 @@ export function writeWindowsReservedReleaseMarker(
   )
     reject();
 
+  // Native V2 callers must supply the existing trusted local transaction's
+  // scope and its live in-process lock capability. Legacy Studio-only
+  // runtime markers retain their original restricted scope.
   const journal = () => {
     const observed = readWindowsUpdateJournalFile(privateRoot);
     const row = observed.row;
+    const native =
+      row.state === "PENDING" &&
+      row.candidate.nativePairManifestSha256 !== undefined;
+    if (native) {
+      assertWindowsUpdateLockHeld(privateRoot, binding?.capability);
+      if (row.device !== binding?.device || row.project !== binding?.project)
+        reject();
+    }
     if (
       observed.sha256 !== expectedJournalSha ||
       row.state !== "PENDING" ||
-      row.device !== "kmj-kmj-calibration-studio-desktop-5fvjmet" ||
-      row.project !== "kmj-calibration-studio" ||
+      (!native &&
+        (row.device !== "kmj-kmj-calibration-studio-desktop-5fvjmet" ||
+          row.project !== "kmj-calibration-studio")) ||
       row.active.revision !== plan.runningRevision ||
       row.candidate.sequence !== plan.sequence ||
       row.candidate.revision !== plan.revision ||
       row.candidate.manifestSha256 !== plan.manifestSha256 ||
       row.candidate.archiveSha256 !== plan.archiveSha256 ||
-      row.candidate.archiveBytes !== plan.archiveBytes
+      row.candidate.archiveBytes !== plan.archiveBytes ||
+      (native &&
+        (row.candidate.nativeRuntimeCandidateName !== candidateName ||
+          row.candidate.nativePairManifestSha256 !==
+            plan.nativePairManifestSha256 ||
+          row.candidate.nativePairCandidateName !==
+            plan.nativePairCandidateName ||
+          row.candidate.nativeRuntimeCandidateName !==
+            plan.nativeRuntimeCandidateName))
     )
       reject();
     return row.candidate;
@@ -80,17 +125,7 @@ export function writeWindowsReservedReleaseMarker(
     journal();
   };
   unchanged();
-  const bytes = Buffer.from(
-    JSON.stringify({
-      schema: 1,
-      revision: candidate.revision,
-      sequence: candidate.sequence,
-      manifestSha256: candidate.manifestSha256,
-      archiveSha256: candidate.archiveSha256,
-      archiveBytes: candidate.archiveBytes,
-    }) + "\n",
-    "utf8",
-  );
+  const bytes = windowsReleaseMarkerBytes(candidate);
   const marker = path.join(stage, ".codebridge-release.json");
   // Exclusive creation: never replace or delete an existing marker. A
   // failed write/readback stays for owner reconciliation with the journal.

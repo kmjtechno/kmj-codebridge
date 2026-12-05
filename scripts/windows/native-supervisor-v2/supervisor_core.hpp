@@ -8,6 +8,9 @@ namespace kmj::supervisor {
 enum class Outcome { current, activated, deferred, recovery_required };
 enum class Request { accepted, coalesced, stopping, recovery_required };
 enum class State { starting, idle, updating, stopping, stopped, recovery_required };
+// First fixed transaction completion only; this is not a signature, process
+// identity, deployment, or production health attestation.
+enum class StartupResult { pending, accepted, failed };
 
 // Native lifecycle only. The transaction is a fixed, trusted local adapter,
 // never a caller-selected executable, script, path or command. It must retain
@@ -26,6 +29,9 @@ class UpdateLoop final {
   Request request_update();
   void request_stop();
   State state() const;
+  // The SCM host cannot advertise RUNNING merely because its worker started.
+  // `accepted` requires the first local transaction to return successfully.
+  StartupResult startup_result() const;
   void run();
 
  private:
@@ -38,6 +44,9 @@ class UpdateLoop final {
   bool requested_ = false;
   bool stopping_ = false;
   bool faulted_ = false;
+  // No SCM healthy state for a first deferred/no-admission observation.
+  // Later deferred checks are allowed after a first verified current/activated.
+  StartupResult first_transaction_result_ = StartupResult::pending;
 };
 
 #ifdef _WIN32

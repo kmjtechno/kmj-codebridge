@@ -137,7 +137,7 @@ export const githubDefinitions = {
   github_pull_request_files: {
     title: "GitHub pull request files",
     description:
-      "Read up to 100 changed files for one pull request without exposing server credentials.",
+      "Read up to 100 changed files with bounded redacted patch previews and explicit pagination, missing-patch and truncation evidence. This mutable PR view does not attest an exact-head/base complete diff.",
     input: { repository: repoName, number: issueNumber },
     access: "read",
   },
@@ -328,9 +328,13 @@ function bounded(value, max = 65536) {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   const redacted = redact(text);
   const bytes = Buffer.from(redacted);
+  let end = Math.min(bytes.length, max);
+  // Do not split a UTF-8 sequence: decoding a partial character inserts a
+  // replacement character whose bytes can exceed the advertised byte limit.
+  while (end > 0 && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
   return {
     text:
-      bytes.length > max ? bytes.subarray(0, max).toString("utf8") : redacted,
+      bytes.length > max ? bytes.subarray(0, end).toString("utf8") : redacted,
     truncated: bytes.length > max,
   };
 }
@@ -379,6 +383,10 @@ export function createGitHubBridge(config) {
       forget(cache.keys().next().value);
   };
   const pendingReads = new Map();
+  // Retain page coverage beside the cached parsed value, including after a
+  // 304. Never follow or expose upstream Link URLs. A first-page Link header
+  // makes coverage incomplete even if its relation is malformed or unknown.
+  const paginatedReads = new WeakSet();
   let cacheEpoch = 0;
   // Shared free-tier anonymous GitHub egress can exhaust its hourly quota.
   // Suppress pointless follow-up requests, not errors or authorization checks.
@@ -519,8 +527,32 @@ export function createGitHubBridge(config) {
     }
     if (method === "POST" && suffix === "pulls")
       return id(value.number) && sha(value.head?.sha);
-    if (method === "POST" && /^pulls\/\d+\/reviews$/.test(suffix))
-      return id(value.id);
+    if (method === "POST" && /^pulls\/\d+\/reviews$/.test(suffix)) {
+      const number = suffix.split("/")[1];
+      const expectedPullUrl = new URL(
+        `repos/${safePath(repository)}/pulls/${number}`,
+        config.apiBase,
+      ).href;
+      const expectedState =
+        requestBody?.event === "COMMENT"
+          ? "COMMENTED"
+          : requestBody?.event === "REQUEST_CHANGES"
+            ? "CHANGES_REQUESTED"
+            : null;
+      // An unrelated review ID, pending draft or different event is not a
+      // receipt for this mutation. Unpinned comments still need a real commit;
+      // an expected head additionally binds the exact reviewed revision.
+      return (
+        id(value.id) &&
+        expectedState !== null &&
+        value.state === expectedState &&
+        value.pull_request_url === expectedPullUrl &&
+        sha(value.commit_id) &&
+        value.commit_id.length === 40 &&
+        (requestBody.commit_id === undefined ||
+          value.commit_id === requestBody.commit_id)
+      );
+    }
     if (
       method === "POST" &&
       /^pulls\/\d+\/comments\/\d+\/replies$/.test(suffix)
@@ -618,6 +650,12 @@ export function createGitHubBridge(config) {
         // cached representation. Do not report rate-limit/authorization
         // failures as success or serve stale data beyond a failed probe.
         if (!key || !cached) fail("GITHUB_RESPONSE_INVALID");
+        if (
+          cached.value &&
+          typeof cached.value === "object" &&
+          response.headers.has("link")
+        )
+          paginatedReads.add(cached.value);
         if (requestEpoch === cacheEpoch)
           remember(key, { ...cached, at: Date.now() });
         return cached.value;
@@ -675,6 +713,13 @@ export function createGitHubBridge(config) {
       } catch {
         fail("GITHUB_RESPONSE_INVALID");
       }
+      if (
+        method === "GET" &&
+        value &&
+        typeof value === "object" &&
+        response.headers.has("link")
+      )
+        paginatedReads.add(value);
       if (key) {
         if (requestEpoch === cacheEpoch)
           remember(key, {
@@ -1165,16 +1210,51 @@ export function createGitHubBridge(config) {
         undefined,
         `pr-files:${a.number}`,
       );
-      return {
-        files: data.slice(0, 100).map((file) => ({
+      if (
+        !Array.isArray(data) ||
+        data.some(
+          (file) =>
+            !file ||
+            typeof file !== "object" ||
+            Array.isArray(file) ||
+            typeof file.filename !== "string" ||
+            typeof file.status !== "string" ||
+            (file.patch !== undefined &&
+              file.patch !== null &&
+              typeof file.patch !== "string"),
+        )
+      )
+        fail("GITHUB_RESPONSE_INVALID");
+      const files = data.slice(0, 100).map((file) => {
+        const rawPatch = file.patch ?? "";
+        const patch = bounded(rawPatch, 12000);
+        return {
           filename: file.filename,
           status: file.status,
           additions: file.additions,
           deletions: file.deletions,
           changes: file.changes,
-          patch: bounded(file.patch ?? "", 12000).text,
-        })),
-        truncated: data.length > 100,
+          patch: patch.text,
+          patchAvailable: rawPatch.length > 0,
+          // Redaction can shrink an oversized upstream patch. Preserve that
+          // original byte-limit signal as well as the displayed cutoff.
+          patchTruncated:
+            patch.truncated || Buffer.byteLength(rawPatch, "utf8") > 12000,
+          patchRedacted: redact(rawPatch) !== rawPatch,
+        };
+      });
+      const filesTruncated = data.length >= 100 || paginatedReads.has(data);
+      const patchesTruncated = files.some((file) => file.patchTruncated);
+      return {
+        files,
+        truncated: filesTruncated || patchesTruncated,
+        filesTruncated,
+        patchesTruncated,
+        patchesUnavailable: files.filter((file) => !file.patchAvailable).length,
+        patchesRedacted: files.filter((file) => file.patchRedacted).length,
+        // This endpoint is bounded, cached, redacted and mutable. These flags
+        // describe preview coverage, never a trusted exact-head/base diff.
+        evidenceComplete: false,
       };
     }
 
@@ -1587,7 +1667,12 @@ export function createGitHubBridge(config) {
           ...(a.expectedHeadSha ? { commit_id: a.expectedHeadSha } : {}),
         },
       );
-      return { id: data.id, state: data.state, url: data.html_url };
+      return {
+        id: data.id,
+        state: data.state,
+        commit_id: data.commit_id,
+        url: data.html_url,
+      };
     }
 
     if (name === "github_reply_review_comment") {

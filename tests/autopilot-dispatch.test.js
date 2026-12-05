@@ -427,3 +427,86 @@ test("exact task claim preserves dependency, project and lease fencing", async (
   );
   assert.equal((await claim(dependent.id)).id, dependent.id);
 });
+
+test("executable mission requests require execute scope before journal mutation", async (t) => {
+  const dispatch = setup(t);
+  const writeOnly = ["read", "write"];
+  const recipeKey = "code.pilot." + "a".repeat(40);
+  const spec = {
+    ...scope,
+    key: "scoped-mission",
+    objective: "Verify execution admission",
+    acceptanceCriteria: ["Independent verification"],
+    requirements: {},
+    tasks: [
+      { key: "baseline", objective: "Read source" },
+      {
+        key: recipeKey,
+        objective: "Prepare reviewed patch",
+        dependsOn: ["baseline"],
+      },
+    ],
+    definitionOfDone: "Reviewed result",
+  };
+  await assert.rejects(
+    dispatch("mission_compile", spec, writeOnly),
+    /ACCESS_DENIED/,
+  );
+  const directKey = "mission:" + "b".repeat(12) + ":" + recipeKey;
+  await assert.rejects(
+    dispatch(
+      "autopilot_enqueue",
+      { ...scope, key: directKey, objective: "Prepare reviewed patch" },
+      writeOnly,
+    ),
+    /ACCESS_DENIED/,
+  );
+  assert.equal(
+    (await dispatch("autopilot_status", scope, ["read"])).counts.queued,
+    0,
+  );
+  const ordinary = await dispatch(
+    "mission_compile",
+    {
+      ...spec,
+      key: "manual-mission",
+      tasks: [{ key: "baseline", objective: "Read source" }],
+    },
+    writeOnly,
+  );
+  assert.equal(ordinary.tasks.length, 1);
+  const accepted = await dispatch("mission_compile", spec, permissions);
+  assert.equal(accepted.tasks.length, 2);
+  const task = await dispatch(
+    "autopilot_enqueue",
+    {
+      ...scope,
+      key: directKey,
+      objective: "Prepare reviewed patch",
+      priority: 100,
+    },
+    permissions,
+  );
+  const claimed = await dispatch("autopilot_claim", scope, permissions);
+  assert.equal(claimed.id, task.id);
+  await dispatch(
+    "autopilot_wait",
+    {
+      ...scope,
+      task: task.id,
+      reason: "Awaiting approved capacity",
+      leaseToken: claimed.leaseToken,
+    },
+    permissions,
+  );
+  await assert.rejects(
+    dispatch("autopilot_resume", { ...scope, task: task.id }, writeOnly),
+    /ACCESS_DENIED/,
+  );
+  const resumed = await dispatch(
+    "autopilot_resume",
+    { ...scope, task: task.id },
+    permissions,
+  );
+  assert.equal(resumed.state, "queued");
+});

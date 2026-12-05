@@ -459,3 +459,114 @@ test("distinct job IDs with the same exact-head name cannot admit a repair", asy
   await f.worker.tick();
   assert.equal(f.journal.state.tasks.length, 1);
 });
+
+test("async identity does not block worker admission or permit stale grants", async (t) => {
+  for (const revokeOn of [1, 2]) {
+    const f = fixture(t);
+    let reads = 0;
+    f.worker.identity = async () => {
+      await Promise.resolve();
+      reads += 1;
+      if (reads === revokeOn) f.worker.canStart = () => false;
+      return { head: HEAD, branch: "main" };
+    };
+    await f.worker.tick();
+    assert.equal(f.calls.length, revokeOn === 1 ? 0 : 2);
+    assert.equal(f.journal.state.tasks.length, 0);
+    assert.equal(f.worker.busy, false);
+  }
+});
+
+test("async identity preserves exact-head repair admission", async (t) => {
+  const f = fixture(t);
+  f.worker.identity = async () => ({ head: HEAD, branch: "main" });
+  await f.worker.tick();
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.journal.state.tasks.length, 1);
+});
+
+test("closing CI watch aborts its in-flight request and ignores late failure evidence", async (t) => {
+  const f = fixture(t);
+  const entered = Promise.withResolvers();
+  const responseReady = Promise.withResolvers();
+  let requestSignal;
+  let requests = 0;
+  const running = startGitHubCiWatchWorker({
+    projects: [f.project, { ...f.project, id: "other-project" }],
+    journal: f.journal,
+    licenseProvider: f.worker.licenseProvider,
+    identity: f.worker.identity,
+    now: f.worker.now,
+    fetchImpl: async (url, options) => {
+      requests += 1;
+      if (requests === 1) {
+        requestSignal = options.signal;
+        entered.resolve();
+        // Deliberately model a transport which delivers a response after
+        // cancellation: its evidence still must not create durable work.
+        await responseReady.promise;
+      }
+      return f.worker.fetchImpl(url, options);
+    },
+  });
+  await entered.promise;
+  const closing = running.close();
+  const abortedAtClose = requestSignal.aborted;
+  responseReady.resolve();
+  await closing;
+  assert.equal(abortedAtClose, true);
+  assert.equal(requests, 1, "shutdown must not poll another project or job");
+  assert.equal(f.journal.state.tasks.length, 0);
+  assert.equal(running.isIdle(), true);
+});
+
+test("closing CI watch cancels a pending local identity read before network work", async (t) => {
+  const f = fixture(t);
+  const entered = Promise.withResolvers();
+  const identityReady = Promise.withResolvers();
+  let identitySignal;
+  const running = startGitHubCiWatchWorker({
+    projects: [f.project],
+    journal: f.journal,
+    licenseProvider: f.worker.licenseProvider,
+    identity: async (_root, { signal } = {}) => {
+      identitySignal = signal;
+      entered.resolve();
+      await identityReady.promise;
+      return { head: HEAD, branch: "main" };
+    },
+    now: f.worker.now,
+    fetchImpl: f.worker.fetchImpl,
+  });
+  await entered.promise;
+  const closing = running.close();
+  const abortedAtClose = identitySignal?.aborted;
+  identityReady.resolve();
+  await closing;
+  assert.equal(abortedAtClose, true);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.journal.state.tasks.length, 0);
+  assert.equal(running.isIdle(), true);
+});
+
+test("CI watch rechecks admission before fetching job details", async (t) => {
+  for (const revoke of [
+    (worker) => {
+      worker.canStart = () => false;
+    },
+    (worker) => {
+      worker.licenseProvider = () => ({ features: ["read"] });
+    },
+  ]) {
+    const f = fixture(t);
+    const fetchBefore = f.worker.fetchImpl;
+    f.worker.fetchImpl = async (...args) => {
+      const response = await fetchBefore(...args);
+      revoke(f.worker);
+      return response;
+    };
+    await f.worker.tick();
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.journal.state.tasks.length, 0);
+  }
+});

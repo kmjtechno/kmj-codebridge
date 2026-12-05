@@ -10,6 +10,7 @@ import {
   codingRouteApproved,
   cloudCodingContextHasCredential,
   parseCodingTask,
+  startLocalFirstCodingWorker,
   validateCodingPatch,
 } from "../src/autopilot-coding-worker.js";
 import { WorktreeLanes } from "../src/worktree-lanes.js";
@@ -219,6 +220,84 @@ test("task parser requires configured recipe and full immutable SHA", () => {
     canQueueAutopilotGate("auto-code:feature:" + HEAD, ["write", "execute"]),
     true,
   );
+});
+
+test("Mission Control admits only explicit approved recipe and immutable SHA", () => {
+  const prefix = "mission:" + "a".repeat(12) + ":";
+  const recipes = { feature: {} };
+  const key = prefix + "code.feature." + HEAD;
+  assert.deepEqual(parseCodingTask(key, recipes), {
+    recipe: "feature",
+    expectedHead: HEAD,
+  });
+  for (const invalid of [
+    key + "\n",
+    prefix + "code.unknown." + HEAD,
+    prefix + "code.feature.main",
+    prefix + "native-adapter",
+    "mission:invalid:code.feature." + HEAD,
+    "auto-code:feature:" + HEAD + "\n",
+  ]) {
+    assert.equal(parseCodingTask(invalid, recipes), null);
+  }
+});
+
+test("mission dependency gates actual coding and keeps downstream blocked until review", async (t) => {
+  const f = fixture(t);
+  const codeKey = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "coding-dag",
+    objective: "Implement reviewed patch",
+    tasks: [
+      { key: "baseline", objective: "Verify baseline", dependsOn: [] },
+      {
+        key: codeKey,
+        objective: "Change existing value from 1 to 2",
+        dependsOn: ["baseline"],
+      },
+      {
+        key: "release",
+        objective: "Review and accept patch",
+        dependsOn: [codeKey],
+      },
+    ],
+    definitionOfDone: "Independent patch review",
+  });
+  const taskId = mission.tasks.find((task) => task.key === codeKey).taskId;
+  await f.worker.tick();
+  assert.equal(f.generated(), 0);
+  const baseline = f.journal.claim("repo", { holder: "fixture" });
+  assert.equal(baseline.id, mission.tasks[0].taskId);
+  f.journal.complete(baseline.id, "repo", {
+    state: "succeeded",
+    result: "Fixture baseline",
+    leaseToken: baseline.leaseToken,
+  });
+  await f.worker.tick();
+  assert.equal(f.generated(), 1);
+  assert.equal(f.starts.length, 1);
+  f.jobs.get("job-1").state = "succeeded";
+  f.jobs.get("job-1").exitCode = 0;
+  await f.worker.tick();
+  assert.equal(f.journal.get(taskId, "repo").state, "waiting");
+  assert.equal(
+    f.journal.get(taskId, "repo").lastReason,
+    "VERIFIED_PATCH_AWAITING_REVIEW",
+  );
+  assert.equal(f.journal.claim("repo"), null);
+  assert.equal(
+    f.journal.missionStatus(mission.id, "repo").tasks[2].state,
+    "queued",
+  );
+  const review = reviewRepairCandidate({
+    project: f.project,
+    journal: f.journal,
+    lanes: f.lanes,
+    taskId,
+  });
+  assert.equal(review.expectedHead, f.head);
+  assert.equal(review.publishStatus, "NOT_PUBLISHED");
 });
 
 test("coding worker applies a local patch only in a fresh exact-SHA lane and pauses for review after the approved gate", async (t) => {
@@ -730,6 +809,142 @@ test("failed verification gate leaves the candidate unpublishable", async (t) =>
   assert.equal(result.state, "waiting");
   assert.equal(result.lastReason, "LOCAL_CODE_VERIFY_FAILED_REVIEW_REQUIRED");
   assert.notEqual(result.lastReason, "VERIFIED_PATCH_AWAITING_REVIEW");
+  assert.equal(
+    fs.readFileSync(path.join(f.root, "src", "app.js"), "utf8"),
+    "export const value = 1;\n",
+  );
+});
+
+test("closed admission reaps coding verification without starting queued work", async (t) => {
+  const outcomes = [
+    ["succeeded", 0, "LOCAL_CODING_AUTHORIZATION_REVOKED_REVIEW_REQUIRED"],
+    ["failed", 1, "LOCAL_CODE_VERIFY_FAILED_REVIEW_REQUIRED"],
+    ["cancelled", null, "LOCAL_CODE_VERIFY_FAILED_REVIEW_REQUIRED"],
+    ["missing", null, "LOCAL_CODE_VERIFY_RESULT_UNAVAILABLE_REVIEW_REQUIRED"],
+  ];
+  for (const [state, exitCode, reason] of outcomes) {
+    const options = {};
+    const f = fixture(t, options);
+    const task = f.enqueue();
+    await f.worker.tick();
+    assert.equal(f.starts.length, 1, state);
+    f.project.autopilotCodingWorker.recipes.next = {
+      ...f.project.autopilotCodingWorker.recipes.feature,
+    };
+    const queued = f.enqueue("auto-code:next:" + f.head);
+    options.paused = true;
+
+    await f.worker.tick();
+    assert.equal(f.worker.isIdle(), false, state);
+    assert.equal(f.jobs.get("job-1").state, "running", state);
+    if (state === "missing") f.jobs.delete("job-1");
+    else Object.assign(f.jobs.get("job-1"), { state, exitCode });
+    await f.worker.tick();
+
+    const record = f.journal.get(task.id, "repo");
+    assert.equal(record.state, "waiting", state);
+    assert.equal(record.lastReason, reason, state);
+    assert.equal(f.worker.isIdle(), true, state);
+    assert.equal(f.journal.get(queued.id, "repo").state, "queued", state);
+    await f.worker.tick();
+    assert.equal(f.generated(), 1, state);
+    assert.equal(f.starts.length, 1, state);
+    assert.equal(f.lanes.status("repo", f.root).lanes.length, 1, state);
+  }
+});
+
+test("closed coding admission cannot overwrite a replacement task lease", async (t) => {
+  const options = {};
+  const f = fixture(t, options);
+  const task = f.enqueue();
+  await f.worker.tick();
+  options.paused = true;
+  const expiredAt = f.journal.now() + f.journal.leaseMs + 1;
+  f.journal.now = () => expiredAt;
+  const replacement = f.journal.claim("repo", { holder: "replacement-worker" });
+  assert.equal(replacement.id, task.id);
+  const before = structuredClone(f.journal.get(task.id, "repo"));
+  Object.assign(f.jobs.get("job-1"), { state: "succeeded", exitCode: 0 });
+
+  await f.worker.tick();
+
+  assert.deepEqual(f.journal.get(task.id, "repo"), before);
+  assert.equal(f.worker.isIdle(), true);
+  assert.equal(f.generated(), 1);
+  assert.equal(f.starts.length, 1);
+  assert.equal(f.lanes.status("repo", f.root).lanes.length, 1);
+});
+
+test("coding worker close during model readiness cannot claim or generate", async (t) => {
+  const entered = Promise.withResolvers();
+  const status = Promise.withResolvers();
+  const options = {
+    onStatus: entered.resolve,
+    statusResponse: status.promise,
+  };
+  const f = fixture(t, options);
+  const task = f.enqueue();
+  const background = startLocalFirstCodingWorker(f.worker);
+  t.after(async () => {
+    status.resolve();
+    await background.close();
+  });
+  await entered.promise;
+  let closed = false;
+  const closing = background.close().then(() => {
+    closed = true;
+  });
+  await new Promise(setImmediate);
+  assert.equal(closed, false, "close must await the in-flight status call");
+  status.resolve();
+  await closing;
+
+  assert.equal(f.journal.get(task.id, "repo").state, "queued");
+  assert.equal(f.generated(), 0);
+  assert.equal(f.starts.length, 0);
+  assert.equal(f.lanes.status("repo", f.root).lanes.length, 0);
+  assert.equal(background.isIdle(), true);
+});
+
+test("coding worker close during generation cannot apply a patch or start a gate", async (t) => {
+  const entered = Promise.withResolvers();
+  const generation = Promise.withResolvers();
+  const options = {
+    onGenerate: entered.resolve,
+    generated: generation.promise,
+  };
+  const f = fixture(t, options);
+  const task = f.enqueue();
+  const background = startLocalFirstCodingWorker(f.worker);
+  const output = { response: PATCH, truncated: false, hitTokenLimit: false };
+  t.after(async () => {
+    generation.resolve(output);
+    await background.close();
+  });
+  await entered.promise;
+  let closed = false;
+  const closing = background.close().then(() => {
+    closed = true;
+  });
+  await new Promise(setImmediate);
+  assert.equal(closed, false, "close must await the in-flight generation");
+  generation.resolve(output);
+  await closing;
+
+  const record = f.journal.get(task.id, "repo");
+  assert.equal(record.state, "waiting");
+  assert.equal(
+    record.lastReason,
+    "LOCAL_CODING_AUTHORIZATION_REVOKED_REVIEW_REQUIRED",
+  );
+  assert.equal(
+    record.checkpoint.next,
+    "LOCAL_CODE_GENERATION_MAY_HAVE_STARTED",
+  );
+  assert.equal(f.generated(), 1);
+  assert.equal(f.starts.length, 0);
+  assert.equal(f.lanes.status("repo", f.root).lanes.length, 0);
+  assert.equal(background.isIdle(), true);
   assert.equal(
     fs.readFileSync(path.join(f.root, "src", "app.js"), "utf8"),
     "export const value = 1;\n",

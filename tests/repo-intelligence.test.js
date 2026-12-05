@@ -7,7 +7,9 @@ import { ProjectFiles } from "../src/policy.js";
 import {
   extractLexicalSymbols,
   findIdentifierLocations,
+  GraphMetadataCache,
   languageForExtension,
+  prioritizeGraphContext,
   REPO_INTELLIGENCE_ADAPTER,
 } from "../src/repo-intelligence.js";
 
@@ -91,6 +93,204 @@ test("project repo intelligence fails closed on unsafe identifiers and caps resu
       () => files.repoIntelligence("../target", "both", 10, 10),
       /INVALID_REPO_INTELLIGENCE/,
     );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("targeted definition lookup reaches past the first hundred symbols", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-intel-target-"));
+  try {
+    const content =
+      Array.from({ length: 150 }, (_, i) => "function fn" + i + "() {}").join(
+        "\n",
+      ) + "\nfunction target() {}\ntarget();\n";
+    fs.writeFileSync(path.join(root, "a.js"), content);
+    const files = new ProjectFiles(root);
+    const result = files.repoIntelligence("target", "both", 10, 1);
+    assert.equal(result.resultCount, 1);
+    assert.equal(result.files[0].definitions[0].line, 151);
+    assert.equal(result.files[0].references.length, 0);
+    assert.equal(result.truncated, true);
+    const refs = files.repoIntelligence("target", "references", 10, 2);
+    assert.equal(refs.files[0].references[0].isDefinition, true);
+    assert.equal(refs.files[0].references[1].isDefinition, false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("repository graph contains only bounded policy-visible relative dependencies", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-intel-graph-"));
+  try {
+    fs.mkdirSync(path.join(root, "src"));
+    fs.mkdirSync(path.join(root, "node_modules"));
+    fs.writeFileSync(
+      path.join(root, "src", "api.js"),
+      [
+        'import { run } from "./worker.js";',
+        'import "./worker.js";',
+        'import "../.env";',
+        'import "../node_modules/ignored.js";',
+        'import "../../outside.js";',
+        "",
+      ].join("\n"),
+    );
+    fs.writeFileSync(
+      path.join(root, "src", "worker.js"),
+      "export function run() {}\n",
+    );
+    fs.writeFileSync(
+      path.join(root, "src", "native.cpp"),
+      '#include "native.hpp"\n',
+    );
+    fs.writeFileSync(
+      path.join(root, "src", "native.hpp"),
+      "class Native {};\n",
+    );
+    fs.writeFileSync(path.join(root, ".env"), "secret=test-value\n");
+    fs.writeFileSync(
+      path.join(root, "node_modules", "ignored.js"),
+      "export {};\n",
+    );
+    const result = new ProjectFiles(root).repoMap("", 20, 10);
+    assert.deepEqual(result.dependencyGraph.edges, [
+      { from: "src/api.js", to: "src/worker.js" },
+      { from: "src/native.cpp", to: "src/native.hpp" },
+    ]);
+    assert.equal(result.dependencyGraph.verifiedRuntimeCalls, false);
+    assert.ok(!JSON.stringify(result).includes("node_modules"));
+    assert.ok(!JSON.stringify(result).includes("test-value"));
+    assert.ok(!JSON.stringify(result).includes("outside.js"));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("context ranking keeps changed files first, then direct graph neighbors", () => {
+  const map = {
+    files: [
+      { path: "a.js", symbols: [{ name: "authenticate" }] },
+      { path: "unrelated.js", symbols: [] },
+      { path: "dependency.js", symbols: [] },
+      { path: "caller.js", symbols: [] },
+    ],
+    dependencyGraph: {
+      edges: [
+        { from: "a.js", to: "dependency.js" },
+        { from: "caller.js", to: "a.js" },
+      ],
+    },
+  };
+  assert.deepEqual(
+    prioritizeGraphContext(map, ["changed.js"], "authenticate"),
+    ["changed.js", "a.js", "dependency.js", "caller.js", "unrelated.js"],
+  );
+  assert.deepEqual(prioritizeGraphContext(map, [], ""), [
+    "a.js",
+    "unrelated.js",
+    "dependency.js",
+    "caller.js",
+  ]);
+});
+
+test("warm graph metadata is isolated and cannot survive changed or denied files", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-graph-cache-"));
+  try {
+    const src = path.join(root, "a.js");
+    const target = path.join(root, "b.js");
+    fs.writeFileSync(src, 'import "./b.js";\nfunction oldName() {}\n');
+    fs.writeFileSync(target, "function target() {}\n");
+    const files = new ProjectFiles(root);
+    const first = files.repoMap();
+    assert.equal(first.dependencyGraph.edges.length, 1);
+    assert.deepEqual(files.repoMap(), first);
+    first.files[0].symbols.length = 0;
+    assert.ok(files.repoMap().files[0].symbols.length > 0);
+    fs.writeFileSync(src, "function newName() {}\n");
+    const changed = files.repoMap();
+    assert.equal(changed.dependencyGraph.edges.length, 0);
+    assert.ok(JSON.stringify(changed).includes("newName"));
+    assert.ok(!JSON.stringify(changed).includes("oldName"));
+    fs.renameSync(src, path.join(root, ".env"));
+    const denied = files.repoMap();
+    assert.ok(!JSON.stringify(denied).includes("newName"));
+    fs.unlinkSync(target);
+    assert.equal(files.repoMap().files.length, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("metadata cache is bounded, content-keyed and returns independent copies", () => {
+  const cache = new GraphMetadataCache();
+  const other = new GraphMetadataCache();
+  const first = {
+    sha256: "a".repeat(64),
+    content: "function first() {}\n",
+  };
+  const result = cache.summarize(first, "javascript", 12);
+  result.symbols[0].name = "mutated";
+  assert.equal(
+    cache.summarize(first, "javascript", 12).symbols[0].name,
+    "first",
+  );
+  assert.equal(cache.status().hits, 1);
+  other.summarize(first, "javascript", 12);
+  assert.equal(other.status().hits, 0);
+  cache.summarize(first, "javascript", 1);
+  assert.equal(cache.status().misses, 2);
+  for (let i = 0; i < 1100; i++) {
+    cache.summarize(
+      {
+        sha256: i.toString(16).padStart(64, "0"),
+        content: "function fn" + i + "() {}",
+      },
+      "javascript",
+      12,
+    );
+  }
+  assert.ok(cache.status().entries <= 1000);
+  assert.ok(cache.status().metadataBytes <= 2 * 1024 * 1024);
+});
+
+test("graph map includes unique extensionless dependencies beyond initial rank", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-graph-rank-"));
+  try {
+    fs.writeFileSync(
+      path.join(root, "api.ts"),
+      'import { work } from "./z-worker";\nfunction api() {}\n',
+    );
+    fs.writeFileSync(path.join(root, "aaa.ts"), "function unrelated() {}\n");
+    fs.writeFileSync(path.join(root, "z-worker.ts"), "function work() {}\n");
+    const files = new ProjectFiles(root);
+    const result = files.repoMap("api", 2, 8);
+    assert.deepEqual(
+      result.files.map((file) => file.path),
+      ["api.ts", "z-worker.ts"],
+    );
+    assert.deepEqual(result.dependencyGraph.edges, [
+      { from: "api.ts", to: "z-worker.ts" },
+    ]);
+    // The competing candidate is outside the returned two-file map.
+    // Ambiguity must still suppress the edge, rather than guess.
+    fs.writeFileSync(path.join(root, "z-worker.js"), "function work() {}\n");
+    const ambiguous = files.repoMap("api", 2, 8);
+    assert.deepEqual(ambiguous.dependencyGraph.edges, []);
+    assert.deepEqual(
+      ambiguous.files.map((file) => file.path),
+      ["api.ts", "aaa.ts"],
+    );
+    fs.unlinkSync(path.join(root, "z-worker.js"));
+    fs.unlinkSync(path.join(root, "z-worker.ts"));
+    fs.mkdirSync(path.join(root, "z-worker"));
+    fs.writeFileSync(
+      path.join(root, "z-worker", "index.ts"),
+      "function work() {}\n",
+    );
+    assert.deepEqual(files.repoMap("api", 2, 8).dependencyGraph.edges, [
+      { from: "api.ts", to: "z-worker/index.ts" },
+    ]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -630,12 +630,9 @@ export async function startAgent(
       stopped = true;
       activity.close();
       controller.abort();
-      await loop;
-      await gateWorker.close();
-      await workspaceJobWorker.close();
-      await localDraftWorker.close();
-      await repairWorker.close();
-      await ciWatchWorker.close();
+      // Stop every worker's admission immediately, including coding, and wait
+      // for all in-flight loops before closing shared jobs or releasing custody.
+      await Promise.all([loop, ...workers.map((worker) => worker.close())]);
       continuationBridge.close();
       await runner.close();
       releaseAgentLock(agentLock);

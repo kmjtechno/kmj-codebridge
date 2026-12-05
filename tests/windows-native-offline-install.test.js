@@ -51,7 +51,25 @@ test(
       publishedAt: "2026-11-29T00:00:00.000Z",
       keyId: "kmj-release-2026",
     };
-    const npm = process.env.npm_execpath;
+    // This test is run by both npm test and the direct node --test CI
+    // annotations pass. Direct Node intentionally has no npm_execpath.
+    // Resolve only existing local npm CLI files next to the pinned runtime;
+    // never invoke cmd.exe, PATH search, a remote source, or a package install.
+    const nodeDirectory = path.dirname(process.execPath);
+    const candidates = [
+      process.env.npm_execpath,
+      path.resolve(nodeDirectory, "node_modules/npm/bin/npm-cli.js"),
+      path.resolve(nodeDirectory, "../lib/node_modules/npm/bin/npm-cli.js"),
+    ];
+    const npm = candidates.find((candidate) => {
+      if (!candidate || !path.isAbsolute(candidate)) return false;
+      try {
+        const info = fs.lstatSync(candidate);
+        return info.isFile() && !info.isSymbolicLink();
+      } catch {
+        return false;
+      }
+    });
     assert.ok(npm, "CI npm executable is required");
     const located = spawnSync(
       process.execPath,

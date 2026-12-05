@@ -1,5 +1,6 @@
 import { gitChildEnvironment } from "./git-child-env.js";
 import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { readJsonLimited } from "./http.js";
 
 // Opt-in consumer for the Main Platform workspace tool queue (contract v1).
@@ -76,15 +77,12 @@ export class WorkspaceJobWorker {
     fetchImpl = fetch,
     now = Date.now,
     sleep = (ms, signal) =>
-      new Promise((resolve) => {
-        const timer = setTimeout(resolve, ms);
-        signal?.addEventListener("abort", () => {
-          clearTimeout(timer);
-          resolve();
-        });
+      delay(ms, undefined, { signal }).catch((error) => {
+        if (error?.name !== "AbortError") throw error;
       }),
     facts = gitFacts,
     signal,
+    canStart = () => true,
     onStatus = () => {},
     pollMs = 2000,
     heartbeatMs = 15000,
@@ -112,12 +110,31 @@ export class WorkspaceJobWorker {
     this.sleep = sleep;
     this.facts = facts;
     this.signal = signal;
+    this.canStart = canStart;
     this.onStatus = onStatus;
     this.pollMs = pollMs;
     this.heartbeatMs = heartbeatMs;
     this.nextAt = 0;
     this.failures = 0;
     this.active = null;
+    this.busy = false;
+  }
+
+  canAdmit() {
+    try {
+      return !this.signal?.aborted && this.canStart() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  refuseAdmission(job) {
+    return this.report(job, {
+      kind: "failed",
+      detail: "UPDATE_MAINTENANCE",
+      summary:
+        "Refused on the device: new workspace work is paused for maintenance.",
+    });
   }
 
   backoff(code, baseMs) {
@@ -235,15 +252,31 @@ export class WorkspaceJobWorker {
   }
 
   async tick() {
-    if (this.projects.length === 0 || this.active || this.signal?.aborted)
+    if (
+      this.projects.length === 0 ||
+      this.busy ||
+      this.active ||
+      !this.canAdmit()
+    )
       return;
     if (this.now() < this.nextAt) return;
+    this.busy = true;
+    try {
+      await this.claimAndExecute();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async claimAndExecute() {
+    if (!this.canAdmit()) return;
     let result;
     try {
       result = await this.request("/api/codebridge/v1/jobs/claim", {});
     } catch {
       return this.backoff("WORKSPACE_JOBS_NETWORK", 5000);
     }
+    if (this.signal?.aborted) return;
     if (result.status === 503)
       return this.backoff("WORKSPACE_JOBS_DISABLED_BY_SERVER", 60_000);
     if (result.status === 401 || result.status === 403)
@@ -274,27 +307,37 @@ export class WorkspaceJobWorker {
     }
   }
 
-  async execute(job) {
-    let claims;
+  hasLicensedFeature(feature) {
     try {
-      claims = this.licenseProvider();
+      const claims = this.licenseProvider();
+      return (
+        Array.isArray(claims?.features) && claims.features.includes(feature)
+      );
     } catch {
-      claims = null;
+      return false;
     }
+  }
+
+  async execute(job) {
+    // A claim can arrive after admission closes. Refuse it through its existing
+    // bounded lease/report path without collecting facts or starting a command.
+    if (!this.canAdmit()) return this.refuseAdmission(job);
     const feature = job.tool === "quality_gate" ? "execute" : "read";
     // Revalidated on EVERY claim: license state and the local grant for this tool.
-    if (
-      !claims ||
-      !Array.isArray(claims.features) ||
-      !claims.features.includes(feature)
-    )
-      return void (await this.report(job, {
+    const refuseLicense = () =>
+      this.report(job, {
         kind: "failed",
         detail: "LICENSE_NOT_ACTIVE",
         summary: "Refused on the device: the local license is not active.",
-      }));
+      });
+    if (!this.hasLicensedFeature(feature)) return void (await refuseLicense());
     const started = await this.report(job, { kind: "started" });
+    if (this.signal?.aborted) return;
     if (!started.ok) return this.onStatus("START_NOT_ACCEPTED");
+    // The server acknowledgment can wait on retries. Recheck local authority
+    // immediately before collecting facts or launching an approved command.
+    if (!this.canAdmit()) return this.refuseAdmission(job);
+    if (!this.hasLicensedFeature(feature)) return void (await refuseLicense());
     try {
       if (job.tool === "quality_gate") return await this.runGate(job);
       return await this.runFacts(job);
@@ -308,6 +351,7 @@ export class WorkspaceJobWorker {
   }
 
   async runFacts(job) {
+    if (!this.canAdmit()) return this.refuseAdmission(job);
     const facts = this.facts(job.project.root);
     const summary =
       job.tool === "git_status"
@@ -322,6 +366,7 @@ export class WorkspaceJobWorker {
   }
 
   async runGate(job) {
+    if (!this.canAdmit()) return this.refuseAdmission(job);
     const root = job.project.root;
     const gate = job.project.gates[job.gate];
     let before = null;
@@ -335,6 +380,10 @@ export class WorkspaceJobWorker {
             "Refused on the device: the checkout has uncommitted changes and this project requires a clean checkout for remote gate runs.",
         }));
     }
+    // A maintenance marker can appear during the synchronous Git inspection.
+    // Once a gate is accepted, keep tracking it through result delivery; drain
+    // must wait for existing work instead of cancelling it as new work.
+    if (!this.canAdmit()) return this.refuseAdmission(job);
     const queued = this.runner.run({
       project: job.project.id,
       gate: job.gate,
@@ -405,6 +454,10 @@ export function startWorkspaceJobWorker(options, { intervalMs = 10_000 } = {}) {
   const worker = new WorkspaceJobWorker({
     ...options,
     signal: controller.signal,
+    canStart: () =>
+      !controller.signal.aborted &&
+      (options.canStart === undefined || options.canStart() === true) &&
+      (!options.activity || options.activity.canStart() === true),
   });
   const loop = (async () => {
     while (!controller.signal.aborted) {
@@ -419,7 +472,7 @@ export function startWorkspaceJobWorker(options, { intervalMs = 10_000 } = {}) {
   })();
   return {
     enabledProjects: enabled.map((p) => p.id),
-    isIdle: () => worker.active === null,
+    isIdle: () => !worker.busy,
     close: async () => {
       controller.abort();
       await loop;

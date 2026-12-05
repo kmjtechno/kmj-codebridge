@@ -13,6 +13,7 @@ import {
 } from "./windows-update-lock.js";
 import { readWindowsUpdateJournalFile } from "./windows-update-journal-storage.js";
 import { stageWindowsNativePairUnderLock } from "./windows-native-pair-stage.js";
+import { nativePairHealthMatches } from "./windows-update-recovery.js";
 import {
   flushWindowsJournalSnapshot,
   inspectWindowsNativeWorkspace,
@@ -175,7 +176,8 @@ async function prepareJournalBoundStage(
       health.device !== row.device ||
       health.project !== row.project ||
       health.revision !== row.active.revision ||
-      health.sequence !== row.active.sequence
+      health.sequence !== row.active.sequence ||
+      !nativePairHealthMatches(health, row.active)
     )
       throw new Error("WINDOWS_UPDATE_JOURNAL_HEALTH_MISMATCH");
     const unchanged = () => {
@@ -232,6 +234,7 @@ async function prepareJournalBoundStage(
     unchanged();
     let nativeStage = {};
     let pairStage = {};
+    let nativeRuntimeCandidateName;
     if (native && plan.state === "NEW_SIGNED_RELEASE_CANDIDATE") {
       const candidateName = path.basename(staged.stage ?? "");
       if (
@@ -248,6 +251,7 @@ async function prepareJournalBoundStage(
       )
         throw new Error("WINDOWS_NATIVE_STAGE_CONTENT_UNVERIFIED");
       nativeStage = inspectWindowsNativeCandidate(privateRoot, candidateName);
+      if (nativePair) nativeRuntimeCandidateName = candidateName;
       if (nativePair) {
         const pair = await prepareWindowsNativeSignedPair(
           options,
@@ -271,6 +275,7 @@ async function prepareJournalBoundStage(
       ...staged,
       ...nativeStage,
       ...pairStage,
+      ...(nativeRuntimeCandidateName ? { nativeRuntimeCandidateName } : {}),
       journalSnapshotSha256: before.sha256,
       journalScopeMatched: true,
       journalDurabilityVerified: false,

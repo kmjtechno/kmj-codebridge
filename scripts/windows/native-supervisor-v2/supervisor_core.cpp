@@ -36,6 +36,12 @@ State UpdateLoop::state() const {
   return state_;
 }
 
+StartupResult UpdateLoop::startup_result() const {
+  std::lock_guard lock(mutex_);
+  if (stopping_ || faulted_) return StartupResult::failed;
+  return first_transaction_result_;
+}
+
 void UpdateLoop::run() {
   std::unique_lock lock(mutex_);
   if (running_ || state_ == State::stopped)
@@ -66,6 +72,11 @@ void UpdateLoop::run() {
     }
 
     lock.lock();
+    if (first_transaction_result_ == StartupResult::pending) {
+      first_transaction_result_ =
+          result == Outcome::current || result == Outcome::activated
+              ? StartupResult::accepted : StartupResult::failed;
+    }
     if (result != Outcome::current && result != Outcome::activated &&
         result != Outcome::deferred) {
       faulted_ = true;

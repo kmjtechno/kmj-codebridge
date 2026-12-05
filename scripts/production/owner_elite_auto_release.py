@@ -7,8 +7,9 @@ the root-owned trust file + pinned owner SPKI) and already merged to protected
 main through an owner-approved PR. The signature plus that approval are the
 release approval; this replaces the manual --manifest-sha256 root block.
 
-Per tick, at most one release is processed, always the LOWEST sequence above the
-live gateway sequence (releases are applied one at a time, never skipped):
+Per tick, at most one release is processed: the LOWEST eligible sequence above
+the verified live gateway. Failed/uncertain attempted revisions stay quarantined;
+a later independently signed revision can proceed from a healthy live baseline:
   publish -> feed -> cutover   (all delegated to the hash-pinned owner_elite_release.py)
 
 Safety rails:
@@ -21,8 +22,10 @@ Safety rails:
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import pathlib
+import re
 import socket
 import stat
 import sys
@@ -31,16 +34,18 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 RELEASE_FILE = "owner_elite_release.py"
-RELEASE_SHA256 = "4e82dadcc9ecb25a3cbf22f748d072735c49e381e876ce4d8e01a548c8e25c06"
+RELEASE_SHA256 = "33bcac569e0a39e13f04949fe1d0f9991c8022e07c939e9478427ac14e189136"
 STATE_DIR = pathlib.Path("/var/lib/kmj-codebridge-release")
 STATE = STATE_DIR / "auto-release-state.json"
 DISABLED = pathlib.Path("/etc/kmj-codebridge-release/auto-release.disabled")
+ARTIFACT_V3_POLICY = pathlib.Path("/etc/kmj-codebridge-release/artifact-v3-policy.json")
 RUN_DIR = pathlib.Path("/run/kmj-codebridge-release")
 API = ("https://api.github.com/repos/kmjtechno/kmj-codebridge/contents/"
        "releases/stable?ref=main")
 COOLDOWN_SECONDS = 1800
 MAX_STATE_BYTES = 32768
 MAX_LISTING = 400
+REV_RE = re.compile(r"^[a-f0-9]{40}$")
 
 
 class Blocked(Exception):
@@ -95,13 +100,15 @@ def clean_state(raw):
     need(isinstance(seen, dict) and isinstance(attempted, dict)
          and len(seen) <= 1000 and len(attempted) <= 1000, "STATE_INVALID")
     for rev, seq in seen.items():
-        need(isinstance(rev, str) and len(rev) == 40 and type(seq) is int and seq >= 1,
+        need(isinstance(rev, str) and REV_RE.fullmatch(rev)
+             and type(seq) is int and 1 <= seq <= 99999,
              "STATE_INVALID")
     for rev, when in attempted.items():
-        need(isinstance(rev, str) and len(rev) == 40 and isinstance(when, (int, float)),
+        need(isinstance(rev, str) and REV_RE.fullmatch(rev)
+             and type(when) in (int, float) and math.isfinite(when) and when >= 0,
              "STATE_INVALID")
     last = raw.get("lastCutoverAt", 0)
-    need(isinstance(last, (int, float)), "STATE_INVALID")
+    need(type(last) in (int, float) and math.isfinite(last) and last >= 0, "STATE_INVALID")
     return {"seen": dict(seen), "attempted": dict(attempted), "lastCutoverAt": last}
 
 
@@ -109,7 +116,7 @@ def process(r, key, names, now, state, tmp, persist=None):
     """One tick. Returns (outcome, state); raises Blocked for hard failures.
 
     `r` is the pinned owner_elite_release module (or a stand-in in tests)."""
-    live_sequence = r.newest_conf(os.listdir(r.DIR))[0]
+    live_sequence = r.verified_live_release()["sequence"]
     known = dict(state["seen"])
     for rev in names:
         if rev in known:
@@ -119,7 +126,11 @@ def process(r, key, names, now, state, tmp, persist=None):
             known[rev] = r.parse_manifest(raw, rev)["sequence"]
         except r.Blocked:
             continue
-    state = {**state, "seen": known}
+    # Completed older releases cannot be retried once a newer healthy runtime
+    # is proved. Retain every failed/uncertain attempt still ahead of it.
+    attempted = {rev: when for rev, when in state["attempted"].items()
+                 if known.get(rev, live_sequence + 1) > live_sequence}
+    state = {**state, "seen": known, "attempted": attempted}
     rev = pick_next(known, live_sequence, state)
     if rev is None:
         return "NOTHING_TO_DO", state
@@ -136,19 +147,32 @@ def process(r, key, names, now, state, tmp, persist=None):
     r.step_feed(args)
     if not cooldown_ok(state, now):
         return "COOLDOWN_CUTOVER_DEFERRED", state
-    attempted = dict(state["attempted"])
-    attempted[rev] = now
-    state = {**state, "attempted": attempted}
-    if persist:
-        persist(state)  # recorded BEFORE the restart: a crash never auto-retries
+    attempt_recorded = False
+
+    def before_mutation():
+        nonlocal state, attempt_recorded
+        attempted[rev] = now
+        state = {**state, "attempted": dict(attempted)}
+        if persist:
+            persist(state)
+        attempt_recorded = True
+
     r.UPDATER_WAIT_SECONDS = 0
-    r.step_cutover(args, tmp)
-    after = r.newest_conf(os.listdir(r.DIR))[0]
-    if after == release["sequence"]:
-        return "CUTOVER_DONE", {**state, "lastCutoverAt": now}
+    try:
+        # The pinned adapter invokes this fence under its cutover lock, after
+        # preflight and immediately before its first drop-in write. Waiting
+        # for an updater or a preflight outage never becomes a sticky attempt.
+        r.step_cutover(args, tmp, before_mutation=before_mutation)
+        after = r.verified_live_release()
+        if after["sequence"] == release["sequence"] and after["revision"] == rev:
+            return "CUTOVER_DONE", {**state, "lastCutoverAt": now}
+        if attempt_recorded:
+            raise r.Blocked("CUTOVER_OUTCOME_UNVERIFIED")
+    except r.Blocked as error:
+        error.auto_release_attempted = attempt_recorded
+        raise
     # Runtime not installed by the signed updater yet: retry on the next tick.
-    attempted.pop(rev, None)
-    return "WAITING_FOR_UPDATER", {**state, "attempted": attempted}
+    return "WAITING_FOR_UPDATER", state
 
 
 # ------------------------------------------------------------------ real host
@@ -182,17 +206,43 @@ def load_state(strict=True, path=STATE):
 
 
 def save_state(state, path=STATE):
-    path.parent.mkdir(mode=0o700, exist_ok=True)
-    need(not path.parent.is_symlink(), "STATE_DIR_UNTRUSTED")
-    data = json.dumps(clean_state(state), sort_keys=True).encode()
-    temp = path.with_name(path.name + ".tmp")
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    data = json.dumps(clean_state(state), sort_keys=True, allow_nan=False).encode()
+    need(len(data) <= MAX_STATE_BYTES, "STATE_TOO_LARGE")
     try:
-        os.write(fd, data)
-        os.fsync(fd)
+        path.parent.mkdir(mode=0o700)
+        created = True
+    except FileExistsError:
+        created = False
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    temp = None
+    try:
+        info = os.fstat(directory)
+        need(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+             and (info.st_mode & 0o022) == 0, "STATE_DIR_UNTRUSTED")
+        if created:
+            parent = os.open(path.parent.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(parent)
+            finally:
+                os.close(parent)
+        fd, temp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb", closefd=False) as out:
+                out.write(data)
+                out.flush()
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temp, path)
+        temp = None
+        # The attempt fence must survive a power loss as well as a process
+        # restart. Sync the directory entry before any cutover may begin.
+        os.fsync(directory)
     finally:
-        os.close(fd)
-    os.replace(temp, path)
+        if temp is not None:
+            os.unlink(temp)
+        os.close(directory)
 
 
 def run():
@@ -200,6 +250,12 @@ def run():
          and socket.gethostname().split(".")[0].lower() == "kmj-elite", "WRONG_ROOT_OR_HOST")
     if kill_switch_active():
         print("AUTO_RELEASE=DISABLED_BY_OWNER")
+        return 0
+    # Any V3 enrollment marker hands off authority, including malformed files
+    # or dangling links. Presence never proves V3 approval; it only prevents
+    # the legacy publisher/feed timer racing an enrolled V3 transaction.
+    if os.path.lexists(ARTIFACT_V3_POLICY):
+        print("AUTO_RELEASE=DEFERRED_TO_ARTIFACT_V3")
         return 0
     r = load_release()
     key = r.trust_key()
@@ -214,7 +270,9 @@ def run():
         except r.Blocked as error:
             # Hard failure after the cutover was attempted stays recorded: no auto retry.
             reason = error.args[0] if error.args else "UNCLASSIFIED"
-            print("AUTO_RELEASE=BLOCKED_NO_AUTO_RETRY")
+            print("AUTO_RELEASE=" + ("BLOCKED_NO_AUTO_RETRY"
+                  if getattr(error, "auto_release_attempted", False)
+                  else "BLOCKED_BEFORE_CUTOVER"))
             print("REASON=" + str(reason))
             return 2
         save_state(state)

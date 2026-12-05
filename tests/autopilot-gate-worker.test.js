@@ -504,3 +504,198 @@ test("maintenance still allows an already-running gate to finalize its task", (t
   assert.equal(f.worker.active.size, 0);
   assert.equal(f.count(), 1);
 });
+
+function reassignGate(f, task) {
+  const previous = f.worker.active.get("repo");
+  f.journal.wait(task.id, "repo", "OWNER_REASSIGNED", previous.leaseToken);
+  f.journal.resume(task.id, "repo");
+  const next = f.journal.claim("repo", { holder: "another-worker" });
+  assert.notEqual(next.leaseToken, previous.leaseToken);
+  return next;
+}
+
+for (const outcome of ["succeeded", "failed"]) {
+  test(`terminal ${outcome} gate releases tracking without changing a reassigned lease`, (t) => {
+    const f = fixture(t);
+    f.p.autopilotRepairWorker = {
+      enabled: true,
+      recipes: { format: { triggerGate: "fast" } },
+    };
+    const task = f.enqueue();
+    f.worker.tick();
+    reassignGate(f, task);
+    const before = JSON.stringify(f.journal.state);
+    f.jobs.get("job-1").state = outcome;
+    f.jobs.get("job-1").exitCode = outcome === "succeeded" ? 0 : 1;
+    f.worker.canStart = () => false;
+    assert.doesNotThrow(() => f.worker.tick());
+    assert.equal(f.worker.active.size, 0);
+    assert.equal(JSON.stringify(f.journal.state), before);
+    assert.equal(f.count(), 1);
+    assert.equal(
+      f.journal.state.tasks.length,
+      1,
+      "lost lease cannot enqueue a repair",
+    );
+  });
+}
+
+test("a completed gate cannot finish a task the owner already paused", (t) => {
+  const f = fixture(t);
+  const task = f.enqueue();
+  f.worker.tick();
+  const active = f.worker.active.get("repo");
+  f.journal.wait(task.id, "repo", "OWNER_PAUSED", active.leaseToken);
+  const before = JSON.stringify(f.journal.state);
+  f.jobs.get("job-1").state = "succeeded";
+  f.jobs.get("job-1").exitCode = 0;
+  f.worker.canStart = () => false;
+  assert.doesNotThrow(() => f.worker.tick());
+  assert.equal(f.worker.active.size, 0);
+  assert.equal(JSON.stringify(f.journal.state), before);
+});
+
+test("running gate survives lease reassignment without renewing the new owner's lease", (t) => {
+  const f = fixture(t);
+  const task = f.enqueue();
+  f.worker.tick();
+  const active = { ...f.worker.active.get("repo") };
+  reassignGate(f, task);
+  f.journal.get(task.id, "repo").lease.expiresAt = new Date(
+    Date.now() + 60_000,
+  ).toISOString();
+  const before = JSON.stringify(f.journal.state);
+  f.worker.canStart = () => false;
+  assert.doesNotThrow(() => f.worker.tick());
+  assert.deepEqual(
+    f.worker.active.get("repo"),
+    active,
+    "actual running command must remain tracked",
+  );
+  assert.equal(JSON.stringify(f.journal.state), before);
+  assert.equal(f.count(), 1);
+  f.jobs.get("job-1").state = "interrupted";
+  assert.doesNotThrow(() => f.worker.tick());
+  assert.equal(f.worker.active.size, 0);
+  assert.equal(JSON.stringify(f.journal.state), before);
+});
+
+test("expired gate lease neither renews nor discards a still-running job", (t) => {
+  const f = fixture(t);
+  const task = f.enqueue();
+  f.worker.tick();
+  f.journal.get(task.id, "repo").lease.expiresAt = new Date(
+    Date.now() - 1,
+  ).toISOString();
+  const before = JSON.stringify(f.journal.state);
+  f.worker.canStart = () => false;
+  assert.doesNotThrow(() => f.worker.tick());
+  assert.equal(f.worker.active.size, 1);
+  assert.equal(JSON.stringify(f.journal.state), before);
+  assert.equal(f.count(), 1);
+});
+
+test("runner acceptance stays tracked when the dispatch checkpoint fails", (t) => {
+  const f = fixture(t);
+  const task = f.enqueue();
+  const checkpoint = f.journal.checkpoint.bind(f.journal);
+  f.journal.checkpoint = (id, project, entry) => {
+    if (entry.summary === "APPROVED_GATE_DISPATCHED")
+      throw new Error("JOURNAL_PERSIST_FAILED");
+    return checkpoint(id, project, entry);
+  };
+  assert.doesNotThrow(() => f.worker.tick());
+  assert.equal(f.count(), 1);
+  assert.equal(f.worker.active.get("repo")?.jobId, "job-1");
+  assert.equal(f.journal.get(task.id, "repo").state, "running");
+  f.worker.canStart = () => false;
+  f.worker.tick();
+  assert.equal(f.worker.active.size, 1);
+  assert.equal(f.count(), 1, "accepted gate must not be submitted twice");
+  f.journal.checkpoint = checkpoint;
+  f.jobs.get("job-1").state = "succeeded";
+  f.jobs.get("job-1").exitCode = 0;
+  f.worker.tick();
+  assert.equal(f.worker.active.size, 0);
+  assert.equal(f.journal.get(task.id, "repo").state, "succeeded");
+});
+
+for (const outcome of ["succeeded", "failed"]) {
+  test(`terminal ${outcome} persistence failure cannot keep a drained gate active`, (t) => {
+    const f = fixture(t);
+    const task = f.enqueue();
+    f.worker.tick();
+    const durableBefore = fs.readFileSync(f.journal.file, "utf8");
+    const persist = f.journal.persist.bind(f.journal);
+    f.journal.persist = () => {
+      throw new Error("JOURNAL_STORAGE_UNAVAILABLE");
+    };
+    f.jobs.get("job-1").state = outcome;
+    f.jobs.get("job-1").exitCode = outcome === "succeeded" ? 0 : 1;
+    f.worker.canStart = () => false;
+    assert.doesNotThrow(() => f.worker.tick());
+    assert.equal(f.worker.active.size, 0);
+    assert.equal(f.count(), 1);
+    assert.equal(fs.readFileSync(f.journal.file, "utf8"), durableBefore);
+    f.journal.persist = persist;
+    f.worker.tick();
+    assert.equal(
+      f.count(),
+      1,
+      "drained worker must not replay the failed journal transition",
+    );
+    assert.equal(
+      f.journal.get(task.id, "repo").state,
+      outcome === "succeeded" ? "succeeded" : "waiting",
+    );
+  });
+}
+
+test("missing gate receipt cannot attempt to pause a reassigned task", (t) => {
+  const f = fixture(t);
+  const task = f.enqueue();
+  f.worker.tick();
+  reassignGate(f, task);
+  f.jobs.delete("job-1");
+  const before = JSON.stringify(f.journal.state);
+  const wait = f.journal.wait.bind(f.journal);
+  let attempts = 0;
+  f.journal.wait = (...args) => {
+    attempts++;
+    return wait(...args);
+  };
+  f.worker.canStart = () => false;
+  assert.doesNotThrow(() => f.worker.tick());
+  assert.equal(attempts, 0);
+  assert.equal(f.worker.active.size, 0);
+  assert.equal(JSON.stringify(f.journal.state), before);
+});
+
+test("one terminal journal failure cannot prevent another project from draining", (t) => {
+  const f = fixture(t);
+  const first = f.enqueue();
+  f.worker.projects.push({ ...f.p, id: "second" });
+  const second = f.journal.enqueue({
+    project: "second",
+    key: `auto-gate:fast:${f.head}`,
+    objective: "Separate approved gate",
+    priority: 1,
+  });
+  f.worker.tick();
+  assert.equal(f.count(), 2);
+  const complete = f.journal.complete.bind(f.journal);
+  f.journal.complete = (id, project, value) => {
+    if (id === first.id) throw new Error("FIRST_PROJECT_JOURNAL_UNAVAILABLE");
+    return complete(id, project, value);
+  };
+  for (const job of f.jobs.values()) {
+    job.state = "succeeded";
+    job.exitCode = 0;
+  }
+  f.worker.canStart = () => false;
+  assert.doesNotThrow(() => f.worker.tick());
+  assert.equal(f.worker.active.size, 0);
+  assert.equal(f.journal.get(first.id, "repo").state, "running");
+  assert.equal(f.journal.get(second.id, "second").state, "succeeded");
+  assert.equal(f.count(), 2);
+});

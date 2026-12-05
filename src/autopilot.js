@@ -17,6 +17,7 @@ const HOLDER = /^[A-Za-z0-9._:@\/# -]{1,96}$/;
 export const DEFAULT_LEASE_MS = 30 * 60 * 1000;
 const MIN_LEASE_MS = 60 * 1000;
 const MAX_LEASE_MS = 24 * 60 * 60 * 1000;
+const MAX_MISSION_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 
 function cleanText(value, max) {
   if (typeof value !== "string") fail("INVALID_AUTOPILOT_TEXT");
@@ -25,6 +26,68 @@ function cleanText(value, max) {
 
 function fingerprint(value) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function missionTaskId(mission, key) {
+  return Object.hasOwn(mission.taskIds, key) ? mission.taskIds[key] : null;
+}
+
+function validTerminalTaskSnapshot(snapshot, mission) {
+  if (
+    !snapshot ||
+    typeof snapshot !== "object" ||
+    Array.isArray(snapshot) ||
+    Object.keys(snapshot).length !== 4 ||
+    !Object.keys(snapshot).every((key) =>
+      ["id", "state", "result", "checkpoint"].includes(key),
+    ) ||
+    typeof snapshot.id !== "string" ||
+    snapshot.id.length < 1 ||
+    snapshot.id.length > 128 ||
+    !mission.taskSpecs.some(
+      (spec) =>
+        typeof spec?.key === "string" &&
+        missionTaskId(mission, spec.key) === snapshot.id,
+    ) ||
+    !TERMINAL.has(snapshot.state) ||
+    typeof snapshot.result !== "string" ||
+    snapshot.result.length > 8192
+  )
+    return false;
+  const checkpoint = snapshot.checkpoint;
+  if (checkpoint === null) return true;
+  if (
+    !checkpoint ||
+    typeof checkpoint !== "object" ||
+    Array.isArray(checkpoint) ||
+    !Object.keys(checkpoint).every((key) =>
+      ["summary", "next", "at", "modelUsage"].includes(key),
+    ) ||
+    typeof checkpoint.summary !== "string" ||
+    checkpoint.summary.length > 8192 ||
+    typeof checkpoint.next !== "string" ||
+    checkpoint.next.length > 8192 ||
+    typeof checkpoint.at !== "string" ||
+    checkpoint.at.length > 64 ||
+    !Number.isFinite(Date.parse(checkpoint.at))
+  )
+    return false;
+  try {
+    normalizeModelReceipt(checkpoint.modelUsage);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function terminalSnapshotBytes(missions) {
+  let bytes = 0;
+  for (const mission of missions) {
+    if (mission.terminalTaskSnapshots === undefined) continue;
+    bytes += Buffer.byteLength(JSON.stringify(mission.terminalTaskSnapshots));
+    if (bytes > MAX_MISSION_SNAPSHOT_BYTES) fail("CORRUPT_AUTOPILOT_STATE");
+  }
+  return bytes;
 }
 
 export class AutopilotJournal {
@@ -119,6 +182,27 @@ export class AutopilotJournal {
       )
     )
       fail("CORRUPT_AUTOPILOT_STATE");
+    for (const mission of state.missions) {
+      if (mission.terminalTaskSnapshots === undefined) continue;
+      const snapshots = mission.terminalTaskSnapshots;
+      if (
+        !Array.isArray(snapshots) ||
+        snapshots.length > Math.min(50, mission.taskSpecs.length) ||
+        new Set(snapshots.map((snapshot) => snapshot?.id)).size !==
+          snapshots.length ||
+        snapshots.some(
+          (snapshot) => !validTerminalTaskSnapshot(snapshot, mission),
+        ) ||
+        snapshots.some((snapshot) =>
+          state.tasks.some(
+            (task) =>
+              task.project === mission.project && task.id === snapshot.id,
+          ),
+        )
+      )
+        fail("CORRUPT_AUTOPILOT_STATE");
+    }
+    terminalSnapshotBytes(state.missions);
     return state;
   }
 
@@ -221,13 +305,32 @@ export class AutopilotJournal {
     return task;
   }
 
-  pruneTerminalForSpace() {
+  pruneTerminalForSpace(incomingDependencies = []) {
     if (this.state.tasks.length < this.maxTasks) return;
-    const protectedIds = new Set(
-      this.state.tasks
+    // Account for retained history only when pruning is needed, not on
+    // ordinary claims/checkpoints. Candidate append costs are incremental.
+    const snapshotBudget = {
+      bytes: terminalSnapshotBytes(this.state.missions),
+    };
+    const protectedIds = new Set([
+      ...incomingDependencies,
+      ...this.state.tasks
         .filter((task) => !TERMINAL.has(task.state))
         .flatMap((task) => task.dependsOn),
-    );
+    ]);
+    // A mission can run out of space partway through materialization. Its
+    // existing prerequisites must survive until the remaining child tasks
+    // are admitted; terminal snapshots are status evidence, not runnable DAG
+    // entries. Fully materialized missions do not pin journal capacity.
+    for (const mission of this.state.missions) {
+      for (const spec of mission.taskSpecs) {
+        if (missionTaskId(mission, spec.key)) continue;
+        for (const dependency of spec.dependsOn) {
+          const id = missionTaskId(mission, dependency);
+          if (id) protectedIds.add(id);
+        }
+      }
+    }
     const removable = this.state.tasks
       .filter((task) => TERMINAL.has(task.state) && !protectedIds.has(task.id))
       .sort(
@@ -241,8 +344,55 @@ export class AutopilotJournal {
       const index = this.state.tasks.findIndex(
         (candidate) => candidate.id === task.id,
       );
-      if (index >= 0) this.state.tasks.splice(index, 1);
+      if (index >= 0) {
+        if (!this.preserveMissionTaskSnapshot(task, snapshotBudget)) continue;
+        this.state.tasks.splice(index, 1);
+      }
     }
+  }
+
+  preserveMissionTaskSnapshot(task, budget) {
+    const pending = [];
+    let additionalBytes = 0;
+    for (const mission of this.state.missions) {
+      if (
+        mission.project !== task.project ||
+        !mission.taskSpecs.some(
+          (spec) => missionTaskId(mission, spec.key) === task.id,
+        )
+      )
+        continue;
+      const snapshot = structuredClone({
+        id: task.id,
+        state: task.state,
+        result: task.result,
+        checkpoint: task.checkpoint ?? null,
+      });
+      if (!validTerminalTaskSnapshot(snapshot, mission))
+        fail("CORRUPT_AUTOPILOT_STATE");
+      const snapshots = mission.terminalTaskSnapshots;
+      if (
+        (snapshots?.length ?? 0) >= Math.min(50, mission.taskSpecs.length) ||
+        snapshots?.some((entry) => entry.id === task.id)
+      )
+        fail("CORRUPT_AUTOPILOT_STATE");
+      // Include array brackets for a new snapshot list, or the separator
+      // for an existing nonempty list. Never truncate terminal evidence.
+      additionalBytes +=
+        Buffer.byteLength(JSON.stringify(snapshot)) +
+        (snapshots === undefined ? 2 : snapshots.length > 0 ? 1 : 0);
+      if (budget.bytes + additionalBytes > MAX_MISSION_SNAPSHOT_BYTES)
+        return false;
+      pending.push({ mission, snapshot });
+    }
+    // Commit all linked mission snapshots together only after the entire
+    // append fits. A skipped candidate leaves memory and disk unchanged.
+    for (const { mission, snapshot } of pending) {
+      mission.terminalTaskSnapshots ??= [];
+      mission.terminalTaskSnapshots.push(snapshot);
+    }
+    budget.bytes += additionalBytes;
+    return true;
   }
 
   enqueue({ project, key, objective, priority = 0, dependsOn = [] }) {
@@ -273,13 +423,18 @@ export class AutopilotJournal {
       if (existing.fingerprint !== fp) fail("AUTOPILOT_IDEMPOTENCY_CONFLICT");
       return this.public(existing);
     }
+    let failedDependency = null;
     for (const dependency of normalized.dependsOn) {
       const found = this.state.tasks.find(
         (task) => task.id === dependency && task.project === project,
       );
       if (!found) fail("AUTOPILOT_DEPENDENCY_NOT_FOUND");
+      if (found.state === "failed" || found.state === "cancelled")
+        failedDependency ??= found;
     }
-    this.pruneTerminalForSpace();
+    // Pruning happens before admission. Preserve prerequisites of the new
+    // task too, otherwise a completed parent can disappear at capacity.
+    this.pruneTerminalForSpace(normalized.dependsOn);
     if (this.state.tasks.length >= this.maxTasks)
       fail("AUTOPILOT_JOURNAL_FULL");
 
@@ -298,19 +453,49 @@ export class AutopilotJournal {
       updatedAt: now,
     };
     this.state.tasks.push(task);
+    // A dependency may have ended before this task was created, after the
+    // original failure cascade ran. Apply that same terminal outcome now.
+    if (failedDependency)
+      this.failDependents(failedDependency, failedDependency.state);
     this.persist();
     return this.public(task);
   }
 
-  isReady(task) {
-    if (task.state !== "queued") return false;
-    return task.dependsOn.every((id) => {
-      const dependency = this.state.tasks.find(
-        (candidate) =>
-          candidate.id === id && candidate.project === task.project,
-      );
-      return dependency?.state === "succeeded";
-    });
+  projectTaskIndex(project) {
+    const byId = new Map();
+    for (const task of this.state.tasks) {
+      if (task.project === project && !byId.has(task.id))
+        byId.set(task.id, task);
+    }
+    return byId;
+  }
+
+  isReady(task, byId = this.projectTaskIndex(task.project)) {
+    return (
+      task.state === "queued" &&
+      task.dependsOn.every((id) => byId.get(id)?.state === "succeeded")
+    );
+  }
+
+  nextReady(project, eligible = null) {
+    const byId = this.projectTaskIndex(project);
+    let best = null;
+    for (const task of this.state.tasks) {
+      if (
+        task.project !== project ||
+        !this.isReady(task, byId) ||
+        (eligible !== null && !eligible(this.public(task)))
+      )
+        continue;
+      if (
+        !best ||
+        (best.priority - task.priority ||
+          task.createdAt.localeCompare(best.createdAt) ||
+          task.id.localeCompare(best.id)) < 0
+      )
+        best = task;
+    }
+    return best;
   }
 
   hasReady(project, eligible) {
@@ -320,12 +505,15 @@ export class AutopilotJournal {
     // never becomes ready and the unattended worker can remain idle forever.
     // Existing checkpoint/fencing safeguards still prevent mutation replay.
     if (this.expireLeases(project)) this.persist();
-    return this.state.tasks.some(
-      (task) =>
+    const byId = this.projectTaskIndex(project);
+    for (const task of this.state.tasks)
+      if (
         task.project === project &&
-        this.isReady(task) &&
-        eligible(this.public(task)),
-    );
+        this.isReady(task, byId) &&
+        eligible(this.public(task))
+      )
+        return true;
+    return false;
   }
 
   claim(project, { holder, eligible = null } = {}) {
@@ -337,20 +525,7 @@ export class AutopilotJournal {
     )
       fail("INVALID_AUTOPILOT_HOLDER");
     const expired = this.expireLeases(project);
-    const candidates = this.state.tasks
-      .filter(
-        (task) =>
-          task.project === project &&
-          this.isReady(task) &&
-          (eligible === null || eligible(this.public(task))),
-      )
-      .sort(
-        (a, b) =>
-          b.priority - a.priority ||
-          a.createdAt.localeCompare(b.createdAt) ||
-          a.id.localeCompare(b.id),
-      );
-    const task = candidates[0];
+    const task = this.nextReady(project, eligible);
     if (!task) {
       if (expired) this.persist();
       return null;
@@ -377,17 +552,18 @@ export class AutopilotJournal {
     const task = this.get(id, project);
     if (task.state !== "running") fail("AUTOPILOT_TASK_NOT_RUNNING");
     this.assertLease(task, leaseToken);
-    if (task.lease)
-      task.lease.expiresAt = new Date(this.now() + this.leaseMs).toISOString();
     // Optional trusted CodeBridge inference provenance. Legacy/manual
     // checkpoints remain valid but cannot retroactively prove a model.
     const receipt = normalizeModelReceipt(modelUsage);
-    task.checkpoint = {
+    const checkpoint = {
       summary: cleanText(summary, 8192),
       next: cleanText(next, 8192),
       at: new Date().toISOString(),
       ...(receipt ? { modelUsage: receipt } : {}),
     };
+    if (task.lease)
+      task.lease.expiresAt = new Date(this.now() + this.leaseMs).toISOString();
+    task.checkpoint = checkpoint;
     task.updatedAt = task.checkpoint.at;
     this.persist();
     return this.public(task);
@@ -397,9 +573,10 @@ export class AutopilotJournal {
     const task = this.get(id, project);
     if (task.state !== "running") fail("AUTOPILOT_TASK_NOT_RUNNING");
     this.assertLease(task, leaseToken);
+    const lastReason = cleanText(reason, 4096);
     delete task.lease;
     task.state = "waiting";
-    task.lastReason = cleanText(reason, 4096);
+    task.lastReason = lastReason;
     task.updatedAt = new Date().toISOString();
     this.persist();
     return this.public(task);
@@ -425,9 +602,10 @@ export class AutopilotJournal {
     // waiting task without resuming and claiming it would bypass fencing.
     if (task.state === "waiting" && task.leasedEver)
       fail("AUTOPILOT_TASK_NOT_RUNNING");
+    const normalizedResult = cleanText(result, 8192);
     delete task.lease;
     task.state = state;
-    task.result = cleanText(result, 8192);
+    task.result = normalizedResult;
     task.updatedAt = new Date().toISOString();
     if (state !== "succeeded") this.failDependents(task, state);
     this.persist();
@@ -613,10 +791,10 @@ export class AutopilotJournal {
 
     const byKey = new Map(mission.taskSpecs.map((task) => [task.key, task]));
     for (const taskKey of order) {
-      if (mission.taskIds[taskKey]) continue;
+      if (missionTaskId(mission, taskKey)) continue;
       const spec = byKey.get(taskKey);
-      const dependencyIds = spec.dependsOn.map(
-        (dependency) => mission.taskIds[dependency],
+      const dependencyIds = spec.dependsOn.map((dependency) =>
+        missionTaskId(mission, dependency),
       );
       if (dependencyIds.some((id) => !id)) fail("CORRUPT_MISSION_DAG");
       const journalKey =
@@ -628,7 +806,12 @@ export class AutopilotJournal {
         priority: spec.priority,
         dependsOn: dependencyIds,
       });
-      mission.taskIds[taskKey] = task.id;
+      Object.defineProperty(mission.taskIds, taskKey, {
+        value: task.id,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
       mission.updatedAt = new Date().toISOString();
       this.persist();
     }
@@ -644,23 +827,33 @@ export class AutopilotJournal {
 
   missionStatus(id, project) {
     const mission = this.getMission(id, project);
+    const byId = this.projectTaskIndex(project);
+    // Terminal mission outcomes outlive the bounded runnable-task journal.
+    // Missing legacy records without a snapshot remain unverified.
+    const terminalById = new Map(
+      (mission.terminalTaskSnapshots ?? []).map((task) => [task.id, task]),
+    );
     const tasks = mission.taskSpecs.map((spec) => {
-      const taskId = mission.taskIds[spec.key] ?? null;
-      const task = taskId
-        ? this.state.tasks.find(
-            (candidate) =>
-              candidate.id === taskId && candidate.project === project,
-          )
-        : null;
+      const taskId = missionTaskId(mission, spec.key);
+      const task = taskId ? byId.get(taskId) : null;
+      const outcome = task ?? terminalById.get(taskId);
       return {
         key: spec.key,
         taskId,
         objective: spec.objective,
         priority: spec.priority,
         dependsOn: [...spec.dependsOn],
-        state: task?.state ?? "pending_materialization",
-        result: task?.result ?? null,
-        checkpoint: task?.checkpoint ?? null,
+        state: outcome?.state ?? "pending_materialization",
+        ready: task ? this.isReady(task, byId) : false,
+        blockingDependencies: spec.dependsOn.filter(
+          (key) =>
+            (
+              byId.get(missionTaskId(mission, key)) ??
+              terminalById.get(missionTaskId(mission, key))
+            )?.state !== "succeeded",
+        ),
+        result: outcome?.result ?? null,
+        checkpoint: outcome?.checkpoint ?? null,
       };
     });
     const allMaterialized = tasks.every((task) => task.taskId !== null);
@@ -719,20 +912,9 @@ export class AutopilotJournal {
     const tasks = this.state.tasks
       .filter((task) => task.project === project)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const counts = Object.fromEntries(
-      [...STATES].map((state) => [
-        state,
-        tasks.filter((task) => task.state === state).length,
-      ]),
-    );
-    const next = this.state.tasks
-      .filter((task) => task.project === project && this.isReady(task))
-      .sort(
-        (a, b) =>
-          b.priority - a.priority ||
-          a.createdAt.localeCompare(b.createdAt) ||
-          a.id.localeCompare(b.id),
-      )[0];
+    const counts = Object.fromEntries([...STATES].map((state) => [state, 0]));
+    for (const task of tasks) counts[task.state]++;
+    const next = this.nextReady(project);
     return {
       counts,
       expiredRunningLeases: tasks.filter((task) => this.leaseExpired(task))

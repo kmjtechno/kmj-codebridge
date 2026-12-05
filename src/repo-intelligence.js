@@ -1,3 +1,5 @@
+import path from "node:path";
+
 const CODE_LANGUAGES = new Map([
   [".js", "javascript"],
   [".jsx", "javascript"],
@@ -63,14 +65,24 @@ export function languageForExtension(extension) {
   return CODE_LANGUAGES.get(extension.toLowerCase()) ?? null;
 }
 
-export function extractLexicalSymbols(content, maxSymbols = 50) {
+export function extractLexicalSymbols(
+  content,
+  maxSymbols = 50,
+  identifier = null,
+) {
   const symbols = [];
   const seen = new Set();
   for (const [index, line] of content.split("\n").entries()) {
+    if (identifier !== null && !line.includes(identifier)) continue;
     for (const [kind, pattern] of SYMBOL_PATTERNS) {
       const match = line.match(pattern);
       const name = match?.[1];
-      if (!name || seen.has(name)) continue;
+      if (
+        !name ||
+        seen.has(name) ||
+        (identifier !== null && name !== identifier)
+      )
+        continue;
       seen.add(name);
       symbols.push({ kind, name, line: index + 1 });
       if (symbols.length >= maxSymbols) return symbols;
@@ -97,4 +109,228 @@ export function findIdentifierLocations(content, identifier, maxResults = 200) {
     }
   }
   return results;
+}
+
+// Read-only, bounded lexical edges. No module resolution code is executed.
+// A hint is not proof of runtime calls; the selected file set is the scope.
+export function relativeDependencyHints(content, language) {
+  const js = language === "javascript" || language === "typescript";
+  const cpp = language === "c" || language === "cpp";
+  if (!js && !cpp) return [];
+  if (js && !content.includes("import") && !content.includes("export"))
+    return [];
+  if (cpp && !content.includes("#")) return [];
+  // Restrict matching to bounded individual lines. Large/generated lines
+  // never trigger unbounded regex backtracking or multiline parsing.
+  const pattern = js
+    ? /^(?:import[ \t]+(?:[^;"']+[ \t]+from[ \t]+)?|export[ \t]+[^;"']+[ \t]+from[ \t]+)["'](\.\.?\/[A-Za-z0-9_./-]+)["']/
+    : /^#[ \t]*include[ \t]*"([A-Za-z0-9_./-]+)"/;
+  const hints = new Set();
+  for (const line of content.split("\n")) {
+    if (line.length > 2048) continue;
+    const match = pattern.exec(line.trimStart());
+    if (!match) continue;
+    hints.add(match[1]);
+    if (hints.size >= 32) break;
+  }
+  return [...hints];
+}
+
+// Resolution is a lexical hint over the current policy-visible candidate
+// set only. No filesystem probes, package loading, or compiler execution.
+const JS_EXTENSIONS = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"];
+
+function dependencyResolver(candidates) {
+  const visible = new Set(candidates.map((file) => file.path));
+  return (file, hint) => {
+    const target = path.posix.normalize(
+      path.posix.join(path.posix.dirname(file.path), hint),
+    );
+    if (visible.has(target)) return target;
+    if (
+      !["javascript", "typescript"].includes(file.language) ||
+      path.posix.extname(target)
+    )
+      return null;
+    // Do not guess between competing extensionless module candidates.
+    let match = null;
+    for (const ext of JS_EXTENSIONS) {
+      for (const candidate of [target + ext, target + "/index" + ext]) {
+        if (!visible.has(candidate)) continue;
+        if (match !== null) return null;
+        match = candidate;
+      }
+    }
+    return match;
+  };
+}
+
+// Rank a few strong query matches first, then their direct dependencies and
+// importers from the already scanned candidate set, not only the top-N files.
+// Without a strong match, preserve the existing map order exactly.
+export function selectGraphFiles(candidates, query, maxFiles) {
+  if (!query) return candidates.slice(0, maxFiles);
+  const anchors = candidates
+    .filter(
+      (file) =>
+        file.path.toLowerCase().includes(query) ||
+        file.symbols.some((symbol) =>
+          symbol.name.toLowerCase().includes(query),
+        ),
+    )
+    .slice(0, Math.min(4, maxFiles));
+  if (!anchors.length) return candidates.slice(0, maxFiles);
+  const anchorPaths = new Set(anchors.map((file) => file.path));
+  const adjacent = new Set();
+  const resolve = dependencyResolver(candidates);
+  for (const file of candidates) {
+    for (const hint of file.dependencyHints) {
+      const target = resolve(file, hint);
+      if (!target || target === file.path) continue;
+      if (anchorPaths.has(file.path)) adjacent.add(target);
+      if (anchorPaths.has(target)) adjacent.add(file.path);
+    }
+  }
+  const selected = new Map(anchors.map((file) => [file.path, file]));
+  let neighbors = 0;
+  for (const file of candidates) {
+    if (selected.size >= maxFiles || neighbors >= 8) break;
+    if (!adjacent.has(file.path) || selected.has(file.path)) continue;
+    selected.set(file.path, file);
+    neighbors++;
+  }
+  for (const file of candidates) {
+    if (selected.size >= maxFiles) break;
+    selected.set(file.path, file);
+  }
+  return [...selected.values()];
+}
+
+export function buildRelativeDependencyGraph(files, candidates = files) {
+  const visible = new Set(files.map((file) => file.path));
+  const resolve = dependencyResolver(candidates);
+  const edges = [];
+  let truncated = false;
+  for (const file of files) {
+    const targets = new Set();
+    if (file.dependencyHints.length === 32) truncated = true;
+    for (const hint of file.dependencyHints) {
+      const target = resolve(file, hint);
+      if (
+        !target ||
+        target === file.path ||
+        !visible.has(target) ||
+        targets.has(target)
+      )
+        continue;
+      if (edges.length === 64) {
+        truncated = true;
+        break;
+      }
+      targets.add(target);
+      edges.push({ from: file.path, to: target });
+    }
+    if (edges.length === 64) {
+      truncated = true;
+      break;
+    }
+  }
+  return {
+    adapter: "bounded-relative-dependency-hints-v2",
+    scope: "selected_files_only",
+    resolutionScope: "scanned_candidates_only",
+    verifiedRuntimeCalls: false,
+    edges,
+    truncated,
+  };
+}
+
+// Keep the existing delta-first guarantee. A small number of strong query
+// matches and their direct neighbors precede unrelated files, without
+// another repository scan. All excerpts are still reread by ProjectFiles.
+export function prioritizeGraphContext(map, changedFiles, query) {
+  const ordered = new Set(changedFiles);
+  const q = query.trim().toLowerCase();
+  const matches = q
+    ? map.files
+        .filter(
+          (file) =>
+            file.path.toLowerCase().includes(q) ||
+            file.symbols.some((symbol) =>
+              symbol.name.toLowerCase().includes(q),
+            ),
+        )
+        .slice(0, 4)
+    : [];
+  for (const file of matches) ordered.add(file.path);
+  const anchors = new Set([
+    ...changedFiles.slice(0, 4),
+    ...matches.map((file) => file.path),
+  ]);
+  const adjacent = new Set();
+  for (const edge of map.dependencyGraph?.edges ?? []) {
+    if (anchors.has(edge.from)) adjacent.add(edge.to);
+    if (anchors.has(edge.to)) adjacent.add(edge.from);
+  }
+  let added = 0;
+  for (const file of map.files) {
+    if (added >= 8) break;
+    if (!adjacent.has(file.path) || ordered.has(file.path)) continue;
+    ordered.add(file.path);
+    added++;
+  }
+  for (const file of map.files) ordered.add(file.path);
+  return [...ordered];
+}
+
+// Reuse only metadata derived from currently read, SHA-256-verified bytes.
+// No raw source, persisted database, watcher, or mtime-based freshness guess.
+// Each ProjectFiles instance owns its own bounded cache.
+export class GraphMetadataCache {
+  #entries = new Map();
+  #bytes = 0;
+  #hits = 0;
+  #misses = 0;
+
+  summarize(file, language, maxSymbols) {
+    const key = JSON.stringify([file.sha256, language, maxSymbols]);
+    const cached = this.#entries.get(key);
+    if (cached) {
+      this.#hits++;
+      this.#entries.delete(key);
+      this.#entries.set(key, cached);
+      return structuredClone(cached.value);
+    }
+    this.#misses++;
+    const value = {
+      symbols: extractLexicalSymbols(file.content, maxSymbols),
+      dependencyHints: relativeDependencyHints(file.content, language),
+    };
+    // Bound both entry count and retained metadata size. Oversized entries
+    // remain usable for this request but are not cached.
+    const bytes =
+      Buffer.byteLength(key) + Buffer.byteLength(JSON.stringify(value));
+    if (bytes <= 8192) {
+      while (
+        this.#entries.size >= 1000 ||
+        this.#bytes + bytes > 2 * 1024 * 1024
+      ) {
+        const oldest = this.#entries.keys().next().value;
+        this.#bytes -= this.#entries.get(oldest).bytes;
+        this.#entries.delete(oldest);
+      }
+      this.#entries.set(key, { value: structuredClone(value), bytes });
+      this.#bytes += bytes;
+    }
+    return value;
+  }
+
+  status() {
+    return {
+      entries: this.#entries.size,
+      metadataBytes: this.#bytes,
+      hits: this.#hits,
+      misses: this.#misses,
+    };
+  }
 }

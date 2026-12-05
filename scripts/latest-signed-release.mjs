@@ -169,6 +169,56 @@ function signedManifest(bytes, signature, dirname, key) {
   return { sequence: manifest.sequence, revision: manifest.revision };
 }
 
+// Public-feed consumers use the same pinned owner trust as the local catalog.
+// This verifies signed metadata only; it does not attest archive installation.
+export function verifyOwnerSignedRelease(
+  bytes,
+  signature,
+  {
+    trustedPublicKeyPem,
+    trustedSpkiSha256 = PINNED_OWNER_SPKI_SHA256,
+    minimumSequence = 1,
+  } = {},
+) {
+  if (
+    !Buffer.isBuffer(bytes) ||
+    bytes.length < 1 ||
+    bytes.length > 65536 ||
+    !Buffer.isBuffer(signature) ||
+    signature.length < 1 ||
+    signature.length > 1024
+  )
+    fail("RELEASE_SIGNED_BYTES_INVALID");
+  if (!Number.isSafeInteger(minimumSequence) || minimumSequence < 1)
+    fail("RELEASE_SEQUENCE_FLOOR_INVALID");
+  let manifest;
+  try {
+    manifest = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    fail("RELEASE_MANIFEST_JSON_INVALID");
+  }
+  if (
+    typeof manifest?.revision !== "string" ||
+    !FULL_SHA.test(manifest.revision)
+  )
+    fail("RELEASE_MANIFEST_SHAPE_INVALID");
+  const key = ownerKey(trustedPublicKeyPem, trustedSpkiSha256);
+  const identity = signedManifest(bytes, signature, manifest.revision, key);
+  const expectedArchive =
+    "https://kmjtechno.com/codebridge/releases/stable/" +
+    identity.revision +
+    "/kmj-codebridge-0.3.2-" +
+    identity.revision.slice(0, 12) +
+    ".tar.gz";
+  if (manifest.archive !== expectedArchive)
+    fail("RELEASE_MANIFEST_SHAPE_INVALID");
+  if (identity.sequence < minimumSequence) fail("RELEASE_SEQUENCE_ROLLBACK");
+  return {
+    ...identity,
+    manifestSha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+}
+
 function trustedPathChain(path) {
   const absolute = resolve(path);
   const root = parse(absolute).root;
@@ -200,6 +250,7 @@ export function latestSignedRelease(
     trustedPublicKeyPem,
     trustedSpkiSha256 = PINNED_OWNER_SPKI_SHA256,
     minimumSequence = 1,
+    includeManifestDigest = false,
   } = {},
 ) {
   // Caller choice of trust key is permitted only for isolated unit fixtures.
@@ -217,6 +268,7 @@ export function latestSignedRelease(
     fail("RELEASE_ROOT_UNTRUSTED");
   const actualRoot = realpathSync(base);
   let best = null;
+  let bestManifestSha256 = null;
   const sequences = new Set();
   for (const item of readdirSync(base, { withFileTypes: true })) {
     if (!FULL_SHA.test(item.name)) continue;
@@ -247,11 +299,16 @@ export function latestSignedRelease(
     const signed = signedManifest(bytes, signature, item.name, key);
     if (sequences.has(signed.sequence)) fail("RELEASE_SEQUENCE_DUPLICATE");
     sequences.add(signed.sequence);
-    if (best === null || signed.sequence > best.sequence) best = signed;
+    if (best === null || signed.sequence > best.sequence) {
+      best = signed;
+      bestManifestSha256 = createHash("sha256").update(bytes).digest("hex");
+    }
   }
   if (!best) fail("RELEASE_NONE_VERIFIED");
   if (best.sequence < minimumSequence) fail("RELEASE_SEQUENCE_ROLLBACK");
-  return best;
+  return includeManifestDigest === true
+    ? { ...best, manifestSha256: bestManifestSha256 }
+    : best;
 }
 
 if (

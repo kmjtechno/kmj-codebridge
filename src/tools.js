@@ -1,5 +1,6 @@
 import { hyperIndexOperation } from "./hyperindex-service.js";
 import { batchHyperSearch } from "./hyperindex-batch.js";
+import { prioritizeGraphContext } from "./repo-intelligence.js";
 import { CLOUDOS_N2_READINESS_PYTHON } from "./cloudos-n2-readiness.js";
 import { verifiedFastReceipt } from "./browser-fast-receipt.js";
 import { browserRuntimeStatus } from "./browser-runtime.js";
@@ -61,7 +62,10 @@ import { createLocalModelClient } from "./local-model.js";
 import { createConfiguredFreeLlmApiClient } from "./freellmapi-runtime.js";
 import { localModelReceipt, unknownModelReceipt } from "./model-attribution.js";
 import { WorktreeLanes } from "./worktree-lanes.js";
-import { canQueueAutopilotGate } from "./autopilot-gate-worker.js";
+import {
+  canQueueAutopilotGate,
+  canQueueMissionTasks,
+} from "./autopilot-gate-worker.js";
 import { reviewRepairCandidate } from "./autopilot-repair-review.js";
 import { codingRouteApproved } from "./autopilot-coding-worker.js";
 import {
@@ -628,7 +632,8 @@ function toolRisk(name, definition) {
   if (name === "run_quality_gate") return "TEST";
   if (
     name === "worktree_lane_prepare" ||
-    name === "worktree_lane_prepare_cached_main"
+    name === "worktree_lane_prepare_cached_main" ||
+    name === "worktree_lane_refresh_pinned_main"
   )
     return "GIT_WRITE";
   if (name === "worktree_lane_cleanup") return "DESTRUCTIVE";
@@ -1135,6 +1140,17 @@ export const definitions = {
       laneId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/),
       expectedRemoteHead: z.string().regex(/^[a-f0-9]{40}$/),
       approveLocalGitCheckout: z.literal(true),
+    },
+    access: "execute",
+  },
+  worktree_lane_refresh_pinned_main: {
+    title: "Safely refresh KMJ Main Platform's cached origin/main",
+    description:
+      "Fetch only the fixed reviewed public KMJ Main Platform main ref into a private temporary Git ref. Verify the caller-independently-witnessed SHA, insist on fast-forward history and atomically advance only origin/main. Never resets, cleans, checks out, or modifies the owner worktree; this does not run tests, approve a release, or bypass branch protection.",
+    input: {
+      ...scoped,
+      expectedRemoteHead: z.string().regex(/^[a-f0-9]{40}$/),
+      approveNetworkFetch: z.literal(true),
     },
     access: "execute",
   },
@@ -2853,6 +2869,24 @@ export function createDispatcher(
         ),
       };
     }
+    if (name === "worktree_lane_refresh_pinned_main") {
+      if (!p.writable) fail("READ_ONLY_PROJECT");
+      if (p.id !== "kmj-main-platform")
+        fail("WORKTREE_FETCH_PROJECT_NOT_ALLOWLISTED");
+      const capacity = runner.capacity(p.files.root);
+      if (capacity.blocked || capacity.effectiveMaxConcurrent < 1)
+        fail("WORKTREE_CAPACITY_BLOCKED");
+      return {
+        device: config.id,
+        project: p.id,
+        ...worktreeLanes().refreshPinnedRemoteMain(
+          p.id,
+          p.files.root,
+          a.expectedRemoteHead,
+          "https://github.com/kmjtechno/kmj-main-platform.git",
+        ),
+      };
+    }
     if (name === "worktree_lane_cleanup") {
       if (!p.writable) fail("READ_ONLY_PROJECT");
       if (a.laneId !== a.confirmLaneId) fail("WORKTREE_CONFIRMATION_MISMATCH");
@@ -3460,17 +3494,7 @@ export function createDispatcher(
 
       const map = p.files.repoMap(a.query, budget.mapFiles, budget.symbols);
       const mapByPath = new Map(map.files.map((file) => [file.path, file]));
-      const candidates = [];
-      const seen = new Set();
-      for (const relative of changedFiles) {
-        candidates.push(relative);
-        seen.add(relative);
-      }
-      for (const file of map.files) {
-        if (seen.has(file.path)) continue;
-        candidates.push(file.path);
-        seen.add(file.path);
-      }
+      const candidates = prioritizeGraphContext(map, changedFiles, a.query);
 
       const excerpts = [];
       let bytes = 0;
@@ -3738,7 +3762,8 @@ export function createDispatcher(
       };
     if (name.startsWith("mission_") && !autopilot)
       fail("AUTOPILOT_UNAVAILABLE");
-    if (name === "mission_compile")
+    if (name === "mission_compile") {
+      if (!canQueueMissionTasks(a.tasks, permissions)) fail("ACCESS_DENIED");
       return autopilot.compileMission({
         project: p.id,
         key: a.key,
@@ -3750,6 +3775,7 @@ export function createDispatcher(
         definitionOfDone: a.definitionOfDone,
         aiBudget: a.aiBudget,
       });
+    }
     if (name === "mission_status")
       return autopilot.missionStatus(a.mission, p.id);
     if (name === "mission_evidence")
@@ -4003,7 +4029,11 @@ export function createDispatcher(
         };
       }
     }
-    if (name === "autopilot_resume") return autopilot.resume(a.task, p.id);
+    if (name === "autopilot_resume") {
+      const task = autopilot.get(a.task, p.id);
+      if (!canQueueAutopilotGate(task.key, permissions)) fail("ACCESS_DENIED");
+      return autopilot.resume(a.task, p.id);
+    }
     if (name === "autopilot_complete")
       return autopilot.complete(a.task, p.id, {
         state: a.state,
@@ -5127,6 +5157,8 @@ export function createDispatcher(
         const service = state?.services?.offsiteBackup;
         const timer = state?.services?.offsiteBackupTimer;
         const health = state?.services?.healthCheck;
+        const v3Service = state?.services?.v3DualLocalBackupService;
+        const v3Timer = state?.services?.v3DualLocalBackupTimer;
         const safe = (unit) => ({
           installed: unit?.installed === true,
           activeState: ["active", "inactive", "failed"].includes(
@@ -5151,6 +5183,10 @@ export function createDispatcher(
           backupService: safe(service),
           backupTimer: safe(timer),
           healthCheck: safe(health),
+          // Fixed V3 schedule is separate from the legacy offsite timer.
+          // Unknown/missing fields are explicitly unverified, never healthy.
+          v3BackupService: safe(v3Service),
+          v3BackupTimer: safe(v3Timer),
           // Always explicitly distinguish service success from independent
           // proof of the current candidate's encrypted remote recovery.
           candidateEncryptedOffsiteVerified: false,

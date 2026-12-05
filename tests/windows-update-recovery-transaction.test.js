@@ -18,6 +18,9 @@ const row = {
   },
 };
 
+const nativePairCandidateName = `candidate-${row.candidate.revision}-A1b2C3`;
+const nativeRuntimeCandidateName = `candidate-${row.candidate.revision}-B2c3D4`;
+
 function fixture(activated, overrides = {}) {
   const calls = [];
   const active = activated ? row.candidate : row.active;
@@ -136,4 +139,156 @@ test("post-resume health mismatch cannot claim recovered", async () => {
     ...(++reads === 3 ? { manifestSha256: "f".repeat(64) } : {}),
   });
   await assert.rejects(reconcileWindowsPendingUpdate(adapter));
+});
+
+test("native V2 pending recovery refuses runtime-only health", async () => {
+  const { adapter, calls } = fixture(true);
+  const journal = adapter.readProtectedRecoveryJournal;
+  adapter.readProtectedRecoveryJournal = async () => ({
+    ...(await journal()),
+    row: {
+      ...row,
+      candidate: {
+        ...row.candidate,
+        nativePairManifestSha256: "f".repeat(64),
+        nativePairCandidateName,
+        nativeRuntimeCandidateName,
+      },
+    },
+  });
+  await assert.rejects(
+    reconcileWindowsPendingUpdate(adapter),
+    /WINDOWS_PENDING_RECOVERY_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("finishPendingRecovery"), false);
+  assert.equal(calls.includes("resumeJobs"), false);
+});
+
+test("native V2 pending recovery requires exact pair identity after reconnect", async () => {
+  const { adapter } = fixture(true);
+  const journal = adapter.readProtectedRecoveryJournal;
+  const health = adapter.readHealth;
+  const finished = adapter.finishPendingRecovery;
+  let reads = 0;
+  const nativePairManifestSha256 = "f".repeat(64);
+  adapter.readProtectedRecoveryJournal = async () => ({
+    ...(await journal()),
+    row: {
+      ...row,
+      candidate: {
+        ...row.candidate,
+        nativePairManifestSha256,
+        nativePairCandidateName,
+        nativeRuntimeCandidateName,
+      },
+    },
+  });
+  adapter.readHealth = async () => {
+    const received = await health();
+    reads++;
+    return {
+      ...received,
+      nativePairManifestSha256:
+        reads === 3 ? "e".repeat(64) : nativePairManifestSha256,
+      nativePairCandidateName,
+      nativeRuntimeCandidateName,
+      nativeSupervisorProcessIdentityVerified: true,
+      nativeRuntimeProcessIdentityVerified: true,
+      nativeOwnerControlFileIdentityVerified: true,
+    };
+  };
+  adapter.finishPendingRecovery = async (...args) => ({
+    ...(await finished(...args)),
+    nativePairManifestSha256,
+    nativePairCandidateName,
+    nativeRuntimeCandidateName,
+  });
+  await assert.rejects(
+    reconcileWindowsPendingUpdate(adapter),
+    /WINDOWS_PENDING_RECOVERY_UNVERIFIED/,
+  );
+});
+
+test("native V2 recovery of real matching pair has explicit health proof", async () => {
+  const { adapter } = fixture(true);
+  const journal = adapter.readProtectedRecoveryJournal;
+  const health = adapter.readHealth;
+  const finished = adapter.finishPendingRecovery;
+  const nativePairManifestSha256 = "f".repeat(64);
+  adapter.readProtectedRecoveryJournal = async () => ({
+    ...(await journal()),
+    row: {
+      ...row,
+      candidate: {
+        ...row.candidate,
+        nativePairManifestSha256,
+        nativePairCandidateName,
+        nativeRuntimeCandidateName,
+      },
+    },
+  });
+  adapter.readHealth = async () => ({
+    ...(await health()),
+    nativePairManifestSha256,
+    nativePairCandidateName,
+    nativeRuntimeCandidateName,
+    nativeSupervisorProcessIdentityVerified: true,
+    nativeRuntimeProcessIdentityVerified: true,
+    nativeOwnerControlFileIdentityVerified: true,
+  });
+  adapter.finishPendingRecovery = async (...args) => ({
+    ...(await finished(...args)),
+    nativePairManifestSha256,
+    nativePairCandidateName,
+    nativeRuntimeCandidateName,
+  });
+  const result = await reconcileWindowsPendingUpdate(adapter);
+  assert.equal(result.state, "ACTIVATED");
+  assert.equal(result.recoveryHealthVerified, true);
+});
+
+test("signed previous pair drift after rollback resume fails closed", async () => {
+  const { adapter, calls } = fixture(false);
+  const journal = adapter.readProtectedRecoveryJournal;
+  const health = adapter.readHealth;
+  let observations = 0;
+  adapter.readProtectedRecoveryJournal = async () => ({
+    ...(await journal()),
+    row: {
+      ...row,
+      active: {
+        ...row.active,
+        nativePairManifestSha256: "f".repeat(64),
+      },
+      candidate: {
+        ...row.candidate,
+        nativePairManifestSha256: "1".repeat(64),
+        nativePairCandidateName,
+        nativeRuntimeCandidateName,
+      },
+    },
+  });
+  adapter.readHealth = async () => ({
+    ...(await health()),
+    nativePairManifestSha256:
+      ++observations === 3 ? "e".repeat(64) : "f".repeat(64),
+    nativeSupervisorProcessIdentityVerified: true,
+    nativeRuntimeProcessIdentityVerified: true,
+    nativeOwnerControlFileIdentityVerified: true,
+  });
+  // Finalization must attest the exact signed *candidate* pair independently
+  // of the restored active pair. Otherwise the fixture is rejected before
+  // resume and never exercises post-resume drift.
+  const finish = adapter.finishPendingRecovery;
+  adapter.finishPendingRecovery = async (...args) => ({
+    ...(await finish(...args)),
+    nativePairManifestSha256: "1".repeat(64),
+    nativePairCandidateName,
+    nativeRuntimeCandidateName,
+  });
+  await assert.rejects(
+    reconcileWindowsPendingUpdate(adapter),
+    /WINDOWS_PENDING_RECOVERY_UNVERIFIED/,
+  );
+  assert.equal(calls.includes("resumeJobs"), true);
 });

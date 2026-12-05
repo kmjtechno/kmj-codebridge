@@ -1,5 +1,6 @@
 #include "supervisor_core.hpp"
 #include "owner_control.hpp"
+#include "native_broker_context.hpp"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -10,7 +11,7 @@
 
 namespace kmj::supervisor {
 namespace {
-UpdateLoop* active_loop = nullptr;
+std::atomic<UpdateLoop*> active_loop{nullptr};
 std::atomic<bool> dispatcher_active{false};
 SERVICE_STATUS_HANDLE status_handle = nullptr;
 SERVICE_STATUS service_status{};
@@ -37,11 +38,13 @@ void report(DWORD state, DWORD error = NO_ERROR, DWORD hint = 0) {
 }
 
 DWORD WINAPI control(DWORD code, DWORD, void*, void*) {
+  auto* loop = active_loop.load(std::memory_order_acquire);
+  if (!loop) return ERROR_SERVICE_NOT_ACTIVE;
   switch (code) {
     case SERVICE_CONTROL_STOP:
     case SERVICE_CONTROL_SHUTDOWN:
       report(SERVICE_STOP_PENDING, NO_ERROR, 10000);
-      active_loop->request_stop();
+      loop->request_stop();
       return NO_ERROR;
     case SERVICE_CONTROL_INTERROGATE: {
       std::lock_guard lock(status_mutex);
@@ -49,7 +52,7 @@ DWORD WINAPI control(DWORD code, DWORD, void*, void*) {
       return NO_ERROR;
     }
     case kManualUpdate: {
-      const auto result = active_loop->request_update();
+      const auto result = loop->request_update();
       if (result == Request::stopping) return ERROR_SERVICE_CANNOT_ACCEPT_CTRL;
       if (result == Request::recovery_required) return ERROR_BUSY;
       return NO_ERROR;
@@ -62,6 +65,15 @@ DWORD WINAPI control(DWORD code, DWORD, void*, void*) {
 void WINAPI service_main(DWORD argc, wchar_t**) {
   status_handle = RegisterServiceCtrlHandlerExW(kServiceName, control, nullptr);
   if (!status_handle) return;
+  auto* loop = active_loop.load(std::memory_order_acquire);
+  if (!loop) {
+    report(SERVICE_STOPPED, ERROR_SERVICE_NOT_ACTIVE);
+    return;
+  }
+  if (!observe_native_broker_context()) {
+    report(SERVICE_STOPPED, ERROR_ACCESS_DENIED);
+    return;
+  }
   report(SERVICE_START_PENDING, NO_ERROR, 10000);
   // No service startup arguments beyond the SCM-provided service name.
   if (argc != 1) {
@@ -74,16 +86,46 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
   try {
     std::thread worker([&] {
       try {
-        active_loop->run();
+        loop->run();
       } catch (...) {
         // E.g. stop received before worker started; never start a second loop.
-        if (active_loop->state() != State::stopped) failed = true;
+        if (loop->state() != State::stopped) failed = true;
       }
       done = true;
     });
-    report(SERVICE_RUNNING);
+    // A worker/thread handle is not a live-health signal. The first fixed
+    // signed transaction must complete successfully before SCM says RUNNING.
+    // An unbound/failed adapter remains START_PENDING then fails closed.
+    bool startup_accepted = false;
+    unsigned pending_polls = 0;
+    while (!done.load()) {
+      const auto startup = loop->startup_result();
+      if (startup == StartupResult::accepted) {
+        startup_accepted = true;
+        break;
+      }
+      if (startup == StartupResult::failed) break;
+      Sleep(100);
+      if (++pending_polls % 20 == 0)
+        report(SERVICE_START_PENDING, NO_ERROR, 10000);
+    }
+    bool recovery_required = !startup_accepted;
+    if (startup_accepted) {
+      report(SERVICE_RUNNING);
+    } else {
+      report(SERVICE_STOP_PENDING, ERROR_INVALID_DATA, 10000);
+      loop->request_stop();
+    }
     while (!done.load()) {
       Sleep(250);
+      // The unbound signed adapter must never remain RUNNING indefinitely.
+      // A recovery-required outcome is terminal for this SCM instance;
+      // request_stop also releases UpdateLoop's faulted wait state.
+      if (loop->state() == State::recovery_required) {
+        recovery_required = true;
+        report(SERVICE_STOP_PENDING, ERROR_INVALID_DATA, 10000);
+        loop->request_stop();
+      }
       bool pending;
       {
         std::lock_guard lock(status_mutex);
@@ -92,9 +134,10 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
       if (pending) report(SERVICE_STOP_PENDING, NO_ERROR, 10000);
     }
     worker.join();
-    report(SERVICE_STOPPED, failed ? ERROR_GEN_FAILURE : NO_ERROR);
+    report(SERVICE_STOPPED, recovery_required ? ERROR_INVALID_DATA :
+        (failed ? ERROR_GEN_FAILURE : NO_ERROR));
   } catch (...) {
-    active_loop->request_stop();
+    loop->request_stop();
     report(SERVICE_STOPPED, ERROR_GEN_FAILURE);
   }
 }
@@ -102,13 +145,13 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
 
 int run_windows_service(UpdateLoop& loop) {
   if (dispatcher_active.exchange(true)) return ERROR_ALREADY_EXISTS;
-  active_loop = &loop;
+  active_loop.store(&loop, std::memory_order_release);
   // SCM is the only entry point; no interactive arbitrary command launcher.
   SERVICE_TABLE_ENTRYW table[] = {
       {const_cast<wchar_t*>(kServiceName), service_main}, {nullptr, nullptr}};
   const BOOL ok = StartServiceCtrlDispatcherW(table);
   const DWORD result = ok ? NO_ERROR : GetLastError();
-  active_loop = nullptr;
+  active_loop.store(nullptr, std::memory_order_release);
   // A native host process admits exactly one SCM lifetime.
   return static_cast<int>(result);
 }
