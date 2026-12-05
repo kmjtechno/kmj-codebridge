@@ -9,6 +9,7 @@ namespace kmj::supervisor {
 enum class NativePreflight { verified_current, admitted_candidate, busy, blocked };
 enum class NativeDrain { drained, busy_unchanged, uncertain };
 enum class NativeReservation { durable_pending, rejected, uncertain };
+enum class NativeActivation { verified_candidate, failed_reconcilable, uncertain };
 
 class NativeTransactionBackend {
  public:
@@ -23,8 +24,10 @@ class NativeTransactionBackend {
   // and reserve the monotonic sequence durably before any activation.
   virtual NativeReservation reserve_exact_candidate() = 0;
   // Includes fixed-path installation and authenticated process identity.
-  // False means possibly mutated; rollback must use the verified predecessor.
-  virtual bool activate_and_verify_candidate() = 0;
+  // A reconcilable failure requires independently known host state, the exact
+  // held PENDING reservation, and a verified, restorable predecessor. Unknown
+  // process, journal or installation state is uncertain, not rollback authority.
+  virtual NativeActivation activate_and_verify_candidate() = 0;
   virtual bool restore_and_verify_predecessor() = 0;
   // Recheck exact active identity, then append/read back one terminal row.
   virtual bool finalize_activated() = 0;
@@ -65,13 +68,17 @@ inline Outcome run_native_transaction(NativeTransactionBackend& backend) noexcep
     if (backend.reserve_exact_candidate() != NativeReservation::durable_pending)
       return fail();
 
-    if (backend.activate_and_verify_candidate()) {
+    const auto activation = backend.activate_and_verify_candidate();
+    if (activation == NativeActivation::verified_candidate) {
       // An ambiguous terminal write is not a license to roll back or retry.
       if (!backend.finalize_activated()) return fail();
       if (!backend.reopen_verified_admission()) return fail();
       if (!backend.release_completed_fence()) return fail();
       return Outcome::activated;
     }
+    // Do not attempt to restore over unknown host or journal state. This
+    // includes an unrecognized result from a defective future backend.
+    if (activation != NativeActivation::failed_reconcilable) return fail();
     if (!backend.restore_and_verify_predecessor()) return fail();
     if (!backend.finalize_rolled_back()) return fail();
     if (!backend.reopen_verified_admission()) return fail();

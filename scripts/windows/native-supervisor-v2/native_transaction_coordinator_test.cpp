@@ -9,12 +9,13 @@ struct Fixture final : NativeTransactionBackend {
   NativePreflight preflight=NativePreflight::admitted_candidate;
   NativeDrain drain=NativeDrain::drained;
   NativeReservation reservation=NativeReservation::durable_pending;
-  bool activation=true, rollback=true, terminal=true, release=true, reopen=true;
+  NativeActivation activation=NativeActivation::verified_candidate;
+  bool rollback=true, terminal=true, release=true, reopen=true;
   bool throws=false;
   NativePreflight inspect_under_lock() override {calls+="I";return preflight;}
   NativeDrain close_admission_and_drain() override {calls+="D";return drain;}
   NativeReservation reserve_exact_candidate() override {calls+="P";return reservation;}
-  bool activate_and_verify_candidate() override {
+  NativeActivation activate_and_verify_candidate() override {
     calls+="A"; if(throws)throw std::runtime_error("fault"); return activation;
   }
   bool restore_and_verify_predecessor() override {calls+="R";return rollback;}
@@ -37,9 +38,11 @@ int main() {
   {Fixture f;f.drain=NativeDrain::uncertain;check(f,Outcome::recovery_required,"IDF");}
   {Fixture f;f.reservation=NativeReservation::rejected;check(f,Outcome::recovery_required,"IDPF");}
   {Fixture f;f.reservation=NativeReservation::uncertain;check(f,Outcome::recovery_required,"IDPF");}
-  {Fixture f;f.activation=false;check(f,Outcome::recovery_required,"IDPARBOL");}
-  {Fixture f;f.activation=false;f.rollback=false;check(f,Outcome::recovery_required,"IDPARF");}
-  {Fixture f;f.activation=false;f.terminal=false;check(f,Outcome::recovery_required,"IDPARBF");}
+  {Fixture f;f.activation=NativeActivation::uncertain;check(f,Outcome::recovery_required,"IDPAF");}
+  {Fixture f;f.activation=static_cast<NativeActivation>(99);check(f,Outcome::recovery_required,"IDPAF");}
+  {Fixture f;f.activation=NativeActivation::failed_reconcilable;check(f,Outcome::recovery_required,"IDPARBOL");}
+  {Fixture f;f.activation=NativeActivation::failed_reconcilable;f.rollback=false;check(f,Outcome::recovery_required,"IDPARF");}
+  {Fixture f;f.activation=NativeActivation::failed_reconcilable;f.terminal=false;check(f,Outcome::recovery_required,"IDPARBF");}
   {Fixture f;f.terminal=false;check(f,Outcome::recovery_required,"IDPATF");}
   {Fixture f;f.release=false;check(f,Outcome::recovery_required,"IDPATOLF");}
   {Fixture f;f.reopen=false;check(f,Outcome::recovery_required,"IDPATOF");}
