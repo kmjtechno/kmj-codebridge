@@ -103,7 +103,9 @@ try {
       case "vscode-install-url":
       case "vscode-insiders-install-url": {
         const scheme =
-          format === "vscode-insiders-install-url" ? "vscode-insiders" : "vscode";
+          format === "vscode-insiders-install-url"
+            ? "vscode-insiders"
+            : "vscode";
         // VS Code's registered URI handler requires the single server object,
         // not a full { servers: ... } config. VS Code owns confirmation/consent.
         const payload = JSON.stringify({

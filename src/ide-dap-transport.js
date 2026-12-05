@@ -164,7 +164,16 @@ export function createDapConnection({
             eventOverflow = true;
             events.shift();
           }
-          events.push({ event: message.event });
+          const threadId = message.body?.threadId;
+          events.push({
+            event: message.event,
+            ...(message.event === "stopped" &&
+            Number.isSafeInteger(threadId) &&
+            threadId > 0 &&
+            threadId <= 2147483647
+              ? { threadId }
+              : {}),
+          });
         } else {
           // Reverse requests (e.g. runInTerminal) are never executed.
           throw Error("DAP_MESSAGE_UNSUPPORTED");

@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import test from "node:test";
+import {
+  createDapConnection,
+  DapFrameDecoder,
+} from "../src/ide-dap-transport.js";
+import { createScopedDapSession } from "../src/ide-dap-session.js";
+
+const source = {
+  key: "src/example.cpp",
+  path: path.resolve("src/example.cpp"),
+  revision: "a".repeat(64),
+};
+
+function frame(value) {
+  const body = Buffer.from(JSON.stringify(value));
+  return Buffer.concat([
+    Buffer.from("Content-Length: " + body.length + "\r\n\r\n"),
+    body,
+  ]);
+}
+
+function fixture() {
+  let approved = true;
+  let sources = [source];
+  let closed = 0;
+  const writes = [];
+  const decoder = new DapFrameDecoder();
+  const connection = createDapConnection({
+    write(bytes) {
+      writes.push(...decoder.push(bytes));
+    },
+    closeTransport() {
+      closed++;
+    },
+  });
+  const session = createScopedDapSession({
+    connection,
+    authorizeSession: () => approved,
+    authorizeSources: () => sources,
+  });
+  function stop(threadId = 7) {
+    session.receive(
+      frame({
+        type: "event",
+        event: "stopped",
+        body: { threadId, description: "private" },
+      }),
+    );
+  }
+  function reply(body, event) {
+    const last = writes.at(-1);
+    const response = frame({
+      type: "response",
+      command: last.command,
+      request_seq: last.seq,
+      success: true,
+      body,
+    });
+    session.receive(event ? Buffer.concat([response, frame(event)]) : response);
+  }
+  return {
+    session,
+    writes,
+    stop,
+    reply,
+    closed: () => closed,
+    revoke: () => (approved = false),
+    changeSources: (value) => (sources = value),
+  };
+}
+
+test("debug inspection is fenced by real stopped events and fixed thread", async () => {
+  const f = fixture();
+  await assert.rejects(f.session.request("threads"), /DAP_STOP_REQUIRED/);
+  f.stop();
+  const pending = f.session.request("threads");
+  assert.equal(f.writes[0].command, "threads");
+  assert.deepEqual(f.writes[0].arguments, {});
+  await assert.rejects(f.session.request("threads"), /DAP_SESSION_BUSY/);
+  f.reply({
+    threads: [
+      { id: 7, name: "private process data" },
+      { id: 9, name: "another private name" },
+    ],
+  });
+  assert.deepEqual(await pending, {
+    threads: [
+      { id: 7, stopped: true },
+      { id: 9, stopped: false },
+    ],
+  });
+  await assert.rejects(
+    f.session.request("stackTrace", { threadId: 9 }),
+    /DAP_SESSION_ARGUMENTS_DENIED/,
+  );
+  assert.equal(f.writes.length, 1);
+  f.session.close();
+});
+
+test("stack returns only approved source identifiers, not raw paths or names", async () => {
+  const f = fixture();
+  f.stop();
+  const pending = f.session.request("stackTrace");
+  assert.deepEqual(f.writes[0].arguments, {
+    threadId: 7,
+    startFrame: 0,
+    levels: 32,
+  });
+  f.reply({
+    stackFrames: [
+      {
+        id: 1,
+        name: "private function",
+        source: { path: source.path },
+        line: 2,
+        column: 3,
+      },
+      {
+        id: 2,
+        name: "foreign",
+        source: { path: path.resolve("outside.cpp") },
+        line: 1,
+        column: 1,
+      },
+    ],
+  });
+  assert.deepEqual(await pending, {
+    frames: [
+      {
+        id: 1,
+        sourceKey: source.key,
+        revision: source.revision,
+        line: 2,
+        column: 3,
+      },
+    ],
+    omittedFrames: 1,
+  });
+  f.session.close();
+});
+
+test("breakpoint requests cannot include conditions or foreign source paths", async () => {
+  const f = fixture();
+  f.stop();
+  await assert.rejects(
+    f.session.request("setBreakpoints", {
+      sourceKey: source.key,
+      lines: [4],
+      condition: "execute something",
+    }),
+    /DAP_BREAKPOINT_REQUEST_DENIED/,
+  );
+  await assert.rejects(
+    f.session.request("setBreakpoints", {
+      sourceKey: "foreign.cpp",
+      lines: [4],
+    }),
+    /DAP_SOURCE_DENIED/,
+  );
+  const pending = f.session.request("setBreakpoints", {
+    sourceKey: source.key,
+    lines: [4, 10],
+  });
+  assert.deepEqual(f.writes[0].arguments, {
+    source: { path: source.path },
+    breakpoints: [{ line: 4 }, { line: 10 }],
+    sourceModified: false,
+  });
+  f.reply({
+    breakpoints: [
+      { verified: true, line: 5, message: "private" },
+      { verified: false },
+    ],
+  });
+  assert.deepEqual(await pending, {
+    sourceKey: source.key,
+    revision: source.revision,
+    breakpoints: [
+      { requestedLine: 4, verified: true, line: 5 },
+      { requestedLine: 10, verified: false },
+    ],
+  });
+  f.session.close();
+});
+
+test("step completion alone never proves another stopped state", async () => {
+  const f = fixture();
+  f.stop();
+  const step = f.session.request("next");
+  assert.deepEqual(f.writes[0].arguments, { threadId: 7 });
+  f.reply({});
+  assert.deepEqual(await step, { state: "RUNNING" });
+  await assert.rejects(f.session.request("stackTrace"), /DAP_STOP_REQUIRED/);
+  f.stop(8);
+  const next = f.session.request("stepIn");
+  f.reply(
+    {},
+    { type: "event", event: "stopped", body: { threadId: 9 } },
+  );
+  assert.deepEqual(await next, { state: "STOPPED" });
+  assert.equal(f.session.status().stoppedThread, 9);
+  f.session.close();
+});
+
+test("stale stop or source revision invalidates an in-flight result", async () => {
+  for (const variant of ["continued", "revision"]) {
+    const f = fixture();
+    f.stop();
+    const pending = assert.rejects(
+      f.session.request("stackTrace"),
+      /DAP_SESSION_REQUEST_UNVERIFIED/,
+    );
+    if (variant === "revision")
+      f.changeSources([{ ...source, revision: "b".repeat(64) }]);
+    f.reply(
+      { stackFrames: [] },
+      variant === "continued" ? { type: "event", event: "continued" } : null,
+    );
+    await pending;
+    assert.equal(f.closed(), 1);
+    assert.equal(f.session.status().state, "CLOSED");
+  }
+});
+
+test("revoked authorization and lost events deny further debugger requests", async () => {
+  const f = fixture();
+  f.stop();
+  f.revoke();
+  await assert.rejects(
+    f.session.request("threads"),
+    /DAP_SESSION_AUTHORIZATION_LOST/,
+  );
+  assert.equal(f.writes.length, 0);
+  assert.equal(f.closed(), 1);
+  const other = fixture();
+  other.session.receive(
+    Buffer.concat(
+      Array.from({ length: 33 }, () =>
+        frame({ type: "event", event: "output", body: { output: "private" } }),
+      ),
+    ),
+  );
+  assert.equal(other.session.status().state, "CLOSED");
+  assert.equal(other.closed(), 1);
+});
+
+test("unsupported debugger operations remain denied and termination closes", async () => {
+  const f = fixture();
+  f.stop();
+  for (const method of ["attach", "evaluate", "setVariable", "launch"])
+    await assert.rejects(f.session.request(method), /DAP_SESSION_METHOD_DENIED/);
+  f.session.receive(frame({ type: "event", event: "terminated" }));
+  assert.equal(f.session.status().state, "CLOSED");
+  assert.equal(f.writes.length, 0);
+  assert.equal(f.closed(), 1);
+});
