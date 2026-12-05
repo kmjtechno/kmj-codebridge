@@ -19,7 +19,7 @@ test("full CI is triggered by every pull request and by main pushes only", () =>
 test("one PR workflow still runs all required security and packaging gates", () => {
   assert.match(ci,/^\s*matrix:\s*\n\s*os: \[ubuntu-24\.04, windows-latest\]/m);
   assert.match(ci,/Compile and CTest native Windows Supervisor V2/);
-  assert.match(ci,/Run node --test --test-concurrency=2/);
+  assert.match(ci,/^\s*run: >-\s*\n\s*node --test --test-concurrency=2/m);
   assert.match(ci,/npm run package:runtime/);
   assert.match(ci,/^\s*registry_manifest:\s*$/m);
   assert.match(ci,/^\s*distribution:\s*$/m);
