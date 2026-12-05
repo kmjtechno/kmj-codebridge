@@ -153,3 +153,41 @@ test("audit ledger stores only bounded event metadata supplied by the dispatcher
     "hash",
   ]);
 });
+
+test("audit ledger maintains exact chain across many sequential appends and detects external truncation", (t) => {
+  const { dir, ledger } = ledgerFixture(t);
+  let last = null;
+  for (let i = 0; i < 25; i++) {
+    const entry = ledger.append("p1", {
+      device: "d1",
+      tool: "write_file",
+      access: "write",
+      risk: "EDIT",
+      phase: i % 2 === 0 ? "attempt" : "result",
+      outcome: i % 2 === 0 ? "pending" : "succeeded",
+      correlationId: last && i % 2 === 1 ? last.id : null,
+    });
+    assert.equal(entry.sequence, i + 1);
+    if (last) assert.equal(entry.previousHash, last.hash);
+    last = entry;
+  }
+  const status = ledger.status("p1");
+  assert.equal(status.events, 25);
+  assert.equal(status.headHash, last.hash);
+
+  const file = path.join(dir, "p1.jsonl");
+  const original = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, original.slice(0, -10));
+  assert.throws(
+    () =>
+      ledger.append("p1", {
+        device: "d1",
+        tool: "write_file",
+        access: "write",
+        risk: "EDIT",
+        phase: "attempt",
+        outcome: "pending",
+      }),
+    /AUDIT_LEDGER_INVALID/,
+  );
+});

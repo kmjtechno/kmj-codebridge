@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readJsonLimited } from "../src/http.js";
+import { readJsonLimited, readTextLimited } from "../src/http.js";
 test("stream reader bounds bytes before buffering a whole response", async () => {
   let produced = 0,
     closed = false;
@@ -28,4 +28,10 @@ test("stream reader parses valid JSON and rejects invalid JSON", async () => {
     yield Buffer.from("{");
   }
   await assert.rejects(readJsonLimited(invalid()), /INVALID_JSON/);
+});
+test("stream readers handle null or empty streams without TypeError", async () => {
+  await assert.rejects(readJsonLimited(null), /INVALID_JSON/);
+  await assert.rejects(readJsonLimited(undefined), /INVALID_JSON/);
+  assert.equal(await readTextLimited(null), "");
+  assert.equal(await readTextLimited(undefined), "");
 });

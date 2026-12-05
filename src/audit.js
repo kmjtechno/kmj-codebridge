@@ -94,6 +94,7 @@ export class AuditLedger {
     this.dir = dir;
     this.now = now;
     this.id = id;
+    this.appendCache = new Map();
     secureDirectory(dir);
   }
 
@@ -145,8 +146,35 @@ export class AuditLedger {
     };
   }
 
+  #stateForAppend(project) {
+    const file = this.file(project);
+    const cached = this.appendCache.get(project);
+    if (cached) {
+      try {
+        const st = fs.lstatSync(file, { bigint: true });
+        if (
+          st.isFile() &&
+          !st.isSymbolicLink() &&
+          st.nlink === 1n &&
+          st.size <= BigInt(MAX_LEDGER_BYTES) &&
+          (process.platform === "win32" || (st.mode & 0o077n) === 0n) &&
+          st.ino === cached.ino &&
+          st.size === cached.size &&
+          st.mtimeNs === cached.mtimeNs &&
+          st.ctimeNs === cached.ctimeNs
+        ) {
+          return { file, count: cached.count, headHash: cached.headHash };
+        }
+      } catch {
+        // Fall through to full load/verification.
+      }
+      this.appendCache.delete(project);
+    }
+    return this.load(project);
+  }
+
   append(project, event) {
-    const state = this.load(project);
+    const state = this.#stateForAppend(project);
     const error =
       event.error === null || event.error === undefined
         ? null
@@ -195,7 +223,17 @@ export class AuditLedger {
         fail("AUDIT_LEDGER_INVALID");
       fs.writeFileSync(fd, JSON.stringify(entry) + "\n");
       fs.fsyncSync(fd);
+      const after = fs.fstatSync(fd, { bigint: true });
+      this.appendCache.set(project, {
+        count: payload.sequence,
+        headHash: entry.hash,
+        ino: after.ino,
+        size: after.size,
+        mtimeNs: after.mtimeNs,
+        ctimeNs: after.ctimeNs,
+      });
     } catch (error) {
+      this.appendCache.delete(project);
       if (error?.code === "AUDIT_LEDGER_INVALID") throw error;
       fail("AUDIT_WRITE_FAILED");
     } finally {
