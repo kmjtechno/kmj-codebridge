@@ -1080,7 +1080,10 @@ export function createGitHubBridge(config) {
       const superseded = workflowsComplete
         ? supersededCancelledWorkflowIds(runs, head)
         : new Set();
-      const current = [...checks, ...runs.filter((run) => !superseded.has(run.id))];
+      const current = [
+        ...checks,
+        ...runs.filter((run) => !superseded.has(run.id)),
+      ];
       const pending = current.some((entry) => entry.status !== "completed");
       const failed = current.some(
         (entry) =>
