@@ -648,3 +648,57 @@ test("persistent snapshot instability is bounded and never reported as empty", (
   t.mock.restoreAll();
   assert.equal(box.list("project1").totalStored, 1);
 });
+
+test("concurrent writers cannot overbook the last mailbox slot", (t) => {
+  const dir = fs.mkdtempSync(joinTmp());
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const a = new AgentCoordination(dir, { now: () => now });
+  const b = new AgentCoordination(dir, { now: () => now });
+  for (let i = 0; i < COORDINATION_MAX_MESSAGES - 1; i++)
+    a.post("project1", sample({ requestKey: "slot-" + i }));
+  const link = fs.linkSync;
+  let interleaved = false;
+  t.mock.method(fs, "linkSync", (staged, finalPath) => {
+    if (!interleaved) {
+      interleaved = true;
+      assert.throws(
+        () => b.post("project1", sample({ requestKey: "racing-writer" })),
+        /COORDINATION_MAILBOX_BUSY/,
+      );
+      assert.equal(
+        b.post("other", sample({ requestKey: "independent" })).stored,
+        true,
+      );
+    }
+    return link(staged, finalPath);
+  });
+  const last = a.post("project1", sample({ requestKey: "last-slot" }));
+  assert.equal(interleaved, true);
+  assert.equal(last.stored, true);
+  assert.equal(a.list("project1").totalStored, COORDINATION_MAX_MESSAGES);
+  assert.throws(
+    () => b.post("project1", sample({ requestKey: "racing-writer" })),
+    /COORDINATION_CAPACITY_REACHED/,
+  );
+  assert.equal(
+    b.post("project1", sample({ requestKey: "last-slot" })).reused,
+    true,
+  );
+});
+
+test("an abandoned mailbox writer lock fails closed without erasing notes", (t) => {
+  const dir = fs.mkdtempSync(joinTmp());
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const box = new AgentCoordination(dir, { now: () => now });
+  box.post("project1", sample());
+  const lock = path.join(dir, "agent-coordination", ".writer-locks", "project1");
+  fs.mkdirSync(lock, { mode: 0o700 });
+  const restarted = new AgentCoordination(dir, { now: () => now });
+  assert.throws(
+    () => restarted.post("project1", sample({ requestKey: "next" })),
+    /COORDINATION_MAILBOX_BUSY/,
+  );
+  assert.equal(fs.existsSync(lock), true);
+  assert.equal(restarted.list("project1").totalStored, 1);
+  assert.equal(restarted.post("other", sample()).stored, true);
+});
