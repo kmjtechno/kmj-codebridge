@@ -427,10 +427,10 @@ test("health must still be fresh after draining and before reservation", async (
 
 test("candidate health must attest the exact signed artifact before success", async () => {
   let active = baseline;
-  let reads = 0;
   const { adapter, calls } = fixture({
     readHealth: async () => {
-      const phase = ++reads;
+      const closed =
+        calls.includes("drainJobs") && !calls.includes("resumeJobs");
       return {
         ...active,
         device: baseline.device,
@@ -441,8 +441,8 @@ test("candidate health must attest the exact signed artifact before success", as
         freshObservationVerified: true,
         signedArtifactIdentityVerified: true,
         archiveSha256: "e".repeat(64),
-        admissionClosed: phase >= 2 && phase <= 5,
-        admissionOpen: phase === 1 || phase >= 6,
+        admissionClosed: closed,
+        admissionOpen: !closed,
         activeJobs: 0,
         queuedJobs: 0,
       };
@@ -458,6 +458,8 @@ test("candidate health must attest the exact signed artifact before success", as
   assert.equal(result.state, "ROLLED_BACK");
   assert.equal(result.highestAcceptedSequence, plan.sequence);
   assert.equal(calls.includes("restoreKnownGood"), true);
+  assert.equal(calls.includes("resumeJobs"), true);
+  assert.deepEqual(calls.slice(-3), ["readHealth", "resumeJobs", "readHealth"]);
 });
 
 test("stale rollback health preserves pending reservation and closed gate", async () => {
