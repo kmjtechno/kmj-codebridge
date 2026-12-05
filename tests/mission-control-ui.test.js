@@ -1671,3 +1671,36 @@ test("one-click hardware readback is scoped, bounded and rejects stale replies",
     ),
   );
 });
+
+test("native admission is rendered as cached readiness, never live inference", () => {
+  const view = openCard();
+  const data = {
+    product: "KMJ CodeBridge",
+    project: "project1",
+    workers: {
+      source: "AUTHORIZED_AGENT_WORKER_HANDLES",
+      status: "AVAILABLE",
+      items: ["gate", "repair", "githubCiWatch", "localDraft", "coding"].map(
+        (kind) => ({ kind, configured: true, loopStarted: true }),
+      ),
+    },
+  };
+  const coding = data.workers.items[4];
+  coding.nativeModelFabric = {
+    readiness: "FREE_ADMISSION_CACHED",
+    evidence: "CACHED_OBSERVATION_ONLY",
+    liveInferenceVerified: false,
+  };
+  view.send(data);
+  assert.match(
+    view.element("worker-state-4").textContent,
+    /free admission cached; live inference not verified/,
+  );
+  coding.nativeModelFabric.liveInferenceVerified = true;
+  view.send(data);
+  assert.match(
+    view.element("worker-state-4").textContent,
+    /ModelFabric: not verified/,
+  );
+  assert.doesNotMatch(view.element("worker-state-4").textContent, /cached/);
+});
