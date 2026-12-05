@@ -198,3 +198,57 @@ test("native admission refreshes at proof expiry rather than waiting for a stale
   assert.equal((await model.status()).available, true);
   assert.equal(calls, 2);
 });
+
+// Never let a remote stream's unresolved cancellation retain the worker's
+// busy flag after a locally verified response-size limit has been reached.
+test("oversized free-route admission fails closed even if stream cancellation hangs", async () => {
+  let cancels = 0;
+  let releases = 0;
+  let posts = 0;
+  const model = createNativeModelFabricWorkerModel({
+    token,
+    authorized: () => true,
+    now,
+    request: async (_, options) => {
+      if (options.method === "POST") posts++;
+      return {
+        ok: true,
+        body: {
+          getReader: () => ({
+            read: async () => ({
+              done: false,
+              value: new Uint8Array(64 * 1024 + 1),
+            }),
+            cancel: () => {
+              cancels++;
+              return new Promise(() => {});
+            },
+            releaseLock: () => {
+              releases++;
+            },
+          }),
+        },
+      };
+    },
+  });
+  let timer;
+  try {
+    const result = await Promise.race([
+      model.status(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("NATIVE_ADMISSION_CANCEL_HUNG")),
+          2_000,
+        );
+      }),
+    ]);
+    assert.equal(result.available, false);
+    assert.equal(result.activeRequest, false);
+    assert.equal(model.readiness(), "NOT_VERIFIED");
+    assert.equal(posts, 0);
+    assert.equal(cancels, 1);
+    assert.equal(releases, 1);
+  } finally {
+    clearTimeout(timer);
+  }
+});

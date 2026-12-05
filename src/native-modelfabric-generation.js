@@ -130,7 +130,11 @@ export function createNativeModelFabricGeneration({
             if (done) break;
             bytes += value.byteLength;
             if (bytes > MAX_BODY || !approved()) {
-              await reader.cancel();
+              // A hung stream cancellation must not retain prompt-worker
+              // custody after an oversized response or revoked approval.
+              try {
+                void reader.cancel().catch(() => {});
+              } catch {}
               deny();
             }
             raw += decoder.decode(value, { stream: true });

@@ -55,7 +55,11 @@ export function createNativeModelFabricWorkerModel({
           if (done) break;
           bytes += value.byteLength;
           if (bytes > MAX_BYTES || !approved()) {
-            await reader.cancel();
+            // Untrusted streams may never settle a cancel promise. Abort
+            // admission immediately; do not pin the worker in BUSY forever.
+            try {
+              void reader.cancel().catch(() => {});
+            } catch {}
             return null;
           }
           raw += decoder.decode(value, { stream: true });
