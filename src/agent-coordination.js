@@ -15,6 +15,7 @@ const KINDS = new Set(["issue", "analysis", "proposal", "handoff", "result"]);
 const GATES = new Set(["unknown", "pass", "fail", "blocked"]);
 const MAX_MESSAGES = 256;
 const MAX_MESSAGE_BYTES = 2048;
+const MAX_SNAPSHOT_ATTEMPTS = 3;
 // A full mailbox previously stayed full forever: every later post failed with
 // COORDINATION_CAPACITY_REACHED and the continuation bridge stalled on a live
 // agent. At capacity, evict only the oldest notes past a minimum retention age
@@ -171,7 +172,10 @@ export class AgentCoordination {
     let row;
     try {
       row = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch {
+    } catch (error) {
+      // A concurrent archival rename can occur between lstat and read.
+      // Let live callers retry or consult the archive on ENOENT only.
+      if (error?.code === "ENOENT") throw error;
       fail("COORDINATION_JOURNAL_CORRUPT");
     }
     if (!safeRow(row, project, id)) fail("COORDINATION_JOURNAL_CORRUPT");
@@ -241,15 +245,24 @@ export class AgentCoordination {
 
   rows(project) {
     const dir = this.directory(project);
-    const filenames = fs.readdirSync(dir).sort();
-    if (
-      filenames.length > MAX_MESSAGES ||
-      filenames.some((name) => !/^[a-f0-9]{64}\.json$/.test(name))
-    )
-      fail("COORDINATION_JOURNAL_CORRUPT");
-    return filenames.map((name) =>
-      this.readMessage(dir, project, name.slice(0, 64)),
-    );
+    for (let attempt = 0; attempt < MAX_SNAPSHOT_ATTEMPTS; attempt++) {
+      const filenames = fs.readdirSync(dir).sort();
+      if (
+        filenames.length > MAX_MESSAGES ||
+        filenames.some((name) => !/^[a-f0-9]{64}\.json$/.test(name))
+      )
+        fail("COORDINATION_JOURNAL_CORRUPT");
+      try {
+        return filenames.map((name) =>
+          this.readMessage(dir, project, name.slice(0, 64)),
+        );
+      } catch (error) {
+        // Discard the entire partial snapshot, not just the missing row.
+        // A genuine digest, JSON or filesystem safety failure still escapes.
+        if (error?.code !== "ENOENT") throw error;
+      }
+    }
+    fail("COORDINATION_MAILBOX_BUSY");
   }
 
   list(project, { limit = 25, after = null, latest = false } = {}) {
