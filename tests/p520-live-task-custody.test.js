@@ -17,6 +17,9 @@ test("P520 live Task Scheduler inventory is strictly read-only", () => {
   assert.match(script, /param\(\[switch\]\$SelfTest\)/);
   assert.match(script, /Get-ScheduledTask -ErrorAction Stop/);
   assert.match(script, /TASK_NAMESPACE_AMBIGUOUS/);
+  assert.match(script, /TASK_NOT_OBSERVED_UNATTESTED/);
+  assert.match(script, /'P520_TASK_INVENTORY' 'OBSERVED_NOT_ATTESTED'/);
+  assert.doesNotMatch(script, /'P520_TASK_INVENTORY' 'COMPLETE_READ_ONLY'/);
   assert.match(script, /TASK_INVENTORY_TOO_LARGE/);
   assert.match(script, /INVENTORY_NOT_VERIFIED/);
   assert.doesNotMatch(

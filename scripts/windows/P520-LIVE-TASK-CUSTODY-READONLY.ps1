@@ -144,17 +144,17 @@ try {
   if ($env:OS -cne 'Windows_NT' -or
       $env:COMPUTERNAME -ine 'DESKTOP-5FVJMET') { throw 'WRONG_DEVICE' }
   $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-  # An enumeration failure or incomplete namespace access is NOT proof of an
-  # absent task. All folders must be included to detect duplicate TaskNames.
+  # Windows task ACLs can hide names from an underprivileged caller. Even a
+  # successful enumeration is only observed scope, never verified absence.
   $allTasks = @(Get-ScheduledTask -ErrorAction Stop)
   if ($allTasks.Count -gt 4096) { throw 'TASK_INVENTORY_TOO_LARGE' }
   $matching = @($allTasks | Where-Object {
     $null -ne $_ -and [string]$_.TaskName -ieq $taskName
   })
-  if ($matching.Count -eq 0) { $status = 'TASK_ABSENT_UNATTESTED' }
+  if ($matching.Count -eq 0) { $status = 'TASK_NOT_OBSERVED_UNATTESTED' }
   elseif ($matching.Count -gt 1) { $status = 'TASK_NAMESPACE_AMBIGUOUS' }
   else { $status = TaskPolicy $matching[0] $owner }
-  Mark 'P520_TASK_INVENTORY' 'COMPLETE_READ_ONLY'
+  Mark 'P520_TASK_INVENTORY' 'OBSERVED_NOT_ATTESTED'
   Mark 'P520_TASK_MATCHES' ([string]$matching.Count)
   Mark 'P520_TASK_POLICY' $status
 } catch {

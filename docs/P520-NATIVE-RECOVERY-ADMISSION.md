@@ -5,11 +5,12 @@ Status on 2026-12-05: NOT RECOVERED. This branch does not authorize activation.
 ## Fresh live task custody, with no apply authority
 
 The source-only `scripts/windows/P520-LIVE-TASK-CUSTODY-READONLY.ps1`
-reconciles the contradictory dated P520 task observations without touching the
-agent or Scheduler. On the exact enrolled P520 it inventories **all task
-namespaces** (unknown/inaccessible inventory never means absent), rejects
-duplicates and wrong task paths, and classifies fixed owner SID, limited run
-level, one matching boot/logon trigger and one exact CLI/action/workdir.
+helps reconcile contradictory dated P520 task observations without touching
+the agent or Scheduler. On the exact enrolled P520 it enumerates **visible**
+task paths, rejects visible duplicates and wrong paths, and classifies fixed
+owner SID, limited run level, one matching boot/logon trigger and one exact
+CLI/action/workdir. Windows task ACLs may hide other registered tasks from
+the caller; therefore even a successful enumeration cannot prove absence.
 Its Windows PowerShell `-SelfTest` runs synthetic negative fixtures only.
 Real read-only execution always returns a blocking exit status, including
 when it sees a matching disabled or running candidate. The output never
