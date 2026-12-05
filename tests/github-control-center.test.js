@@ -672,3 +672,83 @@ test("CI accepts only a demonstrably superseded cancelled exact-head workflow", 
   assert.equal(merged.merged, true);
   assert.equal(calls.filter((call) => call.method === "PUT").length, 1);
 });
+
+test("CI never treats ambiguous historical cancellations as superseded", async (t) => {
+  let active;
+  let puts = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const endpoint = pathOf(url);
+    if (options.method === "PUT") {
+      puts++;
+      throw Error("UNAUTHORIZED_MERGE_ATTEMPT");
+    }
+    if (endpoint.endsWith("/pulls/37"))
+      return resp({ state: "open", draft: false, head: { sha: SHA } });
+    if (endpoint.endsWith("/check-runs"))
+      return resp({
+        total_count: 1,
+        check_runs: [
+          {
+            id: 101,
+            head_sha: SHA,
+            name: "Windows",
+            status: "completed",
+            conclusion: "success",
+          },
+        ],
+      });
+    if (endpoint.endsWith("/actions/runs"))
+      return resp({ total_count: 2, workflow_runs: active });
+    throw Error("Unexpected GitHub endpoint " + endpoint);
+  });
+  const good = {
+    id: 302,
+    workflow_id: 81,
+    name: "CodeBridge CI",
+    head_sha: SHA,
+    event: "pull_request",
+    created_at: "2026-12-05T16:40:00Z",
+    status: "completed",
+    conclusion: "success",
+  };
+  const old = {
+    ...good,
+    id: 301,
+    event: "push",
+    created_at: "2026-12-05T16:35:00Z",
+    conclusion: "cancelled",
+  };
+  const variants = [
+    ["different workflow", { workflow_id: 82 }, {}, "failed"],
+    ["missing cancellation time", {}, { created_at: null }, "failed"],
+    ["later run time is earlier", { created_at: "2026-12-05T16:30:00Z" }, {}, "failed"],
+    ["later run id is not greater", { id: 300 }, {}, "failed"],
+    ["cancelled workflow was a dispatch", {}, { event: "workflow_dispatch" }, "failed"],
+    ["replacement workflow was a dispatch", { event: "workflow_dispatch" }, {}, "failed"],
+    ["real test failure cannot be superseded", {}, { conclusion: "failure" }, "failed"],
+    ["newer run queued", { status: "queued", conclusion: null }, {}, "pending"],
+    ["stale cancelled head", {}, { head_sha: "b".repeat(40) }, "unverified"],
+    ["duplicate run identity", { id: 301 }, {}, "unverified"],
+  ];
+  const dispatch = bridge(t);
+  for (const [label, newer, older, verdict] of variants) {
+    active = [{ ...good, ...newer }, { ...old, ...older }];
+    const result = await dispatch("github_pull_request_ci", {
+      repository,
+      number: 37,
+    });
+    assert.equal(result.verdict, verdict, label);
+    assert.equal(result.verifiedComplete, false, label);
+    await assert.rejects(
+      dispatch("github_merge_pull_request", {
+        repository,
+        number: 37,
+        expectedHeadSha: SHA,
+        method: "squash",
+      }),
+      /GITHUB_CHECKS_NOT_GREEN/,
+      label,
+    );
+  }
+  assert.equal(puts, 0, "ambiguous evidence can never attempt a merge");
+});
