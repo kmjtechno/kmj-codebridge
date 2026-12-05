@@ -47,7 +47,19 @@ function Read-SnapshotXml([string]$file) {
     } finally { $reader.Dispose() }
   } finally { $stream.Dispose() }
 }
-function Classify-TaskXml([System.Xml.XmlDocument]$xml, [string]$root) {
+function Resolve-IdentitySid([string]$identity) {
+  if ([string]::IsNullOrWhiteSpace($identity)) { throw 'EMPTY_IDENTITY' }
+  if ($identity -match '^S-\d+-') {
+    return ([System.Security.Principal.SecurityIdentifier]::new($identity)).Value
+  }
+  return ([System.Security.Principal.NTAccount]::new($identity)).Translate(
+    [System.Security.Principal.SecurityIdentifier]).Value
+}
+function Classify-TaskXml(
+  [System.Xml.XmlDocument]$xml,
+  [string]$root,
+  [string]$testOwnerSid = ''
+) {
   $task = $xml.SelectSingleNode("/*[local-name()='Task']")
   if ($null -eq $task) { return 'NOT_TASK_XML' }
   $uri = Node-Text $task "*[local-name()='RegistrationInfo']/*[local-name()='URI']"
@@ -74,30 +86,51 @@ function Classify-TaskXml([System.Xml.XmlDocument]$xml, [string]$root) {
   $logon = Node-Text $p "*[local-name()='LogonType']"
   $runLevel = Node-Text $p "*[local-name()='RunLevel']"
   $userId = Node-Text $p "*[local-name()='UserId']"
-  if ($logon -cne 'S4U' -or $runLevel -cne 'LeastPrivilege' -or
-      [string]::IsNullOrWhiteSpace($userId)) {
-    return 'PRINCIPAL_POLICY_DIFFERENT'
+  if ($runLevel -cne 'LeastPrivilege') { return 'PRINCIPAL_RUNLEVEL_NOT_LIMITED' }
+  if ($logon -cnotin @('S4U', 'InteractiveToken')) {
+    return 'PRINCIPAL_LOGON_UNRECOGNIZED'
   }
+  if ([string]::IsNullOrWhiteSpace($userId)) { return 'PRINCIPAL_USER_MISSING' }
 
-  # No account identifier is displayed. Compare only with the current owner SID.
+  # Never display an account/SID or task XML. An optional synthetic SID is used
+  # ONLY by the in-memory -SelfTest; physical scans bind to the current Windows owner.
   try {
-    $owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    if ($userId -match '^S-\d+-') {
-      $sid = ([System.Security.Principal.SecurityIdentifier]::new($userId)).Value
-    } else {
-      $sid = ([System.Security.Principal.NTAccount]::new($userId)).Translate(
-        [System.Security.Principal.SecurityIdentifier]).Value
+    $ownerSid = if ([string]::IsNullOrEmpty($testOwnerSid)) {
+      [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    } else { $testOwnerSid }
+    if ((Resolve-IdentitySid $userId) -cne $ownerSid) {
+      return 'PRINCIPAL_OWNER_DIFFERENT'
     }
-    if ($sid -cne $owner) { return 'PRINCIPAL_OWNER_DIFFERENT' }
   } catch { return 'PRINCIPAL_OWNER_NOT_VERIFIED' }
 
   $triggers = $task.SelectNodes("*[local-name()='Triggers']/*")
-  if ($triggers.Count -ne 1 -or $triggers[0].LocalName -cne 'BootTrigger') {
-    return 'TRIGGER_POLICY_DIFFERENT'
+  if ($triggers.Count -ne 1) { return 'TRIGGER_COUNT_DIFFERENT' }
+  if ($logon -ceq 'S4U') {
+    if ($triggers[0].LocalName -cne 'BootTrigger') {
+      return 'S4U_TRIGGER_POLICY_DIFFERENT'
+    }
+  } else {
+    if ($triggers[0].LocalName -cne 'LogonTrigger') {
+      return 'INTERACTIVE_TRIGGER_POLICY_DIFFERENT'
+    }
+    $triggerUser = Node-Text $triggers[0] "*[local-name()='UserId']"
+    if ([string]::IsNullOrWhiteSpace($triggerUser)) {
+      return 'INTERACTIVE_TRIGGER_USER_MISSING'
+    }
+    try {
+      if ((Resolve-IdentitySid $triggerUser) -cne $ownerSid) {
+        return 'INTERACTIVE_TRIGGER_OWNER_DIFFERENT'
+      }
+    } catch { return 'INTERACTIVE_TRIGGER_OWNER_NOT_VERIFIED' }
   }
   $enabled = Node-Text $task "*[local-name()='Settings']/*[local-name()='Enabled']"
   if ($enabled -cne 'false') { return 'TASK_NOT_DISABLED' }
-  return 'ORIGINAL_TASK_CANDIDATE_UNATTESTED'
+  # Neither XML presence nor a matching principal proves original task custody
+  # or release signature. No apply/restore path exists in this inspector.
+  if ($logon -ceq 'InteractiveToken') {
+    return 'INTERACTIVE_OWNER_CANDIDATE_UNATTESTED'
+  }
+  return 'S4U_OWNER_CANDIDATE_UNATTESTED'
 }
 
 if ($SelfTest) {
@@ -151,7 +184,7 @@ try {
       # Do not reveal the exception message, which can contain sensitive paths.
       $status = 'READ_OR_XML_UNAVAILABLE'
     }
-    if ($status -ceq 'ORIGINAL_TASK_CANDIDATE_UNATTESTED') { $found++ }
+    if ($status -cin @('INTERACTIVE_OWNER_CANDIDATE_UNATTESTED', 'S4U_OWNER_CANDIDATE_UNATTESTED')) { $found++ }
     Mark ('P520_SHADOW_' + ($i + 1)) $status
   }
   Mark 'P520_ORIGINAL_TASK_CANDIDATES' ([string]$found)
