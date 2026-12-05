@@ -561,3 +561,90 @@ test("oversized messages do not archive existing notes", (t) => {
     false,
   );
 });
+
+test("a live snapshot retries when a validated note moves to the archive", (t) => {
+  const dir = fs.mkdtempSync(joinTmp());
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const box = new AgentCoordination(dir, { now: () => now });
+  const body = sample();
+  const { id } = box.post("project1", body);
+  const survivor = box.post("project1", sample({ requestKey: "survivor" }));
+  const live = path.join(dir, "agent-coordination", "project1", id + ".json");
+  const archive = path.join(dir, "agent-coordination-archive", "project1");
+  fs.mkdirSync(archive, { recursive: true, mode: 0o700 });
+  const target = path.join(archive, `${id}.${now}.json`);
+  const original = fs.readFileSync;
+  const bytes = original(live);
+  let moved = false;
+  t.mock.method(fs, "readFileSync", (file, ...args) => {
+    if (file === live && !moved) {
+      moved = true;
+      fs.renameSync(live, target);
+    }
+    return original(file, ...args);
+  });
+  const page = box.list("project1");
+  assert.equal(moved, true);
+  assert.equal(page.totalStored, 1);
+  assert.deepEqual(
+    page.messages.map((row) => row.id),
+    [survivor.id],
+  );
+  assert.deepEqual(original(target), bytes);
+  assert.equal(box.post("project1", body).archived, true);
+});
+
+test("a retry consults the archive when the live note moves during its read", (t) => {
+  const dir = fs.mkdtempSync(joinTmp());
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const box = new AgentCoordination(dir, { now: () => now });
+  const body = sample();
+  const { id } = box.post("project1", body);
+  const live = path.join(dir, "agent-coordination", "project1", id + ".json");
+  const archive = path.join(dir, "agent-coordination-archive", "project1");
+  fs.mkdirSync(archive, { recursive: true, mode: 0o700 });
+  const target = path.join(archive, `${id}.${now}.json`);
+  const original = fs.readFileSync;
+  const bytes = original(live);
+  let moved = false;
+  t.mock.method(fs, "readFileSync", (file, ...args) => {
+    if (file === live && !moved) {
+      moved = true;
+      fs.renameSync(live, target);
+    }
+    return original(file, ...args);
+  });
+  assert.deepEqual(box.post("project1", body), {
+    project: "project1",
+    id,
+    reused: true,
+    stored: true,
+    archived: true,
+  });
+  assert.equal(moved, true);
+  assert.equal(box.list("project1").totalStored, 0);
+  assert.deepEqual(original(target), bytes);
+});
+
+test("persistent snapshot instability is bounded and never reported as empty", (t) => {
+  const dir = fs.mkdtempSync(joinTmp());
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const box = new AgentCoordination(dir, { now: () => now });
+  const { id } = box.post("project1", sample());
+  const live = path.join(dir, "agent-coordination", "project1", id + ".json");
+  const original = fs.readFileSync;
+  let reads = 0;
+  t.mock.method(fs, "readFileSync", (file, ...args) => {
+    if (file === live) {
+      reads++;
+      throw Object.assign(new Error("simulated disappearing note"), {
+        code: "ENOENT",
+      });
+    }
+    return original(file, ...args);
+  });
+  assert.throws(() => box.list("project1"), /COORDINATION_MAILBOX_BUSY/);
+  assert.equal(reads, 3);
+  t.mock.restoreAll();
+  assert.equal(box.list("project1").totalStored, 1);
+});

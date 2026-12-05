@@ -252,7 +252,12 @@ test("exact-ID mailbox readback preserves archived notes and project isolation",
   // Model an existing, atomically archived record without touching a real
   // installation or filling hundreds of messages.
   const state = path.join(base, "state");
-  const file = path.join(state, "agent-coordination", "p1", result.id + ".json");
+  const file = path.join(
+    state,
+    "agent-coordination",
+    "p1",
+    result.id + ".json",
+  );
   const bytes = fs.readFileSync(file);
   const archived = path.join(state, "agent-coordination-archive", "p1");
   fs.mkdirSync(archived, { recursive: true, mode: 0o700 });
