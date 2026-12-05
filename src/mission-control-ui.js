@@ -760,7 +760,9 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  }
  function qaReceiveProfiles(message){
    if(!qaProfilePending||message.id!==qaProfilePending.id)return false;
-   var request=qaProfilePending;qaProfilePending=null,scope=qaScope();
+   var request=qaProfilePending;
+   qaProfilePending=null;
+   var scope=qaScope();
    if(request.epoch!==qaEpoch||!scope||scope.device!==request.scope.device||
       scope.project!==request.scope.project){qaButtons();return true;}
    var data=!message.error&&message.result&&!message.result.isError?
@@ -783,7 +785,9 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
          var key=command.id+":"+variant;
          if(Object.prototype.hasOwnProperty.call(seen,key)){valid=false;break;}
          seen[key]=true;
-         if(chosen.length<6)chosen.push({command:command.id,variant:variant});
+         if(chosen.length<6)chosen.push({
+           command:command.id,variant:variant,category:command.category
+         });
        }
        if(!valid)break;
      }
@@ -822,7 +826,9 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  });
  function qaReceiveRun(message){
    if(!qaRunPending||message.id!==qaRunPending.id)return false;
-   var pending=qaRunPending;qaRunPending=null,attempt=pending.attempt,scope=qaScope();
+   var pending=qaRunPending;
+   qaRunPending=null;
+   var attempt=pending.attempt,scope=qaScope();
    if(!qaAttempt||qaAttempt!==attempt||attempt.epoch!==qaEpoch||!scope||
       scope.device!==attempt.scope.device||scope.project!==attempt.scope.project){
      text("qaRunStatus","Old-scope QA result unverified; inspect host jobs and lanes.");
@@ -861,10 +867,12 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      });
      return true;
    }
-   var gate=data?.gate,tail="@"+attempt.laneId+"#"+attempt.head;
-   var accepted=data&&validFleetId(data.job)&&typeof gate==="string"&&
-     gate.endsWith(tail)&&
-     (gate.startsWith("command:")||gate.startsWith("command@"))&&
+   // Require the exact approved command identity, not merely an arbitrary
+   // job whose label shares the isolated lane and pinned Git HEAD suffix.
+   var expectedGate="command:"+attempt.profile.command+":"+
+     attempt.profile.variant+":"+attempt.profile.category+
+     "@"+attempt.laneId+"#"+attempt.head;
+   var accepted=data&&validFleetId(data.job)&&data.gate===expectedGate&&
      data.evidenceScope==="LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT"&&
      data.approvalOrDeploymentProven===false&&receiptStates.indexOf(data.state)>=0;
    if(!accepted){

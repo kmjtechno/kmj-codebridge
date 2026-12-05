@@ -2485,3 +2485,41 @@ test("stale QA head response cannot create a new lane or test job", () => {
   assert.match(view.element("qaRunStatus").textContent, /result unverified/);
   assert.equal(view.element("qaRunIsolated").disabled, true);
 });
+
+test("QA rejects an unrelated command receipt even for the approved lane and HEAD", () => {
+  const view = qaRunnerCard();
+  qaLoadProfiles(view);
+  view.element("qaRunIsolated").handlers.click();
+  const head = view.parentMessages.at(-1).message;
+  const sha = "a".repeat(40);
+  view.replyResult(head.id, {
+    structuredContent: { log: sha + "\t2026-12-05T11:00:00Z\towner\tcommit" },
+  });
+  const prepare = view.parentMessages.at(-1).message;
+  const lane = prepare.params.arguments.laneId;
+  view.replyResult(prepare.id, {
+    structuredContent: {
+      device: "device1",
+      project: "project1",
+      laneId: lane,
+      head: sha,
+      dirty: false,
+      reused: false,
+    },
+  });
+  const run = view.parentMessages.at(-1).message;
+  const before = view.parentMessages.length;
+  view.replyResult(run.id, {
+    structuredContent: {
+      job: "job-123",
+      gate: "command:foreign:test:build@" + lane + "#" + sha,
+      state: "succeeded",
+      evidenceScope: "LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT",
+      approvalOrDeploymentProven: false,
+    },
+  });
+  assert.equal(view.parentMessages.length, before);
+  assert.equal(view.element("qaRunReceipt").textContent, "");
+  assert.match(view.element("qaRunStatus").textContent, /outcome unverified/);
+  assert.equal(view.element("qaRunIsolated").disabled, true);
+});
