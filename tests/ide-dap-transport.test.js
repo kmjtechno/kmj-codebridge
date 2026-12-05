@@ -196,27 +196,32 @@ test("debugger cleanup failure remains closed without leaking host errors", asyn
   connection.close();
 });
 
-
 test("continued thread metadata is numeric only and excludes adapter contents", () => {
   const connection = createDapConnection({
     write: () => {},
     closeTransport: () => {},
   });
-  connection.receive(frame({
-    type: "event",
-    event: "continued",
-    body: { threadId: 7, description: "private-debuggee-data" },
-  }));
-  connection.receive(frame({
-    type: "event",
-    event: "continued",
-    body: { threadId: "private" },
-  }));
-  connection.receive(frame({
-    type: "event",
-    event: "output",
-    body: { threadId: 8, output: "private" },
-  }));
+  connection.receive(
+    frame({
+      type: "event",
+      event: "continued",
+      body: { threadId: 7, description: "private-debuggee-data" },
+    }),
+  );
+  connection.receive(
+    frame({
+      type: "event",
+      event: "continued",
+      body: { threadId: "private" },
+    }),
+  );
+  connection.receive(
+    frame({
+      type: "event",
+      event: "output",
+      body: { threadId: 8, output: "private" },
+    }),
+  );
   assert.deepEqual(connection.drainEvents(), {
     events: [
       { event: "continued", threadId: 7 },

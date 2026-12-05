@@ -328,13 +328,8 @@ export function createScopedDapSession({
   }
 
   async function pauseRunning(options) {
-    if (Object.keys(options).length)
-      throw Error("DAP_PAUSE_ARGUMENTS_DENIED");
-    if (
-      state !== "RUNNING" ||
-      !positive(runningThread) ||
-      !pauseAvailable
-    )
+    if (Object.keys(options).length) throw Error("DAP_PAUSE_ARGUMENTS_DENIED");
+    if (state !== "RUNNING" || !positive(runningThread) || !pauseAvailable)
       throw Error("DAP_RUNNING_THREAD_NOT_VERIFIED");
 
     let permitted = false;
