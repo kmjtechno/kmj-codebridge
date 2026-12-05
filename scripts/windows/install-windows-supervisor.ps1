@@ -133,7 +133,8 @@ if (-not $Apply) {
     Write-Output 'SUPERVISOR_INSTALL_DRY_RUN=HOLD'
     Write-Output ('SUPERVISOR_INSTALL_BLOCKER=' + $collision)
     Write-Output 'SUPERVISOR_INSTALL_APPLY=NOT_AUTHORIZED'
-    return
+    # A blocked dry-run must also return failure to callers that only inspect exit status.
+    throw 'SUPERVISOR_INSTALL_DRY_RUN_HOLD'
   }
 }
 
