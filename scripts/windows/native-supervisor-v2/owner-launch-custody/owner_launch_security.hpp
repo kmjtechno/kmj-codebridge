@@ -45,6 +45,22 @@ class NativeOwnerLaunchSecurity final {
 #ifdef KMJ_NATIVE_OWNER_LAUNCH_DISPOSABLE_TEST
 // Compiled only into the disposable fixture, never the production library.
 // These handles/attributes remain owned by NativeOwnerLaunchSecurity.
+struct NativeOwnerTokenChecks final {
+  bool reads_complete = false;
+  bool identity = false;
+  bool authentication = false;
+  bool distinct_from_source = false;
+  bool same_as_prepared = false;
+  bool same_as_supplied = false;
+  bool default_owner = false;
+  bool default_dacl = false;
+  bool default_same_as_supplied = false;
+  bool object_descriptor = false;
+  bool object_protected = false;
+  bool object_acl = false;
+  bool object_owner = false;
+  DWORD object_read_error = ERROR_SUCCESS;
+};
 struct NativeOwnerLaunchSecurityFixture final {
   static HANDLE token(const NativeOwnerLaunchSecurity& value);
   static SECURITY_ATTRIBUTES process(const NativeOwnerLaunchSecurity& value);
@@ -55,6 +71,9 @@ struct NativeOwnerLaunchSecurityFixture final {
       const NativeOwnerLaunchSecurity& value, bool default_created);
   static bool verify_token(HANDLE token,
       const NativeOwnerLaunchSecurity& value);
+  // Failure diagnostics only: does not admit a token or replace verify_token.
+  static NativeOwnerTokenChecks diagnose_token(HANDLE token, HANDLE supplied,
+      const NativeOwnerLaunchSecurity& value) noexcept;
 };
 #endif
 }  // namespace kmj::supervisor

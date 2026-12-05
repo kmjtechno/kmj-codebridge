@@ -324,6 +324,15 @@ the native host, broker launch adapter, activation or production deployment.
 The process/thread handles in this fixture establish only the disposable
 test's custody. The production retained-handle launch adapter remains pending.
 
+The first Windows CI execution at source `536f53fb640687c94f293dda59c8befda835a9a1`
+compiled the component and failed `CHILD_TOKEN_SECURITY_MISMATCH`. That shared
+assertion does not identify which omission case or token invariant differed.
+Fixture-only diagnostics now report the case, expected/actual outcome, token
+identity comparisons and exact default/object ACL checks as bounded booleans
+and error codes. They print no SIDs, LUIDs or security descriptors, and retain
+the original failing assertion and all production checks. The failure remains
+unresolved until actual Windows execution supplies those observations.
+
 Protected enrollment and bootstrap bind the exact tenant and full sorted
 unique project list, between 1 and 100 allowed IDs. The Node configuration must
 match that whole list. `project` identifies an initiating member, not the only

@@ -308,5 +308,69 @@ bool NativeOwnerLaunchSecurityFixture::verify_token(
     HANDLE token, const NativeOwnerLaunchSecurity& v) {
   return v.state_->valid_token(token);
 }
+NativeOwnerTokenChecks NativeOwnerLaunchSecurityFixture::diagnose_token(
+    HANDLE token, HANDLE supplied, const NativeOwnerLaunchSecurity& v) noexcept {
+  NativeOwnerTokenChecks result;
+  try {
+    if (!v.state_) return result;
+    const auto& state = *v.state_;
+    const auto statistics = token_value<TOKEN_STATISTICS>(token, TokenStatistics);
+    const auto prepared = token_value<TOKEN_STATISTICS>(state.token, TokenStatistics);
+    const auto passed = token_value<TOKEN_STATISTICS>(supplied, TokenStatistics);
+    result.identity = token_identity(token, state.binding);
+    result.authentication = same_luid(statistics.AuthenticationId, state.authentication);
+    result.distinct_from_source = !same_luid(statistics.TokenId, state.source_token);
+    result.same_as_prepared = same_luid(statistics.TokenId, prepared.TokenId);
+    result.same_as_supplied = same_luid(statistics.TokenId, passed.TokenId);
+    result.default_owner = token_owner(token, state.binding.owner_sid);
+    result.default_dacl = default_acl(token, state.binding.owner_sid);
+    const auto acl_bytes = [](HANDLE candidate) {
+      const auto bytes = token_data(candidate, TokenDefaultDacl);
+      if (bytes.size() < sizeof(TOKEN_DEFAULT_DACL))
+        throw std::runtime_error("DIAGNOSTIC_ACL_UNVERIFIED");
+      const auto* value = reinterpret_cast<const TOKEN_DEFAULT_DACL*>(bytes.data());
+      const auto acl = value->DefaultDacl;
+      if (!contains(bytes, acl, sizeof(ACL)) ||
+          !contains(bytes, acl, acl->AclSize) || !IsValidAcl(acl))
+        throw std::runtime_error("DIAGNOSTIC_ACL_UNVERIFIED");
+      const auto* begin = reinterpret_cast<const std::byte*>(acl);
+      return std::vector<std::byte>(begin, begin + acl->AclSize);
+    };
+    result.default_same_as_supplied = acl_bytes(token) == acl_bytes(supplied);
+    PSECURITY_DESCRIPTOR raw = nullptr;
+    result.object_read_error = GetSecurityInfo(token, SE_KERNEL_OBJECT,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, nullptr, nullptr, &raw);
+    LocalMemory memory;
+    memory.value = raw;
+    if (result.object_read_error == ERROR_SUCCESS && raw) {
+      SECURITY_DESCRIPTOR_CONTROL control{};
+      DWORD revision = 0;
+      result.object_descriptor = IsValidSecurityDescriptor(raw) &&
+          GetSecurityDescriptorControl(raw, &control, &revision) &&
+          revision == SECURITY_DESCRIPTOR_REVISION;
+      result.object_protected = result.object_descriptor &&
+          (control & SE_DACL_PROTECTED);
+      PACL acl = nullptr;
+      BOOL present = FALSE, defaulted = FALSE;
+      result.object_acl = result.object_descriptor &&
+          GetSecurityDescriptorDacl(raw, &present, &acl, &defaulted) &&
+          present && acl && acl_matches(acl, state.binding.owner_sid,
+                                      kTokenRead, TOKEN_ALL_ACCESS);
+      PSID owner = nullptr;
+      if (result.object_descriptor &&
+          GetSecurityDescriptorOwner(raw, &owner, &defaulted) &&
+          owner && IsValidSid(owner)) {
+        const auto text = sid_text(owner);
+        result.object_owner = text == state.binding.owner_sid ||
+            text == L"S-1-5-18" || text == L"S-1-5-32-544";
+      }
+    }
+    result.reads_complete = true;
+  } catch (...) {
+    // A failed diagnostic must not replace the original failing assertion.
+  }
+  return result;
+}
 #endif
 }  // namespace kmj::supervisor

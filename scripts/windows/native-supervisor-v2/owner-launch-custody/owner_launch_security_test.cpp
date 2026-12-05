@@ -485,8 +485,35 @@ void run_fixture(HANDLE source, HANDLE attacker,
       token_user(token.value) == binding.owner_sid &&
       scalar<DWORD>(token.value, TokenSessionId) == binding.session &&
       token_owner(token.value) == binding.owner_sid, "CHILD_TOKEN_IDENTITY_FAILED");
-  require(NativeOwnerLaunchSecurityFixture::verify_token(token.value, *prepared)
-      == (omission == 0 || omission == 3), "CHILD_TOKEN_SECURITY_MISMATCH");
+  const bool child_token_verified =
+      NativeOwnerLaunchSecurityFixture::verify_token(token.value, *prepared);
+  const bool child_token_expected = omission == 0 || omission == 3;
+  if (child_token_verified != child_token_expected) {
+    const auto checks =
+        NativeOwnerLaunchSecurityFixture::diagnose_token(token.value, launch_token, *prepared);
+    // Bounded fixture categories/booleans only; never print SIDs, LUIDs, raw
+    // security descriptors or token contents. The original assertion stays.
+    std::cout << "CHILD_TOKEN_CASE=" << omission
+        << " EXPECTED=" << child_token_expected
+        << " ACTUAL=" << child_token_verified
+        << " PREPARED_STILL_VERIFIED=" << prepared->verified() << '\n'
+        << "CHILD_TOKEN_READS_COMPLETE=" << checks.reads_complete
+        << " IDENTITY=" << checks.identity
+        << " AUTHENTICATION=" << checks.authentication
+        << " DISTINCT_FROM_SOURCE=" << checks.distinct_from_source
+        << " SAME_AS_PREPARED=" << checks.same_as_prepared
+        << " SAME_AS_SUPPLIED=" << checks.same_as_supplied << '\n'
+        << "CHILD_TOKEN_DEFAULT_OWNER=" << checks.default_owner
+        << " DEFAULT_DACL=" << checks.default_dacl
+        << " SAME_AS_SUPPLIED=" << checks.default_same_as_supplied << '\n'
+        << "CHILD_TOKEN_OBJECT_READ_ERROR=" << checks.object_read_error
+        << " DESCRIPTOR=" << checks.object_descriptor
+        << " PROTECTED=" << checks.object_protected
+        << " ACL=" << checks.object_acl
+        << " OWNER=" << checks.object_owner << '\n';
+  }
+  require(child_token_verified == child_token_expected,
+          "CHILD_TOKEN_SECURITY_MISMATCH");
   {
     Impersonation as_owner(attacker);
     verify_effective_attacker(binding);
