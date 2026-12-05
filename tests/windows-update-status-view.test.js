@@ -55,6 +55,48 @@ test("older Windows supervisor status remains blocked, never updated", () => {
   assert.equal(view.activationAttempted, false);
 });
 
+test("checkout revisions are never projected as installed markers", () => {
+  for (const source of ["git-branch", "git-detached", "unknown"]) {
+    const checkout = {
+      ...report,
+      runtime: { commit: "a".repeat(40), source },
+      update: {
+        ...report.update,
+        readiness: { ...report.update.readiness, installedMarkerPresent: false },
+      },
+    };
+    const view = boundedWindowsUpdaterStatus(checkout);
+    assert.equal(view.installedReleaseMarker, null);
+    assert.equal(view.readiness.installedMarkerPresent, false);
+    assert.equal(view.restartAuthorized, false);
+    assert.equal(view.updateSupported, false);
+    assert.equal(boundedWindowsUpdaterStatus({
+      ...checkout,
+      update: { supported: false },
+    }).installedReleaseMarker, null);
+  }
+});
+
+test("inconsistent marker claims fail closed", () => {
+  for (const poisoned of [
+    { ...report, runtime: null },
+    { ...report, runtime: { commit: "a".repeat(40), source: "git-detached" } },
+    { ...report, runtime: { commit: "invalid", source: "release-marker" } },
+    {
+      ...report,
+      update: {
+        ...report.update,
+        readiness: { ...report.update.readiness, installedMarkerPresent: false },
+      },
+    },
+  ]) {
+    assert.throws(
+      () => boundedWindowsUpdaterStatus(poisoned),
+      /WINDOWS_UPDATE_STATUS_UNVERIFIED/,
+    );
+  }
+});
+
 test("malformed or forged native updater status is rejected", () => {
   for (const poisoned of [
     { ...report, supervisor: "systemd" },
