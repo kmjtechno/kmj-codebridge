@@ -8,7 +8,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const native = path.resolve(here, "../scripts/windows/native-supervisor-v2");
 const cmake = fs.readFileSync(path.join(native, "CMakeLists.txt"), "utf8");
 const forbiddenLaunch =
-  /\b(?:CreateProcessAsUser[AW]?|CreateProcessWithTokenW|CreateProcessWithLogonW|WTSQueryUserToken)\s*\(/;
+  /\b(?:CreateProcessAsUser[AW]?|CreateProcessWithTokenW|CreateProcessWithLogonW|WTSQueryUserToken)\b/;
 
 function nativeProductionSources() {
   return fs
