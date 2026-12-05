@@ -664,14 +664,18 @@ test("CI allows proven superseded cancellation on exact head", async (t) => {
   assert.equal(evidence.verifiedComplete, true);
   assert.equal(evidence.workflows.length, 2, "preserve the cancelled evidence");
   assert.equal(evidence.workflows[1].supersededCancelled, true);
-  const merged = await dispatch("github_merge_pull_request", {
-    repository,
-    number: 36,
-    expectedHeadSha: SHA,
-    method: "squash",
-  });
-  assert.equal(merged.merged, true);
-  assert.equal(calls.filter((call) => call.method === "PUT").length, 1);
+  // CI visibility is not merge authorization: the protected write gate
+  // still requires every historical workflow to be fully successful.
+  await assert.rejects(
+    dispatch("github_merge_pull_request", {
+      repository,
+      number: 36,
+      expectedHeadSha: SHA,
+      method: "squash",
+    }),
+    /GITHUB_CHECKS_NOT_GREEN/,
+  );
+  assert.equal(calls.filter((call) => call.method === "PUT").length, 0);
 });
 
 test("CI rejects ambiguous cancelled workflow supersession", async (t) => {
