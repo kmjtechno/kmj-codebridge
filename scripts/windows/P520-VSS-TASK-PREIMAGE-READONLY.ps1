@@ -1,0 +1,169 @@
+# P520 read-only original Task Scheduler preimage discovery in EXISTING VSS snapshots.
+# Does not mount snapshots, write a file, modify tasks, start services, or touch tokens.
+# Run on the physical P520 as the authorized Windows owner. -SelfTest uses no OS state.
+[CmdletBinding()]
+param([switch]$SelfTest)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$taskName = 'KMJ-CodeBridge-Supervisor-P520'
+$revision = 'b652b29beafb9b14e42b0078bfb9571fef5b3271'
+$devicePrefix = '\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy'
+function Mark([string]$name, [string]$value) {
+  Write-Output ($name + '=' + $value)
+}
+function Is-ApprovedShadowDevice([string]$device) {
+  if (-not $device.StartsWith($devicePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    return $false
+  }
+  $tail = $device.Substring($devicePrefix.Length)
+  return $tail -cmatch '^[1-9][0-9]*\\?$'
+}
+function Node-Text([System.Xml.XmlNode]$node, [string]$xpath) {
+  if ($null -eq $node) { return '' }
+  $child = $node.SelectSingleNode($xpath)
+  if ($null -eq $child) { return '' }
+  return [string]$child.InnerText
+}
+function Read-SnapshotXml([string]$file) {
+  # FileStream goes directly through the Win32 extended-length path. It avoids
+  # PowerShell provider conversion of \\?\GLOBALROOT snapshot device paths.
+  $stream = [System.IO.File]::Open(
+    $file, [System.IO.FileMode]::Open,
+    [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+  try {
+    if ($stream.Length -lt 40 -or $stream.Length -gt 131072) {
+      throw [System.IO.InvalidDataException]::new('TASK_XML_SIZE_UNSAFE')
+    }
+    $settings = New-Object System.Xml.XmlReaderSettings
+    $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+    $settings.XmlResolver = $null
+    $reader = [System.Xml.XmlReader]::Create($stream, $settings)
+    try {
+      $doc = New-Object System.Xml.XmlDocument
+      $doc.XmlResolver = $null
+      $doc.Load($reader)
+      return $doc
+    } finally { $reader.Dispose() }
+  } finally { $stream.Dispose() }
+}
+function Classify-TaskXml([System.Xml.XmlDocument]$xml, [string]$root) {
+  $task = $xml.SelectSingleNode("/*[local-name()='Task']")
+  if ($null -eq $task) { return 'NOT_TASK_XML' }
+  $uri = Node-Text $task "*[local-name()='RegistrationInfo']/*[local-name()='URI']"
+  if ($uri -cne ('\' + $taskName)) { return 'TASK_URI_DIFFERENT' }
+
+  $actions = $task.SelectNodes("*[local-name()='Actions']/*[local-name()='Exec']")
+  if ($actions.Count -ne 1) { return 'ACTION_COUNT_DIFFERENT' }
+  $exe = Node-Text $actions[0] "*[local-name()='Command']"
+  $args = Node-Text $actions[0] "*[local-name()='Arguments']"
+  $workDir = Node-Text $actions[0] "*[local-name()='WorkingDirectory']"
+  $release = Join-Path $root ('releases\' + $revision)
+  $cli = Join-Path $release 'src\cli.js'
+  $cfg = Join-Path $root 'supervisor.json'
+  $expectedArgs = '"' + $cli + '" windows-supervisor "' + $cfg + '"'
+  if ([System.IO.Path]::GetFileName($exe) -ine 'node.exe' -or
+      $args -cne $expectedArgs -or
+      -not [string]::Equals($workDir, $release, [StringComparison]::OrdinalIgnoreCase)) {
+    return 'ACTION_BINDING_DIFFERENT'
+  }
+
+  $principals = $task.SelectNodes("*[local-name()='Principals']/*[local-name()='Principal']")
+  if ($principals.Count -ne 1) { return 'PRINCIPAL_COUNT_DIFFERENT' }
+  $p = $principals[0]
+  $logon = Node-Text $p "*[local-name()='LogonType']"
+  $runLevel = Node-Text $p "*[local-name()='RunLevel']"
+  $userId = Node-Text $p "*[local-name()='UserId']"
+  if ($logon -cne 'S4U' -or $runLevel -cne 'LeastPrivilege' -or
+      [string]::IsNullOrWhiteSpace($userId)) {
+    return 'PRINCIPAL_POLICY_DIFFERENT'
+  }
+
+  # No account identifier is displayed. Compare only with the current owner SID.
+  try {
+    $owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if ($userId -match '^S-\d+-') {
+      $sid = ([System.Security.Principal.SecurityIdentifier]::new($userId)).Value
+    } else {
+      $sid = ([System.Security.Principal.NTAccount]::new($userId)).Translate(
+        [System.Security.Principal.SecurityIdentifier]).Value
+    }
+    if ($sid -cne $owner) { return 'PRINCIPAL_OWNER_DIFFERENT' }
+  } catch { return 'PRINCIPAL_OWNER_NOT_VERIFIED' }
+
+  $triggers = $task.SelectNodes("*[local-name()='Triggers']/*")
+  if ($triggers.Count -ne 1 -or $triggers[0].LocalName -cne 'BootTrigger') {
+    return 'TRIGGER_POLICY_DIFFERENT'
+  }
+  $enabled = Node-Text $task "*[local-name()='Settings']/*[local-name()='Enabled']"
+  if ($enabled -cne 'false') { return 'TASK_NOT_DISABLED' }
+  return 'ORIGINAL_TASK_CANDIDATE_UNATTESTED'
+}
+
+if ($SelfTest) {
+  $ok = (Is-ApprovedShadowDevice ($devicePrefix + '1')) -and
+        (Is-ApprovedShadowDevice ($devicePrefix + '123')) -and
+        -not (Is-ApprovedShadowDevice ($devicePrefix + '..\x')) -and
+        -not (Is-ApprovedShadowDevice '\\server\share') -and
+        -not (Is-ApprovedShadowDevice ($devicePrefix + '2\Windows'))
+  Mark 'P520_VSS_SELFTEST' $(if ($ok) { 'PASS' } else { 'FAIL' })
+  if (-not $ok) { exit 2 }
+  exit 0
+}
+
+try {
+  if ($env:OS -cne 'Windows_NT' -or
+      $env:COMPUTERNAME -ine 'DESKTOP-5FVJMET') { throw 'WRONG_DEVICE' }
+  $drive = [string]$env:SystemDrive
+  if ($drive -notmatch '^[A-Za-z]:$') { throw 'SYSTEM_DRIVE_INVALID' }
+  $root = Join-Path $env:ProgramData 'KMJ-CodeBridge\P520'
+  if (-not (Test-Path -LiteralPath (Join-Path $root 'supervisor.json') -PathType Leaf)) {
+    throw 'EXISTING_CONFIG_MISSING'
+  }
+  $volume = Get-CimInstance Win32_Volume -Filter "DriveLetter='$drive'" -ErrorAction Stop
+  if ($null -eq $volume) { throw 'SYSTEM_VOLUME_UNAVAILABLE' }
+  $copies = @(Get-CimInstance Win32_ShadowCopy -ErrorAction Stop |
+    Where-Object { $_.VolumeName -eq $volume.DeviceID } |
+    Sort-Object InstallDate)
+  Mark 'P520_SHADOW_COPIES' ([string]$copies.Count)
+  if ($copies.Count -gt 16) { throw 'SNAPSHOT_INVENTORY_TOO_LARGE' }
+  $found = 0
+  for ($i = 0; $i -lt $copies.Count; $i++) {
+    $status = 'UNAVAILABLE'
+    $copy = $copies[$i]
+    try {
+      $device = [string]$copy.DeviceObject
+      if (-not (Is-ApprovedShadowDevice $device)) {
+        $status = 'DEVICE_IDENTITY_INVALID'
+      } else {
+        $file = $device.TrimEnd([char]'\') +
+          '\Windows\System32\Tasks\' + $taskName
+        $doc = Read-SnapshotXml $file
+        $status = Classify-TaskXml $doc $root
+      }
+    } catch [System.IO.FileNotFoundException] {
+      $status = 'NOT_FOUND'
+    } catch [System.IO.DirectoryNotFoundException] {
+      $status = 'NOT_FOUND_OR_UNAVAILABLE'
+    } catch [System.UnauthorizedAccessException] {
+      $status = 'ACCESS_DENIED'
+    } catch {
+      # Do not reveal the exception message, which can contain sensitive paths.
+      $status = 'READ_OR_XML_UNAVAILABLE'
+    }
+    if ($status -ceq 'ORIGINAL_TASK_CANDIDATE_UNATTESTED') { $found++ }
+    Mark ('P520_SHADOW_' + ($i + 1)) $status
+  }
+  Mark 'P520_ORIGINAL_TASK_CANDIDATES' ([string]$found)
+  Mark 'P520_RUNTIME_SIGNATURE' 'NOT_VERIFIED'
+  Mark 'P520_RESTORE_ELIGIBLE' 'FALSE'
+  Mark 'P520_AGENT_MUTATION' 'NONE'
+} catch {
+  Mark 'P520_VSS_CHECK' 'BLOCKED'
+  Mark 'P520_ERROR_CLASS' $(if ($_.Exception.Message -match '^[A-Z][A-Z0-9_]{4,79}$') {
+    $_.Exception.Message
+  } else { $_.Exception.GetType().Name })
+  Mark 'P520_RESTORE_ELIGIBLE' 'FALSE'
+  Mark 'P520_AGENT_MUTATION' 'NONE'
+  exit 2
+}
