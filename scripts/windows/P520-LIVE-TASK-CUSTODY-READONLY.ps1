@@ -21,6 +21,17 @@ function IdentitySid([string]$identity) {
   return ([Security.Principal.NTAccount]::new($identity)).Translate(
     [Security.Principal.SecurityIdentifier]).Value
 }
+# Hostnames can be reused. This is an additional read-only scope check,
+# not a signed hardware identity, SCM privilege grant or restore approval.
+function Test-P520Hardware([object]$Computer) {
+  if ($null -eq $Computer) { return $false }
+  try {
+    $manufacturer = [string]$Computer.Manufacturer
+    $model = [string]$Computer.Model
+    return ([string]::Equals($manufacturer.Trim(), 'LENOVO',
+      [StringComparison]::OrdinalIgnoreCase) -and $model -ceq '30BFS1JG13')
+  } catch { return $false }
+}
 function TaskPolicy([object]$task, [string]$ownerSid) {
   if ($null -eq $task) { return 'TASK_MISSING' }
   if ([string]$task.TaskName -cne $taskName -or
@@ -105,6 +116,14 @@ function SyntheticTask([string]$logon = 'Interactive', [string]$trigger = 'MSFT_
   }
 }
 if ($SelfTest) {
+  # Disposable input only: never inspect or modify host WMI in SelfTest.
+  $p520 = [pscustomobject]@{ Manufacturer = 'LENOVO'; Model = '30BFS1JG13' }
+  $otherLenovo = [pscustomobject]@{ Manufacturer = 'LENOVO'; Model = '30BFS1JG12' }
+  $spoofVendor = [pscustomobject]@{ Manufacturer = 'NotLenovo'; Model = '30BFS1JG13' }
+  $hardwareOk = (Test-P520Hardware $p520) -and
+    -not (Test-P520Hardware $otherLenovo) -and
+    -not (Test-P520Hardware $spoofVendor) -and
+    -not (Test-P520Hardware $null)
   $owner = 'S-1-5-21-1-2-3-1001'
   $valid = SyntheticTask
   $running = SyntheticTask -enabled $true -state 'Running'
@@ -120,7 +139,8 @@ if ($SelfTest) {
   $wrongExecutable = SyntheticTask; $wrongExecutable.Actions[0].Execute = '\\server\node.exe'
   $wrongWorkDir = SyntheticTask; $wrongWorkDir.Actions[0].WorkingDirectory = 'C:\Other'
   $extraActions = SyntheticTask; $extraActions.Actions = @($extraActions.Actions[0], $extraActions.Actions[0])
-  $ok = (TaskPolicy $valid $owner) -ceq 'DISABLED_OWNER_CANDIDATE_UNATTESTED' -and
+  $ok = $hardwareOk -and
+    (TaskPolicy $valid $owner) -ceq 'DISABLED_OWNER_CANDIDATE_UNATTESTED' -and
     (TaskPolicy $running $owner) -ceq 'RUNNING_OWNER_CANDIDATE_UNATTESTED' -and
     (TaskPolicy $badSid $owner) -ceq 'TASK_OWNER_DIFFERENT' -and
     (TaskPolicy $badLogon $owner) -ceq 'TASK_LOGON_UNRECOGNIZED' -and
@@ -143,6 +163,8 @@ if ($SelfTest) {
 try {
   if ($env:OS -cne 'Windows_NT' -or
       $env:COMPUTERNAME -ine 'DESKTOP-5FVJMET') { throw 'WRONG_DEVICE' }
+  $pc = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+  if (-not (Test-P520Hardware $pc)) { throw 'WRONG_HARDWARE' }
   $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   # Windows task ACLs can hide names from an underprivileged caller. Even a
   # successful enumeration is only observed scope, never verified absence.
