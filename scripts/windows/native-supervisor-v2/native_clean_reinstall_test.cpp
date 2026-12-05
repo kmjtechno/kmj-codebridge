@@ -52,7 +52,18 @@ int main() {
     for (const auto admission : {A::busy_unchanged, A::blocked_unchanged}) {
       Fixture f; f.admission = admission;
       require(run_native_clean_reinstall(f) == (admission == A::busy_unchanged ? O::deferred : O::blocked), "no mutation");
-      require(f.calls == std::vector<std::string>{"admit","release"}, "no mutation order");
+      require(f.calls == std::vector<std::string>{"admit","ledger","release"}, "no mutation order");
+      // The ledger is independently rechecked even when there is no
+      // teardown or replacement. Drift must retain the recovery fence.
+      Fixture drift; drift.admission = admission; drift.fail_ledger_at = 1;
+      require(run_native_clean_reinstall(drift) == O::recovery_required &&
+              drift.calls == std::vector<std::string>{"admit","ledger","retain"} &&
+              !drift.seen("backup") && !drift.seen("remove"),
+              "deferred/blocked ledger drift retains fence");
+      Fixture broken; broken.admission = admission; broken.throw_at = "ledger";
+      require(run_native_clean_reinstall(broken) == O::recovery_required &&
+              broken.calls == std::vector<std::string>{"admit","ledger","retain"},
+              "deferred/blocked ledger read exception retains fence");
     }
     {
       Fixture f; f.admission = A::uncertain;

@@ -64,6 +64,10 @@ inline CleanReinstallOutcome run_native_clean_reinstall(
   try {
     const auto admission = backend.admit_exact_dormant_replacement();
     if (admission == A::busy_unchanged || admission == A::blocked_unchanged) {
+      // Even a no-mutation deferral must prove the original protected
+      // journal is unchanged BEFORE clearing the exclusive recovery fence.
+      // An inconsistent or unreadable ledger cannot be called unchanged.
+      if (!backend.verify_original_ledger_unchanged()) return fail();
       if (!backend.release_completed_fence()) return fail();
       return admission == A::busy_unchanged ? O::deferred : O::blocked;
     }
