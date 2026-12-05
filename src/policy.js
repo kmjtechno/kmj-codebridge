@@ -511,19 +511,40 @@ export class ProjectFiles {
       fs.closeSync(sourceFd);
     }
   }
-  read(relative) {
+  read(relative, { includeHash = true } = {}) {
     const target = this.resolve(relative);
     const fd = fs.openSync(
       target,
       fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0),
     );
     try {
-      const st = fs.fstatSync(fd);
-      if (!st.isFile() || st.nlink !== 1) fail("NOT_REGULAR_FILE");
-      if (st.size > MAX_FILE_BYTES) fail("FILE_TOO_LARGE");
-      const buf = Buffer.alloc(MAX_FILE_BYTES + 1);
-      const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      if (n > MAX_FILE_BYTES) fail("FILE_TOO_LARGE");
+      const st = fs.fstatSync(fd, { bigint: true });
+      if (!st.isFile() || st.nlink !== 1n) fail("NOT_REGULAR_FILE");
+      if (st.size > BigInt(MAX_FILE_BYTES)) fail("FILE_TOO_LARGE");
+      const size = Number(st.size);
+      // Keep the small allocation, but read through EOF (or the sentinel
+      // byte). A short read alone does not establish EOF or stable content.
+      const buf = Buffer.alloc(size + 1);
+      let n = 0;
+      while (n < buf.length) {
+        const read = fs.readSync(fd, buf, n, buf.length - n, n);
+        if (read === 0) break;
+        n += read;
+      }
+      const after = fs.fstatSync(fd, { bigint: true });
+      if (n > MAX_FILE_BYTES || after.size > BigInt(MAX_FILE_BYTES))
+        fail("FILE_TOO_LARGE");
+      if (
+        n !== size ||
+        !after.isFile() ||
+        after.nlink !== 1n ||
+        after.dev !== st.dev ||
+        after.ino !== st.ino ||
+        after.size !== st.size ||
+        after.mtimeNs !== st.mtimeNs ||
+        after.ctimeNs !== st.ctimeNs
+      )
+        fail("CONTENT_CONFLICT");
       const bytes = buf.subarray(0, n);
       if (bytes.includes(0)) fail("BINARY_FILE");
       let content;
@@ -532,7 +553,12 @@ export class ProjectFiles {
       } catch {
         fail("BINARY_FILE");
       }
-      return { path: relative, content, sha256: hash(bytes), bytes: n };
+      return {
+        path: relative,
+        content,
+        sha256: includeHash ? hash(bytes) : null,
+        bytes: n,
+      };
     } finally {
       fs.closeSync(fd);
     }
@@ -1083,7 +1109,7 @@ export class ProjectFiles {
         if (!language) continue;
         let file;
         try {
-          file = this.read(relative);
+          file = this.read(relative, { includeHash: false });
         } catch {
           continue;
         }
@@ -1215,6 +1241,7 @@ export class ProjectFiles {
 
         let file;
         try {
+          // Graph metadata is content-addressed; never skip this hash.
           file = this.read(rel);
         } catch {
           continue;
@@ -1352,17 +1379,23 @@ export class ProjectFiles {
           continue;
         let file;
         try {
-          file = this.read(rel);
+          file = this.read(rel, { includeHash: false });
         } catch {
           continue;
         }
         bytes += file.bytes;
-        for (const [index, line] of file.content.split("\n").entries()) {
-          if ((caseSensitive ? line : line.toLowerCase()).includes(needle)) {
+        const haystack = caseSensitive
+          ? file.content
+          : file.content.toLowerCase();
+        if (!haystack.includes(needle)) continue;
+        const lines = file.content.split("\n");
+        const lowerLines = caseSensitive ? lines : haystack.split("\n");
+        for (let index = 0; index < lines.length; index++) {
+          if (lowerLines[index].includes(needle)) {
             matches.push({
               path: rel,
               line: index + 1,
-              text: line.slice(0, 500),
+              text: lines[index].slice(0, 500),
             });
             if (matches.length >= maxResults) {
               truncated = true;

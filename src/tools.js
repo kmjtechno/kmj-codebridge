@@ -2551,11 +2551,17 @@ export function createDispatcher(
   let checkpointStore;
   const checkpoints = () =>
     (checkpointStore ??= new FileCheckpoints(config.stateDir));
+  const strictSchemas = new Map(
+    Object.entries(definitions).map(([key, def]) => [
+      key,
+      z.object(def.input).strict(),
+    ]),
+  );
   let jobWaiters = 0;
   const dispatchCore = async function dispatchCore(name, input, permissions) {
     const definition = definitions[name];
     if (!definition || name === "list_devices") fail("UNKNOWN_TOOL");
-    const a = z.object(definition.input).strict().parse(input);
+    const a = strictSchemas.get(name).parse(input);
     if (a.device !== config.id || !permissions.includes(definition.access))
       fail("ACCESS_DENIED");
     const p = projects.get(a.project);
@@ -3606,10 +3612,11 @@ export function createDispatcher(
     }
     if (name === "read_file") {
       const r = p.files.read(a.path);
+      const content = redact(r.content);
       return {
         ...r,
-        content: redact(r.content),
-        redacted: redact(r.content) !== r.content,
+        content,
+        redacted: content !== r.content,
       };
     }
     if (name === "read_file_tail") {
@@ -3619,10 +3626,11 @@ export function createDispatcher(
     }
     if (name === "read_file_range") {
       const r = p.files.readRange(a.path, a.startLine, a.maxLines);
+      const content = redact(r.content);
       return {
         ...r,
-        content: redact(r.content),
-        redacted: redact(r.content) !== r.content,
+        content,
+        redacted: content !== r.content,
       };
     }
     if (name === "read_files_batch") {
@@ -6237,7 +6245,7 @@ export function createDispatcher(
 
     let a;
     try {
-      a = z.object(definition.input).strict().parse(input);
+      a = strictSchemas.get(name).parse(input);
     } catch {
       return dispatchCore(name, input, permissions);
     }
