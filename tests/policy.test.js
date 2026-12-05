@@ -188,11 +188,7 @@ test("read handles short reads without returning a partial content hash", (t) =>
 });
 
 for (const [name, mutate, error] of [
-  [
-    "growth",
-    (file) => fs.appendFileSync(file, "changed"),
-    /CONTENT_CONFLICT/,
-  ],
+  ["growth", (file) => fs.appendFileSync(file, "changed"), /CONTENT_CONFLICT/],
   ["shrink", (file) => fs.truncateSync(file, 2), /CONTENT_CONFLICT/],
   [
     "oversize growth",

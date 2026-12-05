@@ -219,10 +219,7 @@ test("audit append revalidates after an independent writer and rejects same-size
     () => ledger.append("p1", writeAttempt),
     /AUDIT_LEDGER_INVALID/,
   );
-  assert.throws(
-    () => other.append("p1", writeAttempt),
-    /AUDIT_LEDGER_INVALID/,
-  );
+  assert.throws(() => other.append("p1", writeAttempt), /AUDIT_LEDGER_INVALID/);
 });
 
 test("audit append rejects replacement of a previously verified ledger", (t) => {
