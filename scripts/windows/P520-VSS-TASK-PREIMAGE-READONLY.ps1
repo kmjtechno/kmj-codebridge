@@ -139,6 +139,62 @@ if ($SelfTest) {
         -not (Is-ApprovedShadowDevice ($devicePrefix + '..\x')) -and
         -not (Is-ApprovedShadowDevice '\\server\share') -and
         -not (Is-ApprovedShadowDevice ($devicePrefix + '2\Windows'))
+
+  # Pure in-memory fixtures: no system accounts, files or snapshots are read.
+  $fixtureRoot = 'C:\ProgramData\KMJ-CodeBridge\P520'
+  $fixtureOwner = 'S-1-5-18'
+  function New-PolicyFixture(
+    [string]$logon, [string]$trigger, [string]$runLevel,
+    [string]$user = 'S-1-5-18', [string]$triggerUser = 'S-1-5-18',
+    [string]$enabled = 'false'
+  ) {
+    $release = Join-Path $fixtureRoot ('releases\' + $revision)
+    $cli = Join-Path $release 'src\cli.js'
+    $config = Join-Path $fixtureRoot 'supervisor.json'
+    $args = [System.Security.SecurityElement]::Escape(
+      ('"' + $cli + '" windows-supervisor "' + $config + '"'))
+    $xml = [xml]@"
+<Task>
+  <RegistrationInfo><URI>\$taskName</URI></RegistrationInfo>
+  <Principals><Principal>
+    <UserId>$user</UserId><LogonType>$logon</LogonType>
+    <RunLevel>$runLevel</RunLevel>
+  </Principal></Principals>
+  <Triggers><$trigger><UserId>$triggerUser</UserId></$trigger></Triggers>
+  <Actions><Exec>
+    <Command>C:\Program Files\nodejs\node.exe</Command>
+    <Arguments>$args</Arguments><WorkingDirectory>$release</WorkingDirectory>
+  </Exec></Actions>
+  <Settings><Enabled>$enabled</Enabled></Settings>
+</Task>
+"@
+    return $xml
+  }
+  $validS4U = New-PolicyFixture 'S4U' 'BootTrigger' 'LeastPrivilege'
+  $validInteractive = New-PolicyFixture 'InteractiveToken' 'LogonTrigger' 'LeastPrivilege'
+  $wrongLogon = New-PolicyFixture 'Password' 'BootTrigger' 'LeastPrivilege'
+  $wrongLevel = New-PolicyFixture 'InteractiveToken' 'LogonTrigger' 'HighestAvailable'
+  $wrongTrigger = New-PolicyFixture 'InteractiveToken' 'BootTrigger' 'LeastPrivilege'
+  $wrongOwner = New-PolicyFixture 'S4U' 'BootTrigger' 'LeastPrivilege' 'S-1-5-32-544'
+  $wrongTriggerOwner = New-PolicyFixture 'InteractiveToken' 'LogonTrigger' 'LeastPrivilege' 'S-1-5-18' 'S-1-5-32-544'
+  $enabledTask = New-PolicyFixture 'S4U' 'BootTrigger' 'LeastPrivilege' 'S-1-5-18' 'S-1-5-18' 'true'
+  $ok = $ok -and
+        (Classify-TaskXml $validS4U $fixtureRoot $fixtureOwner) -ceq
+          'S4U_OWNER_CANDIDATE_UNATTESTED' -and
+        (Classify-TaskXml $validInteractive $fixtureRoot $fixtureOwner) -ceq
+          'INTERACTIVE_OWNER_CANDIDATE_UNATTESTED' -and
+        (Classify-TaskXml $wrongLogon $fixtureRoot $fixtureOwner) -ceq
+          'PRINCIPAL_LOGON_UNRECOGNIZED' -and
+        (Classify-TaskXml $wrongLevel $fixtureRoot $fixtureOwner) -ceq
+          'PRINCIPAL_RUNLEVEL_NOT_LIMITED' -and
+        (Classify-TaskXml $wrongTrigger $fixtureRoot $fixtureOwner) -ceq
+          'INTERACTIVE_TRIGGER_POLICY_DIFFERENT' -and
+        (Classify-TaskXml $wrongOwner $fixtureRoot $fixtureOwner) -ceq
+          'PRINCIPAL_OWNER_DIFFERENT' -and
+        (Classify-TaskXml $wrongTriggerOwner $fixtureRoot $fixtureOwner) -ceq
+          'INTERACTIVE_TRIGGER_OWNER_DIFFERENT' -and
+        (Classify-TaskXml $enabledTask $fixtureRoot $fixtureOwner) -ceq
+          'TASK_NOT_DISABLED'
   Mark 'P520_VSS_SELFTEST' $(if ($ok) { 'PASS' } else { 'FAIL' })
   if (-not $ok) { exit 2 }
   exit 0
