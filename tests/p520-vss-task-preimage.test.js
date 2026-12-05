@@ -20,7 +20,7 @@ test("P520 VSS preimage inventory is source-level read-only and fail closed", ()
   assert.match(script, /XmlReaderSettings/);
   assert.match(script, /DtdProcessing\]::Prohibit/);
   assert.match(script, /\$settings\.XmlResolver = \$null/);
-  assert.match(script, /ORIGINAL_TASK_CANDIDATE_UNATTESTED/);
+  assert.match(script, /INTERACTIVE_OWNER_CANDIDATE_UNATTESTED/);
   assert.match(script, /'P520_RUNTIME_SIGNATURE' 'NOT_VERIFIED'/);
   assert.match(script, /'P520_RESTORE_ELIGIBLE' 'FALSE'/);
   assert.match(script, /'P520_AGENT_MUTATION' 'NONE'/);
@@ -32,9 +32,25 @@ test("P520 VSS preimage inventory is source-level read-only and fail closed", ()
 });
 
 test("P520 VSS inventory never reports snapshot XML as signed", () => {
-  assert.match(script, /'ORIGINAL_TASK_CANDIDATE_UNATTESTED'/);
+  assert.match(script, /'INTERACTIVE_OWNER_CANDIDATE_UNATTESTED'/);
   assert.match(script, /'P520_RUNTIME_SIGNATURE' 'NOT_VERIFIED'/);
   assert.doesNotMatch(script, /'P520_RUNTIME_SIGNATURE' 'PASS'/);
+  assert.doesNotMatch(script, /'P520_RESTORE_ELIGIBLE' 'TRUE'/);
+});
+
+test("P520 VSS policy reporting permits only owner-bound limited S4U and interactive candidates", () => {
+  assert.match(script, /S4U_OWNER_CANDIDATE_UNATTESTED/);
+  assert.match(script, /INTERACTIVE_OWNER_CANDIDATE_UNATTESTED/);
+  assert.match(script, /'S4U', 'InteractiveToken'/);
+  assert.match(script, /PRINCIPAL_LOGON_UNRECOGNIZED/);
+  assert.match(script, /PRINCIPAL_RUNLEVEL_NOT_LIMITED/);
+  assert.match(script, /PRINCIPAL_OWNER_DIFFERENT/);
+  assert.match(script, /S4U_TRIGGER_POLICY_DIFFERENT/);
+  assert.match(script, /INTERACTIVE_TRIGGER_POLICY_DIFFERENT/);
+  assert.match(script, /INTERACTIVE_TRIGGER_OWNER_DIFFERENT/);
+  assert.match(script, /TASK_NOT_DISABLED/);
+  assert.match(script, /Classify-TaskXml \$validS4U/);
+  assert.match(script, /Classify-TaskXml \$validInteractive/);
   assert.doesNotMatch(script, /'P520_RESTORE_ELIGIBLE' 'TRUE'/);
 });
 
