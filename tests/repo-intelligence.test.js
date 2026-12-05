@@ -295,3 +295,21 @@ test("graph map includes unique extensionless dependencies beyond initial rank",
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("graph metadata never reuses a cache entry for a missing content digest", () => {
+  const cache = new GraphMetadataCache();
+  const first = cache.summarize(
+    { sha256: null, content: "function first() {}\n" },
+    "javascript",
+    12,
+  );
+  const second = cache.summarize(
+    { sha256: null, content: "function second() {}\n" },
+    "javascript",
+    12,
+  );
+  assert.equal(first.symbols[0].name, "first");
+  assert.equal(second.symbols[0].name, "second");
+  assert.equal(cache.status().entries, 0);
+  assert.equal(cache.status().hits, 0);
+});

@@ -2,8 +2,8 @@
 # Roadmap plus evidence-gated implementation tracking. Source/CI/live evidence is recorded; future milestones are not implied complete.
 roadmap:
   schema_version: '1.0'
-  document_version: '1.3.0'
-  updated_on: '2026-11-08'
+  document_version: '1.4.0'
+  updated_on: '2026-12-05'
   created_on: '2026-09-29'
   timezone: Asia/Kolkata
   language: English
@@ -595,3 +595,119 @@ evidence_log:
     - A fully passing CMake/CTest or CineCore receipt (the lane-pinned P520 CineCore run above is 29/30 with tst_visualregression failing), and any PASSING commit-pinned cargo (OmniDesk) receipt, since the OmniDesk commit-pinned receipt is still the FAIL above. The Node profile now has a passing P520 receipt (see the fact above); the cmake profile is now enabled on the CineCore agent but its runs are the unpinned and the lane-pinned 29/30 above.
     - Mid-session watchdog respawn on the P520: the dual-agent watchdog's launcher path does not match the existing Startup shortcuts, so the launcher reports DEVICE_STARTUP_SHORTCUT_CONFLICT. Logon reconnect shortcuts do exist for the agents; the OmniDesk agent currently runs from a manually started process.
     - Milestone statuses were reviewed against this evidence and left unchanged; no acceptance criterion in M0 to M8 was newly proven.
+
+engineering_audit_2026_12_05:
+  status: inventory_and_priority_audit_complete_exhaustive_review_open
+  audit_baseline: '97114af5cd1b468536c787e39b41e165c0f51793'
+  observed_on: '2026-12-05'
+  supersedes_status_only: '2026-11-23'
+  coverage:
+    repository_tree_entries: 1847
+    src_files: 222
+    test_files: 622
+    script_files: 474
+    docs_files: 203
+    plugin_files: 10
+    github_files: 79
+    scope_note: 'Complete recursive Git tree inventory; focused inspection of high-risk transport, authorization, jobs, audit, source policy, Mission Control, model admission, Windows recovery, updater, Git, terminal, licensing, CI and packaging sources. NOT an exhaustive line-by-line review of all 1847 entries or a penetration test.'
+    open_issue_and_pr_records_returned: 150
+    remaining: 'Reconcile every open record and review remaining source/native modules, dependency transitive risk, real hardware acceptance and benchmark results in tracked audit waves.'
+  exact_evidence:
+    - 'Main 97114af5cd1b468536c787e39b41e165c0f51793: 7/7 GitHub checks success, including Linux and Windows, gateway and public OAuth smoke. Not proof of installed current runtime or a security audit.'
+    - 'PR 1514 head bdec872a251864eae410938f451f7b6eb19e85b1: Linux and Windows npm run check failed on tests/native-coding-pilot-stage.test.js formatting only, runs 47507061360 and 47507111274. CI diff applied in 59eb7f725f2b9b48b38843582b13f3254165adee; checks pending at observation.'
+    - 'Elite agent running; runtime fb1906981668c924541a5cb11484e9544eb37a97 reported earlier in this session, authenticated Supervisor status succeeded. Repair and CI-watch handles started; coding, gate and local draft not configured. No native inference receipt.'
+    - 'P520 regular agent online, runtime 4f0a96ceba203315262da219d51b554e716355c9; authenticated read-only Supervisor status now succeeds (LIVE_STATUS_VERIFIED). This supersedes missing-pipe observation only for this RPC. Native V2 service activation, signed update, worktree and autonomous coding are NOT thereby proven.'
+    - 'Elite lane inventory: 4/4 occupied; native-pilot-e97a394f, native-pilot-f61db349, prod-readiness-0d1086a7, release-393f6408 all IGNORED_OR_UNTRACKED_CONTENT_PRESERVED; mayPrepare=false. Shared checkout has preserved other-agent changes.'
+    - 'Mission queue before this audit: 43 queued, 1 running, 12 waiting, 10 succeeded, 0 failed/cancelled. Counts are scoped work tracking, not product completion.'
+  findings:
+    - id: CB-A01
+      priority: P0
+      state: fix_pushed_ci_pending
+      title: 'CI preflight formatting regression'
+      evidence: 'PR 1514 exact hosted logs; both verify OS jobs stopped before tests. Fix 59eb7f72.'
+      next: 'Verify exact-head required checks; independently review all changes. Run locked formatter and targeted tests before subsequent pushes. Never skip CI or rewrite source pins.'
+      acceptance: 'All required PR and push checks on exact approved head pass; no skipped required gates.'
+    - id: CB-A02
+      priority: P0
+      state: confirmed_source_defect
+      title: 'Gateway loses late tool results and serial dispatch delays other work'
+      evidence: 'src/gateway.js forward starts deadline when queued, deletes pending on expiry, /agent/result returns REQUEST_NOT_FOUND for absent pending ID; src/agent.js poll loop awaits dispatch and result post before next poll. No durable generic forwarded result. This is a static control-flow finding, not a fresh reproduced incident.'
+      next: 'Reproduce delayed result, response loss, reconnect, two concurrent read requests and write ambiguity; design bounded durable operation/result identity and delivery-aware timeout. Preserve tenant/device/project authorization, at-most-once admission, request keys, cancel semantics and safe read recovery. Do not blindly retry writes.'
+      acceptance: 'Deterministic integration tests and live delayed approved operation receipt; bounded retention, no cross-tenant lookup, no duplicate side effects.'
+    - id: CB-A03
+      priority: P0
+      state: confirmed_source_defect
+      title: 'Native coding review misattributes ModelFabric to local inference'
+      evidence: 'src/autopilot-repair-review.js candidateType recognizes only freellmapi-loopback as cloud; src/model-attribution.js nativeCloudCodingReceipt uses kmj-modelfabric. Missing attribution also defaults to local-first-code.'
+      next: 'Classify only normalized persisted model receipt; show both cloud routes accurately and unknown for missing/invalid evidence. Keep paidInference null for cloud admission.'
+      acceptance: 'Regression tests for actual leased synthetic native patch receipt, legacy cloud, local, missing/invalid receipt; no claim of provider final bill or actual live inference.'
+    - id: CB-A04
+      priority: P1
+      state: confirmed_source_gap
+      title: 'Mission Control strips native admission status'
+      evidence: 'src/tools.js returns cached nativeModelFabric readiness; src/mission-control-workers.js copies only configured and loopStarted; src/mission-control-ui.js renders only handle/config labels.'
+      next: 'Preserve allowlisted cached readiness with explicit evidence and false liveInferenceVerified. Render meaningful missing/not-authorized/verified-cached/busy labels without secrets.'
+      acceptance: 'Sanitized scoped status contract and UI tests; unavailable or malformed state never becomes live inference proof.'
+    - id: CB-A05
+      priority: P0
+      state: live_blocker
+      title: 'Actual autonomous coding is disabled and native admission unverified'
+      evidence: 'Elite worker handles and native pilot plan/stage source; existing mission b421dd4d-c3c2-4e92-8631-87c0acda38d6; PR 1514.'
+      next: 'Reuse existing mission and PR, not duplicate implementation. Dedicated protected ModelFabric token, exact source-transfer and gate consent, available strict-free-cloud quota, signed revision and drained owner activation. Verify private-source policy and account eligibility on first-party Main Platform. No paid/local/legacy fallback.'
+      acceptance: 'Actual native admission, worker handle, lease-bound patch with correct model receipt, independent QA and restart recovery. No automated publish.'
+    - id: CB-A06
+      priority: P0
+      state: live_blocker
+      title: 'Isolated worktree capacity exhausted with preserved data'
+      evidence: 'Elite worktree_lane_diagnose: 4/4 occupied, mayPrepare=false; src/worktree-lanes.js MAX_LANES=4 and cleanupEligibility retains ignored/untracked files.'
+      next: 'Inventory owners and job references; implement reviewed owner-authorized lossless archival/restore or controlled lane retirement with exact identities. Never force-remove or increase licensed execution capacity to bypass.'
+      acceptance: 'Verified backup/restore and fresh exact-head lane, no loss of ignored/untracked data or shared checkout changes.'
+    - id: CB-A07
+      priority: P0
+      state: open_security_and_live_acceptance
+      title: 'P520 Native V2 activation and protected reinstall incomplete'
+      evidence: 'Issues 1498, 1512, PR 1499 DO NOT MERGE; scripts/windows/native-supervisor-v2/README.md dormant-only limitation; src/windows-native-first-install-offline-stage.js requireNoJournal. Current read-only RPC success is not V2 activation.'
+      next: 'Coordinate existing Codex recovery branch and native missions; verify listener implementation, solve child-token ACL security boundary, preserve journal and original enrollment, reviewed signed teardown/reinstall/activation and rollback; no DACL weakening, SYSTEM workaround or journal reset.'
+      acceptance: 'Real P520 signed service running, mutually authenticated RPC, process identity, restart, update/rollback, real coding and isolated jobs.'
+    - id: CB-A08
+      priority: P1
+      state: confirmed_design_limit
+      title: 'CI-watch is configured branch-push-only rather than full PR repair'
+      evidence: 'src/autopilot-ci-watch-worker.js matchesFailedRun requires event push and configured branch/local exact head; existing nonblocking CI missions; automatic reviewer not independently enrolled.'
+      next: 'Reuse existing exact-PR watch and independent review tasks. Exact head/base, bounded pages, newest attempt, stale review invalidation, retry backoff, independent actor and safe repair recipes.'
+      acceptance: 'Real independent PR repair and human/eligible independent review evidence while other disjoint work proceeds. No self-approval.'
+    - id: CB-A09
+      priority: P1
+      state: source_performance_risk_requires_measurement
+      title: 'Audit hot path reads/verifies full ledger twice per append'
+      evidence: 'src/audit.js #loadOpened before and after fsync; MAX_LEDGER_BYTES 64 MiB; PR 1513 deliberately removed unsafe metadata-only cache. No new benchmark yet.'
+      next: 'Measure p50/p95 append and gateway responsiveness by ledger size, crash consistency and retention behavior. Design single-writer custody and verifiable checkpoint/rotation, preserving full chain and detecting tampering. Do not restore unsafe O(1) stat-only cache.'
+      acceptance: 'Comparative benchmark, concurrency/tamper/crash/rotation regressions, bounded memory and retained audit evidence; no security weakening.'
+    - id: CB-A10
+      priority: P0
+      state: verification_required
+      title: 'Runtime parity, authorization, signed updater and license gates'
+      evidence: 'Different main, Elite and P520 SHA; src/auth.js, user-access.js, license-provider.js, stable-updater.js and Windows journal/transaction reviewed at priority entrypoints. No newly demonstrated auth bypass.'
+      next: 'Audit negative tenant/device/project scope, revocation/sequence durability, credential boundaries, service custody, signed feed, interrupted rollback and tool catalog parity. Coordinate existing license/release missions. Never force unlimited entitlement.'
+      acceptance: 'Exact signed runtime and live entitlement receipts, wrong-scope denials, negative signature/replay/rollback and reconnect tests on both OS.'
+    - id: CB-A11
+      priority: P1
+      state: coverage_open
+      title: 'Full dependency, native, scripts, plugin and polyglot coverage'
+      evidence: 'Recursive tree inventory, package.json and CI workflow (npm audit --omit=dev --audit-level=high), focused Windows HMAC/update, terminal, coordination and repo intelligence entrypoint inspection. Remaining files and native platform tests not all inspected.'
+      next: 'Inventory every file by subsystem; review all remaining open issues/PRs, locked dependency advisories and licenses, SBOM, install and uninstall scripts, C++ native code, IDE/terminal/LSP/DAP, packaging and client parity. Verify use/compatibility before retiring historical scripts.'
+      acceptance: 'Coverage ledger enumerates every tracked source/script/fixture by reviewed, generated, archived or pending; independently reviewed findings and tests, real representative OS/toolchain runs.'
+    - id: CB-A12
+      priority: P1
+      state: verification_required
+      title: 'Mission queue and roadmap drift'
+      evidence: 'Roadmap metadata was Nov 8; scoped checkpoint from Nov 23 still reported legacy router blockers. 66 persisted tasks, including superseded and repeated blockers. Source journal persists and fences leases; no blanket claim of autonomy.'
+      next: 'Use one versioned audit mission, link existing implementation tasks instead of duplicating them, reconcile obsolete tasks from exact evidence, persist checkpoints after each action; test idempotent compile, lease expiry and crash recovery.'
+      acceptance: 'Mission DAG and roadmap findings stay synchronized; independently ready work proceeds during owner gates; no synthetic completion or chat auto-wake claim.'
+  execution_order:
+    - 'Recheck PR 1514 exact head and fix CI without weakening checks.'
+    - 'Correct evidence attribution and UI readiness; keep native activation and P520 work in existing missions.'
+    - 'Reproduce timeout/result loss and safe lane-capacity recovery; use separate non-overlapping scopes.'
+    - 'Continue full coverage and issue triage; measure performance after correctness.'
+    - 'Validate signed releases and real P520/Elite acceptance; no deployment from roadmap alone.'
+  release_rule: 'Source audit, test, hosted CI, review, signed publication, installed runtime, live job and production evidence are distinct. Every finding has its own acceptance test. Do not declare the exhaustive audit finished until coverage ledger is complete. Owner-only credentials, source-transfer authorization, service mutation and production signing remain separately gated.'
