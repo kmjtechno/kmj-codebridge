@@ -1,0 +1,104 @@
+#include "native_clean_reinstall.hpp"
+#include <algorithm>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace kmj::supervisor;
+using A = CleanReinstallAdmission;
+using S = CleanReinstallStep;
+using O = CleanReinstallOutcome;
+struct Fixture final : NativeCleanReinstallBackend {
+  A admission = A::exact_dormant_replacement;
+  S remove = S::verified, install = S::verified, verify = S::verified;
+  std::string fail_at, throw_at;
+  int ledger_checks = 0, fail_ledger_at = 0;
+  std::vector<std::string> calls;
+  bool seen(const std::string& name) const {
+    return std::find(calls.begin(), calls.end(), name) != calls.end();
+  }
+  bool note(const std::string& name) {
+    calls.push_back(name);
+    if (throw_at == name) throw std::runtime_error("injected");
+    return fail_at != name;
+  }
+  A admit_exact_dormant_replacement() override { note("admit"); return admission; }
+  bool backup_and_verify_predecessor() override { return note("backup"); }
+  bool consume_grant_and_record_intent() override { return note("intent"); }
+  bool verify_original_ledger_unchanged() override {
+    ++ledger_checks;
+    return note("ledger") && ledger_checks != fail_ledger_at;
+  }
+  S remove_fixed_dormant_installation() override { note("remove"); return remove; }
+  S reinstall_exact_dormant_pair() override { note("install"); return install; }
+  S verify_reinstalled_dormant_pair() override { note("verify"); return verify; }
+  bool restore_and_verify_dormant_predecessor() override { return note("restore"); }
+  bool finalize_reinstalled() override { return note("finalize"); }
+  bool finalize_restored() override { return note("restored"); }
+  bool release_completed_fence() override { return note("release"); }
+  void retain_recovery_fence() noexcept override { calls.push_back("retain"); }
+};
+void require(bool condition, const char* name) {
+  if (!condition) throw std::runtime_error(name);
+}
+int main() {
+  try {
+    {
+      Fixture f;
+      require(run_native_clean_reinstall(f) == O::dormant_reinstalled, "success");
+      require(f.calls == std::vector<std::string>{"admit","backup","ledger","intent","ledger","remove","ledger","install","ledger","verify","ledger","finalize","release"}, "success order");
+    }
+    for (const auto admission : {A::busy_unchanged, A::blocked_unchanged}) {
+      Fixture f; f.admission = admission;
+      require(run_native_clean_reinstall(f) == (admission == A::busy_unchanged ? O::deferred : O::blocked), "no mutation");
+      require(f.calls == std::vector<std::string>{"admit","release"}, "no mutation order");
+    }
+    {
+      Fixture f; f.admission = A::uncertain;
+      require(run_native_clean_reinstall(f) == O::recovery_required && f.calls == std::vector<std::string>{"admit","retain"}, "ambiguous admission");
+    }
+    for (const auto* step : {"backup","intent"}) {
+      Fixture f; f.fail_at = step;
+      require(run_native_clean_reinstall(f) == O::recovery_required && !f.seen("remove") && f.seen("retain"), "pre-mutation failure");
+    }
+    for (int at = 1; at <= 5; ++at) {
+      Fixture f; f.fail_ledger_at = at;
+      require(run_native_clean_reinstall(f) == O::recovery_required && !f.seen("restore") && !f.seen("finalize") && !f.seen("release") && f.seen("retain"), "ledger drift fenced");
+      if (at <= 2) require(!f.seen("remove"), "ledger precondition before removal");
+    }
+    for (int at = 0; at < 3; ++at) {
+      Fixture f;
+      if (at == 0) f.remove = S::failed_reconcilable;
+      if (at == 1) f.install = S::failed_reconcilable;
+      if (at == 2) f.verify = S::failed_reconcilable;
+      require(run_native_clean_reinstall(f) == O::dormant_predecessor_restored && f.seen("restore") && f.seen("restored") && f.seen("release") && !f.seen("finalize"), "known failure rollback");
+      if (at == 0) require(!f.seen("install"), "no install after failed removal");
+    }
+    for (int at = 0; at < 3; ++at) {
+      Fixture f;
+      if (at == 0) f.remove = S::uncertain;
+      if (at == 1) f.install = S::uncertain;
+      if (at == 2) f.verify = S::uncertain;
+      require(run_native_clean_reinstall(f) == O::recovery_required && f.seen("retain") && !f.seen("restore") && !f.seen("release"), "uncertain mutation never blindly reversed");
+      if (at == 0) require(!f.seen("install"), "no install while deletion uncertain");
+    }
+    for (const auto* step : {"restore","restored"}) {
+      Fixture f; f.install = S::failed_reconcilable; f.fail_at = step;
+      require(run_native_clean_reinstall(f) == O::recovery_required && f.seen("retain") && !f.seen("release"), "rollback failure fenced");
+    }
+    for (const auto* step : {"finalize","release"}) {
+      Fixture f; f.fail_at = step;
+      require(run_native_clean_reinstall(f) == O::recovery_required && f.seen("retain") && !f.seen("restore"), "ambiguous terminal fenced");
+    }
+    for (const auto* step : {"admit","backup","intent","remove","install","verify","finalize","release"}) {
+      Fixture f; f.throw_at = step;
+      require(run_native_clean_reinstall(f) == O::recovery_required && f.seen("retain") && !f.seen("restore"), "exception fail closed");
+    }
+    std::cout << "NATIVE_CLEAN_REINSTALL_TRANSACTION_TEST=PASS\n";
+    return 0;
+  } catch (const std::exception& e) {
+    std::cerr << "NATIVE_CLEAN_REINSTALL_TRANSACTION_TEST=FAIL " << e.what() << '\n';
+    return 1;
+  }
+}
