@@ -102,8 +102,7 @@ export function createLspNavigationSession({
     if (closed) return Promise.reject(Error("LSP_SESSION_CLOSED"));
     if (signal !== undefined && !(signal instanceof AbortSignal))
       return Promise.reject(Error("LSP_CANCEL_SIGNAL_INVALID"));
-    if (signal?.aborted)
-      return Promise.reject(Error("LSP_REQUEST_CANCELLED"));
+    if (signal?.aborted) return Promise.reject(Error("LSP_REQUEST_CANCELLED"));
     if (!NAVIGATION_METHODS.has(method) && !DISPLAY_METHODS.has(method))
       return Promise.reject(Error("LSP_SESSION_METHOD_DENIED"));
     if (pending.size >= MAX_PENDING)
@@ -124,8 +123,7 @@ export function createLspNavigationSession({
       return Promise.reject(Error("LSP_REQUEST_DENIED"));
     }
     if (closed) return Promise.reject(Error("LSP_SESSION_CLOSED"));
-    if (signal?.aborted)
-      return Promise.reject(Error("LSP_REQUEST_CANCELLED"));
+    if (signal?.aborted) return Promise.reject(Error("LSP_REQUEST_CANCELLED"));
     return new Promise((resolve, reject) => {
       // A cancelled in-flight request can still have a late server reply.
       // Close this dedicated session rather than accept ambiguous replies or

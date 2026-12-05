@@ -21,6 +21,8 @@ From a **trusted, clean, fully installed** CodeBridge checkout on `DESKTOP-5FVJM
 
 Receipts include local job ID, state, exit code, `executionSucceeded`, up to 16 simple allowlisted QA markers and a SHA-256 checksum of the bounded log tail. They _never_ echo raw log text or credentials; if deeper debugging is necessary, the already existing bounded/redacted `get_job_status` tool remains available. Printed markers are **untrusted claims by the test executable**, not proof that actual hardware, product safety or a release passed. `approvalOrDeploymentProven=false` always.
 
+Numeric test summaries cover CTest, Cargo, pytest, complete Node.js spec/TAP footers and supported PHPUnit text footers. Repeated Node/PHPUnit runs use the latest complete consistent report; an incomplete later footer suppresses the previous summary. These counts are reported-only (`testSummariesVerified=false`), not independently verified individual test outcomes or release evidence. No test names, arbitrary log text, rerun commands or private paths are exposed.
+
 ## Example intended conversation workflow
 
 > Check the Home Office CodeBridge connection status. If READY, run the `calibration_v4_qa:full` approved profile via `ide_run_project_task`, then read `ide_job_receipt` for the resulting job. Show exact Git SHA, explicit PASS/FAIL, and only the most important failure if present. Do not enable projectors or deploy anything.

@@ -369,7 +369,10 @@ test("in-flight cancellation closes the session and rejects remaining work", asy
     f.session.request({ ...request, signal: controller.signal }),
     /^Error: LSP_REQUEST_CANCELLED$/,
   );
-  const other = assert.rejects(f.session.request(request), /LSP_SESSION_CLOSED/);
+  const other = assert.rejects(
+    f.session.request(request),
+    /LSP_SESSION_CLOSED/,
+  );
   controller.abort("private reason");
   await Promise.all([cancelled, other]);
   f.session.receive(frame({ jsonrpc: "2.0", id: 1, result: [] }));
