@@ -66,23 +66,35 @@ function aliasFixture(t) {
   return alias;
 }
 for (const [file, args, status, marker] of cases) {
-  test("direct aliased CLI still executes rejection checks: " + file, (t) => {
-    const alias = aliasFixture(t);
-    const result = spawnSync(
-      process.execPath,
-      [path.join(alias, file), ...args],
-      {
-        cwd: alias,
-        env: { ...process.env, COMPUTERNAME: "OTHER-PC" },
-        input: "{}",
-        encoding: "utf8",
-        timeout: 10000,
-        windowsHide: true,
-      },
-    );
-    assert.equal(result.status, status, result.stdout + result.stderr);
-    assert.match(result.stdout + result.stderr, marker);
-  });
+  // These standalone signing verifiers are independently hash-pinned. Keep
+  // their bytes unchanged and use their canonical path; do not repin them as
+  // part of a workstation portability fix.
+  const pinned =
+    file === "scripts/release-ci-gate.mjs" ||
+    file === "scripts/verify-signed-owner-release.mjs";
+  test(
+    (pinned
+      ? "canonical invocation of pinned verifier retains rejection checks: "
+      : "direct aliased CLI still executes rejection checks: ") + file,
+    (t) => {
+      const alias = aliasFixture(t);
+      const entry = path.join(alias, file);
+      const result = spawnSync(
+        process.execPath,
+        [pinned ? fs.realpathSync(entry) : entry, ...args],
+        {
+          cwd: alias,
+          env: { ...process.env, COMPUTERNAME: "OTHER-PC" },
+          input: "{}",
+          encoding: "utf8",
+          timeout: 10000,
+          windowsHide: true,
+        },
+      );
+      assert.equal(result.status, status, result.stdout + result.stderr);
+      assert.match(result.stdout + result.stderr, marker);
+    },
+  );
   test("import through alias never executes CLI: " + file, (t) => {
     const alias = aliasFixture(t);
     const result = spawnSync(

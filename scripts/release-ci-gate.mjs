@@ -2,7 +2,7 @@
 // KMJ TECHNO — fail-closed exact-commit GitHub Actions admission for signing.
 // Input: a single bounded GitHub REST /commits/:sha/check-runs response on stdin.
 // No repository token, mutable branch, signing action or GitHub call here.
-import { isMainModule } from "../src/is-main-module.js";
+import { pathToFileURL } from "node:url";
 
 export const REQUIRED_RELEASE_CHECKS = Object.freeze([
   "registry_manifest",
@@ -84,7 +84,10 @@ async function main() {
   console.log("RELEASE_SOURCE_SHA=" + result.revision);
 }
 
-if (isMainModule(import.meta.url)) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
   try {
     await main();
   } catch (error) {

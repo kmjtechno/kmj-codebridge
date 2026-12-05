@@ -38,12 +38,10 @@ non-file URLs. It is not release provenance, trusted-path admission or an
 authorization check. Existing CLI argument, scope, authentication, signature
 and CI validation bodies are unchanged.
 
-Scoped callsites:
+Scoped alias-aware callsites:
 
 - `verify-stable-release.mjs`
-- `release-ci-gate.mjs`
 - `latest-public-signed-release.mjs`
-- `verify-signed-owner-release.mjs`
 - `windows/connect-homeoffice-calibration.mjs`
 - `scan-secrets.js` (same entrypoint-only fix; detection rules unchanged)
 
@@ -51,6 +49,8 @@ Tests prove direct alias invocation still rejects malformed/unapproved input,
 while importing each module remains inert. Thirteen new regressions pass on the
 local Windows host; the initial eleven also passed in an independent reviewer run.
 The scanner addition rejects a synthetic planted credential without echoing it.
+Two test cases use explicit canonical invocation of the unchanged standalone
+signing verifiers, rather than claiming their direct alias handling was fixed.
 The focused existing
 release/reconnect tests pass; the separately run Bash syntax case still fails
 because the installed WSL launcher has no `/bin/bash`. Do not label that PASS.
@@ -58,6 +58,15 @@ because the installed WSL launcher has no `/bin/bash`. Do not label that PASS.
 Production signing entrypoints/configuration, native launch, enrollment and
 live tasks were not changed. Other lexical CLI guards remain outside this
 scoped fix and are not silently treated as verified.
+
+The dedicated signing QA correctly rejected an intermediate change to
+`release-ci-gate.mjs` because its original bytes are hash-pinned by an existing
+installer. That change and the analogous `verify-signed-owner-release.mjs`
+entrypoint change were restored to their exact `cd33a278` bytes. No signing
+installer pin, dependency inventory, signing configuration or required check was
+changed. For these two standalone verifiers, use an explicitly canonical file
+path in local QA. Their relative/aliased invocation limitation remains recorded;
+the existing full-suite tests are not skipped or rewritten to hide it.
 
 Correction to the earlier local evidence: the old credential-scan exit 0 could
 be a no-op under the managed path alias. It was not sufficient execution proof.
