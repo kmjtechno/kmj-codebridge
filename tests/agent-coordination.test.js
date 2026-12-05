@@ -691,7 +691,12 @@ test("an abandoned mailbox writer lock fails closed without erasing notes", (t) 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const box = new AgentCoordination(dir, { now: () => now });
   box.post("project1", sample());
-  const lock = path.join(dir, "agent-coordination", ".writer-locks", "project1");
+  const lock = path.join(
+    dir,
+    "agent-coordination",
+    ".writer-locks",
+    "project1",
+  );
   fs.mkdirSync(lock, { mode: 0o700 });
   const restarted = new AgentCoordination(dir, { now: () => now });
   assert.throws(
