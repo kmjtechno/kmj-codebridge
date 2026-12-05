@@ -51,6 +51,35 @@ Windows managed-worktree aliases. Both standalone pinned signing verifiers remai
 unchanged. No native ACL, grant, journal, service or installer code is changed by
 this import. Independent review found no actionable findings in the import.
 
+## Dedicated P520 maintenance grant — verification contract, NO APPLY
+
+The source-only `src/windows-native-maintenance-grant.js` and native
+`NativeMaintenanceGrant` parser/verifier now define a **separate** canonical
+`native-clean-reinstall-maintenance-v1` Ed25519 grant. The grant requires
+an exact enrolled owner SID/device/project/enrollment ID, monotonic release
+sequence and revision, **fixed** `KMJ-CodeBridge-SupervisorV2` service,
+five nonzero 256-bit digests binding the original protected journal, stopped
+SCM preimage, independently held predecessor backup, exact signed replacement
+pair and fixed installer, a nonzero 128-bit unique grant ID, and a maximum
+600-second validity window. Enrollment and first-activation grant bytes are
+rejected by the maintenance parser. Both JavaScript and native Windows
+verifiers require the pinned Elite Ed25519 trust anchor and exact canonical
+bytes; malformed/reordered/duplicated fields, foreign keys or stale grants
+fail closed.
+
+**This is data/signature verification, not executable authority.** The
+official Elite issuer does **not** yet issue the new maintenance purpose;
+no current enrollment grant can be re-purposed. There is no native trusted
+Windows SCM decommission adapter, protected one-time grant-consumption
+journal, fixed installer privilege channel or proven original-image rollback.
+The JS verification result always reports `mutationAuthorized=false` and
+`activationAuthorized=false`. An arbitrary administrator, detached
+signature, source SHA or local fixture is not a replacement for official
+issuer support, an independently reviewed owner-scoped maintenance decision,
+actual stopped-service custody, the signed pair, held source handles and
+durable rollback receipts. Never start a native clean reinstall from this
+source contract or treat its CI tests as live P520 recovery.
+
 ## Signed bundle evidence
 
 Read-only verification at 2026-12-05T08:08:28Z used the production pinned

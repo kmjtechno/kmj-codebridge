@@ -272,6 +272,86 @@ bool verify_native_first_activation_grant(
   return true;
 }
 
+bool parse_canonical_native_maintenance_grant(
+    std::span<const std::uint8_t> raw,
+    NativeMaintenanceGrant& output) noexcept {
+  output=NativeMaintenanceGrant{};
+  try {
+    if(raw.empty() || raw.size()>4096)return false;
+    std::string_view in(reinterpret_cast<const char*>(raw.data()),raw.size());
+    NativeMaintenanceGrant grant{};
+    if(!take(in,"{\"schema\":1,\"keyId\":\"kmj-release-2026\","
+       "\"purpose\":\"native-clean-reinstall-maintenance-v1\","
+       "\"device\":\"") ||
+       !quoted_field(in,grant.device,1,64,true) ||
+       !take(in,",\"project\":\"") ||
+       !quoted_field(in,grant.project,1,64,true) ||
+       !take(in,",\"ownerSid\":\"") ||
+       !quoted_field(in,grant.owner_sid,1,184,false) ||
+       !canonical_owner_account(grant.owner_sid) ||
+       !take(in,",\"enrollmentId\":\"") ||
+       !quoted_hex(in,grant.enrollment_id,32) ||
+       grant.enrollment_id==std::string(32,'0') ||
+       !take(in,",\"sequence\":") ||
+       !parse_number(in,9007199254740991ULL,grant.sequence) ||
+       !take(in,",\"revision\":\"") ||
+       !quoted_hex(in,grant.revision,40) ||
+       !take(in,",\"serviceName\":\"KMJ-CodeBridge-SupervisorV2\","
+                "\"originalJournalSha256\":\"") ||
+       !parse_digest(in,grant.original_journal_sha256) ||
+       !take(in,"\",\"stoppedServicePreimageSha256\":\"") ||
+       !parse_digest(in,grant.stopped_service_preimage_sha256) ||
+       !take(in,"\",\"predecessorBackupSha256\":\"") ||
+       !parse_digest(in,grant.predecessor_backup_sha256) ||
+       !take(in,"\",\"replacementPairSha256\":\"") ||
+       !parse_digest(in,grant.replacement_pair_sha256) ||
+       !take(in,"\",\"installerSha256\":\"") ||
+       !parse_digest(in,grant.installer_sha256) ||
+       !take(in,"\",\"grantId\":\"") ||
+       !quoted_hex(in,grant.grant_id,32) ||
+       grant.grant_id==std::string(32,'0') ||
+       !take(in,",\"issuedAt\":") ||
+       !parse_number(in,253402300799ULL,grant.issued_at) ||
+       !take(in,",\"expiresAt\":") ||
+       !parse_number(in,253402300799ULL,grant.expires_at) ||
+       !take(in,"}") || !in.empty() ||
+       grant.expires_at<=grant.issued_at ||
+       grant.expires_at-grant.issued_at>600)
+      return false;
+    // A syntactically valid zero digest can never identify the predecessor,
+    // protected ledger, fixed installer or signed replacement.
+    const auto has_nonzero=[](const std::array<std::uint8_t,32>& digest) {
+      for(const auto value:digest)if(value!=0)return true;
+      return false;
+    };
+    if(!has_nonzero(grant.original_journal_sha256) ||
+       !has_nonzero(grant.stopped_service_preimage_sha256) ||
+       !has_nonzero(grant.predecessor_backup_sha256) ||
+       !has_nonzero(grant.replacement_pair_sha256) ||
+       !has_nonzero(grant.installer_sha256))
+      return false;
+    output=std::move(grant);
+    return true;
+  } catch (...) {return false;}
+}
+
+bool verify_native_maintenance_grant(
+    std::span<const std::uint8_t> raw,
+    std::span<const std::uint8_t,64> signature,
+    std::span<const std::uint8_t,32> public_key,
+    std::uint64_t now,
+    NativeMaintenanceGrant& output) noexcept {
+  output=NativeMaintenanceGrant{};
+  NativeMaintenanceGrant grant{};
+  if(!parse_canonical_native_maintenance_grant(raw,grant) ||
+     now<grant.issued_at || now>=grant.expires_at ||
+     !pinned_owner_public_key(public_key) ||
+     !verify_ed25519_strict(raw,signature,public_key))
+    return false;
+  output=std::move(grant);
+  return true;
+}
+
 bool parse_canonical_native_pair(
     std::span<const std::uint8_t> raw,
     ParsedNativePairManifest& output) noexcept {

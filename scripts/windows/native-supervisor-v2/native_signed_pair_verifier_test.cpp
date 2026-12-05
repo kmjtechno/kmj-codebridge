@@ -4,6 +4,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 using namespace kmj::supervisor;
 namespace {
@@ -141,6 +142,82 @@ int main() {
         invalid_signature,hostile_key,1100,activation_output));
     require(activation_output.sequence==0 &&
             activation_output.owner_sid.empty());
+    // Maintenance is a distinct single-use, 10-minute maximum domain,
+    // never an alias for owner enrollment or an activation MSI grant.
+    const std::string maintenance=
+        "{\"schema\":1,\"keyId\":\"kmj-release-2026\","
+        "\"purpose\":\"native-clean-reinstall-maintenance-v1\","
+        "\"device\":\"p520\",\"project\":\"kmj-codebridge\","
+        "\"ownerSid\":\"S-1-5-21-1-2-3-1001\","
+        "\"enrollmentId\":\""+std::string(32,'c')+"\",\"sequence\":61,"
+        "\"revision\":\""+rev+"\","
+        "\"serviceName\":\"KMJ-CodeBridge-SupervisorV2\","
+        "\"originalJournalSha256\":\""+sha+"\","
+        "\"stoppedServicePreimageSha256\":\""+sha+"\","
+        "\"predecessorBackupSha256\":\""+sha+"\","
+        "\"replacementPairSha256\":\""+sha+"\","
+        "\"installerSha256\":\""+sha+"\","
+        "\"grantId\":\""+std::string(32,'d')+"\","
+        "\"issuedAt\":1000,\"expiresAt\":1300}";
+    NativeMaintenanceGrant maintenance_output{};
+    require(parse_canonical_native_maintenance_grant(
+        bytes(maintenance),maintenance_output));
+    require(maintenance_output.device=="p520" &&
+            maintenance_output.project=="kmj-codebridge" &&
+            maintenance_output.sequence==61 &&
+            maintenance_output.revision==rev);
+    require(!parse_canonical_native_maintenance_grant(bytes(grant),
+                                                      maintenance_output));
+    require(!parse_canonical_native_maintenance_grant(bytes(activation),
+                                                      maintenance_output));
+    const auto invalid_maintenance=[&](const std::string& candidate) {
+      require(!parse_canonical_native_maintenance_grant(
+          bytes(candidate),maintenance_output));
+      require(maintenance_output.sequence==0 &&
+              maintenance_output.owner_sid.empty() &&
+              maintenance_output.grant_id.empty());
+    };
+    const auto replace_fragment=[](std::string text,
+                                   std::string_view search,
+                                   std::string_view replacement) {
+      const auto position=text.find(search);
+      if(position==std::string::npos)
+        throw std::runtime_error("MAINTENANCE_TEST_BAD_FIXTURE");
+      text.replace(position,search.size(),replacement);
+      return text;
+    };
+    invalid_maintenance(maintenance+"\n");
+    invalid_maintenance(" "+maintenance);
+    invalid_maintenance(replace_fragment(maintenance,
+        "\"schema\":1", "\"schema\":1,\"schema\":1"));
+    invalid_maintenance(replace_fragment(maintenance,
+        "native-clean-reinstall-maintenance-v1", "native-owner-enrollment-v1"));
+    invalid_maintenance(replace_fragment(maintenance,
+        "KMJ-CodeBridge-SupervisorV2", "KMJ-CodeBridge-Supervisor-P520"));
+    invalid_maintenance(replace_fragment(maintenance,
+        "\"sequence\":61", "\"sequence\":061"));
+    invalid_maintenance(replace_fragment(maintenance,
+        "\"expiresAt\":1300", "\"expiresAt\":1801"));
+    invalid_maintenance(replace_fragment(maintenance,
+        "\"originalJournalSha256\":\""+sha+"\"",
+        "\"originalJournalSha256\":\""+std::string(64,'0')+"\""));
+    invalid_maintenance(replace_fragment(maintenance,
+        "\"grantId\":\""+std::string(32,'d')+"\"",
+        "\"grantId\":\""+std::string(32,'0')+"\""));
+    invalid_maintenance(replace_fragment(maintenance,
+        "\"ownerSid\":\"S-1-5-21-1-2-3-1001\"",
+        "\"ownerSid\":\"S-1-5-18\""));
+    require(!verify_native_maintenance_grant(
+        bytes(maintenance),invalid_signature,hostile_key,1100,
+        maintenance_output));
+    require(maintenance_output.sequence==0 &&
+            maintenance_output.grant_id.empty());
+    require(!verify_native_maintenance_grant(
+        bytes(maintenance),invalid_signature,hostile_key,999,
+        maintenance_output));
+    require(!verify_native_maintenance_grant(
+        bytes(maintenance),invalid_signature,hostile_key,1300,
+        maintenance_output));
     std::cout << "NATIVE_CANONICAL_SIGNED_PAIR_NEGATIVE=PASS\n";
     return 0;
   } catch (const std::exception& e) {
