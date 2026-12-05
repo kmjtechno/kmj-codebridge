@@ -32,6 +32,17 @@ class NativeCleanReinstallBackend {
   // The normal update journal is immutable throughout this transaction.
   virtual bool consume_grant_and_record_intent() = 0;
   virtual bool verify_original_ledger_unchanged() = 0;
+  // Read-only, independently refreshed under the SAME held recovery fence.
+  // A busy/blocked return cannot be trusted solely from its initial admission:
+  // require exact signed original dormant service identity, stopped state,
+  // fixed DACL and matching owner/enrollment, original protected custody,
+  // unchanged no-mutation state and the SAME busy/blocked reason. A busy
+  // result may have active jobs; do NOT require zero jobs or convert busy to
+  // blocked merely to release a fence. A stale, uncertain or newly available
+  // state must retain the fence for deliberate reconciliation. This is a
+  // contract, not a Windows SCM implementation or a release authority.
+  virtual bool verify_unchanged_deferral_fenced(
+      CleanReinstallAdmission expected) = 0;
   // Remove only fixed dormant V2 service and its two independently identified
   // images. A DeleteService request or pending deletion is NOT verified absence.
   // A reconcilable failure means the held backup is still usable and the exact
@@ -74,9 +85,13 @@ inline CleanReinstallOutcome run_native_clean_reinstall(
   try {
     const auto admission = backend.admit_exact_dormant_replacement();
     if (admission == A::busy_unchanged || admission == A::blocked_unchanged) {
-      // Even a no-mutation deferral must prove the original protected
-      // journal is unchanged BEFORE clearing the exclusive recovery fence.
-      // An inconsistent or unreadable ledger cannot be called unchanged.
+      // Never clear the exclusive fence from only a cached admission result:
+      // compare the protected journal, separately refresh the exact signed
+      // dormant SCM/owner and SAME deferral reason, then compare the journal
+      // AGAIN under the same fence before releasing it. Failure/exception
+      // retains the fence, even when no installer write was attempted.
+      if (!backend.verify_original_ledger_unchanged()) return fail();
+      if (!backend.verify_unchanged_deferral_fenced(admission)) return fail();
       if (!backend.verify_original_ledger_unchanged()) return fail();
       if (!backend.release_completed_fence()) return fail();
       return admission == A::busy_unchanged ? O::deferred : O::blocked;

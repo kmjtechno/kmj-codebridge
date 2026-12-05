@@ -17,6 +17,9 @@ struct Fixture final : NativeCleanReinstallBackend {
   bool terminalFresh = true, terminalSigned = true;
   bool terminalStopped = true, terminalClosed = true, terminalIdle = true;
   bool terminalExpected = true;
+  bool deferredOriginalSigned = true, deferredServiceStopped = true;
+  bool deferredOwnerMatches = true, deferredFenceHeld = true;
+  bool deferredNoMutation = true, deferredSameReason = true;
   std::vector<std::string> calls;
   bool seen(const std::string& name) const {
     return std::find(calls.begin(), calls.end(), name) != calls.end();
@@ -32,6 +35,15 @@ struct Fixture final : NativeCleanReinstallBackend {
   bool verify_original_ledger_unchanged() override {
     ++ledger_checks;
     return note("ledger") && ledger_checks != fail_ledger_at;
+  }
+  bool verify_unchanged_deferral_fenced(A expected) override {
+    // Fixture-only simulated independent readback. Production backend must
+    // perform actual signed host/SCM/owner checks under the held lock.
+    return note("deferral") &&
+           (expected == A::busy_unchanged || expected == A::blocked_unchanged) &&
+           deferredOriginalSigned && deferredServiceStopped &&
+           deferredOwnerMatches && deferredFenceHeld &&
+           deferredNoMutation && deferredSameReason;
   }
   S remove_fixed_dormant_installation() override { note("remove"); return remove; }
   S reinstall_exact_dormant_pair() override { note("install"); return install; }
@@ -64,9 +76,54 @@ int main() {
     for (const auto admission : {A::busy_unchanged, A::blocked_unchanged}) {
       Fixture f; f.admission = admission;
       require(run_native_clean_reinstall(f) == (admission == A::busy_unchanged ? O::deferred : O::blocked), "no mutation");
-      require(f.calls == std::vector<std::string>{"admit","ledger","release"}, "no mutation order");
+      require(f.calls == std::vector<std::string>{"admit","ledger","deferral","ledger","release"}, "no mutation fresh-deferral order");
       // The ledger is independently rechecked even when there is no
       // teardown or replacement. Drift must retain the recovery fence.
+      // A fresh signed dormant service, owner, exact deferral reason and the
+      // still-held transaction fence are required even for no-mutation paths.
+      for (int fault = 0; fault < 6; ++fault) {
+        Fixture inconsistent; inconsistent.admission = admission;
+        switch (fault) {
+          case 0: inconsistent.deferredOriginalSigned = false; break;
+          case 1: inconsistent.deferredServiceStopped = false; break;
+          case 2: inconsistent.deferredOwnerMatches = false; break;
+          case 3: inconsistent.deferredFenceHeld = false; break;
+          case 4: inconsistent.deferredNoMutation = false; break;
+          default: inconsistent.deferredSameReason = false; break;
+        }
+        require(run_native_clean_reinstall(inconsistent) == O::recovery_required &&
+                inconsistent.calls == std::vector<std::string>{
+                  "admit","ledger","deferral","retain"} &&
+                !inconsistent.seen("remove") && !inconsistent.seen("release"),
+                "deferred/blocked signed state drift retains fence");
+      }
+      Fixture deferralFailure; deferralFailure.admission = admission;
+      deferralFailure.fail_at = "deferral";
+      require(run_native_clean_reinstall(deferralFailure) == O::recovery_required &&
+              deferralFailure.calls == std::vector<std::string>{
+                "admit","ledger","deferral","retain"},
+              "deferred/blocked explicit failed readback retains fence");
+      Fixture deferralException; deferralException.admission = admission;
+      deferralException.throw_at = "deferral";
+      require(run_native_clean_reinstall(deferralException) == O::recovery_required &&
+              deferralException.calls == std::vector<std::string>{
+                "admit","ledger","deferral","retain"},
+              "deferred/blocked readback exception retains fence");
+      Fixture ledgerChangedLater; ledgerChangedLater.admission = admission;
+      ledgerChangedLater.fail_ledger_at = 2;
+      require(run_native_clean_reinstall(ledgerChangedLater) == O::recovery_required &&
+              ledgerChangedLater.calls == std::vector<std::string>{
+                "admit","ledger","deferral","ledger","retain"} &&
+              !ledgerChangedLater.seen("release"),
+              "deferred/blocked post-readback journal drift retains fence");
+      Fixture ledgerExceptionLater; ledgerExceptionLater.admission = admission;
+      ledgerExceptionLater.fail_at = "ledger"; ledgerExceptionLater.fail_ledger_at = 2;
+      // Per-step fail_at is immediate on the first ledger call; the separate
+      // second-readback drift case above covers the late-failure path.
+      require(run_native_clean_reinstall(ledgerExceptionLater) == O::recovery_required &&
+              !ledgerExceptionLater.seen("release") &&
+              ledgerExceptionLater.seen("retain"),
+              "deferred/blocked failed ledger callback retains fence");
       Fixture drift; drift.admission = admission; drift.fail_ledger_at = 1;
       require(run_native_clean_reinstall(drift) == O::recovery_required &&
               drift.calls == std::vector<std::string>{"admit","ledger","retain"} &&
