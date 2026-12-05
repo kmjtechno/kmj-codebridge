@@ -28,6 +28,24 @@ function Node-Text([System.Xml.XmlNode]$node, [string]$xpath) {
   if ($children[0].SelectNodes('./*').Count -ne 0) { return '' }
   return [string]$children[0].InnerText
 }
+# Reject hidden additional scalar fields, duplicate XML values and nested
+# elements before evaluating task authority. This is read-only screening.
+function Exact-ScalarFields([System.Xml.XmlNode]$node, [string[]]$expected) {
+  if ($null -eq $node) { return $false }
+  $children = $node.SelectNodes('./*')
+  if ($children.Count -ne $expected.Count) { return $false }
+  foreach ($child in $children) {
+    if ($expected -cnotcontains $child.LocalName -or
+        $child.Attributes.Count -ne 0 -or
+        $child.SelectNodes('./*').Count -ne 0) { return $false }
+  }
+  foreach ($name in $expected) {
+    if ($node.SelectNodes("*[local-name()='" + $name + "']").Count -ne 1) {
+      return $false
+    }
+  }
+  return $true
+}
 function Read-SnapshotXml([string]$file) {
   # FileStream goes directly through the Win32 extended-length path. It avoids
   # PowerShell provider conversion of \\?\GLOBALROOT snapshot device paths.
@@ -83,6 +101,9 @@ function Classify-TaskXml(
   if ($actions.Count -ne 1 -or $actions[0].LocalName -cne 'Exec') {
     return 'ACTION_COUNT_DIFFERENT'
   }
+  if (-not (Exact-ScalarFields $actions[0] @('Command', 'Arguments', 'WorkingDirectory'))) {
+    return 'ACTION_FIELDS_DIFFERENT'
+  }
   $exe = Node-Text $actions[0] "*[local-name()='Command']"
   $args = Node-Text $actions[0] "*[local-name()='Arguments']"
   $workDir = Node-Text $actions[0] "*[local-name()='WorkingDirectory']"
@@ -101,6 +122,28 @@ function Classify-TaskXml(
     return 'PRINCIPAL_COUNT_DIFFERENT'
   }
   $p = $principals[0]
+  if (-not (Exact-ScalarFields $p @('UserId', 'LogonType', 'RunLevel'))) {
+    return 'PRINCIPAL_FIELDS_DIFFERENT'
+  }
+  # Actions/Principal ids are a binding, not arbitrary descriptive metadata.
+  # A conflicting Context can select a different execution identity even
+  # when the visible UserId and RunLevel appear correct.
+  $actionNode = $task.SelectSingleNode("*[local-name()='Actions']")
+  $context = $actionNode.Attributes.GetNamedItem('Context')
+  $principalId = $p.Attributes.GetNamedItem('id')
+  if ($p.Attributes.Count -gt 1 -or
+      ($p.Attributes.Count -eq 1 -and
+        ($null -eq $principalId -or [string]::IsNullOrWhiteSpace($principalId.Value)))) {
+    return 'PRINCIPAL_ID_DIFFERENT'
+  }
+  if ($actionNode.Attributes.Count -gt 1 -or
+      ($actionNode.Attributes.Count -eq 1 -and $null -eq $context) -or
+      ($null -ne $context -and
+        ($null -eq $principalId -or
+         [string]::IsNullOrWhiteSpace($context.Value) -or
+         $context.Value -cne $principalId.Value))) {
+    return 'ACTION_CONTEXT_DIFFERENT'
+  }
   $logon = Node-Text $p "*[local-name()='LogonType']"
   $runLevel = Node-Text $p "*[local-name()='RunLevel']"
   $userId = Node-Text $p "*[local-name()='UserId']"
@@ -203,6 +246,13 @@ if ($SelfTest) {
   $duplicateSection = [xml]($validXml.Replace('</Settings>', '</Settings><Settings />'))
   $duplicateEnabled = [xml]($validXml.Replace('</Enabled>', '</Enabled><Enabled>true</Enabled>'))
   $duplicateCommand = [xml]($validXml.Replace('</Command>', '</Command><Command>other.exe</Command>'))
+  $extraActionField = [xml]($validXml.Replace('</Command>', '</Command><Other>unsafe</Other>'))
+  $extraPrincipalField = [xml]($validXml.Replace('</RunLevel>', '</RunLevel><GroupId>unsafe</GroupId>'))
+  $extraActionAttr = [xml]($validXml.Replace('<Actions>', '<Actions Unsafe="true">'))
+  $extraPrincipalAttr = [xml]($validXml.Replace('<Principal>', '<Principal Unsafe="true">'))
+  $validContext = [xml]($validXml.Replace('<Principal>', '<Principal id="Author">').Replace(
+    '<Actions>', '<Actions Context="Author">'))
+  $wrongContext = [xml]($validContext.OuterXml.Replace('Context="Author"', 'Context="Other"'))
   $nestedEnabled = [xml]($validXml.Replace('<Enabled>false</Enabled>', '<Enabled><Nested>false</Nested></Enabled>'))
   $foreignNamespace = [xml]($validXml.Replace('<Enabled>false</Enabled>', '<Enabled xmlns="urn:unexpected">false</Enabled>'))
   $ok = $ok -and
@@ -215,7 +265,19 @@ if ($SelfTest) {
         (Classify-TaskXml $duplicateEnabled $fixtureRoot $fixtureOwner) -ceq
           'TASK_NOT_DISABLED' -and
         (Classify-TaskXml $duplicateCommand $fixtureRoot $fixtureOwner) -ceq
-          'ACTION_BINDING_DIFFERENT' -and
+          'ACTION_FIELDS_DIFFERENT' -and
+        (Classify-TaskXml $extraActionField $fixtureRoot $fixtureOwner) -ceq
+          'ACTION_FIELDS_DIFFERENT' -and
+        (Classify-TaskXml $extraPrincipalField $fixtureRoot $fixtureOwner) -ceq
+          'PRINCIPAL_FIELDS_DIFFERENT' -and
+        (Classify-TaskXml $extraActionAttr $fixtureRoot $fixtureOwner) -ceq
+          'ACTION_CONTEXT_DIFFERENT' -and
+        (Classify-TaskXml $extraPrincipalAttr $fixtureRoot $fixtureOwner) -ceq
+          'PRINCIPAL_ID_DIFFERENT' -and
+        (Classify-TaskXml $validContext $fixtureRoot $fixtureOwner) -ceq
+          'S4U_OWNER_CANDIDATE_UNATTESTED' -and
+        (Classify-TaskXml $wrongContext $fixtureRoot $fixtureOwner) -ceq
+          'ACTION_CONTEXT_DIFFERENT' -and
         (Classify-TaskXml $nestedEnabled $fixtureRoot $fixtureOwner) -ceq
           'TASK_NOT_DISABLED' -and
         (Classify-TaskXml $foreignNamespace $fixtureRoot $fixtureOwner) -ceq
