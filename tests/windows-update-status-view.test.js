@@ -62,7 +62,10 @@ test("checkout revisions are never projected as installed markers", () => {
       runtime: { commit: "a".repeat(40), source },
       update: {
         ...report.update,
-        readiness: { ...report.update.readiness, installedMarkerPresent: false },
+        readiness: {
+          ...report.update.readiness,
+          installedMarkerPresent: false,
+        },
       },
     };
     const view = boundedWindowsUpdaterStatus(checkout);
@@ -70,10 +73,13 @@ test("checkout revisions are never projected as installed markers", () => {
     assert.equal(view.readiness.installedMarkerPresent, false);
     assert.equal(view.restartAuthorized, false);
     assert.equal(view.updateSupported, false);
-    assert.equal(boundedWindowsUpdaterStatus({
-      ...checkout,
-      update: { supported: false },
-    }).installedReleaseMarker, null);
+    assert.equal(
+      boundedWindowsUpdaterStatus({
+        ...checkout,
+        update: { supported: false },
+      }).installedReleaseMarker,
+      null,
+    );
   }
 });
 
@@ -86,7 +92,10 @@ test("inconsistent marker claims fail closed", () => {
       ...report,
       update: {
         ...report.update,
-        readiness: { ...report.update.readiness, installedMarkerPresent: false },
+        readiness: {
+          ...report.update.readiness,
+          installedMarkerPresent: false,
+        },
       },
     },
   ]) {
