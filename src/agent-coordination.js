@@ -15,6 +15,7 @@ const KINDS = new Set(["issue", "analysis", "proposal", "handoff", "result"]);
 const GATES = new Set(["unknown", "pass", "fail", "blocked"]);
 const MAX_MESSAGES = 256;
 const MAX_MESSAGE_BYTES = 2048;
+const MAX_SNAPSHOT_ATTEMPTS = 3;
 // A full mailbox previously stayed full forever: every later post failed with
 // COORDINATION_CAPACITY_REACHED and the continuation bridge stalled on a live
 // agent. At capacity, evict only the oldest notes past a minimum retention age
@@ -32,15 +33,26 @@ function hash(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function checkDir(dir) {
-  fs.mkdirSync(dir, { mode: 0o700, recursive: true });
-  const stat = fs.lstatSync(dir);
+function existingPrivateDir(dir) {
+  let stat;
+  try {
+    stat = fs.lstatSync(dir);
+  } catch (error) {
+    if (error?.code === "ENOENT") return false;
+    throw error;
+  }
   if (
     !stat.isDirectory() ||
     stat.isSymbolicLink() ||
     (process.platform !== "win32" && (stat.mode & 0o077) !== 0)
   )
     fail("COORDINATION_DIR_UNSAFE");
+  return true;
+}
+
+function checkDir(dir) {
+  fs.mkdirSync(dir, { mode: 0o700, recursive: true });
+  if (!existingPrivateDir(dir)) fail("COORDINATION_DIR_UNSAFE");
 }
 
 function safeNote(value) {
@@ -139,7 +151,10 @@ export class AgentCoordination {
   }
 
   readMessage(dir, project, id) {
-    const file = this.filename(dir, id);
+    return this.readMessageFile(this.filename(dir, id), project, id);
+  }
+
+  readMessageFile(file, project, id) {
     const stat = fs.lstatSync(file);
     if (
       !stat.isFile() ||
@@ -157,24 +172,97 @@ export class AgentCoordination {
     let row;
     try {
       row = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch {
+    } catch (error) {
+      // A concurrent archival rename can occur between lstat and read.
+      // Let live callers retry or consult the archive on ENOENT only.
+      if (error?.code === "ENOENT") throw error;
       fail("COORDINATION_JOURNAL_CORRUPT");
     }
     if (!safeRow(row, project, id)) fail("COORDINATION_JOURNAL_CORRUPT");
     return row;
   }
 
+  // Read matching immutable historical records without migrating or
+  // overwriting existing archives. Stream directory entries to keep memory
+  // bounded, including on installations with large historical archives.
+  archivedRequestMatches(project, id, body) {
+    if (!PROJECT.test(project) || !DIGEST.test(id))
+      fail("COORDINATION_INVALID_MESSAGE");
+    const archive = path.join(this.archiveBase, project);
+    if (!existingPrivateDir(this.archiveBase) || !existingPrivateDir(archive))
+      return false;
+    const dir = fs.opendirSync(archive);
+    let count = 0;
+    let found = false;
+    try {
+      for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
+        if (++count > COORDINATION_ARCHIVE_MAX)
+          fail("COORDINATION_JOURNAL_CORRUPT");
+        if (!entry.name.startsWith(id + ".")) continue;
+        const match =
+          /^([a-f0-9]{64})\.(0|[1-9][0-9]{0,15})(?:\.[1-9][0-9]{0,5})?\.json$/.exec(
+            entry.name,
+          );
+        if (!match || match[1] !== id) fail("COORDINATION_JOURNAL_CORRUPT");
+        const row = this.readMessageFile(
+          path.join(archive, entry.name),
+          project,
+          id,
+        );
+        if (
+          String(row.createdAtEpochMs) !== match[2] ||
+          hash(JSON.stringify([project, row.actor, row.requestKey])) !== id
+        )
+          fail("COORDINATION_JOURNAL_CORRUPT");
+        this.assertSameRequest(row, body);
+        found = true;
+      }
+    } finally {
+      dir.closeSync();
+    }
+    return found;
+  }
+
+  assertSameRequest(row, body) {
+    if (Object.entries(body).some(([key, value]) => row[key] !== value))
+      fail("COORDINATION_IDEMPOTENCY_CONFLICT");
+  }
+
+  existingReceipt(project, dir, id, body) {
+    let live = null;
+    try {
+      live = this.readMessage(dir, project, id);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    if (live !== null) this.assertSameRequest(live, body);
+    const archived = this.archivedRequestMatches(project, id, body);
+    if (live !== null) return { project, id, reused: true, stored: true };
+    if (archived)
+      return { project, id, reused: true, stored: true, archived: true };
+    return null;
+  }
+
   rows(project) {
     const dir = this.directory(project);
-    const filenames = fs.readdirSync(dir).sort();
-    if (
-      filenames.length > MAX_MESSAGES ||
-      filenames.some((name) => !/^[a-f0-9]{64}\.json$/.test(name))
-    )
-      fail("COORDINATION_JOURNAL_CORRUPT");
-    return filenames.map((name) =>
-      this.readMessage(dir, project, name.slice(0, 64)),
-    );
+    for (let attempt = 0; attempt < MAX_SNAPSHOT_ATTEMPTS; attempt++) {
+      const filenames = fs.readdirSync(dir).sort();
+      if (
+        filenames.length > MAX_MESSAGES ||
+        filenames.some((name) => !/^[a-f0-9]{64}\.json$/.test(name))
+      )
+        fail("COORDINATION_JOURNAL_CORRUPT");
+      try {
+        return filenames.map((name) =>
+          this.readMessage(dir, project, name.slice(0, 64)),
+        );
+      } catch (error) {
+        // Discard the entire partial snapshot, not just the missing row.
+        // A genuine digest, JSON or filesystem safety failure still escapes.
+        if (error?.code !== "ENOENT") throw error;
+      }
+    }
+    fail("COORDINATION_MAILBOX_BUSY");
   }
 
   list(project, { limit = 25, after = null, latest = false } = {}) {
@@ -238,14 +326,6 @@ export class AgentCoordination {
     // Actor + project + request key provides deterministic retry identity.
     const id = hash(JSON.stringify([project, actor, requestKey]));
     const file = this.filename(dir, id);
-    if (replyTo !== null) {
-      if (!fs.existsSync(this.filename(dir, replyTo)))
-        fail("COORDINATION_REPLY_NOT_FOUND");
-      this.readMessage(dir, project, replyTo);
-    }
-    const existing = fs.existsSync(file)
-      ? this.readMessage(dir, project, id)
-      : null;
     const body = {
       actor,
       recipient,
@@ -256,26 +336,35 @@ export class AgentCoordination {
       evidenceSha,
       reportedGate,
     };
-    if (existing !== null) {
-      if (Object.entries(body).some(([key, value]) => existing[key] !== value))
-        fail("COORDINATION_IDEMPOTENCY_CONFLICT");
-      return { project, id, reused: true, stored: true };
+    // Existing replies stay idempotent after their parent is archived.
+    // A genuinely new reply still requires a current live parent.
+    const existing = this.existingReceipt(project, dir, id, body);
+    if (existing) return existing;
+    if (replyTo !== null) {
+      if (!fs.existsSync(this.filename(dir, replyTo)))
+        fail("COORDINATION_REPLY_NOT_FOUND");
+      this.readMessage(dir, project, replyTo);
     }
     // One immutable file per message: no read-modify-write race between
     // different agents/processes, even when they post simultaneously.
     const createdAtEpochMs = this.now();
     if (!Number.isSafeInteger(createdAtEpochMs) || createdAtEpochMs < 0)
       fail("COORDINATION_INVALID_CLOCK");
-    let evicted = 0;
-    if (fs.readdirSync(dir).length >= MAX_MESSAGES)
-      evicted = this.evictExpired(project, dir, createdAtEpochMs);
-    if (fs.readdirSync(dir).length >= MAX_MESSAGES)
-      fail("COORDINATION_CAPACITY_REACHED");
     const payload = { version: 1, project, id, createdAtEpochMs, ...body };
     const row = { ...payload, digest: hash(JSON.stringify(payload)) };
     const raw = JSON.stringify(row);
     if (Buffer.byteLength(raw) > MAX_MESSAGE_BYTES)
       fail("COORDINATION_MESSAGE_TOO_LARGE");
+    // Reject an oversized message before any otherwise eligible archival.
+    let evicted = 0;
+    if (fs.readdirSync(dir).length >= MAX_MESSAGES)
+      evicted = this.evictExpired(project, dir, createdAtEpochMs);
+    if (fs.readdirSync(dir).length >= MAX_MESSAGES)
+      fail("COORDINATION_CAPACITY_REACHED");
+    if (evicted > 0) {
+      const raced = this.existingReceipt(project, dir, id, body);
+      if (raced) return raced;
+    }
     // Publish a fully written and fsynced file with an atomic, no-replace
     // hard link. The previous "wx" final-file creation exposed a zero-length
     // or partial JSON file to concurrent list/retry calls.
@@ -289,13 +378,10 @@ export class AgentCoordination {
       fd = undefined;
       fs.linkSync(stagedFile, file);
     } catch (error) {
-      if (error?.code === "EEXIST" && fs.existsSync(file)) {
-        // Another process published the same deterministic message first.
-        // Its final path is already complete, not still being written.
-        const raced = this.readMessage(dir, project, id);
-        if (Object.entries(body).some(([key, value]) => raced[key] !== value))
-          fail("COORDINATION_IDEMPOTENCY_CONFLICT");
-        return { project, id, reused: true, stored: true };
+      if (error?.code === "EEXIST") {
+        // A concurrent publisher may have already archived its message.
+        const raced = this.existingReceipt(project, dir, id, body);
+        if (raced) return raced;
       }
       throw error;
     } finally {
