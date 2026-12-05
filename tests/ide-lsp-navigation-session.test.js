@@ -281,7 +281,13 @@ test("display replies remain fenced by fresh authorization and scope", async () 
             jsonrpc: "2.0",
             id: 1,
             result: symbols
-              ? [{ name: "foreign", kind: 6, location: { uri: foreign, range } }]
+              ? [
+                  {
+                    name: "foreign",
+                    kind: 6,
+                    location: { uri: foreign, range },
+                  },
+                ]
               : { contents: variant === "bad-text" ? "bad\u001b" : "ok" },
           }),
         ),
@@ -296,7 +302,10 @@ test("display replies remain fenced by fresh authorization and scope", async () 
 test("display requests cannot bypass project allowlist or request edits", async () => {
   const f = fixture();
   try {
-    f.setScope({ document: { uri, version: 1 }, allowedDocumentUris: [foreign] });
+    f.setScope({
+      document: { uri, version: 1 },
+      allowedDocumentUris: [foreign],
+    });
     await assert.rejects(
       f.session.request({ ...request, method: "textDocument/completion" }),
       /LSP_REQUEST_DENIED/,
