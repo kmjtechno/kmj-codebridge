@@ -80,11 +80,18 @@ struct NativeMaintenanceGrant {
 bool parse_canonical_native_maintenance_grant(
     std::span<const std::uint8_t> raw,
     NativeMaintenanceGrant& output) noexcept;
+// Compare every signed field against INDEPENDENTLY admitted protected state.
+// Never build expected from the untrusted grant payload itself. This pure
+// check is not proof of single-use intent or SCM mutation authority.
+bool native_maintenance_grant_matches_expected(
+    const NativeMaintenanceGrant& parsed,
+    const NativeMaintenanceGrant& expected) noexcept;
 bool verify_native_maintenance_grant(
     std::span<const std::uint8_t> raw,
     std::span<const std::uint8_t,64> signature,
     std::span<const std::uint8_t,32> public_key,
     std::uint64_t now,
+    const NativeMaintenanceGrant& expected,
     NativeMaintenanceGrant& output) noexcept;
 
 // The Elite source-runtime publisher emits this exact pretty-printed JSON

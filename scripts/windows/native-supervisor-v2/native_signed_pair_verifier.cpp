@@ -335,15 +335,40 @@ bool parse_canonical_native_maintenance_grant(
   } catch (...) {return false;}
 }
 
+bool native_maintenance_grant_matches_expected(
+    const NativeMaintenanceGrant& parsed,
+    const NativeMaintenanceGrant& expected) noexcept {
+  // The independent expected tuple is created only after protected local
+  // journal/service/backup/installer readback. A pinned signature for another
+  // device, service preimage or predecessor is not enough for P520 custody.
+  return parsed.sequence>0 && parsed.device==expected.device &&
+      parsed.project==expected.project &&
+      parsed.owner_sid==expected.owner_sid &&
+      parsed.enrollment_id==expected.enrollment_id &&
+      parsed.sequence==expected.sequence &&
+      parsed.revision==expected.revision &&
+      parsed.original_journal_sha256==expected.original_journal_sha256 &&
+      parsed.stopped_service_preimage_sha256==
+          expected.stopped_service_preimage_sha256 &&
+      parsed.predecessor_backup_sha256==expected.predecessor_backup_sha256 &&
+      parsed.replacement_pair_sha256==expected.replacement_pair_sha256 &&
+      parsed.installer_sha256==expected.installer_sha256 &&
+      parsed.grant_id==expected.grant_id &&
+      parsed.issued_at==expected.issued_at &&
+      parsed.expires_at==expected.expires_at;
+}
+
 bool verify_native_maintenance_grant(
     std::span<const std::uint8_t> raw,
     std::span<const std::uint8_t,64> signature,
     std::span<const std::uint8_t,32> public_key,
     std::uint64_t now,
+    const NativeMaintenanceGrant& expected,
     NativeMaintenanceGrant& output) noexcept {
   output=NativeMaintenanceGrant{};
   NativeMaintenanceGrant grant{};
   if(!parse_canonical_native_maintenance_grant(raw,grant) ||
+     !native_maintenance_grant_matches_expected(grant,expected) ||
      now<grant.issued_at || now>=grant.expires_at ||
      !pinned_owner_public_key(public_key) ||
      !verify_ed25519_strict(raw,signature,public_key))

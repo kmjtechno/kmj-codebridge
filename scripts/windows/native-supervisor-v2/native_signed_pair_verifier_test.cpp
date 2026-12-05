@@ -166,6 +166,27 @@ int main() {
             maintenance_output.project=="kmj-codebridge" &&
             maintenance_output.sequence==61 &&
             maintenance_output.revision==rev);
+    const NativeMaintenanceGrant admitted=maintenance_output;
+    require(native_maintenance_grant_matches_expected(admitted,admitted));
+    const auto mismatched=[&](auto change) {
+      NativeMaintenanceGrant wrong=admitted;
+      change(wrong);
+      require(!native_maintenance_grant_matches_expected(admitted,wrong));
+    };
+    mismatched([](auto& v){v.device="other-p520";});
+    mismatched([](auto& v){v.project="other-project";});
+    mismatched([](auto& v){v.owner_sid="S-1-5-21-1-2-3-1002";});
+    mismatched([](auto& v){v.enrollment_id[0]='f';});
+    mismatched([](auto& v){v.sequence+=1;});
+    mismatched([](auto& v){v.revision[0]='0';});
+    mismatched([](auto& v){v.original_journal_sha256[0]^=1;});
+    mismatched([](auto& v){v.stopped_service_preimage_sha256[0]^=1;});
+    mismatched([](auto& v){v.predecessor_backup_sha256[0]^=1;});
+    mismatched([](auto& v){v.replacement_pair_sha256[0]^=1;});
+    mismatched([](auto& v){v.installer_sha256[0]^=1;});
+    mismatched([](auto& v){v.grant_id[0]='e';});
+    mismatched([](auto& v){v.issued_at+=1;});
+    mismatched([](auto& v){v.expires_at-=1;});
     require(!parse_canonical_native_maintenance_grant(bytes(grant),
                                                       maintenance_output));
     require(!parse_canonical_native_maintenance_grant(bytes(activation),
@@ -209,15 +230,15 @@ int main() {
         "\"ownerSid\":\"S-1-5-18\""));
     require(!verify_native_maintenance_grant(
         bytes(maintenance),invalid_signature,hostile_key,1100,
-        maintenance_output));
+        admitted,maintenance_output));
     require(maintenance_output.sequence==0 &&
             maintenance_output.grant_id.empty());
     require(!verify_native_maintenance_grant(
         bytes(maintenance),invalid_signature,hostile_key,999,
-        maintenance_output));
+        admitted,maintenance_output));
     require(!verify_native_maintenance_grant(
         bytes(maintenance),invalid_signature,hostile_key,1300,
-        maintenance_output));
+        admitted,maintenance_output));
     std::cout << "NATIVE_CANONICAL_SIGNED_PAIR_NEGATIVE=PASS\n";
     return 0;
   } catch (const std::exception& e) {
