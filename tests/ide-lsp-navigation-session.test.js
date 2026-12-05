@@ -181,3 +181,132 @@ test("reports host cleanup failure without leaking error or uncaught timeout", a
     transportCloseFailed: true,
   });
 });
+
+test("session routes hover, completion and symbols through display policy", async () => {
+  const f = fixture();
+  try {
+    const hover = f.session.request({
+      ...request,
+      method: "textDocument/hover",
+    });
+    const completion = f.session.request({
+      ...request,
+      method: "textDocument/completion",
+    });
+    const symbols = f.session.request({
+      documentKey: request.documentKey,
+      method: "textDocument/documentSymbol",
+    });
+    const replies = [
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        result: [
+          {
+            label: "value",
+            kind: 6,
+            command: { command: "untrusted" },
+            textEdit: { newText: "untrusted", range },
+          },
+        ],
+      },
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          contents: { kind: "markdown", value: "[literal](file:///outside)" },
+          range,
+          command: "untrusted",
+        },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        result: [
+          {
+            name: "local",
+            kind: 6,
+            location: { uri, range },
+            data: "untrusted",
+          },
+        ],
+      },
+    ];
+    f.session.receive(Buffer.concat(replies.map(frame)));
+    assert.deepEqual(await hover, {
+      plainText: "[literal](file:///outside)",
+      range,
+    });
+    assert.deepEqual(await completion, {
+      isIncomplete: false,
+      items: [{ label: "value", kind: 6 }],
+    });
+    assert.deepEqual(await symbols, [
+      { name: "local", kind: 6, range, selectionRange: range },
+    ]);
+    const symbolRequest = f.writes[2];
+    const body = JSON.parse(
+      symbolRequest.subarray(symbolRequest.indexOf("\r\n\r\n") + 4),
+    );
+    assert.deepEqual(body.params, { textDocument: { uri } });
+    assert.equal(f.session.status().pending, 0);
+  } finally {
+    f.session.close();
+  }
+});
+
+test("display replies remain fenced by fresh authorization and scope", async () => {
+  for (const variant of ["stale", "revoked", "foreign-symbol", "bad-text"]) {
+    const f = fixture();
+    const symbols = variant === "foreign-symbol";
+    const pending = f.session.request(
+      symbols
+        ? {
+            documentKey: request.documentKey,
+            method: "textDocument/documentSymbol",
+          }
+        : { ...request, method: "textDocument/hover" },
+    );
+    const rejected = assert.rejects(pending, /LSP_SESSION_CLOSED/);
+    if (variant === "stale")
+      f.setScope({
+        document: { uri, version: 2 },
+        allowedDocumentUris: [uri],
+      });
+    if (variant === "revoked") f.setScope(null);
+    assert.throws(
+      () =>
+        f.session.receive(
+          frame({
+            jsonrpc: "2.0",
+            id: 1,
+            result: symbols
+              ? [{ name: "foreign", kind: 6, location: { uri: foreign, range } }]
+              : { contents: variant === "bad-text" ? "bad\u001b" : "ok" },
+          }),
+        ),
+      /LSP_SESSION_PROTOCOL_FAILURE/,
+    );
+    await rejected;
+    assert.equal(f.closedCount(), 1);
+    assert.equal(f.session.status().pending, 0);
+  }
+});
+
+test("display requests cannot bypass project allowlist or request edits", async () => {
+  const f = fixture();
+  try {
+    f.setScope({ document: { uri, version: 1 }, allowedDocumentUris: [foreign] });
+    await assert.rejects(
+      f.session.request({ ...request, method: "textDocument/completion" }),
+      /LSP_REQUEST_DENIED/,
+    );
+    await assert.rejects(
+      f.session.request({ ...request, method: "textDocument/rename" }),
+      /LSP_SESSION_METHOD_DENIED/,
+    );
+    assert.equal(f.writes.length, 0);
+  } finally {
+    f.session.close();
+  }
+});

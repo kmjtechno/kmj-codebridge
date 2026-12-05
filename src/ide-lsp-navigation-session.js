@@ -7,8 +7,17 @@ import {
   LspFrameDecoder,
 } from "./ide-lsp-readonly.js";
 import { sanitizeLspNavigationLocations } from "./ide-lsp-navigation-guard.js";
+import { sanitizeLspReadOnlyDisplay } from "./ide-lsp-display-sanitizer.js";
 
-const METHODS = new Set(["textDocument/definition", "textDocument/references"]);
+const NAVIGATION_METHODS = new Set([
+  "textDocument/definition",
+  "textDocument/references",
+]);
+const DISPLAY_METHODS = new Set([
+  "textDocument/hover",
+  "textDocument/completion",
+  "textDocument/documentSymbol",
+]);
 const NOTIFICATIONS = new Set([
   "textDocument/publishDiagnostics",
   "window/logMessage",
@@ -56,7 +65,7 @@ export function createLspNavigationSession({
     }
   }
 
-  function scopeFor(key, method) {
+  function scopeFor(key) {
     if (
       typeof key !== "string" ||
       key.length < 1 ||
@@ -74,7 +83,7 @@ export function createLspNavigationSession({
       throw Error("LSP_DOCUMENT_DENIED");
     // Validate the host's entire allowlist before sending any request.
     sanitizeLspNavigationLocations({
-      method,
+      method: "textDocument/definition",
       result: [],
       allowedDocumentUris: scope.allowedDocumentUris,
     });
@@ -83,7 +92,7 @@ export function createLspNavigationSession({
 
   function request({ method, documentKey, position } = {}) {
     if (closed) return Promise.reject(Error("LSP_SESSION_CLOSED"));
-    if (!METHODS.has(method))
+    if (!NAVIGATION_METHODS.has(method) && !DISPLAY_METHODS.has(method))
       return Promise.reject(Error("LSP_SESSION_METHOD_DENIED"));
     if (pending.size >= MAX_PENDING)
       return Promise.reject(Error("LSP_PENDING_LIMIT"));
@@ -92,7 +101,7 @@ export function createLspNavigationSession({
     const id = ++sequence;
     let encoded;
     try {
-      const scope = scopeFor(documentKey, method);
+      const scope = scopeFor(documentKey);
       encoded = buildLspReadOnlyRequest({
         id,
         method,
@@ -150,17 +159,24 @@ export function createLspNavigationSession({
         }
         // Recheck both document version and every target URI after the reply.
         // No previously authorized scope is cached across this boundary.
-        const scope = scopeFor(entry.documentKey, entry.method);
+        const scope = scopeFor(entry.documentKey);
         const raw = acceptLspReadOnlyReply(
           entry.ticket,
           message,
           scope.document,
         );
-        const result = sanitizeLspNavigationLocations({
-          method: entry.method,
-          result: raw,
-          allowedDocumentUris: scope.allowedDocumentUris,
-        });
+        // Display-only methods never return executable edits or raw replies.
+        const result = NAVIGATION_METHODS.has(entry.method)
+          ? sanitizeLspNavigationLocations({
+              method: entry.method,
+              result: raw,
+              allowedDocumentUris: scope.allowedDocumentUris,
+            })
+          : sanitizeLspReadOnlyDisplay({
+              method: entry.method,
+              result: raw,
+              documentUri: scope.document.uri,
+            });
         pending.delete(message.id);
         clearTimeout(entry.timer);
         entry.resolve(result);
