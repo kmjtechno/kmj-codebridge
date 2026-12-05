@@ -26,7 +26,10 @@ test("Native V2 excludes blocked child launch from production", () => {
     cmake,
     /target_link_libraries\(kmj-supervisor-v2 PRIVATE kmj_supervisor_core\)/,
   );
-  assert.doesNotMatch(cmake, /owner[-_]launch[-_]custody|owner_launch_security/i);
+  assert.doesNotMatch(
+    cmake,
+    /owner[-_]launch[-_]custody|owner_launch_security/i,
+  );
   assert.ok(nativeProductionSources().length >= 16);
 });
 
