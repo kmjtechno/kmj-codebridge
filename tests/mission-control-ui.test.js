@@ -2181,9 +2181,7 @@ function qaReceipt(gate) {
     receiptSha256: "b".repeat(64),
     truncated: false,
     testSummariesVerified: false,
-    testSummaries: [
-      { framework: "node", total: 8, passed: 7, failed: 1 },
-    ],
+    testSummaries: [{ framework: "node", total: 8, passed: 7, failed: 1 }],
     output: "private raw log",
   };
 }
