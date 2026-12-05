@@ -66,6 +66,13 @@ jobs:
       - name: Verify bounded owner policy renewal (no host mutation)
         if: matrix.os == 'ubuntu-24.04'
         run: python3 -B -m unittest discover -s tests -p 'test_elite_owner_cap100.py' -v
+      # Run the isolated Windows token/child-process regression before the
+      # slower complete Node suite. This is an additional required gate:
+      # the full suite below still runs unchanged, and no test is skipped.
+      # It builds disposable fixtures only; it never starts the real service.
+      - name: Verify owner launch custody on actual Windows kernel early
+        if: matrix.os == 'windows-latest'
+        run: node --test tests/windows-native-owner-launch-security.test.js
       # Native C++ was previously absent from CI: green Node jobs did not
       # establish that the Windows 10 V2 binaries even compile. Build and
       # run only isolated unit tests; never register/start an SCM service.
