@@ -21,9 +21,12 @@ function Is-ApprovedShadowDevice([string]$device) {
 }
 function Node-Text([System.Xml.XmlNode]$node, [string]$xpath) {
   if ($null -eq $node) { return '' }
-  $child = $node.SelectSingleNode($xpath)
-  if ($null -eq $child) { return '' }
-  return [string]$child.InnerText
+  # A preimage field must have exactly one scalar value. Selecting the first
+  # match would silently accept conflicting or nested XML values.
+  $children = $node.SelectNodes($xpath)
+  if ($children.Count -ne 1) { return '' }
+  if ($children[0].SelectNodes('./*').Count -ne 0) { return '' }
+  return [string]$children[0].InnerText
 }
 function Read-SnapshotXml([string]$file) {
   # FileStream goes directly through the Win32 extended-length path. It avoids
@@ -62,11 +65,24 @@ function Classify-TaskXml(
 ) {
   $task = $xml.SelectSingleNode("/*[local-name()='Task']")
   if ($null -eq $task) { return 'NOT_TASK_XML' }
+  $taskNamespace = 'http://schemas.microsoft.com/windows/2004/02/mit/task'
+  if ($task.NamespaceURI -cne $taskNamespace) { return 'TASK_NAMESPACE_DIFFERENT' }
+  foreach ($element in $task.SelectNodes('.//*')) {
+    if ($element.NamespaceURI -cne $taskNamespace) { return 'TASK_NAMESPACE_DIFFERENT' }
+  }
+  # Require one of each section used for classification, even if a second
+  # section is empty. This is screening only, never schema/custody attestation.
+  foreach ($section in @('RegistrationInfo', 'Actions', 'Principals', 'Triggers', 'Settings')) {
+    $sections = $task.SelectNodes("*[local-name()='" + $section + "']")
+    if ($sections.Count -ne 1) { return 'TASK_SECTION_COUNT_DIFFERENT' }
+  }
   $uri = Node-Text $task "*[local-name()='RegistrationInfo']/*[local-name()='URI']"
   if ($uri -cne ('\' + $taskName)) { return 'TASK_URI_DIFFERENT' }
 
-  $actions = $task.SelectNodes("*[local-name()='Actions']/*[local-name()='Exec']")
-  if ($actions.Count -ne 1) { return 'ACTION_COUNT_DIFFERENT' }
+  $actions = $task.SelectNodes("*[local-name()='Actions']/*")
+  if ($actions.Count -ne 1 -or $actions[0].LocalName -cne 'Exec') {
+    return 'ACTION_COUNT_DIFFERENT'
+  }
   $exe = Node-Text $actions[0] "*[local-name()='Command']"
   $args = Node-Text $actions[0] "*[local-name()='Arguments']"
   $workDir = Node-Text $actions[0] "*[local-name()='WorkingDirectory']"
@@ -80,8 +96,10 @@ function Classify-TaskXml(
     return 'ACTION_BINDING_DIFFERENT'
   }
 
-  $principals = $task.SelectNodes("*[local-name()='Principals']/*[local-name()='Principal']")
-  if ($principals.Count -ne 1) { return 'PRINCIPAL_COUNT_DIFFERENT' }
+  $principals = $task.SelectNodes("*[local-name()='Principals']/*")
+  if ($principals.Count -ne 1 -or $principals[0].LocalName -cne 'Principal') {
+    return 'PRINCIPAL_COUNT_DIFFERENT'
+  }
   $p = $principals[0]
   $logon = Node-Text $p "*[local-name()='LogonType']"
   $runLevel = Node-Text $p "*[local-name()='RunLevel']"
@@ -154,7 +172,7 @@ if ($SelfTest) {
     $args = [System.Security.SecurityElement]::Escape(
       ('"' + $cli + '" windows-supervisor "' + $config + '"'))
     $xml = [xml]@"
-<Task>
+<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><URI>\$taskName</URI></RegistrationInfo>
   <Principals><Principal>
     <UserId>$user</UserId><LogonType>$logon</LogonType>
@@ -178,7 +196,30 @@ if ($SelfTest) {
   $wrongOwner = New-PolicyFixture 'S4U' 'BootTrigger' 'LeastPrivilege' 'S-1-5-32-544'
   $wrongTriggerOwner = New-PolicyFixture 'InteractiveToken' 'LogonTrigger' 'LeastPrivilege' 'S-1-5-18' 'S-1-5-32-544'
   $enabledTask = New-PolicyFixture 'S4U' 'BootTrigger' 'LeastPrivilege' 'S-1-5-18' 'S-1-5-18' 'true'
+  # Deliberately malformed in-memory XML must not be counted as a candidate.
+  $validXml = $validS4U.OuterXml
+  $extraAction = [xml]($validXml.Replace('</Actions>', '<ComHandler /></Actions>'))
+  $extraPrincipal = [xml]($validXml.Replace('</Principals>', '<Unexpected /></Principals>'))
+  $duplicateSection = [xml]($validXml.Replace('</Settings>', '</Settings><Settings />'))
+  $duplicateEnabled = [xml]($validXml.Replace('</Enabled>', '</Enabled><Enabled>true</Enabled>'))
+  $duplicateCommand = [xml]($validXml.Replace('</Command>', '</Command><Command>other.exe</Command>'))
+  $nestedEnabled = [xml]($validXml.Replace('<Enabled>false</Enabled>', '<Enabled><Nested>false</Nested></Enabled>'))
+  $foreignNamespace = [xml]($validXml.Replace('<Enabled>false</Enabled>', '<Enabled xmlns="urn:unexpected">false</Enabled>'))
   $ok = $ok -and
+        (Classify-TaskXml $extraAction $fixtureRoot $fixtureOwner) -ceq
+          'ACTION_COUNT_DIFFERENT' -and
+        (Classify-TaskXml $extraPrincipal $fixtureRoot $fixtureOwner) -ceq
+          'PRINCIPAL_COUNT_DIFFERENT' -and
+        (Classify-TaskXml $duplicateSection $fixtureRoot $fixtureOwner) -ceq
+          'TASK_SECTION_COUNT_DIFFERENT' -and
+        (Classify-TaskXml $duplicateEnabled $fixtureRoot $fixtureOwner) -ceq
+          'TASK_NOT_DISABLED' -and
+        (Classify-TaskXml $duplicateCommand $fixtureRoot $fixtureOwner) -ceq
+          'ACTION_BINDING_DIFFERENT' -and
+        (Classify-TaskXml $nestedEnabled $fixtureRoot $fixtureOwner) -ceq
+          'TASK_NOT_DISABLED' -and
+        (Classify-TaskXml $foreignNamespace $fixtureRoot $fixtureOwner) -ceq
+          'TASK_NAMESPACE_DIFFERENT' -and
         (Classify-TaskXml $validS4U $fixtureRoot $fixtureOwner) -ceq
           'S4U_OWNER_CANDIDATE_UNATTESTED' -and
         (Classify-TaskXml $validInteractive $fixtureRoot $fixtureOwner) -ceq
