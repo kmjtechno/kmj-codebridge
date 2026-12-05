@@ -326,8 +326,7 @@ test("Node receipts reject incomplete, mixed, inconsistent or oversized footers"
 });
 
 test("the latest complete Node footer replaces earlier counts", () => {
-  const output =
-    nodeFooter() + "\n" + nodeFooter("#", { tests: 8, pass: 5 });
+  const output = nodeFooter() + "\n" + nodeFooter("#", { tests: 8, pass: 5 });
   const result = compactIdeJobReceipt(job({ output }));
   assert.equal(result.testSummaries.length, 1);
   assert.equal(result.testSummaries[0].total, 8);

@@ -79,6 +79,11 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 @media(max-width:440px){.timeline li{grid-template-columns:8px 1fr}.timeline li time{grid-column:2;text-align:left;margin-top:4px}}
 .workspace-grid{display:grid;grid-template-columns:minmax(132px,1fr) minmax(0,2.2fr);gap:10px}
 .files-pane,.diff-pane{background:rgba(16,24,45,.73);border:1px solid var(--edge);border-radius:13px;padding:12px;min-width:0}
+.workspace-filter{display:block;width:100%;min-width:0;padding:9px 7px;color:inherit;background:transparent;border:1px solid var(--edge);border-radius:7px;font:inherit}
+.workspace-pages{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-top:8px;font-size:11px}
+.workspace-pages button{color:inherit;background:transparent;border:1px solid var(--edge);border-radius:7px;padding:6px;cursor:pointer}
+.workspace-pages button:disabled{opacity:.4;cursor:default}
+.workspace-pages button:focus-visible,.workspace-filter:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
 .file-list{display:flex;flex-direction:column;gap:4px;max-height:320px;overflow:auto;margin-top:10px}
 .file-button{display:block;text-align:left;white-space:normal;word-break:break-word;width:100%;border:1px solid transparent;border-radius:7px;background:transparent;color:#c0cde3;font-size:10px;padding:8px 7px;cursor:pointer}
 .file-button[aria-pressed="true"]{background:rgba(121,230,227,.09);border-color:rgba(121,230,227,.3);color:#e3ffff}
@@ -320,7 +325,14 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
   <div class="workspace-grid">
     <div class="files-pane">
       <strong class="sectiontitle">Project files</strong>
-      <p class="note" id="workspaceFilesHint">Request includeWorkspace=true for a bounded device snapshot.</p>
+      <label for="workspaceFileFilter" class="note">Search file names in snapshot</label>
+      <input id="workspaceFileFilter" class="workspace-filter" type="search" maxlength="128" autocomplete="off" disabled>
+      <p class="note" id="workspaceFilesHint" role="status">Request includeWorkspace=true for a bounded device snapshot.</p>
+      <div class="workspace-pages">
+        <button type="button" id="workspacePrev" aria-label="Previous file page" disabled>Prev</button>
+        <span id="workspacePage" aria-live="polite">—</span>
+        <button type="button" id="workspaceNext" aria-label="Next file page" disabled>Next</button>
+      </div>
       <div class="file-list" aria-label="Authorized project file names">
       <button type="button" class="file-button" id="workspace-file-0" hidden aria-pressed="false"></button>
       <button type="button" class="file-button" id="workspace-file-1" hidden aria-pressed="false"></button>
@@ -747,21 +759,33 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  document.getElementById("beginPairing").addEventListener("click",function(){hostConnect("pair");});
 
  var selectedWorkspaceFiles=[];
+ var snapshotWorkspaceFiles=[];
+ var workspacePage=0,workspaceTreeAvailable=false,workspaceTreeTruncated=false;
  var selectedPatch=null;
- document.getElementById("showAllDiff").addEventListener("click",function(){
+ function showAllWorkspaceDiff(){
    for(var i=0;i<12;i++){
      document.getElementById("workspace-file-"+i).setAttribute("aria-pressed","false");
    }
    text("workspaceDiffTitle","Tracked changes");
    patchText(selectedPatch===null?"":selectedPatch||"Working tree has no tracked changes.");
- });
+ }
+ document.getElementById("showAllDiff").addEventListener("click",showAllWorkspaceDiff);
  function renderSelectedFile(path){
    var selected=selectedWorkspaceFiles.indexOf(path)>=0?path:null;
    for(var i=0;i<12;i++){
      var file=document.getElementById("workspace-file-"+i);
      file.setAttribute("aria-pressed",String(file.getAttribute("data-path")===selected));
    }
-   if(!selectedPatch||selected===null)return;
+   if(selected===null)return;
+   text("workspaceDiffTitle",selected+" · Tracked changes");
+   if(selectedPatch===null){
+     patchText("");
+     return;
+   }
+   if(!selectedPatch){
+     patchText("Working tree has no tracked changes.");
+     return;
+   }
    var token="diff --git a/"+selected+" b/"+selected;
    var chunks=selectedPatch.split(/(?=^diff --git )/m);
    var selectedPart=null;
@@ -781,17 +805,23 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      });
    })(fileIndex);
  }
- function renderWorkspace(workspace){
-   var tree=workspace&&workspace.source==="AUTHORIZED_PROJECT_READS"&&
-     workspace.tree&&workspace.tree.status==="AVAILABLE"?workspace.tree:null;
-   var diff=workspace&&workspace.source==="AUTHORIZED_PROJECT_READS"&&
-     workspace.diff&&workspace.diff.status==="AVAILABLE"?workspace.diff:null;
-   var entries=tree&&Array.isArray(tree.entries)?tree.entries.filter(function(e){
-     return e&&e.type==="file"&&typeof e.path==="string"&&e.path.length<513;
-   }):[];
-   selectedWorkspaceFiles=entries.slice(0,12).map(function(e){return e.path;});
-   text("workspaceFilesHint",tree
-     ? selectedWorkspaceFiles.length+" files shown"+(tree.truncated||entries.length>12?" · partial view":"")
+ function renderWorkspacePage(){
+   var filter=document.getElementById("workspaceFileFilter");
+   var query=typeof filter.value==="string"?filter.value.slice(0,128).toLowerCase():"";
+   var matches=snapshotWorkspaceFiles.filter(function(path){
+     return path.toLowerCase().indexOf(query)>=0;
+   });
+   var pages=Math.ceil(matches.length/12);
+   workspacePage=Math.max(0,Math.min(workspacePage,Math.max(0,pages-1)));
+   var start=workspacePage*12;
+   selectedWorkspaceFiles=matches.slice(start,start+12);
+   filter.disabled=!workspaceTreeAvailable;
+   document.getElementById("workspacePrev").disabled=!workspaceTreeAvailable||workspacePage===0;
+   document.getElementById("workspaceNext").disabled=!workspaceTreeAvailable||workspacePage+1>=pages;
+   text("workspacePage",pages?(workspacePage+1)+" / "+pages:"—");
+   text("workspaceFilesHint",workspaceTreeAvailable
+     ? (matches.length?(start+1)+"–"+(start+selectedWorkspaceFiles.length)+" of "+matches.length:"No matching files")+
+       " in snapshot"+(workspaceTreeTruncated?" · partial snapshot":"")
      : "Request includeWorkspace=true for a verified project tree.");
    for(var i=0;i<12;i++){
      var row=document.getElementById("workspace-file-"+i);
@@ -799,14 +829,43 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      row.hidden=!entry;
      row.setAttribute("data-path",entry||"");
      row.setAttribute("aria-pressed","false");
-     if(entry)text("workspace-file-"+i,entry);
+     // Full bounded path is needed to distinguish similarly named files.
+     row.textContent=entry||"";
    }
+   showAllWorkspaceDiff();
+ }
+ document.getElementById("workspaceFileFilter").addEventListener("input",function(){
+   if(!workspaceTreeAvailable)return;
+   workspacePage=0;renderWorkspacePage();
+ });
+ document.getElementById("workspacePrev").addEventListener("click",function(){
+   if(document.getElementById("workspacePrev").disabled)return;
+   workspacePage--;renderWorkspacePage();
+ });
+ document.getElementById("workspaceNext").addEventListener("click",function(){
+   if(document.getElementById("workspaceNext").disabled)return;
+   workspacePage++;renderWorkspacePage();
+ });
+ function renderWorkspace(workspace){
+   var tree=workspace&&workspace.source==="AUTHORIZED_PROJECT_READS"&&
+     workspace.tree&&workspace.tree.status==="AVAILABLE"?workspace.tree:null;
+   var diff=workspace&&workspace.source==="AUTHORIZED_PROJECT_READS"&&
+     workspace.diff&&workspace.diff.status==="AVAILABLE"?workspace.diff:null;
+   var entries=tree&&Array.isArray(tree.entries)?tree.entries.slice(0,48).filter(function(e){
+     return e&&e.type==="file"&&typeof e.path==="string"&&e.path.length>0&&e.path.length<513;
+   }):[];
+   snapshotWorkspaceFiles=entries.map(function(e){return e.path;});
+   workspaceTreeAvailable=!!tree&&Array.isArray(tree.entries);
+   workspaceTreeTruncated=workspaceTreeAvailable&&(tree.truncated===true||tree.entries.length>48);
+   // A new snapshot may represent a different device, project or grant.
+   // Never keep a previous selection, filter, page or path across it.
+   workspacePage=0;
+   document.getElementById("workspaceFileFilter").value="";
    selectedPatch=diff&&typeof diff.patch==="string"?diff.patch:null;
-   text("workspaceDiffTitle","Tracked changes");
    text("workspaceDiffHint",selectedPatch!==null
      ? diff.truncated?"Tracked diff · truncated to safe UI limit":"Tracked diff · authorized repository"
      : "No verified tracked diff available.");
-   patchText(selectedPatch===null?"":selectedPatch||"Working tree has no tracked changes.");
+   renderWorkspacePage();
  }
  function render(input){
    var data=input&&input.structuredContent&&input.structuredContent.product==="KMJ CodeBridge"?input.structuredContent:input;

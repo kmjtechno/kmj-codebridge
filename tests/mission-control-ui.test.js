@@ -1704,3 +1704,76 @@ test("native admission is rendered as cached readiness, never live inference", (
   );
   assert.doesNotMatch(view.element("worker-state-4").textContent, /cached/);
 });
+
+test("Workspace pages expose all bounded snapshot files without requesting more access", () => {
+  const view = openCard();
+  const entries = Array.from({ length: 30 }, (_, i) => ({
+    path: "src/file-" + String(i).padStart(2, "0") + ".js",
+    type: "file",
+    depth: 1,
+  }));
+  view.send({
+    product: "KMJ CodeBridge",
+    project: "project1",
+    device: "device1",
+    workspace: {
+      source: "AUTHORIZED_PROJECT_READS",
+      tree: { status: "AVAILABLE", entries, truncated: true },
+      diff: { status: "AVAILABLE", patch: "" },
+    },
+  });
+  assert.equal(view.element("workspacePage").textContent, "1 / 3");
+  assert.equal(view.element("workspacePrev").disabled, true);
+  const before = view.parentMessages.length;
+  view.element("workspaceNext").handlers.click();
+  assert.equal(view.element("workspacePage").textContent, "2 / 3");
+  assert.equal(view.element("workspace-file-0").textContent, "src/file-12.js");
+  view.element("workspaceNext").handlers.click();
+  assert.equal(view.element("workspacePage").textContent, "3 / 3");
+  assert.equal(view.element("workspace-file-5").textContent, "src/file-29.js");
+  assert.equal(view.element("workspace-file-6").hidden, true);
+  assert.equal(view.element("workspaceNext").disabled, true);
+  view.element("workspaceNext").handlers.click();
+  assert.equal(view.element("workspacePage").textContent, "3 / 3");
+  view.element("workspacePrev").handlers.click();
+  assert.equal(view.element("workspacePage").textContent, "2 / 3");
+  assert.match(view.element("workspaceFilesHint").textContent, /partial snapshot/);
+  assert.equal(view.parentMessages.length, before);
+});
+
+test("Workspace literal search reaches later pages and resets on scope changes", () => {
+  const view = openCard();
+  const entries = Array.from({ length: 24 }, (_, i) => ({
+    path: "src/item-" + i + ".js",
+    type: "file",
+  }));
+  const patch = "diff --git a/src/item-23.js b/src/item-23.js\n+changed\n";
+  view.send({
+    product: "KMJ CodeBridge",
+    project: "project1",
+    device: "device1",
+    workspace: {
+      source: "AUTHORIZED_PROJECT_READS",
+      tree: { status: "AVAILABLE", entries },
+      diff: { status: "AVAILABLE", patch },
+    },
+  });
+  const filter = view.element("workspaceFileFilter");
+  filter.value = "ITEM-23";
+  filter.handlers.input();
+  assert.equal(view.element("workspace-file-0").textContent, "src/item-23.js");
+  assert.equal(view.element("workspace-file-1").hidden, true);
+  view.element("workspace-file-0").handlers.click();
+  assert.match(view.element("workspaceDiff").textContent, /changed/);
+  filter.value = ".*";
+  filter.handlers.input();
+  assert.equal(view.element("workspace-file-0").hidden, true);
+  assert.match(view.element("workspaceFilesHint").textContent, /No matching files/);
+  view.send({ product: "KMJ CodeBridge", project: "other", device: "device2" });
+  assert.equal(filter.value, "");
+  assert.equal(filter.disabled, true);
+  assert.equal(view.element("workspace-file-0").textContent, "");
+  assert.equal(view.element("workspaceDiff").textContent, "");
+  assert.equal(view.element("workspacePage").textContent, "—");
+  assert.equal(view.element("workspaceNext").disabled, true);
+});
