@@ -77,6 +77,9 @@ inline CleanReinstallOutcome run_native_clean_reinstall(
       if (!backend.restore_and_verify_dormant_predecessor()) return fail();
       if (!backend.verify_original_ledger_unchanged()) return fail();
       if (!backend.finalize_restored()) return fail();
+      // A durable receipt is not proof that its writer preserved the ledger.
+      // Recheck while the fence is still held; never release on ambiguity.
+      if (!backend.verify_original_ledger_unchanged()) return fail();
       if (!backend.release_completed_fence()) return fail();
       return O::dormant_predecessor_restored;
     };
@@ -97,6 +100,7 @@ inline CleanReinstallOutcome run_native_clean_reinstall(
     // Never undo or repeat an ambiguous terminal write. A retained fence is
     // the only safe outcome if the receipt or fence release cannot be proven.
     if (!backend.finalize_reinstalled()) return fail();
+    if (!backend.verify_original_ledger_unchanged()) return fail();
     if (!backend.release_completed_fence()) return fail();
     return O::dormant_reinstalled;
   } catch (...) {

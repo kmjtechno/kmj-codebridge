@@ -47,7 +47,7 @@ int main() {
     {
       Fixture f;
       require(run_native_clean_reinstall(f) == O::dormant_reinstalled, "success");
-      require(f.calls == std::vector<std::string>{"admit","backup","ledger","intent","ledger","remove","ledger","install","ledger","verify","ledger","finalize","release"}, "success order");
+      require(f.calls == std::vector<std::string>{"admit","backup","ledger","intent","ledger","remove","ledger","install","ledger","verify","ledger","finalize","ledger","release"}, "success order");
     }
     for (const auto admission : {A::busy_unchanged, A::blocked_unchanged}) {
       Fixture f; f.admission = admission;
@@ -67,6 +67,13 @@ int main() {
       require(run_native_clean_reinstall(f) == O::recovery_required && !f.seen("restore") && !f.seen("finalize") && !f.seen("release") && f.seen("retain"), "ledger drift fenced");
       if (at <= 2) require(!f.seen("remove"), "ledger precondition before removal");
     }
+    {
+      Fixture f; f.fail_ledger_at = 6;
+      require(run_native_clean_reinstall(f) == O::recovery_required &&
+              f.seen("finalize") && f.seen("retain") &&
+              !f.seen("release") && !f.seen("restore"),
+              "post-finalize ledger drift retains fence");
+    }
     for (int at = 0; at < 3; ++at) {
       Fixture f;
       if (at == 0) f.remove = S::failed_reconcilable;
@@ -74,6 +81,20 @@ int main() {
       if (at == 2) f.verify = S::failed_reconcilable;
       require(run_native_clean_reinstall(f) == O::dormant_predecessor_restored && f.seen("restore") && f.seen("restored") && f.seen("release") && !f.seen("finalize"), "known failure rollback");
       if (at == 0) require(!f.seen("install"), "no install after failed removal");
+      require(f.calls.size() >= 3 && f.calls[f.calls.size() - 3] == "restored" &&
+              f.calls[f.calls.size() - 2] == "ledger" &&
+              f.calls.back() == "release", "rollback final receipt rechecked");
+    }
+    for (int at = 0; at < 3; ++at) {
+      Fixture f;
+      if (at == 0) f.remove = S::failed_reconcilable;
+      if (at == 1) f.install = S::failed_reconcilable;
+      if (at == 2) f.verify = S::failed_reconcilable;
+      f.fail_ledger_at = 5 + at;
+      require(run_native_clean_reinstall(f) == O::recovery_required &&
+              f.seen("restore") && f.seen("restored") && f.seen("retain") &&
+              !f.seen("release") && !f.seen("finalize"),
+              "post-rollback-receipt ledger drift retains fence");
     }
     for (int at = 0; at < 3; ++at) {
       Fixture f;
