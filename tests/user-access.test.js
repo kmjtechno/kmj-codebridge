@@ -58,3 +58,88 @@ test("licensed user introspection rejects subject and permission mismatches", as
   });
   assert.equal(await resolve("Bearer " + "y".repeat(48), "kmj-user:7"), null);
 });
+
+test("OAuth introspection cache is bounded and evicts least-recently used tokens", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return Response.json({
+      active: true,
+      user_id: "kmj-user:7",
+      memberships: [{ tenant_id: "tenant-a", permissions: ["read"] }],
+    });
+  });
+  const resolve = createUserIntrospector(
+    { endpoint: "https://platform.example/introspect", cacheSeconds: 30 },
+    { now: () => 1000 },
+  );
+  const auth = (index) => "Bearer " + String(index).padStart(48, "0");
+  for (let i = 0; i < 256; i++)
+    assert.ok(await resolve(auth(i), "kmj-user:7"));
+
+  // Touch the oldest entry, then insert a new one at the capacity boundary.
+  assert.ok(await resolve(auth(0), "kmj-user:7"));
+  assert.equal(calls, 256);
+  assert.ok(await resolve(auth(256), "kmj-user:7"));
+  assert.equal(calls, 257);
+  assert.ok(await resolve(auth(0), "kmj-user:7"));
+  assert.equal(calls, 257);
+  assert.ok(await resolve(auth(1), "kmj-user:7"));
+  assert.equal(calls, 258);
+});
+
+test("OAuth cache hits never extend authorization TTL and revocation is not cached", async (t) => {
+  let at = 1000;
+  let calls = 0;
+  let active = true;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return Response.json({
+      active,
+      user_id: "kmj-user:7",
+      memberships: [{ tenant_id: "tenant-a", permissions: ["read"] }],
+    });
+  });
+  const resolve = createUserIntrospector(
+    { endpoint: "https://platform.example/introspect", cacheSeconds: 30 },
+    { now: () => at },
+  );
+  const auth = "Bearer " + "x".repeat(48);
+  assert.ok(await resolve(auth, "kmj-user:7"));
+  at = 30999;
+  assert.ok(await resolve(auth, "kmj-user:7"));
+  assert.equal(calls, 1);
+
+  active = false;
+  at = 31000;
+  assert.equal(await resolve(auth, "kmj-user:7"), null);
+  assert.equal(await resolve(auth, "kmj-user:7"), null);
+  assert.equal(calls, 3);
+});
+
+test("OAuth cache prunes expired entries and does not revive them on clock regression", async (t) => {
+  let at = 1000;
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return Response.json({
+      active: true,
+      user_id: "kmj-user:7",
+      memberships: [{ tenant_id: "tenant-a", permissions: ["read"] }],
+    });
+  });
+  const resolve = createUserIntrospector(
+    { endpoint: "https://platform.example/introspect", cacheSeconds: 30 },
+    { now: () => at },
+  );
+  const first = "Bearer " + "x".repeat(48);
+  const second = "Bearer " + "y".repeat(48);
+  assert.ok(await resolve(first, "kmj-user:7"));
+  at = 31000;
+  assert.ok(await resolve(second, "kmj-user:7"));
+  at = 2000;
+  assert.ok(await resolve(first, "kmj-user:7"));
+  assert.equal(calls, 3);
+  assert.ok(await resolve(second, "kmj-user:7"));
+  assert.equal(calls, 4);
+});

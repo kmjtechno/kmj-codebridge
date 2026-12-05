@@ -3,9 +3,14 @@ import { readJsonLimited } from "./http.js";
 
 const id = /^[A-Za-z0-9_-]{1,64}$/;
 const allowedPermissions = new Set(["read", "write", "execute"]);
+const MAX_CACHED_USERS = 256;
 
-export function createUserIntrospector(config) {
+export function createUserIntrospector(
+  config,
+  { now = () => performance.now() } = {},
+) {
   const cache = new Map();
+  const ttlMs = config.cacheSeconds * 1000;
   return async (authorization, subject) => {
     if (
       typeof authorization !== "string" ||
@@ -17,12 +22,20 @@ export function createUserIntrospector(config) {
       .update(authorization.slice(7))
       .digest("hex");
     const cached = cache.get(tokenHash);
+    const at = now();
     if (
       cached &&
-      Date.now() - cached.verifiedAt < config.cacheSeconds * 1000 &&
+      at >= cached.verifiedAt &&
+      at - cached.verifiedAt < ttlMs &&
       cached.user.subject === subject
-    )
+    ) {
+      // LRU ordering is independent of authorization age. A cache hit
+      // must never renew the original introspection lifetime.
+      cache.delete(tokenHash);
+      cache.set(tokenHash, cached);
       return cached.user;
+    }
+    cache.delete(tokenHash);
 
     let response;
     try {
@@ -116,7 +129,20 @@ export function createUserIntrospector(config) {
       ],
       dynamic: true,
     };
-    cache.set(tokenHash, { user, verifiedAt: Date.now() });
+    // Refreshing OAuth tokens must not grow the gateway's memory forever.
+    // Retain only bounded, currently valid observations of authorized users.
+    const verifiedAt = now();
+    for (const [key, entry] of cache) {
+      if (
+        verifiedAt < entry.verifiedAt ||
+        verifiedAt - entry.verifiedAt >= ttlMs
+      )
+        cache.delete(key);
+    }
+    cache.delete(tokenHash);
+    while (cache.size >= MAX_CACHED_USERS)
+      cache.delete(cache.keys().next().value);
+    cache.set(tokenHash, { user, verifiedAt });
     return user;
   };
 }
