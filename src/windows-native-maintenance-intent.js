@@ -271,7 +271,10 @@ export function planUnsignedNativeMaintenanceIntent(rawLedger, rawGrant) {
     expiresAt: grant.expiresAt,
   };
   const plan = appendPlan(row);
-  if (rawLedger.length + plan.proposedAppend.length + MAX_TERMINAL_BYTES > MAX_BYTES)
+  if (
+    rawLedger.length + plan.proposedAppend.length + MAX_TERMINAL_BYTES >
+    MAX_BYTES
+  )
     reject();
   return plan;
 }
