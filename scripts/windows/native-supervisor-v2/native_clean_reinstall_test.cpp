@@ -14,6 +14,9 @@ struct Fixture final : NativeCleanReinstallBackend {
   S remove = S::verified, install = S::verified, verify = S::verified;
   std::string fail_at, throw_at;
   int ledger_checks = 0, fail_ledger_at = 0;
+  bool terminalFresh = true, terminalSigned = true;
+  bool terminalStopped = true, terminalClosed = true, terminalIdle = true;
+  bool terminalExpected = true;
   std::vector<std::string> calls;
   bool seen(const std::string& name) const {
     return std::find(calls.begin(), calls.end(), name) != calls.end();
@@ -36,6 +39,15 @@ struct Fixture final : NativeCleanReinstallBackend {
   bool restore_and_verify_dormant_predecessor() override { return note("restore"); }
   bool finalize_reinstalled() override { return note("finalize"); }
   bool finalize_restored() override { return note("restored"); }
+  bool verify_terminal_dormant_closed_state(
+      NativeDormantTerminal expected) override {
+    // The fixture rejects a wrong terminal even when the journal is intact.
+    const bool matches = expected == (seen("restore") ?
+        NativeDormantTerminal::restored : NativeDormantTerminal::reinstalled);
+    return note("terminal") && matches && terminalExpected &&
+           terminalFresh && terminalSigned && terminalStopped &&
+           terminalClosed && terminalIdle;
+  }
   bool release_completed_fence() override { return note("release"); }
   void retain_recovery_fence() noexcept override { calls.push_back("retain"); }
 };
@@ -47,7 +59,7 @@ int main() {
     {
       Fixture f;
       require(run_native_clean_reinstall(f) == O::dormant_reinstalled, "success");
-      require(f.calls == std::vector<std::string>{"admit","backup","ledger","intent","ledger","remove","ledger","install","ledger","verify","ledger","finalize","ledger","release"}, "success order");
+      require(f.calls == std::vector<std::string>{"admit","backup","ledger","intent","ledger","remove","ledger","install","ledger","verify","ledger","finalize","ledger","terminal","release"}, "success order");
     }
     for (const auto admission : {A::busy_unchanged, A::blocked_unchanged}) {
       Fixture f; f.admission = admission;
@@ -92,9 +104,10 @@ int main() {
       if (at == 2) f.verify = S::failed_reconcilable;
       require(run_native_clean_reinstall(f) == O::dormant_predecessor_restored && f.seen("restore") && f.seen("restored") && f.seen("release") && !f.seen("finalize"), "known failure rollback");
       if (at == 0) require(!f.seen("install"), "no install after failed removal");
-      require(f.calls.size() >= 3 && f.calls[f.calls.size() - 3] == "restored" &&
-              f.calls[f.calls.size() - 2] == "ledger" &&
-              f.calls.back() == "release", "rollback final receipt rechecked");
+      require(f.calls.size() >= 4 && f.calls[f.calls.size() - 4] == "restored" &&
+              f.calls[f.calls.size() - 3] == "ledger" &&
+              f.calls[f.calls.size() - 2] == "terminal" &&
+              f.calls.back() == "release", "rollback final receipt and dormant state rechecked");
     }
     for (int at = 0; at < 3; ++at) {
       Fixture f;
@@ -119,11 +132,37 @@ int main() {
       Fixture f; f.install = S::failed_reconcilable; f.fail_at = step;
       require(run_native_clean_reinstall(f) == O::recovery_required && f.seen("retain") && !f.seen("release"), "rollback failure fenced");
     }
-    for (const auto* step : {"finalize","release"}) {
+    // After terminal receipt, an unsigned, stale, started, reopened, busy
+    // or mismatched service must NOT clear the recovery fence. Exercise
+    // both replacement and predecessor restoration with each fault.
+    for (int rollback = 0; rollback < 2; ++rollback) {
+      for (int fault = 0; fault < 6; ++fault) {
+        Fixture f;
+        if (rollback) f.install = S::failed_reconcilable;
+        switch (fault) {
+          case 0: f.terminalFresh = false; break;
+          case 1: f.terminalSigned = false; break;
+          case 2: f.terminalStopped = false; break;
+          case 3: f.terminalClosed = false; break;
+          case 4: f.terminalIdle = false; break;
+          default: f.terminalExpected = false; break;
+        }
+        require(run_native_clean_reinstall(f) == O::recovery_required &&
+                f.seen("terminal") && f.seen("retain") &&
+                !f.seen("release"), "bad terminal state retains fence");
+      }
+      Fixture f;
+      if (rollback) f.install = S::failed_reconcilable;
+      f.throw_at = "terminal";
+      require(run_native_clean_reinstall(f) == O::recovery_required &&
+              f.seen("terminal") && f.seen("retain") &&
+              !f.seen("release"), "terminal readback exception retains fence");
+    }
+    for (const auto* step : {"finalize","terminal","release"}) {
       Fixture f; f.fail_at = step;
       require(run_native_clean_reinstall(f) == O::recovery_required && f.seen("retain") && !f.seen("restore"), "ambiguous terminal fenced");
     }
-    for (const auto* step : {"admit","backup","intent","remove","install","verify","finalize","release"}) {
+    for (const auto* step : {"admit","backup","intent","remove","install","verify","finalize","terminal","release"}) {
       Fixture f; f.throw_at = step;
       require(run_native_clean_reinstall(f) == O::recovery_required && f.seen("retain") && !f.seen("restore"), "exception fail closed");
     }

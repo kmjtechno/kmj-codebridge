@@ -14,6 +14,7 @@ enum class CleanReinstallOutcome {
   dormant_reinstalled, dormant_predecessor_restored, deferred, blocked,
   recovery_required
 };
+enum class NativeDormantTerminal { reinstalled, restored };
 
 class NativeCleanReinstallBackend {
  public:
@@ -47,6 +48,15 @@ class NativeCleanReinstallBackend {
   // Dormant verification is never an activation or authenticated health claim.
   virtual bool finalize_reinstalled() = 0;
   virtual bool finalize_restored() = 0;
+  // Terminal persistence is NOT proof of live dormant SCM/image custody.
+  // After the durable terminal write and unchanged original journal readback,
+  // independently re-open/read the exact terminal, authenticated original or
+  // signed replacement pair, stopped fixed SCM service and its DACL, and
+  // admission still closed with zero active/queued jobs. The same recovery
+  // fence and protected held state must remain pinned until this passes.
+  // A cached pre-terminal observation or altered final status must fail.
+  virtual bool verify_terminal_dormant_closed_state(
+      NativeDormantTerminal expected) = 0;
   virtual bool release_completed_fence() = 0;
   // Idempotent, no throw: preserve all evidence and prevent a blind retry.
   virtual void retain_recovery_fence() noexcept = 0;
@@ -84,6 +94,8 @@ inline CleanReinstallOutcome run_native_clean_reinstall(
       // A durable receipt is not proof that its writer preserved the ledger.
       // Recheck while the fence is still held; never release on ambiguity.
       if (!backend.verify_original_ledger_unchanged()) return fail();
+      if (!backend.verify_terminal_dormant_closed_state(
+              NativeDormantTerminal::restored)) return fail();
       if (!backend.release_completed_fence()) return fail();
       return O::dormant_predecessor_restored;
     };
@@ -105,6 +117,8 @@ inline CleanReinstallOutcome run_native_clean_reinstall(
     // the only safe outcome if the receipt or fence release cannot be proven.
     if (!backend.finalize_reinstalled()) return fail();
     if (!backend.verify_original_ledger_unchanged()) return fail();
+    if (!backend.verify_terminal_dormant_closed_state(
+            NativeDormantTerminal::reinstalled)) return fail();
     if (!backend.release_completed_fence()) return fail();
     return O::dormant_reinstalled;
   } catch (...) {
