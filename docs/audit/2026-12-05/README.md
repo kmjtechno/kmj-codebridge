@@ -33,7 +33,7 @@ stale proof.
 Eight isolated Linux Node v22.16.0 tests passed, including real child-process
 contention at stale proof and release proof, and a child process exiting
 while holding the guard. Tested blobs: src/agent-lock.js
-db9fb6ae432f06b9d0c04b429741171c94b6ec2f,
+d217acbfa8e525c9dd25b61721b4f36f7a18d01f,
 tests/agent-lock.test.js 73711f201b00b3abb8b374a7abd422a2999ee521,
 src/errors.js fd2e759df2bf8862483d60857794f5688bd37c75.
 

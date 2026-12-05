@@ -19,7 +19,9 @@ function parseLock(raw) {
   const text = raw.trim();
   if (/^[1-9]\d*$/.test(text)) {
     const pid = Number(text);
-    return Number.isSafeInteger(pid) ? { pid, bootId: null, owner: null } : null;
+    return Number.isSafeInteger(pid)
+      ? { pid, bootId: null, owner: null }
+      : null;
   }
   try {
     const value = JSON.parse(text);
