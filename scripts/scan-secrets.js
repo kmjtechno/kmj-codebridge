@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { isMainModule } from "../src/is-main-module.js";
 
 export const patterns = [
   ["private key", /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/],
@@ -49,10 +49,7 @@ export function scanDirectory(dir) {
     });
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (isMainModule(import.meta.url)) {
   const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
     .split("\0")
     .filter(Boolean)

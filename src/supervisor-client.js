@@ -229,5 +229,14 @@ export async function challengeResponseRequest({
     socket.on("error", () =>
       done(reject, new CodeBridgeError("SUPERVISOR_UNAVAILABLE")),
     );
+    // EOF cannot complete a missing/truncated authenticated frame. Settle now
+    // rather than misreporting a closed peer as a later timeout. done() keeps
+    // successful authenticated replies and earlier failures single-settlement.
+    socket.on("end", () =>
+      done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE")),
+    );
+    socket.on("close", () =>
+      done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE")),
+    );
   });
 }
