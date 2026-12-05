@@ -207,6 +207,32 @@ linuxTest(
   },
 );
 
+linuxTest(
+  "high-bit sidecar bytes cannot masquerade as canonical ASCII evidence",
+  (t) => {
+    const f = fixture(t);
+    f.addDaily();
+    const { checksum } = f.addPair();
+    const canonical = fs.readFileSync(checksum);
+    assert.equal(canonical.at(-1), 0x0a);
+    for (const [position, forgedByte] of [
+      [0, 0xe1], // 0xe1 decodes as ASCII "a" after high-bit stripping.
+      [canonical.length - 1, 0x8a], // 0x8a decodes as LF.
+    ]) {
+      const forged = Buffer.from(canonical);
+      forged[position] = forgedByte;
+      fs.writeFileSync(checksum, forged);
+      const r = f.inspect();
+      assert.equal(r.daily.status, "INSPECTED");
+      assert.equal(r.vault.status, "BLOCKED");
+      assert.equal(r.retentionPreview.inspectionComplete, false);
+      assert.equal(r.retentionPreview.deletionAuthorized, false);
+      assert.equal(r.independentRestoreVerified, false);
+      assert.doesNotMatch(JSON.stringify(r), /secret|privateKey|PASSWORD/i);
+    }
+  },
+);
+
 linuxTest("unsafe symlinked vault root is fail-closed", (t) => {
   const f = fixture(t);
   const target = f.vault + ".real";
