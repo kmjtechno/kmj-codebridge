@@ -755,7 +755,16 @@ test("unauthenticated partial frames cannot hold listener slots indefinitely", a
       drip = setInterval(() => client.write(" "), 80);
     });
     client.on("data", () => {});
-    client.once("error", reject);
+    client.on("error", (error) => {
+      // The authentication deadline intentionally destroys unauthenticated
+      // sockets. A pending drip can hit the peer-close edge on Windows; the
+      // following close event still proves the listener released the slot.
+      if (error.code === "EPIPE" || error.code === "ECONNRESET") {
+        clearInterval(drip);
+        return;
+      }
+      reject(error);
+    });
     client.once("close", () => {
       clearTimeout(guard);
       clearInterval(drip);
