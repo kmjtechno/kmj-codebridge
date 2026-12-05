@@ -122,6 +122,61 @@ int main() {
     reject(g+i+replace_one(t,"\"kind\":\"terminal\"", "\"kind\":\"terminal\",\"extra\":true"));
     reject(g+i+std::string(t.size()-1,'x')); // partial corrupt tail
     reject(std::string(1024*1024+1,'x'));
+
+    // Review-only next-row checks: never imply signed grant consumption,
+    // held NTFS custody or authority to mutate the actual SCM installation.
+    using Append = kmj::supervisor::NativeMaintenanceAppendReview;
+    const auto classify = kmj::supervisor::classify_native_maintenance_append_review;
+    require(classify(g,i) == Append::intent_review_only);
+    require(classify(g+i,t) == Append::terminal_review_only);
+    require(classify(g,i+t) == Append::rejected); // two rows in one append
+    require(classify(g+i,i) == Append::rejected); // overlapping intent
+    require(classify(g+i+t,t) == Append::rejected); // duplicate terminal
+    require(classify(g+i+t,i) == Append::rejected); // grant replay
+    require(classify(g+i+t,intent(id1,61,1401,1701)) == Append::rejected);
+    require(classify(g+i+t,intent(id1,62,1300,1600)) == Append::rejected);
+    require(classify(g+i,terminal(id1)) == Append::rejected);
+    require(classify(g+i,terminal(id2,999)) == Append::rejected);
+    require(classify(g,i.substr(0,i.size()-1)) == Append::rejected);
+    require(classify(g,i+"\\n") == Append::rejected);
+    require(classify(g,replace_one(i,"\"schema\":1", "\"schema\":2")) ==
+            Append::rejected);
+    require(classify("",i) == Append::rejected);
+    require(classify(g,"") == Append::rejected);
+    // The 1023-row boundary admits no new grant: doing so would leave no
+    // capacity for the terminal receipt even though the intent itself fits.
+    const auto sequence_id = [](int sequence) {
+      std::string id(32,'0');
+      for (int cursor=31;sequence>0 && cursor>=0;--cursor) {
+        const int digit=sequence%16;
+        id[cursor]=static_cast<char>(digit<10?'0'+digit:'a'+digit-10);
+        sequence/=16;
+      }
+      return id;
+    };
+    std::string almost_full=g;
+    for (int seq=1;seq<=511;++seq) {
+      const auto id=sequence_id(seq);
+      const auto issued=1000+seq*2;
+      almost_full+=intent(id,seq,issued,issued+300);
+      almost_full+=terminal(id,issued+1);
+    }
+    approve_review_only(almost_full,false,1023,511,2023);
+    require(classify(almost_full,intent(sequence_id(512),512,2024,2324)) ==
+            Append::rejected);
+    // Unlike a fresh intent, the sole terminal is allowed at the final
+    // 1024th record if it matches the already-consumed pending intent.
+    std::string almost_terminal=g;
+    for (int seq=1;seq<=510;++seq) {
+      const auto id=sequence_id(seq);
+      const auto issued=1000+seq*2;
+      almost_terminal+=intent(id,seq,issued,issued+300);
+      almost_terminal+=terminal(id,issued+1);
+    }
+    almost_terminal+=intent(sequence_id(511),511,2022,2322);
+    approve_review_only(almost_terminal,true,1022,511,2021);
+    require(classify(almost_terminal,terminal(sequence_id(511),2023)) ==
+            Append::terminal_review_only);
     std::cout << "NATIVE_MAINTENANCE_INTENT_READ_ONLY_NEGATIVES=PASS\n";
     return 0;
   } catch (const std::exception& error) {

@@ -32,4 +32,17 @@ struct NativeMaintenanceIntentReview {
 // False always zeroes output; a true result remains UNTRUSTED source bytes.
 bool inspect_native_maintenance_intent_review(
     std::string_view raw, NativeMaintenanceIntentReview& output) noexcept;
+
+// UNTRUSTED in-memory next-row transition classification, not permission to
+// consume a signed grant. This strictly mirrors the JS review-only planner's
+// one-row grammar, replay/sequence and terminal-capacity admission. No file
+// handles, lock, clock, owner identity, signature or SCM access.
+enum class NativeMaintenanceAppendReview {
+  rejected,
+  intent_review_only,
+  terminal_review_only
+};
+NativeMaintenanceAppendReview classify_native_maintenance_append_review(
+    std::string_view expected_before,
+    std::string_view proposed_single_row) noexcept;
 }  // namespace kmj::supervisor

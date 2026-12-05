@@ -207,4 +207,49 @@ bool inspect_native_maintenance_intent_review(
     return false;
   }
 }
+
+NativeMaintenanceAppendReview classify_native_maintenance_append_review(
+    std::string_view before, std::string_view record) noexcept {
+  using R = NativeMaintenanceAppendReview;
+  try {
+    // Only one complete canonical row. The prior ledger must already have
+    // genesis and all completed transitions, but it is still untrusted data.
+    if (before.empty() || before.size() > kMaxLedgerBytes ||
+        record.empty() || record.size() > kMaxRowBytes ||
+        record.back() != '\n' ||
+        record.find('\n') != record.size() - 1 ||
+        record.size() > kMaxLedgerBytes - before.size()) return R::rejected;
+    NativeMaintenanceIntentReview prior{}, next{};
+    if (!inspect_native_maintenance_intent_review(before, prior) ||
+        prior.rows >= kMaxRows) return R::rejected;
+    std::string combined(before);
+    combined.append(record);
+    if (!inspect_native_maintenance_intent_review(combined, next) ||
+        next.rows != prior.rows + 1 ||
+        next.device != prior.device || next.project != prior.project ||
+        next.owner_sid != prior.owner_sid ||
+        next.enrollment_id != prior.enrollment_id ||
+        next.protected_root_sha256 != prior.protected_root_sha256)
+      return R::rejected;
+    if (prior.pending) {
+      // Only the matching, canonical terminal may finish a pending intent;
+      // a second pending grant, rewound receipt or duplicate terminal fails.
+      return !next.pending && next.last_sequence == prior.last_sequence &&
+                     next.last_completed_at >= prior.last_completed_at
+                 ? R::terminal_review_only : R::rejected;
+    }
+    // Match JS MAX_TERMINAL_BYTES: exact largest schema-1 terminal with
+    // reinstalled outcome, 32-char grant ID, 64-char receipt, 12-digit time.
+    // Admission must reserve ONE more row and 210 bytes for its final receipt.
+    constexpr std::size_t kMaxTerminalBytes = 210;
+    if (!next.pending || next.rows >= kMaxRows ||
+        next.last_sequence <= prior.last_sequence ||
+        combined.size() > kMaxLedgerBytes - kMaxTerminalBytes)
+      return R::rejected;
+    return R::intent_review_only;
+  } catch (...) {
+    return R::rejected;
+  }
+}
+
 }  // namespace kmj::supervisor
