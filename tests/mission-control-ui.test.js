@@ -2359,11 +2359,14 @@ test("Test Explorer discards stale replies after a device or project change", ()
   assert.equal(view.element("qaTestDiscover").disabled, false);
 });
 
-
 function qaRunnerCard() {
   const view = openCard();
   view.handshake();
-  view.send({ product: "KMJ CodeBridge", device: "device1", project: "project1" });
+  view.send({
+    product: "KMJ CodeBridge",
+    device: "device1",
+    project: "project1",
+  });
   return view;
 }
 
