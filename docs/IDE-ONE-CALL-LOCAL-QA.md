@@ -23,6 +23,8 @@ Receipts include local job ID, state, exit code, `executionSucceeded`, up to 16 
 
 Numeric test summaries cover CTest, Cargo, pytest, complete Node.js spec/TAP footers and supported PHPUnit text footers. Repeated Node/PHPUnit runs use the latest complete consistent report; an incomplete later footer suppresses the previous summary. These counts are reported-only (`testSummariesVerified=false`), not independently verified individual test outcomes or release evidence. No test names, arbitrary log text, rerun commands or private paths are exposed.
 
+Mission Control's Work panel can explicitly browse a bounded, read-only `project_tree` of the authorized project's `tests` directory. Test-file names can be filtered and paged locally without reading file contents or executing a test. Common JS/TS, Python, C/C++, PHPUnit and CTest file patterns are recognized. Only 200 entries are examined, and truncated listings are visibly labelled. This is not full individual-test discovery, test selection or failed-test rerun; the host's separately approved execution profiles remain authoritative.
+
 Mission Control's Work panel can inspect an existing authorized recent job
 using `ide_job_receipt`. The job is correlated to the selected device, project
 and full gate label, including a bounded isolated-lane and exact-head suffix.

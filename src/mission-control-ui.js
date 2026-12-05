@@ -79,6 +79,8 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .timeline .receipt-inspect{grid-column:2/-1;justify-self:start;margin-top:6px;border:1px solid var(--edge);border-radius:7px;padding:6px;color:inherit;background:transparent;cursor:pointer}
 .timeline .receipt-inspect:disabled{opacity:.45;cursor:default}
 .timeline .receipt-inspect:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+.qa-test-file{padding:7px 9px;border:1px solid var(--edge);border-radius:7px;font:12px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.qa-test-file[hidden]{display:none}
 @media(max-width:440px){.timeline li{grid-template-columns:8px 1fr}.timeline li time{grid-column:2;text-align:left;margin-top:4px}}
 .workspace-grid{display:grid;grid-template-columns:minmax(132px,1fr) minmax(0,2.2fr);gap:10px}
 .files-pane,.diff-pane{background:rgba(16,24,45,.73);border:1px solid var(--edge);border-radius:13px;padding:12px;min-width:0}
@@ -330,6 +332,37 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
     <p class="note">Runner state is separate from project-reported counts. Counts do not attest individual test results, hardware or deployment. Inspecting a result never executes or reruns a job.</p>
   </section>
   <p class="note">Recent jobs are a snapshot, not a continuously streaming feed or whole-project completion metric.</p>
+  <section class="workspace-editor" aria-label="Authorized test file explorer">
+    <h3 class="sectiontitle">Test file explorer · read-only</h3>
+    <p class="note">Browse the existing, authorized project tree. This is file discovery, not individual test discovery or execution.</p>
+    <div class="workspace-editor-actions">
+      <button type="button" id="qaTestDiscover" disabled>Discover test files</button>
+    </div>
+    <p class="note" id="qaTestDiscoverStatus" role="status">Choose an authorized project to discover test files.</p>
+    <label for="qaTestFilter" class="note">Filter file paths</label>
+    <input id="qaTestFilter" class="workspace-filter" type="search" maxlength="128" autocomplete="off" disabled>
+    <ol class="file-list" aria-label="Authorized test file paths">
+      <li class="qa-test-file" id="qa-test-file-0" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-1" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-2" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-3" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-4" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-5" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-6" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-7" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-8" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-9" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-10" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-11" hidden></li>
+    </ol>
+    <div class="workspace-pages">
+      <button type="button" id="qaTestPrev" disabled>Previous</button>
+      <span id="qaTestPage" aria-live="polite">—</span>
+      <button type="button" id="qaTestNext" disabled>Next</button>
+    </div>
+    <p class="note">Up to 200 entries. Partial snapshots are labelled. No code runs and no file content is retrieved.</p>
+  </section>
+
 </section>
 <section class="panel" id="panel-evidence" role="tabpanel" aria-labelledby="tab-evidence" hidden>
   <h2 class="sectiontitle">Provenance and operating boundaries</h2>
@@ -542,6 +575,111 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      }
      text("worker-state-"+i,state);
    }
+ }
+ // Read-only test file discovery via existing authorized project_tree.
+ var testTreeEntries=[],testTreeEpoch=0,testTreeSerial=0,testTreePending=null;
+ var testTreeReady=false,testTreeTruncated=false,testTreePage=0;
+ function testTreeScope(){
+   if(!latest||!validFleetId(latest.device)||!validFleetId(latest.project))return null;
+   return {device:latest.device,project:latest.project};
+ }
+ function safeTestTreePath(path){
+   return typeof path==="string"&&path.length>6&&path.length<=512&&
+     /^tests\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+){0,3}$/.test(path)&&
+     path.split("/").every(function(part){
+       return part!=="."&&part!==".."&&part!==".git"&&
+         part!==".ssh"&&!part.startsWith(".env");
+     });
+ }
+ function testFileCandidate(path){
+   return /(?:^|\/)(?:test_[A-Za-z0-9_.-]+\.py|[A-Za-z0-9_.-]+\.(?:test|spec)\.(?:[cm]?js|jsx|ts|tsx)|[A-Za-z0-9_.-]+(?:_test|Test)\.(?:cpp|cc|cxx|php)|CTestTestfile\.cmake)$/i.test(path);
+ }
+ function showTestTreePage(){
+   var scope=testTreeScope(),filter=document.getElementById("qaTestFilter");
+   var query=typeof filter.value==="string"?filter.value.slice(0,128).toLowerCase():"";
+   var matches=testTreeEntries.filter(function(path){return path.toLowerCase().indexOf(query)>=0;});
+   var pages=Math.ceil(matches.length/12);
+   testTreePage=Math.max(0,Math.min(testTreePage,Math.max(0,pages-1)));
+   var start=testTreePage*12,chosen=matches.slice(start,start+12);
+   document.getElementById("qaTestDiscover").disabled=!initialized||!scope||!!testTreePending;
+   filter.disabled=!testTreeReady||!!testTreePending;
+   document.getElementById("qaTestPrev").disabled=!testTreeReady||testTreePage===0;
+   document.getElementById("qaTestNext").disabled=!testTreeReady||testTreePage+1>=pages;
+   text("qaTestPage",pages?(testTreePage+1)+" / "+pages:"—");
+   for(var i=0;i<12;i++){
+     var row=document.getElementById("qa-test-file-"+i);
+     row.hidden=!chosen[i];row.textContent=chosen[i]||"";
+   }
+   text("qaTestDiscoverStatus",testTreePending?"Reading authorized test file tree...":
+     testTreeReady?
+       (matches.length?(start+1)+"–"+(start+chosen.length)+" of "+matches.length+
+         " matching test files":"No matching test files")+
+       (testTreeTruncated?" · partial project tree":" · bounded project tree"):
+       "Choose an authorized project to discover test files.");
+ }
+ function resetTestTree(){
+   testTreeEpoch++;
+   testTreeEntries=[];testTreeReady=false;testTreeTruncated=false;testTreePage=0;
+   document.getElementById("qaTestFilter").value="";
+   showTestTreePage();
+ }
+ document.getElementById("qaTestDiscover").addEventListener("click",function(){
+   var scope=testTreeScope();
+   if(!initialized||!scope||testTreePending)return;
+   testTreeEntries=[];testTreeReady=false;testTreePage=0;
+   var id="qa-tree-"+(++testTreeSerial);
+   testTreePending={id:id,scope:scope,epoch:testTreeEpoch};
+   showTestTreePage();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:"project_tree",
+     arguments:{device:scope.device,project:scope.project,path:"tests",maxDepth:3,maxEntries:200}
+   }},"*");
+ });
+ document.getElementById("qaTestFilter").addEventListener("input",function(){
+   if(!testTreeReady||testTreePending)return;
+   testTreePage=0;showTestTreePage();
+ });
+ document.getElementById("qaTestPrev").addEventListener("click",function(){
+   if(this.disabled)return;
+   testTreePage--;showTestTreePage();
+ });
+ document.getElementById("qaTestNext").addEventListener("click",function(){
+   if(this.disabled)return;
+   testTreePage++;showTestTreePage();
+ });
+ function receiveTestTreeReply(message){
+   if(!testTreePending||message.id!==testTreePending.id)return false;
+   var request=testTreePending;testTreePending=null;
+   var scope=testTreeScope();
+   if(request.epoch!==testTreeEpoch||!scope||scope.device!==request.scope.device||
+      scope.project!==request.scope.project){
+     showTestTreePage();return true;
+   }
+   var report=!message.error&&message.result&&!message.result.isError?
+     message.result.structuredContent:null;
+   var valid=report&&report.path==="tests"&&report.maxDepth===3&&
+     report.maxEntries===200&&typeof report.truncated==="boolean"&&
+     Array.isArray(report.entries)&&report.entries.length<=200;
+   var files=[],seen={};
+   if(valid){
+     for(var i=0;i<report.entries.length;i++){
+       var entry=report.entries[i];
+       if(!entry||!safeTestTreePath(entry.path)||
+          !Number.isSafeInteger(entry.depth)||entry.depth<0||entry.depth>3||
+          ["file","directory","dir"].indexOf(entry.type)<0||
+          Object.prototype.hasOwnProperty.call(seen,entry.path)){
+         valid=false;break;
+       }
+       seen[entry.path]=true;
+       if(entry.type==="file"&&testFileCandidate(entry.path))files.push(entry.path);
+     }
+   }
+   testTreeEntries=valid?files:[];
+   testTreeReady=!!valid;
+   testTreeTruncated=valid&&report.truncated;
+   showTestTreePage();
+   if(!valid)text("qaTestDiscoverStatus","Test file tree unavailable or invalid; no test result inferred.");
+   return true;
  }
  var receiptItems=[],receiptEpoch=0,receiptSerial=0,receiptPending=null;
  var receiptStates=["queued","running","succeeded","failed","cancelled","timed_out","interrupted"];
@@ -1384,6 +1522,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    renderWorkers(data.workers);
    renderActivity(data.activity);
    renderWorkspace(data.workspace);
+   resetTestTree();
  }
  // ChatGPT's legacy bridge is optional. The portable MCP Apps protocol
  // requires a JSON-RPC initialize/initialized handshake with the parent host.
@@ -1398,13 +1537,14 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    if(message.id===initializeId){
      if(!initialized&&message.result&&message.result.protocolVersion){
        initialized=true;
-       editorControls();receiptControls();
+       editorControls();receiptControls();showTestTreePage();
        window.parent.postMessage({
          jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}
        },"*");
      }
      return;
    }
+   if(receiveTestTreeReply(message))return;
    if(receiveReceiptReply(message))return;
    if(receiveBatchReply(message))return;
    if(receiveEditorReply(message))return;

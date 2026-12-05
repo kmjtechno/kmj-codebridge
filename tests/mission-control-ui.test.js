@@ -2238,3 +2238,124 @@ test("QA inspector does not treat hostile test summaries as verified results", (
   assert.match(details, /No validated numeric summary/);
   assert.doesNotMatch(details, /private value/);
 });
+
+
+function qaFileTreeCard() {
+  const view = openCard();
+  view.handshake();
+  view.send({
+    product: "KMJ CodeBridge",
+    device: "device1",
+    project: "project1",
+  });
+  return view;
+}
+
+function qaTreeReply(view, entries, truncated = false) {
+  view.element("qaTestDiscover").handlers.click();
+  const message = view.parentMessages.at(-1).message;
+  assert.equal(message.params.name, "project_tree");
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(message.params.arguments)),
+    {
+      device: "device1",
+      project: "project1",
+      path: "tests",
+      maxDepth: 3,
+      maxEntries: 200,
+    },
+  );
+  view.replyResult(message.id, {
+    structuredContent: {
+      path: "tests",
+      entries,
+      truncated,
+      maxDepth: 3,
+      maxEntries: 200,
+    },
+  });
+  return message;
+}
+
+test("Test Explorer discovers bounded project test files without running tests", () => {
+  const view = qaFileTreeCard();
+  const entries = Array.from({ length: 25 }, (_, i) => ({
+    path: "tests/fixture-" + i + ".test.js",
+    type: "file",
+    depth: 0,
+  }));
+  entries.push({ path: "tests/README.md", type: "file", depth: 0 });
+  const before = view.parentMessages.length;
+  qaTreeReply(view, entries, true);
+  assert.equal(view.parentMessages.length, before + 1);
+  assert.equal(view.element("qaTestPage").textContent, "1 / 3");
+  assert.equal(
+    view.element("qa-test-file-0").textContent,
+    "tests/fixture-0.test.js",
+  );
+  assert.match(
+    view.element("qaTestDiscoverStatus").textContent,
+    /partial project tree/,
+  );
+  view.element("qaTestNext").handlers.click();
+  assert.equal(view.element("qaTestPage").textContent, "2 / 3");
+  view.element("qaTestNext").handlers.click();
+  assert.equal(view.element("qaTestPage").textContent, "3 / 3");
+  assert.equal(view.element("qa-test-file-1").hidden, true);
+  const filter = view.element("qaTestFilter");
+  filter.value = "FIXTURE-24";
+  filter.handlers.input();
+  assert.equal(
+    view.element("qa-test-file-0").textContent,
+    "tests/fixture-24.test.js",
+  );
+  filter.value = ".*";
+  filter.handlers.input();
+  assert.equal(view.element("qa-test-file-0").hidden, true);
+  assert.equal(view.parentMessages.length, before + 1);
+});
+
+test("Test Explorer refuses foreign paths, duplicates and symlink entries", () => {
+  for (const entries of [
+    [{ path: "outside/other.test.js", type: "file", depth: 0 }],
+    [{ path: "tests/../private.test.js", type: "file", depth: 0 }],
+    [
+      { path: "tests/ok.test.js", type: "file", depth: 0 },
+      { path: "tests/ok.test.js", type: "file", depth: 0 },
+    ],
+    [{ path: "tests/secret.test.js", type: "symlink", depth: 0 }],
+  ]) {
+    const view = qaFileTreeCard();
+    qaTreeReply(view, entries);
+    assert.equal(view.element("qaTestFilter").disabled, true);
+    assert.equal(view.element("qa-test-file-0").hidden, true);
+    assert.match(
+      view.element("qaTestDiscoverStatus").textContent,
+      /unavailable or invalid/,
+    );
+  }
+});
+
+test("Test Explorer discards stale replies after a device or project change", () => {
+  const view = qaFileTreeCard();
+  view.element("qaTestDiscover").handlers.click();
+  const pending = view.parentMessages.at(-1).message;
+  view.send({
+    product: "KMJ CodeBridge",
+    device: "other",
+    project: "other",
+  });
+  view.replyResult(pending.id, {
+    structuredContent: {
+      path: "tests",
+      entries: [{ path: "tests/private.test.js", type: "file", depth: 0 }],
+      truncated: false,
+      maxDepth: 3,
+      maxEntries: 200,
+    },
+  });
+  assert.equal(view.element("qa-test-file-0").hidden, true);
+  assert.equal(view.element("qaTestFilter").value, "");
+  assert.equal(view.element("qaTestPage").textContent, "—");
+  assert.equal(view.element("qaTestDiscover").disabled, false);
+});
