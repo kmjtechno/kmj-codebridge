@@ -7,13 +7,19 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const native = path.resolve(here, "../scripts/windows/native-supervisor-v2");
 const cmake = fs.readFileSync(path.join(native, "CMakeLists.txt"), "utf8");
+// Only a static direct-call guard: independent Win32 review must still
+// inspect dynamically loaded APIs, exported wrappers and actual runtime.
 const forbiddenLaunch =
-  /\b(?:CreateProcessAsUser[AW]?|CreateProcessWithTokenW|CreateProcessWithLogonW|WTSQueryUserToken)\s*\(/;
+  /\b(?:CreateProcess(?:AsUser[AW]?|WithToken[AW]?|WithLogon[AW]?|[AW])?|WTSQueryUserToken|ShellExecute(?:Ex)?[AW]?|WinExec|NtCreateUserProcess|ZwCreateUserProcess)\s*\(/;
 
 function nativeProductionSources() {
   return fs
     .readdirSync(native)
-    .filter((name) => /\.(?:cpp|hpp)$/.test(name) && !/_test\.cpp$/.test(name))
+    .filter(
+      (name) =>
+        /\.(?:c|cpp|h|hpp)$/.test(name) &&
+        !/_test\.(?:c|cpp|h|hpp)$/.test(name),
+    )
     .sort();
 }
 
@@ -40,5 +46,18 @@ test("Native V2 does not call privileged owner-session launch APIs", () => {
   }
   // Negative control makes sure the pattern catches future unsafe calls.
   assert.match("CreateProcessAsUserW(token, image, args)", forbiddenLaunch);
-  assert.match("WTSQueryUserToken(session, token)", forbiddenLaunch);
+  for (const entrypoint of [
+    "WTSQueryUserToken(session, token)",
+    "CreateProcessW(image, command, args)",
+    "CreateProcess(image, command, args)",
+    "CreateProcessWithLogonW(user, domain, password)",
+    "CreateProcessWithTokenW(token, flags, image)",
+    "ShellExecuteExW(details)",
+    "ShellExecuteW(window, verb, image)",
+    "WinExec(command, flags)",
+    "NtCreateUserProcess(process, thread)",
+    "ZwCreateUserProcess(process, thread)",
+  ]) {
+    assert.match(entrypoint, forbiddenLaunch);
+  }
 });
