@@ -87,7 +87,8 @@ canonical JSONL parser and unsigned proposal interface for a **separate**
 native maintenance intent history. Every history requires an existing
 protected-root genesis preimage; an empty, truncated, malformed or
 noncanonical log fails closed. The parser enforces the exact enrolled
-device/project/owner SID/enrollment ID, monotonic release sequence,
+device/project/owner SID/enrollment ID, strictly increasing release
+sequence, no signed issuance before the prior terminal completion,
 no repeated grant IDs, exactly one pending intent at a time and a single
 matching `reinstalled` or `restored` terminal record. Pending,
 duplicated, conflicted or incomplete records cannot silently become a

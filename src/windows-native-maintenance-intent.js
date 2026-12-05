@@ -92,6 +92,8 @@ function validRow(row) {
   if (row.schema !== 1) reject();
   if (row.kind === "genesis") {
     if (
+      typeof row.device !== "string" ||
+      typeof row.project !== "string" ||
       !SCOPE.test(row.device) ||
       !SCOPE.test(row.project) ||
       !validOwnerSid(row.ownerSid) ||
@@ -164,6 +166,7 @@ export function inspectNativeMaintenanceIntentLedger(raw) {
   let genesis = null;
   let pending = null;
   let lastSequence = 0;
+  let lastCompletedAt = 0;
   const used = new Set();
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
@@ -187,8 +190,9 @@ export function inspectNativeMaintenanceIntentLedger(raw) {
       if (
         pending ||
         used.has(row.grantId) ||
-        row.sequence < lastSequence ||
-        row.issuedAt < genesis.createdAt
+        row.sequence <= lastSequence ||
+        row.issuedAt < genesis.createdAt ||
+        row.issuedAt < lastCompletedAt
       )
         reject();
       used.add(row.grantId);
@@ -198,9 +202,11 @@ export function inspectNativeMaintenanceIntentLedger(raw) {
       if (
         !pending ||
         row.grantId !== pending.grantId ||
-        row.completedAt < pending.issuedAt
+        row.completedAt < pending.issuedAt ||
+        row.completedAt < lastCompletedAt
       )
         reject();
+      lastCompletedAt = row.completedAt;
       pending = null;
     } else reject();
   }
@@ -208,6 +214,7 @@ export function inspectNativeMaintenanceIntentLedger(raw) {
     genesis,
     pending,
     lastSequence,
+    lastCompletedAt,
     rows: lines.length,
     usedGrantIds: used,
     protectedLedgerVerified: false,
@@ -231,7 +238,8 @@ export function planUnsignedNativeMaintenanceIntent(rawLedger, rawGrant) {
     state.genesis.ownerSid !== grant.ownerSid ||
     state.genesis.enrollmentId !== grant.enrollmentId ||
     grant.issuedAt < state.genesis.createdAt ||
-    grant.sequence < state.lastSequence
+    grant.issuedAt < state.lastCompletedAt ||
+    grant.sequence <= state.lastSequence
   )
     reject();
   const digest = createHash("sha256").update(rawGrant).digest("hex");

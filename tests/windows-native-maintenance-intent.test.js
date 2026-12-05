@@ -44,6 +44,7 @@ test("maintenance intent planning is review-only and binds exact grant bytes", (
   const initial = inspectNativeMaintenanceIntentLedger(seed);
   assert.equal(initial.rows, 1);
   assert.equal(initial.pending, null);
+  assert.equal(initial.lastCompletedAt, 0);
   assert.equal(initial.safeToApply, false);
   assert.equal(initial.protectedLedgerVerified, false);
   const proposal = planUnsignedNativeMaintenanceIntent(seed, grant);
@@ -97,6 +98,7 @@ test("completed or restored grant IDs cannot be replayed", () => {
     const result = inspectNativeMaintenanceIntentLedger(completed);
     assert.equal(result.pending, null);
     assert.equal(result.rows, 3);
+    assert.equal(result.lastCompletedAt, 1400);
     assert.equal(result.usedGrantIds.has(request.grantId), true);
     assert.throws(() => planUnsignedNativeMaintenanceIntent(completed, grant));
     assert.throws(() =>
@@ -140,6 +142,37 @@ test("maintenance journal enforces exact enrolled identity and monotonic release
   assert.throws(() =>
     planUnsignedNativeMaintenanceIntent(completed, downgrade),
   );
+  const repeatedSequence = prepareNativeMaintenanceGrant({
+    ...request,
+    grantId: "3".repeat(32),
+    issuedAt: 1401,
+    expiresAt: 1701,
+  });
+  assert.throws(() =>
+    planUnsignedNativeMaintenanceIntent(completed, repeatedSequence),
+  );
+  const backdated = prepareNativeMaintenanceGrant({
+    ...request,
+    sequence: 62,
+    grantId: "3".repeat(32),
+    issuedAt: 1300,
+    expiresAt: 1600,
+  });
+  assert.throws(() =>
+    planUnsignedNativeMaintenanceIntent(completed, backdated),
+  );
+  const nextRelease = prepareNativeMaintenanceGrant({
+    ...request,
+    sequence: 62,
+    grantId: "3".repeat(32),
+    issuedAt: 1401,
+    expiresAt: 1701,
+  });
+  assert.equal(
+    planUnsignedNativeMaintenanceIntent(completed, nextRelease)
+      .mutationAuthorized,
+    false,
+  );
 });
 
 test("altered JSONL bytes, injected keys and duplicate genesis fail closed", () => {
@@ -152,6 +185,8 @@ test("altered JSONL bytes, injected keys and duplicate genesis fail closed", () 
     Buffer.from(text.replace('"schema":1', '"schema":1,"schema":1')),
     Buffer.from(text.replace('"kind":"genesis"', '"kind":"genesis","extra":1')),
     Buffer.from(text.replace('"device":"p520"', '"device":"p\\u003520"')),
+    Buffer.from(JSON.stringify({ ...genesis, device: 520 }) + "\n"),
+    Buffer.from(JSON.stringify({ ...genesis, project: 123 }) + "\n"),
     Buffer.from(
       text.replace('"schema":1,"kind"', '"kind":"genesis","schema":1,"kind"'),
     ),
