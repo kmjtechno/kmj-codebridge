@@ -41,4 +41,9 @@ test("Native V2 does not call privileged owner-session launch APIs", () => {
   // Negative control makes sure the pattern catches future unsafe calls.
   assert.match("CreateProcessAsUserW(token, image, args)", forbiddenLaunch);
   assert.match("WTSQueryUserToken(session, token)", forbiddenLaunch);
+  // Alternate invocation forms must not evade the regression. These are
+  // inert source strings, not actual Windows calls or an installed launcher.
+  assert.match("auto forbidden = &CreateProcessAsUserW;", forbiddenLaunch);
+  assert.match('GetProcAddress(kernel32, "CreateProcessAsUserW")', forbiddenLaunch);
+  assert.match("decltype(&WTSQueryUserToken)", forbiddenLaunch);
 });
