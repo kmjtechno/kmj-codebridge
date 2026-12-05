@@ -933,12 +933,17 @@ export const definitions = {
   coordination_list: {
     title: "Read project agent coordination mailbox",
     description:
-      "List bounded notes and replies from authorized project agents: issues, blockers, proposals, handoffs and reported test outcomes. Set latest=true for the newest page in one call; do not combine with after. Actor names and PASS/FAIL are caller-reported, not attested. No background work or worker starts.",
+      "List bounded notes and replies from authorized project agents. Set latest=true for the newest page, or messageId to read one exact live or archived note with its integrity digest. Do not combine messageId with latest or after. Actor names and PASS/FAIL are caller-reported, not attested. No background work or worker starts.",
     input: {
       ...scoped,
       limit: z.number().int().min(1).max(50).default(25),
       latest: z.boolean().default(false),
       after: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .nullable()
+        .default(null),
+      messageId: z
         .string()
         .regex(/^[a-f0-9]{64}$/)
         .nullable()
@@ -2984,6 +2989,7 @@ export function createDispatcher(
           limit: a.limit,
           after: a.after,
           latest: a.latest,
+          messageId: a.messageId,
         }),
       };
     if (name === "coordination_post")
