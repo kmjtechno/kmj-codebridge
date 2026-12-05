@@ -25,12 +25,21 @@ Event loss, termination, ambiguous replies and stale in-flight results fail
 closed. There is no automatic replay. Tests exercise framed transport and
 controller behavior, not a launched native debugger.
 
+The internal `bindOwnedDapChild` host binding connects the scoped controller
+to an already started, exclusively owned child process using real stdio pipes.
+It bounds request time and total session lifetime, closes on stream or
+protocol failure, drains private stderr without retaining it, and requests
+cleanup through the trusted host's containment-bound callback. It never
+selects an executable, launches a debugger, accepts a PID or kills an
+unrelated process. Callback completion and direct-child close are reported
+separately; neither attests descendant cleanup. Offline tests spawn a fixed
+Node DAP fixture without a debuggee or network access.
+
 Next acceptance: use the existing isolated exact-head lane and a separately
 approved, pinned debugger binary; implement trusted launch configuration,
-process-tree cleanup and authenticated project-scoped host/client wiring.
-Add separately reviewed variable, watch and pause policies. Prove the actual
-adapter on P520 and Linux. No package install, network debugger, signed update
-or production mutation is part of this source batch.
-
-The tests use in-memory DAP frames. They establish protocol behavior only,
-not functional native Qt debugging or physical hardware evidence.
+verified process-tree cleanup and authenticated project-scoped host/client
+wiring. Add separately reviewed variable, watch and pause policies. Prove
+the actual adapter on P520 and Linux. The in-memory and child-process fixture
+tests establish transport/controller behavior only, not functional native Qt
+debugging or physical hardware evidence. No package install, network debugger,
+signed update or production mutation is part of this source batch.

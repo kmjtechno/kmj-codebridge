@@ -195,10 +195,7 @@ test("step completion alone never proves another stopped state", async () => {
   await assert.rejects(f.session.request("stackTrace"), /DAP_STOP_REQUIRED/);
   f.stop(8);
   const next = f.session.request("stepIn");
-  f.reply(
-    {},
-    { type: "event", event: "stopped", body: { threadId: 9 } },
-  );
+  f.reply({}, { type: "event", event: "stopped", body: { threadId: 9 } });
   assert.deepEqual(await next, { state: "STOPPED" });
   assert.equal(f.session.status().stoppedThread, 9);
   f.session.close();
@@ -250,7 +247,10 @@ test("unsupported debugger operations remain denied and termination closes", asy
   const f = fixture();
   f.stop();
   for (const method of ["attach", "evaluate", "setVariable", "launch"])
-    await assert.rejects(f.session.request(method), /DAP_SESSION_METHOD_DENIED/);
+    await assert.rejects(
+      f.session.request(method),
+      /DAP_SESSION_METHOD_DENIED/,
+    );
   f.session.receive(frame({ type: "event", event: "terminated" }));
   assert.equal(f.session.status().state, "CLOSED");
   assert.equal(f.writes.length, 0);
