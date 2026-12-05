@@ -213,14 +213,34 @@ void probe_thread(DWORD tid, bool allowed, bool default_created) {
 }
 void probe_token(HANDLE process, bool allowed) {
   HANDLE raw = nullptr;
-  require(OpenProcessToken(process, TOKEN_QUERY | READ_CONTROL, &raw),
+  require(OpenProcessToken(process, READ_CONTROL, &raw),
           "TOKEN_POSITIVE_READ_CONTROL_FAILED");
   Handle query(raw);
+  {
+    SetLastError(ERROR_SUCCESS);
+    HANDLE token_query = nullptr;
+    const BOOL ok = OpenProcessToken(process, TOKEN_QUERY, &token_query);
+    const DWORD error = GetLastError();
+    Handle cleanup(ok ? token_query : nullptr);
+    require(allowed ? ok != FALSE : !ok && error == ERROR_ACCESS_DENIED,
+            "TOKEN_QUERY_ACCESS_MISMATCH");
+  }
   rights_probe(token_forbidden,
       [process](DWORD access) {
         HANDLE token = nullptr;
         return OpenProcessToken(process, access, &token) ? token : nullptr;
       }, allowed, "TOKEN_MUTATION_ACCESS_MISMATCH");
+}
+bool caller_has_enabled_admin(HANDLE token) {
+  const auto data = information(token, TokenGroups);
+  const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(data.data());
+  for (DWORD i = 0; i < groups->GroupCount; ++i) {
+    if (sid_string(groups->Groups[i].Sid) == L"S-1-5-32-544") {
+      return (groups->Groups[i].Attributes & SE_GROUP_ENABLED) &&
+          !(groups->Groups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY);
+    }
+  }
+  return false;
 }
 void implicit_owner_regression(HANDLE attacker, const NativeOwnerTokenBinding& binding) {
   Impersonation impersonation(attacker);
@@ -439,10 +459,15 @@ void run_fixture(HANDLE source, HANDLE attacker,
   require(object_owner(launch_token) == binding.owner_sid,
           "PREPARED_TOKEN_OBJECT_OWNER_NOT_USER");
   Descriptor weak(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + binding.owner_sid + L")");
+  auto protected_default_bytes = information(launch_token, TokenDefaultDacl);
+  auto* protected_default_acl =
+      reinterpret_cast<TOKEN_DEFAULT_DACL*>(protected_default_bytes.data())->DefaultDacl;
+  const auto expected_default_acl = default_acl_bytes(launch_token);
   Handle unprotected_token;
   if (omission == 1) {
-    // Independent omission control: keep the protected default DACL but
-    // give the assigned token object ordinary same-owner mutation rights.
+    // Independent omission control: give the OS-assigned child token object
+    // ordinary same-owner mutation rights at creation time, then restore only
+    // TokenDefaultDacl before resume so later-created threads stay protected.
     auto attributes = weak.attributes();
     {
       Impersonation as_owner(attacker);
@@ -452,14 +477,11 @@ void run_fixture(HANDLE source, HANDLE attacker,
           SecurityImpersonation, TokenPrimary, &unprotected_token.value),
           "TOKEN_OBJECT_OMISSION_CONTROL_FAILED");
     }
-    const auto default_bytes = information(launch_token, TokenDefaultDacl);
-    const auto acl = reinterpret_cast<const TOKEN_DEFAULT_DACL*>(default_bytes.data())->DefaultDacl;
-    set_default(unprotected_token.value, acl);
+    set_default(unprotected_token.value, weak.acl());
     set_owner(unprotected_token.value, binding.owner_sid);
     launch_token = unprotected_token.value;
   } else if (omission == 2) {
-    // Independent omission control: retain the protected token object but
-    // weaken only the default DACL used by subsequently created threads.
+    // Independent omission control: weaken TokenDefaultDacl on launch_token.
     set_default(launch_token, weak.acl());
     require(!prepared->verified(), "ALTERED_DEFAULT_DACL_WAS_ACCEPTED");
   }
@@ -477,49 +499,83 @@ void run_fixture(HANDLE source, HANDLE attacker,
       == !weak_creation, "PROCESS_ACL_READBACK_MISMATCH");
   require(NativeOwnerLaunchSecurityFixture::verify_thread(child.pi.hThread, *prepared, false)
       == !weak_creation, "PRIMARY_THREAD_ACL_READBACK_MISMATCH");
-  HANDLE raw = nullptr;
-  require(OpenProcessToken(child.pi.hProcess, TOKEN_QUERY | READ_CONTROL, &raw),
-          "CHILD_TOKEN_READ_FAILED");
-  Handle token(raw);
-  require(object_owner(token.value) == binding.owner_sid &&
-      token_user(token.value) == binding.owner_sid &&
-      scalar<DWORD>(token.value, TokenSessionId) == binding.session &&
-      token_owner(token.value) == binding.owner_sid, "CHILD_TOKEN_IDENTITY_FAILED");
-  const bool child_token_verified =
-      NativeOwnerLaunchSecurityFixture::verify_token(token.value, *prepared);
   const bool child_token_expected = omission == 0 || omission == 3;
-  if (child_token_verified != child_token_expected) {
-    const auto checks =
-        NativeOwnerLaunchSecurityFixture::diagnose_token(token.value, launch_token, *prepared);
-    // Bounded fixture categories/booleans only; never print SIDs, LUIDs, raw
-    // security descriptors or token contents. The original assertion stays.
-    std::cout << "CHILD_TOKEN_CASE=" << omission
-        << " EXPECTED=" << child_token_expected
-        << " ACTUAL=" << child_token_verified
-        << " PREPARED_STILL_VERIFIED=" << prepared->verified() << '\n'
-        << "CHILD_TOKEN_READS_COMPLETE=" << checks.reads_complete
-        << " IDENTITY=" << checks.identity
-        << " AUTHENTICATION=" << checks.authentication
-        << " DISTINCT_FROM_SOURCE=" << checks.distinct_from_source
-        << " SAME_AS_PREPARED=" << checks.same_as_prepared
-        << " SAME_AS_SUPPLIED=" << checks.same_as_supplied << '\n'
-        << "CHILD_TOKEN_DEFAULT_OWNER=" << checks.default_owner
-        << " DEFAULT_DACL=" << checks.default_dacl
-        << " SAME_AS_SUPPLIED=" << checks.default_same_as_supplied << '\n'
-        << "CHILD_TOKEN_OBJECT_READ_ERROR=" << checks.object_read_error
-        << " DESCRIPTOR=" << checks.object_descriptor
-        << " PROTECTED=" << checks.object_protected
-        << " ACL=" << checks.object_acl
-        << " OWNER=" << checks.object_owner << '\n';
+  const bool has_admin = caller_has_enabled_admin(source);
+  if (omission == 1) {
+    HANDLE mut_raw = nullptr;
+    require(OpenProcessToken(child.pi.hProcess,
+        TOKEN_QUERY | TOKEN_ADJUST_DEFAULT | READ_CONTROL, &mut_raw),
+        "OMISSION_CHILD_TOKEN_OPEN_FAILED");
+    Handle mut_token(mut_raw);
+    const auto orig_sd = object_security(mut_token.value);
+    set_default(mut_token.value, protected_default_acl);
+    require(object_security(mut_token.value) == orig_sd,
+            "OMISSION_CHILD_TOKEN_SD_CHANGED");
   }
-  require(child_token_verified == child_token_expected,
-          "CHILD_TOKEN_SECURITY_MISMATCH");
+  if (has_admin || omission == 1 || omission == 2) {
+    HANDLE raw = nullptr;
+    require(OpenProcessToken(child.pi.hProcess, TOKEN_QUERY | READ_CONTROL, &raw),
+            "CHILD_TOKEN_READ_FAILED");
+    Handle token(raw);
+    require(object_owner(token.value) == binding.owner_sid &&
+        token_user(token.value) == binding.owner_sid &&
+        scalar<DWORD>(token.value, TokenSessionId) == binding.session &&
+        token_owner(token.value) == binding.owner_sid, "CHILD_TOKEN_IDENTITY_FAILED");
+    if (omission == 2) {
+      require(default_acl_bytes(token.value) != expected_default_acl &&
+          !NativeOwnerLaunchSecurityFixture::verify_token(token.value, *prepared, true),
+          "OMISSION_DEFAULT_DACL_NOT_OBSERVED");
+    }
+    const bool child_token_verified =
+        NativeOwnerLaunchSecurityFixture::verify_token(token.value, *prepared, true);
+    if (child_token_verified != child_token_expected) {
+      const auto checks =
+          NativeOwnerLaunchSecurityFixture::diagnose_token(token.value, launch_token, *prepared);
+      // Bounded fixture categories/booleans only; never print SIDs, LUIDs, raw
+      // security descriptors or token contents. The original assertion stays.
+      std::cout << "CHILD_TOKEN_CASE=" << omission
+          << " EXPECTED=" << child_token_expected
+          << " ACTUAL=" << child_token_verified
+          << " PREPARED_STILL_VERIFIED=" << prepared->verified() << '\n'
+          << "CHILD_TOKEN_READS_COMPLETE=" << checks.reads_complete
+          << " IDENTITY=" << checks.identity
+          << " AUTHENTICATION=" << checks.authentication
+          << " DISTINCT_FROM_SOURCE=" << checks.distinct_from_source
+          << " SAME_AS_PREPARED=" << checks.same_as_prepared
+          << " SAME_AS_SUPPLIED=" << checks.same_as_supplied << '\n'
+          << "CHILD_TOKEN_DEFAULT_OWNER=" << checks.default_owner
+          << " DEFAULT_DACL=" << checks.default_dacl
+          << " SAME_AS_SUPPLIED=" << checks.default_same_as_supplied << '\n'
+          << "CHILD_TOKEN_OBJECT_READ_ERROR=" << checks.object_read_error
+          << " DESCRIPTOR=" << checks.object_descriptor
+          << " PROTECTED=" << checks.object_protected
+          << " ACL=" << checks.object_acl
+          << " OWNER=" << checks.object_owner << '\n';
+    }
+    require(child_token_verified == child_token_expected,
+            "CHILD_TOKEN_SECURITY_MISMATCH");
+  } else {
+    SetLastError(ERROR_SUCCESS);
+    HANDLE query_raw = nullptr;
+    require(!OpenProcessToken(child.pi.hProcess, TOKEN_QUERY | READ_CONTROL, &query_raw) &&
+        GetLastError() == ERROR_ACCESS_DENIED,
+        "NON_ADMIN_TOKEN_QUERY_SHOULD_FAIL");
+    HANDLE rc_raw = nullptr;
+    require(OpenProcessToken(child.pi.hProcess, READ_CONTROL, &rc_raw),
+            "CHILD_TOKEN_READ_CONTROL_FAILED");
+    Handle token(rc_raw);
+    require(object_owner(token.value) == binding.owner_sid &&
+        NativeOwnerLaunchSecurityFixture::verify_token_object_security(
+            token.value, *prepared, true),
+        "CHILD_TOKEN_SECURITY_MISMATCH");
+  }
+  const bool token_weak = omission == 1 || omission == 2;
   {
     Impersonation as_owner(attacker);
     verify_effective_attacker(binding);
     probe_process(child.pi.dwProcessId, weak_creation);
     probe_thread(child.pi.dwThreadId, weak_creation, false);
-    probe_token(child.pi.hProcess, omission == 1);
+    probe_token(child.pi.hProcess, token_weak);
   }
   const auto message = child.resume();
   Handle later(OpenThread(READ_CONTROL, FALSE, message.thread));
@@ -533,7 +589,7 @@ void run_fixture(HANDLE source, HANDLE attacker,
     probe_process(child.pi.dwProcessId, weak_creation);
     probe_thread(child.pi.dwThreadId, weak_creation, false);
     probe_thread(message.thread, omission == 2, true);
-    probe_token(child.pi.hProcess, omission == 1);
+    probe_token(child.pi.hProcess, token_weak);
   }
   child.finish();
 }

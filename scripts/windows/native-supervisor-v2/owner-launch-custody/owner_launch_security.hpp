@@ -70,7 +70,9 @@ struct NativeOwnerLaunchSecurityFixture final {
   static bool verify_thread(HANDLE thread,
       const NativeOwnerLaunchSecurity& value, bool default_created);
   static bool verify_token(HANDLE token,
-      const NativeOwnerLaunchSecurity& value);
+      const NativeOwnerLaunchSecurity& value, bool default_created = false);
+  static bool verify_token_object_security(HANDLE token,
+      const NativeOwnerLaunchSecurity& value, bool default_created);
   // Failure diagnostics only: does not admit a token or replace verify_token.
   static NativeOwnerTokenChecks diagnose_token(HANDLE token, HANDLE supplied,
       const NativeOwnerLaunchSecurity& value) noexcept;

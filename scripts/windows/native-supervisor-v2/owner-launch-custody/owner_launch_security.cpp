@@ -207,15 +207,16 @@ struct NativeOwnerLaunchSecurity::State final {
   HANDLE token = nullptr;
   Descriptor process, thread, token_object, default_objects;
   ~State() { if (token) CloseHandle(token); }
-  bool valid_token(HANDLE candidate) const {
+  bool valid_token(HANDLE candidate, bool default_created) const {
     const auto statistics = token_value<TOKEN_STATISTICS>(candidate, TokenStatistics);
     return token_identity(candidate, binding) &&
         same_luid(statistics.AuthenticationId, authentication) &&
         !same_luid(statistics.TokenId, source_token) &&
         token_owner(candidate, binding.owner_sid) &&
         default_acl(candidate, binding.owner_sid) &&
-        kernel_security(candidate, binding.owner_sid, kTokenRead,
-                        TOKEN_ALL_ACCESS, true);
+        kernel_security(candidate, binding.owner_sid,
+                        default_created ? kDefaultRead : kTokenRead,
+                        TOKEN_ALL_ACCESS, !default_created);
   }
 };
 
@@ -273,7 +274,7 @@ std::unique_ptr<NativeOwnerLaunchSecurity> NativeOwnerLaunchSecurity::prepare(
 bool NativeOwnerLaunchSecurity::verified() const noexcept {
   try {
     return state_ && noninheritable(state_->token) &&
-        state_->valid_token(state_->token) &&
+        state_->valid_token(state_->token, false) &&
         descriptor_matches(state_->process.value, state_->binding.owner_sid,
             kProcessRead, PROCESS_ALL_ACCESS, true, false) &&
         descriptor_matches(state_->thread.value, state_->binding.owner_sid,
@@ -305,8 +306,14 @@ bool NativeOwnerLaunchSecurityFixture::verify_thread(
       !default_created);
 }
 bool NativeOwnerLaunchSecurityFixture::verify_token(
-    HANDLE token, const NativeOwnerLaunchSecurity& v) {
-  return v.state_->valid_token(token);
+    HANDLE token, const NativeOwnerLaunchSecurity& v, bool default_created) {
+  return v.state_->valid_token(token, default_created);
+}
+bool NativeOwnerLaunchSecurityFixture::verify_token_object_security(
+    HANDLE token, const NativeOwnerLaunchSecurity& v, bool default_created) {
+  return kernel_security(token, v.state_->binding.owner_sid,
+                         default_created ? kDefaultRead : kTokenRead,
+                         TOKEN_ALL_ACCESS, !default_created);
 }
 NativeOwnerTokenChecks NativeOwnerLaunchSecurityFixture::diagnose_token(
     HANDLE token, HANDLE supplied, const NativeOwnerLaunchSecurity& v) noexcept {
@@ -356,7 +363,7 @@ NativeOwnerTokenChecks NativeOwnerLaunchSecurityFixture::diagnose_token(
       result.object_acl = result.object_descriptor &&
           GetSecurityDescriptorDacl(raw, &present, &acl, &defaulted) &&
           present && acl && acl_matches(acl, state.binding.owner_sid,
-                                      kTokenRead, TOKEN_ALL_ACCESS);
+                                      kDefaultRead, TOKEN_ALL_ACCESS);
       PSID owner = nullptr;
       if (result.object_descriptor &&
           GetSecurityDescriptorOwner(raw, &owner, &defaulted) &&
