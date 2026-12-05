@@ -770,7 +770,11 @@ test(
       },
     });
     const client = await connect(fullToken);
-    const args = { ...scoped, gate: "unit", requestKey: "late-result-contract" };
+    const args = {
+      ...scoped,
+      gate: "unit",
+      requestKey: "late-result-contract",
+    };
     try {
       const timedOut = await client.callTool({
         name: "run_quality_gate",
@@ -805,7 +809,9 @@ test(
       body: JSON.stringify({ ...original, result: { content: [] } }),
     });
     assert.equal(conflicting.status, 409);
-    assert.deepEqual(await conflicting.json(), { error: "RESULT_ACK_CONFLICT" });
+    assert.deepEqual(await conflicting.json(), {
+      error: "RESULT_ACK_CONFLICT",
+    });
 
     const recovered = successfulBody(
       await client.callTool({ name: "run_quality_gate", arguments: args }),
@@ -833,7 +839,9 @@ test(
         if (attempts === 1) {
           original = init.body;
           await response.arrayBuffer();
-          throw new TypeError("simulated lost response after gateway acceptance");
+          throw new TypeError(
+            "simulated lost response after gateway acceptance",
+          );
         }
         if (attempts === 2) {
           assert.equal(init.body, original);
