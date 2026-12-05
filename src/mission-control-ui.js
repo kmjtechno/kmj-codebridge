@@ -389,6 +389,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
       <div class="workspace-editor-actions">
         <button type="button" id="workspacePreviewEdit" disabled>Preview replacement</button>
         <button type="button" id="workspaceApplyEdit" disabled>Apply previewed edit</button>
+        <button type="button" id="workspaceStageEdit" disabled>Stage preview for batch</button>
       </div>
       <div id="workspaceEditorPreviewPanel" hidden>
         <h4 class="sectiontitle">Proposed file · not saved</h4>
@@ -396,6 +397,16 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
       </div>
     </div>
     <p class="note">Only a bounded text file (32 KiB), one unique fragment and its exact SHA-256 precondition. Redacted files are read-only. No autosave, shell, automatic retry, or permission bypass.</p>
+  </section>
+  <section class="workspace-editor" aria-label="Reviewed multi-file edit batch">
+    <h3 class="sectiontitle">Multi-file review · unsaved drafts</h3>
+    <p class="note" id="workspaceBatchStatus" role="status">No staged changes.</p>
+    <pre class="patch" id="workspaceBatchReview" aria-label="Staged paths and exact replacements"></pre>
+    <div class="workspace-editor-actions">
+      <button type="button" id="workspaceClearBatch" disabled>Discard staged previews</button>
+      <button type="button" id="workspaceApplyBatch" disabled>Apply all staged changes</button>
+    </div>
+    <p class="note">Up to four reviewed files in this snapshot only. Staging and browsing do not write files. The existing guarded batch tool requires host permission and each original file hash. Success requires fresh readback of every file. New snapshots discard unsaved drafts; nothing is stored in the browser.</p>
   </section>
 </section>
 
@@ -820,6 +831,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  var editorPath=null,editorBase=null,editorPreview=null,editorRequest=null;
  var editorEpoch=0,editorSerial=0;
  var editorLimit=32768,fragmentLimit=4096;
+ var batchEntries=[],batchRequest=null,batchEpoch=0,batchSerial=0;
  function editorElement(id){return document.getElementById(id);}
  function editorScope(){
    if(!editorPath||selectedWorkspaceFiles.indexOf(editorPath)<0||!latest||
@@ -837,13 +849,14 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    try{return new TextEncoder().encode(value).length;}catch(_){return null;}
  }
  function editorControls(){
-   var ready=initialized===true&&!editorRequest&&!!editorScope();
+   var ready=initialized===true&&!editorRequest&&!batchRequest&&!!editorScope();
    var editable=ready&&editorBase&&editorBase.redacted===false;
    editorElement("workspaceLoadFile").disabled=!ready;
    editorElement("workspaceOldText").disabled=!editable;
    editorElement("workspaceNewText").disabled=!editable;
    editorElement("workspacePreviewEdit").disabled=!editable;
-   editorElement("workspaceApplyEdit").disabled=!(editable&&editorPreview);
+   editorElement("workspaceApplyEdit").disabled=!(editable&&editorPreview&&!batchEntries.length);
+   batchControls();
  }
  function clearEditorPreview(){
    editorPreview=null;
@@ -890,7 +903,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  }
  editorElement("workspaceLoadFile").addEventListener("click",function(){
    var scope=editorScope();
-   if(!initialized||!scope||editorRequest)return;
+   if(!initialized||!scope||editorRequest||batchRequest)return;
    clearEditorData();
    text("workspaceEditorStatus","Reading authorized file and version...");
    editorSend("read",scope,scope,null);
@@ -902,7 +915,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  editorElement("workspaceOldText").addEventListener("input",editorFragmentsChanged);
  editorElement("workspaceNewText").addEventListener("input",editorFragmentsChanged);
  editorElement("workspacePreviewEdit").addEventListener("click",function(){
-   if(!initialized||editorRequest||!editorScope()||!editorBase||editorBase.redacted)return;
+   if(!initialized||editorRequest||batchRequest||!editorScope()||!editorBase||editorBase.redacted)return;
    clearEditorPreview();
    var oldText=editorElement("workspaceOldText").value,newText=editorElement("workspaceNewText").value;
    if(typeof oldText!=="string"||typeof newText!=="string"||!oldText||
@@ -927,7 +940,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  });
  editorElement("workspaceApplyEdit").addEventListener("click",function(){
    var scope=editorScope(),preview=editorPreview;
-   if(!initialized||!scope||editorRequest||!editorBase||editorBase.redacted||!preview||
+   if(!initialized||!scope||editorRequest||batchRequest||batchEntries.length||!editorBase||editorBase.redacted||!preview||
       preview.hash!==editorBase.sha256||preview.oldText!==editorElement("workspaceOldText").value||
       preview.newText!==editorElement("workspaceNewText").value)return;
    // The host still authorizes this explicit action. The existing edit tool
@@ -975,6 +988,138 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    showEditorRead(data);
    text("workspaceEditorStatus",request.phase==="readback"?"Edit applied and fresh file readback matched.":
      data.redacted?"Redacted file loaded for viewing only.":"Current file loaded. Preview a unique replacement.");
+   editorControls();return true;
+ }
+ // In-memory review only. Nothing enters a write request before an explicit
+ // Apply action. A batch is tied to one authenticated snapshot and scope.
+ function batchScope(){
+   if(!latest||!validFleetId(latest.device)||!validFleetId(latest.project)||
+      !workspaceTreeAvailable||!batchEntries.length)return null;
+   if(!batchEntries.every(function(entry){
+     return entry.device===latest.device&&entry.project===latest.project&&
+       safeEditorPath(entry.path)&&snapshotWorkspaceFiles.indexOf(entry.path)>=0;
+   }))return null;
+   return {device:latest.device,project:latest.project};
+ }
+ function currentPreview(){
+   var scope=editorScope(),preview=editorPreview;
+   if(!scope||!editorBase||editorBase.redacted||!preview||
+      preview.hash!==editorBase.sha256||
+      preview.oldText!==editorElement("workspaceOldText").value||
+      preview.newText!==editorElement("workspaceNewText").value)return null;
+   return {device:scope.device,project:scope.project,path:scope.path,
+     hash:preview.hash,oldText:preview.oldText,newText:preview.newText,
+     after:preview.after,bytes:preview.bytes};
+ }
+ function batchControls(){
+   var ready=initialized===true&&!editorRequest&&!batchRequest;
+   var preview=ready?currentPreview():null;
+   editorElement("workspaceStageEdit").disabled=!preview||
+     (batchEntries.length>=4&&!batchEntries.some(function(entry){return entry.path===preview.path;}));
+   editorElement("workspaceClearBatch").disabled=!!batchRequest||!batchEntries.length;
+   editorElement("workspaceApplyBatch").disabled=!(ready&&batchScope());
+   editorElement("workspaceBatchReview").textContent=batchEntries.map(function(entry,index){
+     return (index+1)+". "+entry.path+"\nExpected SHA-256: "+entry.hash+
+       "\nFind exactly:\n"+entry.oldText+"\nReplace with:\n"+entry.newText;
+   }).join("\n\n");
+ }
+ function resetBatch(){
+   batchEpoch++;
+   batchEntries=[];
+   // Release private draft contents if a new snapshot invalidates a pending
+   // request. Keep only its correlation metadata until the reply is consumed.
+   if(batchRequest)batchRequest.entries=null;
+   text("workspaceBatchStatus",batchRequest?
+     "Previous batch request pending; result cannot update this snapshot.":
+     "No staged changes.");
+ }
+ editorElement("workspaceStageEdit").addEventListener("click",function(){
+   if(!initialized||editorRequest||batchRequest)return;
+   var preview=currentPreview();
+   if(!preview)return;
+   var alias=preview.path.toLowerCase();
+   var existing=batchEntries.findIndex(function(entry){return entry.path.toLowerCase()===alias;});
+   if(existing>=0&&batchEntries[existing].path!==preview.path){
+     text("workspaceBatchStatus","Ambiguous case-aliased file path; not staged.");return;
+   }
+   if(existing<0&&batchEntries.length>=4){
+     text("workspaceBatchStatus","Four-file review limit reached.");return;
+   }
+   if(existing>=0)batchEntries[existing]=preview;else batchEntries.push(preview);
+   text("workspaceBatchStatus",batchEntries.length+" reviewed file(s) staged; not written.");
+   editorControls();
+ });
+ editorElement("workspaceClearBatch").addEventListener("click",function(){
+   if(batchRequest)return;
+   batchEntries=[];
+   text("workspaceBatchStatus","Staged previews discarded; no write requested.");
+   editorControls();
+ });
+ function sendBatch(phase,scope,entries,args){
+   var id="workspace-batch-"+(++batchSerial);
+   batchRequest={id:id,phase:phase,scope:scope,entries:entries,epoch:batchEpoch};
+   editorControls();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:phase==="write"?"write_files_atomic":"read_files_batch",arguments:args
+   }},"*");
+ }
+ editorElement("workspaceApplyBatch").addEventListener("click",function(){
+   var scope=batchScope();
+   if(!initialized||!scope||editorRequest||batchRequest)return;
+   // Freeze reviewed values before clearing the visible draft queue. Neither
+   // later input changes nor selection changes can alter the submitted batch.
+   var entries=batchEntries.slice();
+   batchEntries=[];clearEditorData();
+   text("workspaceEditorStatus","Batch requested; reload a file before further editing.");
+   text("workspaceBatchStatus","Requesting approved batch write; outcome not verified.");
+   sendBatch("write",scope,entries,{
+     device:scope.device,project:scope.project,
+     changes:entries.map(function(entry){
+       return {path:entry.path,content:entry.after,expectedHash:entry.hash};
+     })
+   });
+ });
+ function receiveBatchReply(message){
+   if(!batchRequest||message.id!==batchRequest.id)return false;
+   var request=batchRequest;batchRequest=null;
+   if(request.epoch!==batchEpoch||!request.entries||!latest||
+      latest.device!==request.scope.device||latest.project!==request.scope.project){
+     text("workspaceBatchStatus","Previous batch outcome not shown; reload files to verify.");
+     editorControls();return true;
+   }
+   var entries=request.entries,scope=request.scope;
+   var data=!message.error&&message.result&&!message.result.isError?message.result.structuredContent:null;
+   if(request.phase==="write"){
+     var valid=data&&data.count===entries.length&&Array.isArray(data.changed)&&
+       data.changed.length===entries.length&&entries.every(function(entry,index){
+         var receipt=data.changed[index];
+         return receipt&&receipt.path===entry.path&&receipt.previous_sha256===entry.hash&&
+           typeof receipt.sha256==="string"&&/^[a-f0-9]{64}$/.test(receipt.sha256)&&
+           receipt.sha256!==entry.hash&&receipt.bytes===entry.bytes&&receipt.changed===true;
+       });
+     if(!valid){
+       text("workspaceBatchStatus","Batch write not verified. Reload every affected file before retrying.");
+       editorControls();return true;
+     }
+     var verifiedEntries=entries.map(function(entry,index){
+       return {path:entry.path,after:entry.after,hash:data.changed[index].sha256};
+     });
+     text("workspaceBatchStatus","Batch receipt received; verifying all files...");
+     sendBatch("readback",scope,verifiedEntries,{
+       device:scope.device,project:scope.project,
+       files:entries.map(function(entry){return {path:entry.path};})
+     });
+     return true;
+   }
+   var matched=data&&data.count===entries.length&&Array.isArray(data.files)&&
+     data.files.length===entries.length&&entries.every(function(entry,index){
+       var file=data.files[index];
+       return validEditorRead(file,entry.path)&&!file.redacted&&
+         file.sha256===entry.hash&&file.content===entry.after;
+     });
+   text("workspaceBatchStatus",matched?
+     entries.length+" file(s) applied and fresh readback matched.":
+     "Batch receipt received; full readback not verified. Reload affected files.");
    editorControls();return true;
  }
  function showAllWorkspaceDiff(){
@@ -1064,6 +1209,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    workspacePage++;renderWorkspacePage();
  });
  function renderWorkspace(workspace){
+   resetBatch();
    var tree=workspace&&workspace.source==="AUTHORIZED_PROJECT_READS"&&
      workspace.tree&&workspace.tree.status==="AVAILABLE"?workspace.tree:null;
    var diff=workspace&&workspace.source==="AUTHORIZED_PROJECT_READS"&&
@@ -1137,6 +1283,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      }
      return;
    }
+   if(receiveBatchReply(message))return;
    if(receiveEditorReply(message))return;
    if(message.id===11&&verifyPending){
      verifyPending=false;

@@ -74,7 +74,11 @@ function openCard(initialOutput = null) {
   };
   const script = KMJ_STATUS_HTML.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script, "The widget must contain its local UI controller");
-  vm.runInNewContext(script, { window, document, TextEncoder }, { timeout: 1000 });
+  vm.runInNewContext(
+    script,
+    { window, document, TextEncoder },
+    { timeout: 1000 },
+  );
   return {
     element,
     parentMessages,
@@ -1999,4 +2003,143 @@ test("Workspace editor requires a fresh load after ambiguous write outcome", () 
   );
   assert.equal(view.element("workspaceLoadFile").disabled, false);
   assert.equal(view.element("workspacePreviewEdit").disabled, true);
+});
+
+function stageWorkspaceEdit(view, path, oldText, newText, hash) {
+  editorRead(view, {
+    path,
+    content: oldText,
+    bytes: oldText.length,
+    sha256: hash,
+    redacted: false,
+  });
+  view.element("workspaceOldText").value = oldText;
+  view.element("workspaceNewText").value = newText;
+  view.element("workspacePreviewEdit").handlers.click();
+  assert.equal(view.element("workspaceStageEdit").disabled, false);
+  const before = view.parentMessages.length;
+  view.element("workspaceStageEdit").handlers.click();
+  assert.equal(view.parentMessages.length, before);
+}
+
+test("staged previews survive file selection and use one exact-hash batch", () => {
+  const view = editorCard();
+  const firstHash = "a".repeat(64);
+  const secondHash = "b".repeat(64);
+  stageWorkspaceEdit(view, "src/example.js", "old-a", "new-a", firstHash);
+  view.element("workspace-file-1").handlers.click();
+  stageWorkspaceEdit(view, "src/other.js", "old-b", "new-b", secondHash);
+  const review = view.element("workspaceBatchReview").textContent;
+  assert.match(review, /src\/example\.js/);
+  assert.match(review, /src\/other\.js/);
+  assert.equal(view.element("workspaceApplyEdit").disabled, true);
+  assert.equal(view.element("workspaceApplyBatch").disabled, false);
+  const before = view.parentMessages.length;
+  view.element("workspaceApplyBatch").handlers.click();
+  const write = view.parentMessages.at(-1).message;
+  assert.equal(write.params.name, "write_files_atomic");
+  assert.equal(write.params.arguments.device, "device1");
+  assert.equal(write.params.arguments.project, "project1");
+  assert.equal(
+    JSON.stringify(write.params.arguments.changes),
+    JSON.stringify([
+      { path: "src/example.js", content: "new-a", expectedHash: firstHash },
+      { path: "src/other.js", content: "new-b", expectedHash: secondHash },
+    ]),
+  );
+  view.element("workspaceApplyBatch").handlers.click();
+  assert.equal(view.parentMessages.length, before + 1);
+  const nextHashes = ["c".repeat(64), "d".repeat(64)];
+  view.replyResult(write.id, {
+    structuredContent: {
+      count: 2,
+      changed: write.params.arguments.changes.map((entry, index) => ({
+        path: entry.path,
+        previous_sha256: entry.expectedHash,
+        sha256: nextHashes[index],
+        bytes: entry.content.length,
+        changed: true,
+      })),
+    },
+  });
+  const readback = view.parentMessages.at(-1).message;
+  assert.equal(readback.params.name, "read_files_batch");
+  assert.notEqual(readback.id, write.id);
+  view.replyResult(readback.id, {
+    structuredContent: {
+      count: 2,
+      files: write.params.arguments.changes.map((entry, index) => ({
+        path: entry.path,
+        content: entry.content,
+        bytes: entry.content.length,
+        sha256: nextHashes[index],
+        redacted: false,
+      })),
+    },
+  });
+  assert.equal(
+    view.element("workspaceBatchStatus").textContent,
+    "2 file(s) applied and fresh readback matched.",
+  );
+  assert.equal(view.element("workspaceApplyBatch").disabled, true);
+  assert.equal(view.element("workspaceBatchReview").textContent, "");
+});
+
+test("a new snapshot discards staged drafts and cannot reuse an old write", () => {
+  const view = editorCard();
+  stageWorkspaceEdit(view, "src/example.js", "old", "new", "a".repeat(64));
+  view.send({ product: "KMJ CodeBridge", device: "other", project: "other" });
+  assert.equal(view.element("workspaceBatchReview").textContent, "");
+  assert.equal(view.element("workspaceApplyBatch").disabled, true);
+  const before = view.parentMessages.length;
+  view.element("workspaceApplyBatch").handlers.click();
+  assert.equal(view.parentMessages.length, before);
+});
+
+test("a rejected batch receipt never triggers a readback or an automatic retry", () => {
+  const view = editorCard();
+  stageWorkspaceEdit(view, "src/example.js", "old", "new", "a".repeat(64));
+  view.element("workspaceApplyBatch").handlers.click();
+  const write = view.parentMessages.at(-1).message;
+  const before = view.parentMessages.length;
+  view.replyResult(write.id, {
+    structuredContent: { count: 1, changed: [] },
+  });
+  assert.match(
+    view.element("workspaceBatchStatus").textContent,
+    /Reload every affected file/,
+  );
+  view.element("workspaceApplyBatch").handlers.click();
+  assert.equal(view.parentMessages.length, before);
+  assert.equal(view.element("workspaceBatchReview").textContent, "");
+  assert.equal(view.element("workspaceLoadFile").disabled, false);
+});
+
+test("an in-flight batch cannot publish old-scope data after a snapshot change", () => {
+  const view = editorCard();
+  stageWorkspaceEdit(view, "src/example.js", "old", "new", "a".repeat(64));
+  view.element("workspaceApplyBatch").handlers.click();
+  const write = view.parentMessages.at(-1).message;
+  const before = view.parentMessages.length;
+  view.send({ product: "KMJ CodeBridge", device: "other", project: "other" });
+  view.replyResult(write.id, {
+    structuredContent: {
+      count: 1,
+      changed: [
+        {
+          path: "src/example.js",
+          previous_sha256: "a".repeat(64),
+          sha256: "b".repeat(64),
+          bytes: 3,
+          changed: true,
+        },
+      ],
+    },
+  });
+  assert.equal(view.parentMessages.length, before);
+  assert.match(
+    view.element("workspaceBatchStatus").textContent,
+    /Previous batch outcome not shown/,
+  );
+  assert.equal(view.element("workspaceApplyBatch").disabled, true);
 });
