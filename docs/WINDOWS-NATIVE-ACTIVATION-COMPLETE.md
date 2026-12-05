@@ -270,6 +270,60 @@ thread created after resume as well as the primary process/thread. Local
 Administrators/System are outside
 this isolation claim. This does not claim Windows protected-process status.
 
+### Source increment: owner token and creation security
+
+`owner-launch-custody/NativeOwnerLaunchSecurity` is a Windows-only preparation
+component. It duplicates an already admitted primary token into private,
+noninheritable custody and verifies the exact claimed account SID and token
+session. The caller's source token remains unchanged. The duplicate has a
+protected token-object DACL and a separate restricted `TokenDefaultDacl`;
+its `TokenOwner` is set to the existing `TokenUser` SID so later default-created
+objects have the enrolled user as their default owner. That field is distinct
+from the token object's own security-descriptor owner, which is read back as
+the enrolled user, SYSTEM or Administrators. No new privilege is granted.
+
+Process and primary-thread creation descriptors use their respective limited
+query/read masks. The common token default DACL grants the owner only
+`READ_CONTROL`, because object-specific bits can mean mutation on another
+object type. Each descriptor includes a limited `OWNER_RIGHTS` ACE to suppress
+implicit owner `WRITE_DAC`. The component verifies the exact allow-list ACLs,
+the private token handle's inheritance flag and both token security controls.
+The eventual adapter must test the real owner host and Node runtime against
+this deliberately restricted default DACL.
+
+This component exposes neither its mutable token nor creation attributes in
+the production library. It has no public process creation, resume, PID binding,
+session selection or activation method. Matching a supplied token session,
+including session zero, is only an identity comparison: the future admitted
+adapter must independently select the enrolled owner's live interactive
+session and prove grant, release, project-set and transaction authority. The
+dormant installation grant is not reused for that purpose.
+
+The separate disposable Windows fixture compiles test-only access to the same
+preparation source. It creates only its own test executable suspended, retains
+the original process and primary-thread handles, reads their identity and
+security, then resumes that exact thread once. A same-SID restricted attacker
+has Administrators disabled for allows and no enabled privileges other than
+change notification. The fixture probes mutation rights individually before
+and after resume, with positive query/read controls. It attacks a second
+thread created with default attributes after resume. Separate omission cases
+exercise an ordinary writable token-object DACL, an ordinary writable token
+default DACL and ordinary process/thread creation ACLs. An actual owner-rights
+control proves `WRITE_DAC` is obtainable when `OWNER_RIGHTS` is absent. Finally,
+the source token's owner, default DACL and object descriptor must be unchanged.
+If Windows assigns the privileged fixture creator as the primary objects'
+owner, fixture setup changes only those disposable objects' owner to the test
+user while they are suspended, through their original creation handles under
+the restricted identity. The exact creation-time DACL must remain unchanged.
+This ownership control makes the primary-object owner-rights probes meaningful;
+it is not a production owner mutation or post-launch DACL hardening path.
+
+These fixtures require actual Windows CTest execution; a skipped Linux wrapper
+is not Windows evidence. Source preparation and fixture creation do not wire
+the native host, broker launch adapter, activation or production deployment.
+The process/thread handles in this fixture establish only the disposable
+test's custody. The production retained-handle launch adapter remains pending.
+
 Protected enrollment and bootstrap bind the exact tenant and full sorted
 unique project list, between 1 and 100 allowed IDs. The Node configuration must
 match that whole list. `project` identifies an initiating member, not the only
@@ -496,3 +550,5 @@ installed bytes, agent runtime and production activation are separate receipts.
 - Microsoft: [CreateProcessAsUserW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw).
 - Microsoft: [GetNamedPipeClientProcessId](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getnamedpipeclientprocessid).
 - Microsoft: [ServiceControl table](https://learn.microsoft.com/en-us/windows/win32/msi/servicecontrol-table).
+- Microsoft: [DuplicateTokenEx](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-duplicatetokenex), [TokenOwner](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-token_owner) and [access-token object rights](https://learn.microsoft.com/en-us/windows/win32/secauthz/access-rights-for-access-token-objects).
+- Microsoft: [OWNER_RIGHTS semantics](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dtyp/81d92bba-d22b-4a8c-908a-554ab29148ab), [thread security](https://learn.microsoft.com/en-us/windows/win32/procthread/thread-security-and-access-rights) and [CreateRestrictedToken](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-createrestrictedtoken).
