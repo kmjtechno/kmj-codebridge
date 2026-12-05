@@ -110,6 +110,32 @@ appends a one-time grant under an exclusive protected lock, flushes and
 read-backs the intended bytes, retains ambiguity as a recovery fence, and
 proves signed rollback. No current source contract implements that writer.
 
+## Native C++ read-only maintenance-intent validator (not a writer)
+
+The portable C++20 files
+`scripts/windows/native-supervisor-v2/native_maintenance_intent_review.{hpp,cpp}`
+validate the same canonical JSONL maintenance history as the JavaScript
+review planner. `native_maintenance_intent_review_test.cpp` exercises
+genesis and terminal sequencing, duplicate or replayed grant IDs, strict
+monotonic release ordering, backdated issuance, mismatched terminal grants,
+noncanonical JSON, malformed SIDs, empty/oversized/truncated records and
+receipt constraints. The dedicated `native_maintenance_intent_read_only_negatives`
+CTest runs on Linux **and** Windows.
+
+This parser is intentionally compiled into a **separate test executable**,
+not the production Supervisor core or host. Its output is explicitly
+`protected_ledger_verified=false`, `grant_consumed=false`,
+`mutation_authorized=false`, `activation_authorized=false` even when
+the untrusted bytes are well-formed. It does not hold an NTFS handle,
+validate the original updater journal's protected custody, verify the
+owner's Ed25519 grant, append or flush a file, operate SCM, attest the
+P520 process identity or authorize a release.
+
+A production native maintenance transaction still needs a review-approved
+exclusive protected file-handle journal writer with exact signed-grant
+admission, one-use durability, immutable predecessor backup and verified
+rollback. Until those exist, **P520 activation stays HOLD**.
+
 ## Signed bundle evidence
 
 Read-only verification at 2026-12-05T08:08:28Z used the production pinned
