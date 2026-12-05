@@ -173,3 +173,25 @@ test("pending request cap rejects excess work and close settles all requests", a
   await Promise.all(pending);
   assert.equal(connection.status().pending, 0);
 });
+
+test("debugger cleanup failure remains closed without leaking host errors", async () => {
+  const connection = createDapConnection({
+    timeoutMs: 100,
+    write: () => {},
+    closeTransport() {
+      throw Error("private host cleanup failure");
+    },
+  });
+  await assert.rejects(
+    connection.request("threads"),
+    /^Error: DAP_REQUEST_TIMEOUT$/,
+  );
+  assert.deepEqual(connection.status(), {
+    closed: true,
+    pending: 0,
+    eventOverflow: false,
+    transportCloseFailed: true,
+  });
+  await assert.rejects(connection.request("threads"), /DAP_CONNECTION_CLOSED/);
+  connection.close();
+});

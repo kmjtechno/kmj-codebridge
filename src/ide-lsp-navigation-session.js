@@ -17,6 +17,7 @@ const DISPLAY_METHODS = new Set([
   "textDocument/hover",
   "textDocument/completion",
   "textDocument/documentSymbol",
+  "textDocument/diagnostic",
 ]);
 const NOTIFICATIONS = new Set([
   "textDocument/publishDiagnostics",
@@ -48,14 +49,21 @@ export function createLspNavigationSession({
   let transportCloseFailed = false;
   let sequence = 0;
 
+  function take(id) {
+    const entry = pending.get(id);
+    if (!entry) return null;
+    pending.delete(id);
+    clearTimeout(entry.timer);
+    entry.signal?.removeEventListener("abort", entry.onAbort);
+    return entry;
+  }
+
   function close() {
     if (closed) return;
     closed = true;
-    for (const entry of pending.values()) {
-      clearTimeout(entry.timer);
-      entry.reject(Error("LSP_SESSION_CLOSED"));
+    for (const id of pending.keys()) {
+      take(id).reject(Error("LSP_SESSION_CLOSED"));
     }
-    pending.clear();
     // Closing this session does not attest that an external process exited.
     try {
       closeTransport();
@@ -90,8 +98,12 @@ export function createLspNavigationSession({
     return scope;
   }
 
-  function request({ method, documentKey, position } = {}) {
+  function request({ method, documentKey, position, signal } = {}) {
     if (closed) return Promise.reject(Error("LSP_SESSION_CLOSED"));
+    if (signal !== undefined && !(signal instanceof AbortSignal))
+      return Promise.reject(Error("LSP_CANCEL_SIGNAL_INVALID"));
+    if (signal?.aborted)
+      return Promise.reject(Error("LSP_REQUEST_CANCELLED"));
     if (!NAVIGATION_METHODS.has(method) && !DISPLAY_METHODS.has(method))
       return Promise.reject(Error("LSP_SESSION_METHOD_DENIED"));
     if (pending.size >= MAX_PENDING)
@@ -111,10 +123,20 @@ export function createLspNavigationSession({
     } catch {
       return Promise.reject(Error("LSP_REQUEST_DENIED"));
     }
+    if (closed) return Promise.reject(Error("LSP_SESSION_CLOSED"));
+    if (signal?.aborted)
+      return Promise.reject(Error("LSP_REQUEST_CANCELLED"));
     return new Promise((resolve, reject) => {
+      // A cancelled in-flight request can still have a late server reply.
+      // Close this dedicated session rather than accept ambiguous replies or
+      // replay work. Only the trusted host may open a replacement session.
+      const onAbort = () => {
+        if (!take(id)) return;
+        reject(Error("LSP_REQUEST_CANCELLED"));
+        close();
+      };
       const timer = setTimeout(() => {
-        if (!pending.has(id)) return;
-        pending.delete(id);
+        if (!take(id)) return;
         reject(Error("LSP_REQUEST_TIMEOUT"));
         close();
       }, timeoutMs);
@@ -125,7 +147,14 @@ export function createLspNavigationSession({
         method,
         documentKey,
         ticket: encoded.ticket,
+        signal,
+        onAbort,
       });
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
       try {
         write(encoded.frame);
       } catch {
@@ -138,6 +167,7 @@ export function createLspNavigationSession({
     if (closed) return;
     try {
       for (const message of decoder.push(chunk)) {
+        if (closed) return;
         if (Object.hasOwn(message, "method")) {
           // Never execute reverse requests or retain raw diagnostic data.
           if (
@@ -152,9 +182,7 @@ export function createLspNavigationSession({
         if (Object.hasOwn(message, "error")) {
           if (Object.hasOwn(message, "result"))
             throw Error("LSP_RESPONSE_UNVERIFIED");
-          pending.delete(message.id);
-          clearTimeout(entry.timer);
-          entry.reject(Error("LSP_SERVER_ERROR"));
+          take(message.id).reject(Error("LSP_SERVER_ERROR"));
           continue;
         }
         // Recheck both document version and every target URI after the reply.
@@ -177,9 +205,9 @@ export function createLspNavigationSession({
               result: raw,
               documentUri: scope.document.uri,
             });
-        pending.delete(message.id);
-        clearTimeout(entry.timer);
-        entry.resolve(result);
+        // Host authorization callbacks may synchronously cancel the session.
+        // Do not deliver any response after the request is no longer pending.
+        take(message.id)?.resolve(result);
       }
     } catch {
       close();
