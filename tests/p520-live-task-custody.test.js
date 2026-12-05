@@ -29,6 +29,14 @@ test("P520 live Task Scheduler inventory is strictly read-only", () => {
   assert.doesNotMatch(script, /\[switch\]\$Apply\b/);
 });
 
+test("P520 task custody requires the pinned Lenovo model before live inventory", () => {
+  assert.match(script, /function Test-P520Hardware/);
+  assert.match(script, /Get-CimInstance Win32_ComputerSystem -ErrorAction Stop/);
+  assert.match(script, /Test-P520Hardware \$pc/);
+  assert.match(script, /WRONG_HARDWARE/);
+  assert.match(script, /30BFS1JG13/);
+});
+
 test("P520 live task policy never confuses task observation with signing or repair eligibility", () => {
   assert.match(script, /DISABLED_OWNER_CANDIDATE_UNATTESTED/);
   assert.match(script, /RUNNING_OWNER_CANDIDATE_UNATTESTED/);
