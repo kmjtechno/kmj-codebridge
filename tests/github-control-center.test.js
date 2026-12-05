@@ -737,7 +737,10 @@ test("CI rejects ambiguous cancelled workflow supersession", async (t) => {
   ];
   const dispatch = bridge(t);
   for (const [label, newer, older, verdict] of variants) {
-    active = [{ ...good, ...newer }, { ...old, ...older }];
+    active = [
+      { ...good, ...newer },
+      { ...old, ...older },
+    ];
     const result = await dispatch("github_pull_request_ci", {
       repository,
       number: 37,
