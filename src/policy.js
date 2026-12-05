@@ -518,12 +518,33 @@ export class ProjectFiles {
       fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0),
     );
     try {
-      const st = fs.fstatSync(fd);
-      if (!st.isFile() || st.nlink !== 1) fail("NOT_REGULAR_FILE");
-      if (st.size > MAX_FILE_BYTES) fail("FILE_TOO_LARGE");
-      const buf = Buffer.alloc(Math.min(st.size + 1, MAX_FILE_BYTES + 1));
-      const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      if (n > MAX_FILE_BYTES) fail("FILE_TOO_LARGE");
+      const st = fs.fstatSync(fd, { bigint: true });
+      if (!st.isFile() || st.nlink !== 1n) fail("NOT_REGULAR_FILE");
+      if (st.size > BigInt(MAX_FILE_BYTES)) fail("FILE_TOO_LARGE");
+      const size = Number(st.size);
+      // Keep the small allocation, but read through EOF (or the sentinel
+      // byte). A short read alone does not establish EOF or stable content.
+      const buf = Buffer.alloc(size + 1);
+      let n = 0;
+      while (n < buf.length) {
+        const read = fs.readSync(fd, buf, n, buf.length - n, n);
+        if (read === 0) break;
+        n += read;
+      }
+      const after = fs.fstatSync(fd, { bigint: true });
+      if (n > MAX_FILE_BYTES || after.size > BigInt(MAX_FILE_BYTES))
+        fail("FILE_TOO_LARGE");
+      if (
+        n !== size ||
+        !after.isFile() ||
+        after.nlink !== 1n ||
+        after.dev !== st.dev ||
+        after.ino !== st.ino ||
+        after.size !== st.size ||
+        after.mtimeNs !== st.mtimeNs ||
+        after.ctimeNs !== st.ctimeNs
+      )
+        fail("CONTENT_CONFLICT");
       const bytes = buf.subarray(0, n);
       if (bytes.includes(0)) fail("BINARY_FILE");
       let content;

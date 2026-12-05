@@ -35,3 +35,12 @@ test("stream readers handle null or empty streams without TypeError", async () =
   assert.equal(await readTextLimited(null), "");
   assert.equal(await readTextLimited(undefined), "");
 });
+
+test("stream readers preserve synchronous iterable support", async () => {
+  assert.deepEqual(await readJsonLimited([Buffer.from('{"ok":true}')]), {
+    ok: true,
+  });
+  assert.equal(await readTextLimited([Buffer.from("ok")]), "ok");
+  await assert.rejects(readJsonLimited({}), /INVALID_JSON/);
+  assert.equal(await readTextLimited({}), "");
+});

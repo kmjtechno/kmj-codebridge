@@ -37,17 +37,59 @@ function secureDirectory(dir) {
     fail("AUDIT_DIR_INSECURE");
 }
 
-function secureLedgerFile(file) {
-  const stats = fs.lstatSync(file);
+function secureLedgerStats(stats) {
   if (
     !stats.isFile() ||
     stats.isSymbolicLink() ||
-    stats.nlink !== 1 ||
-    stats.size > MAX_LEDGER_BYTES ||
-    (process.platform !== "win32" && (stats.mode & 0o077) !== 0)
+    stats.nlink !== 1n ||
+    stats.size > BigInt(MAX_LEDGER_BYTES) ||
+    (process.platform !== "win32" && (stats.mode & 0o077n) !== 0n)
   )
     fail("AUDIT_LEDGER_INVALID");
   return stats;
+}
+
+function secureLedgerFile(file) {
+  return secureLedgerStats(fs.lstatSync(file, { bigint: true }));
+}
+
+function sameLedgerState(a, b) {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mode === b.mode &&
+    a.nlink === b.nlink &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  );
+}
+
+function verifyLedgerState(file, fd, expected) {
+  if (
+    !sameLedgerState(
+      expected,
+      secureLedgerStats(fs.fstatSync(fd, { bigint: true })),
+    ) ||
+    !sameLedgerState(expected, secureLedgerFile(file))
+  )
+    fail("AUDIT_LEDGER_INVALID");
+}
+
+function readLedgerSnapshot(file, fd) {
+  const observed = secureLedgerStats(fs.fstatSync(fd, { bigint: true }));
+  verifyLedgerState(file, fd, observed);
+  const size = Number(observed.size);
+  const buffer = Buffer.alloc(size + 1);
+  let read = 0;
+  while (read < buffer.length) {
+    const n = fs.readSync(fd, buffer, read, buffer.length - read, read);
+    if (n === 0) break;
+    read += n;
+  }
+  verifyLedgerState(file, fd, observed);
+  if (read !== size) fail("AUDIT_LEDGER_INVALID");
+  return { raw: buffer.subarray(0, read).toString("utf8"), observed };
 }
 
 function validEntry(entry, project, expectedSequence, previousHash) {
@@ -94,7 +136,6 @@ export class AuditLedger {
     this.dir = dir;
     this.now = now;
     this.id = id;
-    this.appendCache = new Map();
     secureDirectory(dir);
   }
 
@@ -106,17 +147,26 @@ export class AuditLedger {
 
   load(project) {
     const file = this.file(project);
-    if (!fs.existsSync(file))
-      return {
-        file,
-        count: 0,
-        headHash: ZERO_HASH,
-        tail: [],
-      };
+    try {
+      secureLedgerFile(file);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      return { file, count: 0, headHash: ZERO_HASH, tail: [] };
+    }
 
-    secureLedgerFile(file);
+    const noFollow =
+      process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0);
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | noFollow);
+    try {
+      const { observed, ...state } = this.#loadOpened(project, file, fd);
+      return state;
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
 
-    const raw = fs.readFileSync(file, "utf8");
+  #loadOpened(project, file, fd) {
+    const { raw, observed } = readLedgerSnapshot(file, fd);
     if (raw !== "" && !raw.endsWith("\n")) fail("AUDIT_LEDGER_INVALID");
     const lines = raw === "" ? [] : raw.split("\n").filter(Boolean);
     let previousHash = ZERO_HASH;
@@ -143,38 +193,14 @@ export class AuditLedger {
       count: sequence,
       headHash: previousHash,
       tail,
+      observed,
     };
   }
 
-  #stateForAppend(project) {
-    const file = this.file(project);
-    const cached = this.appendCache.get(project);
-    if (cached) {
-      try {
-        const st = fs.lstatSync(file, { bigint: true });
-        if (
-          st.isFile() &&
-          !st.isSymbolicLink() &&
-          st.nlink === 1n &&
-          st.size <= BigInt(MAX_LEDGER_BYTES) &&
-          (process.platform === "win32" || (st.mode & 0o077n) === 0n) &&
-          st.ino === cached.ino &&
-          st.size === cached.size &&
-          st.mtimeNs === cached.mtimeNs &&
-          st.ctimeNs === cached.ctimeNs
-        ) {
-          return { file, count: cached.count, headHash: cached.headHash };
-        }
-      } catch {
-        // Fall through to full load/verification.
-      }
-      this.appendCache.delete(project);
-    }
-    return this.load(project);
-  }
-
   append(project, event) {
-    const state = this.#stateForAppend(project);
+    const file = this.file(project);
+    // Resolve supplied callbacks and event metadata before opening the ledger.
+    // No metadata-only cache can establish the integrity of an audit chain.
     const error =
       event.error === null || event.error === undefined
         ? null
@@ -184,7 +210,7 @@ export class AuditLedger {
           : "INTERNAL_ERROR";
     const payload = {
       schema: 1,
-      sequence: state.count + 1,
+      sequence: 1,
       id: this.id(),
       timestamp: this.now(),
       device: event.device,
@@ -196,50 +222,61 @@ export class AuditLedger {
       outcome: event.outcome,
       correlationId: event.correlationId ?? null,
       error,
-      previousHash: state.headHash,
+      previousHash: ZERO_HASH,
     };
-    const entry = { ...payload, hash: digest(payload) };
-    if (!validEntry(entry, project, payload.sequence, state.headHash))
+    if (
+      !validEntry({ ...payload, hash: digest(payload) }, project, 1, ZERO_HASH)
+    )
       fail("INVALID_AUDIT_EVENT");
 
     let fd;
     try {
       const noFollow =
         process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0);
+      const flags = fs.constants.O_RDWR | fs.constants.O_APPEND | noFollow;
+      let exists = true;
+      try {
+        secureLedgerFile(file);
+      } catch (error) {
+        if (error?.code !== "ENOENT") throw error;
+        exists = false;
+      }
       fd = fs.openSync(
-        state.file,
-        fs.constants.O_WRONLY |
-          fs.constants.O_APPEND |
-          fs.constants.O_CREAT |
-          noFollow,
+        file,
+        exists ? flags : flags | fs.constants.O_CREAT | fs.constants.O_EXCL,
         0o600,
       );
-      const opened = fs.fstatSync(fd);
+
+      // Verify the entire chain on the actual open descriptor. The agent
+      // normally owns the single writer lock; this check also catches a
+      // changed preimage without reusing a previous append's metadata.
+      const state = this.#loadOpened(project, file, fd);
+      payload.sequence = state.count + 1;
+      payload.previousHash = state.headHash;
+      const entry = { ...payload, hash: digest(payload) };
+      const line = JSON.stringify(entry) + "\n";
       if (
-        !opened.isFile() ||
-        opened.nlink !== 1 ||
-        (process.platform !== "win32" && (opened.mode & 0o077) !== 0)
+        state.observed.size + BigInt(Buffer.byteLength(line)) >
+        BigInt(MAX_LEDGER_BYTES)
       )
         fail("AUDIT_LEDGER_INVALID");
-      fs.writeFileSync(fd, JSON.stringify(entry) + "\n");
+      verifyLedgerState(file, fd, state.observed);
+      fs.writeFileSync(fd, line);
       fs.fsyncSync(fd);
-      const after = fs.fstatSync(fd, { bigint: true });
-      this.appendCache.set(project, {
-        count: payload.sequence,
-        headHash: entry.hash,
-        ino: after.ino,
-        size: after.size,
-        mtimeNs: after.mtimeNs,
-        ctimeNs: after.ctimeNs,
-      });
+
+      // Never cache an unverified postimage. If an external writer raced
+      // the append, reject an ambiguous result; do not truncate or repair
+      // somebody else's bytes. This is not an interprocess locking scheme.
+      const after = this.#loadOpened(project, file, fd);
+      if (after.count !== entry.sequence || after.headHash !== entry.hash)
+        fail("AUDIT_LEDGER_INVALID");
+      return entry;
     } catch (error) {
-      this.appendCache.delete(project);
       if (error?.code === "AUDIT_LEDGER_INVALID") throw error;
       fail("AUDIT_WRITE_FAILED");
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
-    return entry;
   }
 
   status(project) {

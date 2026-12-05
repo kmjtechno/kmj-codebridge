@@ -1,7 +1,15 @@
 import { fail } from "./errors.js";
+
+function isIterable(stream) {
+  return (
+    stream != null &&
+    (typeof stream[Symbol.asyncIterator] === "function" ||
+      typeof stream[Symbol.iterator] === "function")
+  );
+}
+
 export async function readJsonLimited(stream, maxBytes = 2 * 1024 * 1024) {
-  if (!stream || typeof stream[Symbol.asyncIterator] !== "function")
-    fail("INVALID_JSON");
+  if (!isIterable(stream)) fail("INVALID_JSON");
   let size = 0;
   const chunks = [];
   for await (const raw of stream) {
@@ -18,7 +26,7 @@ export async function readJsonLimited(stream, maxBytes = 2 * 1024 * 1024) {
 }
 
 export async function readTextLimited(stream, maxBytes = 65536) {
-  if (!stream || typeof stream[Symbol.asyncIterator] !== "function") return "";
+  if (!isIterable(stream)) return "";
   let size = 0;
   const chunks = [];
   for await (const raw of stream) {

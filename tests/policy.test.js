@@ -172,3 +172,54 @@ test("large-file editor rejects ambiguous, binary, overlimit and protected chang
   assert.throws(() => files.inspectLarge("huge.txt"), /FILE_TOO_LARGE/);
   assert.throws(() => files.inspectLarge("../elsewhere"), /INVALID_PATH/);
 });
+
+test("read handles short reads without returning a partial content hash", (t) => {
+  const { files } = fixture(t);
+  const expected = files.read("hello.txt");
+  const original = fs.readSync;
+  t.mock.method(fs, "readSync", (fd, buffer, offset, length, position) =>
+    original(fd, buffer, offset, Math.min(length, 2), position),
+  );
+  assert.deepEqual(files.read("hello.txt"), expected);
+  assert.deepEqual(files.read("hello.txt", { includeHash: false }), {
+    ...expected,
+    sha256: null,
+  });
+});
+
+for (const [name, mutate, error] of [
+  [
+    "growth",
+    (file) => fs.appendFileSync(file, "changed"),
+    /CONTENT_CONFLICT/,
+  ],
+  ["shrink", (file) => fs.truncateSync(file, 2), /CONTENT_CONFLICT/],
+  [
+    "oversize growth",
+    (file) => fs.appendFileSync(file, "x".repeat(262145)),
+    /FILE_TOO_LARGE/,
+  ],
+]) {
+  test("read rejects concurrent " + name, (t) => {
+    const { root, files } = fixture(t);
+    const original = fs.readSync;
+    let changed = false;
+    t.mock.method(fs, "readSync", (...args) => {
+      if (!changed) {
+        changed = true;
+        mutate(path.join(root, "hello.txt"));
+      }
+      return original(...args);
+    });
+    assert.throws(() => files.read("hello.txt"), error);
+    assert.equal(changed, true);
+  });
+}
+
+test("read preserves empty and exact-limit file contracts", (t) => {
+  const { root, files } = fixture(t);
+  fs.writeFileSync(path.join(root, "empty.txt"), "");
+  fs.writeFileSync(path.join(root, "limit.txt"), "x".repeat(262144));
+  assert.equal(files.read("empty.txt").bytes, 0);
+  assert.equal(files.read("limit.txt").bytes, 262144);
+});
