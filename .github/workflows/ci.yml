@@ -63,6 +63,421 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - id: source_check
         run: npm run check
+      # Review-only portable native JSONL validation must pass on Linux too.
+      # Build ONLY the standalone test target; never register a Windows
+      # service, invoke signer material, write protected state or run SCM.
+      - name: Compile and CTest portable native P520 maintenance ledger
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/kmj-p520-native-intent-review"
+          cmake -S scripts/windows/native-supervisor-v2 -B "$build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wpedantic -Werror"
+          cmake --build "$build" \
+            --target kmj_native_maintenance_intent_review_test --parallel 2
+          ctest --test-dir "$build" --output-on-failure --timeout 25 \
+            -R native_maintenance_intent_read_only_negatives
+      # D3 lifecycle tests are Python and are not exercised by npm test.
+      # Keep the root-only repair script strictly unexecuted in CI; run its
+      # injected-runner negative tests without sudo or service mutations.
+      - name: Verify D3 guarded lifecycle negative tests (no root mutation)
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -B -m unittest discover -s tests -p 'test_guarded_d3_reset_failed_20261101.py' -v
+      - name: Verify bounded owner policy renewal (no host mutation)
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -B -m unittest discover -s tests -p 'test_elite_owner_cap100.py' -v
+      # Native C++ was previously absent from CI: green Node jobs did not
+      # establish that the Windows 10 V2 binaries even compile. Build and
+      # run only isolated unit tests; never register/start an SCM service.
+      - name: Compile and CTest native Windows Supervisor V2
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # windows-latest now may carry VS 2026 rather than VS 2022.
+          # CMake selects the installed Visual Studio generator, retaining x64.
+          cmake --version
+          $build = Join-Path $env:RUNNER_TEMP 'kmj-native-supervisor-v2'
+          cmake -S scripts/windows/native-supervisor-v2 -B $build -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CMAKE_CONFIGURE_FAILED' }
+          cmake --build $build --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CMAKE_BUILD_FAILED' }
+          ctest --test-dir $build -C Release --output-on-failure --timeout 25
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CTEST_FAILED' }
+          Write-Output 'NATIVE_WINDOWS_V2_BUILD_CTEST=PASS'
+          # Process/PID custody is a second standalone native CMake project.
+          # Its negative tests must not disappear from the Windows gate.
+          $custody = Join-Path $env:RUNNER_TEMP 'kmj-native-process-custody'
+          cmake -S scripts/windows/native-supervisor-v2/process-custody -B $custody -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_CUSTODY_CMAKE_CONFIGURE_FAILED' }
+          cmake --build $custody --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_CUSTODY_CMAKE_BUILD_FAILED' }
+          ctest --test-dir $custody -C Release --output-on-failure --timeout 25
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_CUSTODY_CTEST_FAILED' }
+          Write-Output 'NATIVE_WINDOWS_PROCESS_CUSTODY_CTEST=PASS'
+      # Artifact is explicitly UNSIGNED and never a stable/latest input.
+      # PR checkouts may contain an ephemeral GitHub merge commit rather
+      # than PR head; record BOTH, with no misleading source attestation.
+      - name: Package native V2 unsigned CI review binaries
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          CI_CHECKOUT_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CI_EVENT: ${{ github.event_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:CI_CHECKOUT_SHA) {
+            throw 'NATIVE_V2_CI_CHECKOUT_SHA_UNVERIFIED'
+          }
+          $source = Join-Path $env:RUNNER_TEMP 'kmj-native-supervisor-v2/Release'
+          $target = Join-Path $env:RUNNER_TEMP 'kmj-native-v2-unsigned-review'
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          $inventory = @()
+          foreach ($name in @('kmj-supervisor-v2.exe', 'kmj-supervisorctl.exe')) {
+            $binary = Join-Path $source $name
+            if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
+              throw 'NATIVE_V2_CI_REVIEW_BINARY_MISSING'
+            }
+            $file = Get-Item -LiteralPath $binary
+            if ($file.Length -le 0 -or $file.Length -gt 1048576) {
+              throw 'NATIVE_V2_CI_REVIEW_BINARY_SIZE_INVALID'
+            }
+            $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+            Copy-Item -LiteralPath $binary -Destination (Join-Path $target $name)
+            $copied = (Get-FileHash -LiteralPath (Join-Path $target $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($copied -ne $hash) { throw 'NATIVE_V2_CI_REVIEW_COPY_MISMATCH' }
+            $inventory += [ordered]@{ name = $name; bytes = $file.Length; sha256 = $hash }
+          }
+          $origin = 'PUSH_SOURCE_TEST_ONLY'
+          if ($env:CI_EVENT -eq 'pull_request') {
+            $origin = 'PR_MERGE_TEST_ONLY'
+            if ($env:PR_HEAD_SHA -notmatch '^[a-f0-9]{40}$') {
+              throw 'NATIVE_V2_PR_HEAD_MISSING'
+            }
+          }
+          $receipt = [ordered]@{
+            schema = 'kmj-native-v2-ci-review-v1'
+            sourceType = $origin
+            checkoutSha = $actual
+            pullRequestHeadSha = $env:PR_HEAD_SHA
+            platform = 'win32-x64'
+            signed = $false
+            ownerApproved = $false
+            eligibleForSigning = $false
+            installationAuthorized = $false
+            activationVerified = $false
+            components = $inventory
+          }
+          $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $target 'UNSIGNED-CI-REVIEW.json') -Encoding utf8
+          Write-Output 'NATIVE_V2_UNSIGNED_REVIEW_ARTIFACT=PASS'
+      - name: Upload unsigned native V2 review binaries
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kmj-native-v2-UNSIGNED-review-only
+          path: ${{ runner.temp }}/kmj-native-v2-unsigned-review/
+          if-no-files-found: error
+          retention-days: 14
+      # The Node/Prettier suites cannot parse Windows PowerShell source. The
+      # reviewed P520 ZIP must pass the actual Windows PowerShell 5.1 parser
+      # before its installer is ever described as verified.
+      - name: Parse complete P520 ZIP on Windows PowerShell 5.1
+        if: matrix.os == 'windows-latest'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'kmj-p520-parser.zip'
+          $unpacked = Join-Path $env:RUNNER_TEMP 'kmj-p520-parser'
+          node scripts/package-p520-ide.js --out $archive
+          if ($LASTEXITCODE -ne 0) { throw 'P520_PACKAGE_BUILD_FAILED' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $unpacked -ErrorAction Stop
+          $script = Join-Path $unpacked 'BOOTSTRAP-HOMEOFFICE-IDE-RUNTIME.ps1'
+          $tokens = $null
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            $script, [ref]$tokens, [ref]$parseErrors
+          )
+          if (@($parseErrors).Count -ne 0) {
+            foreach ($parseError in $parseErrors) {
+              Write-Output ('P520_PARSE_ERROR=' + $parseError.ErrorId)
+            }
+            throw 'P520_POWERSHELL_PARSER_FAILED'
+          }
+          # A negative control proves the parser gate actually catches this
+          # specific regression (an unterminated regex string).
+          $badTokens = $null
+          $badErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseInput(
+            "Where-Object { `$_.Name -match '^node(?:[-._].+)?", [ref]$badTokens, [ref]$badErrors
+          )
+          if (@($badErrors).Count -eq 0) {
+            throw 'P520_PARSER_NEGATIVE_CONTROL_FAILED'
+          }
+          Write-Output 'P520_POWERSHELL5_PARSER=PASS'
+      - name: Parse P520 signed Owner activation and key-import scripts with Windows PowerShell 5.1
+        if: matrix.os == 'windows-latest'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($relative in @(
+            'scripts/windows/ENABLE-P520-OWNER-SIGNED-ENTITLEMENT.ps1',
+            'scripts/windows/IMPORT-P520-OWNER-LICENSE-PUBLIC-KEYS.ps1'
+          )) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $relative), [ref]$tokens, [ref]$parseErrors
+            )
+            if (@($parseErrors).Count -ne 0) {
+              foreach ($parseError in $parseErrors) {
+                Write-Output ('OWNER_SCRIPT_PARSE_ERROR=' + $parseError.ErrorId)
+              }
+              throw 'OWNER_SCRIPT_POWERSHELL5_PARSER_FAILED'
+            }
+          }
+          Write-Output 'P520_OWNER_SCRIPTS_POWERSHELL5_PARSER=PASS'
+      # Formats every path `npm run check` covers, so a failed check shows the
+      # exact diff for whichever file broke it rather than three fixed files.
+      - name: Print exact formatting diff on failed source checks
+        if: failure() && steps.source_check.outcome == 'failure'
+        run: |
+          npm run format
+          git --no-pager diff
+      # Both reporters consume one test run: keep normal logs and emit bounded
+      # REST-readable failure annotations without repeating the whole suite.
+      # The original failing exit status remains the required job gate.
+      - id: node_tests
+        run: >-
+          node --test --test-concurrency=2
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
+          tests/*.test.js
+      - run: npm run package:runtime
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: codebridge-runtime-${{ matrix.os }}
+          path: dist/runtime/
+          if-no-files-found: error
+          retention-days: 14
+      # A separate main-only handoff, AFTER every Windows verification step.
+      # Review artifacts remain explicitly non-signable. An Elite operator
+      # must independently verify the run, protected main and exact bytes.
+      - name: Prepare exact-main unsigned native release candidate
+        if: matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA -or
+              $actual -cnotmatch '\A[a-f0-9]{40}\z') {
+            throw 'NATIVE_MAIN_CANDIDATE_SOURCE_UNVERIFIED'
+          }
+          $source = Join-Path $env:RUNNER_TEMP 'kmj-native-v2-unsigned-review'
+          $review = Get-Content -LiteralPath (Join-Path $source 'UNSIGNED-CI-REVIEW.json') -Raw | ConvertFrom-Json
+          if ($review.schema -cne 'kmj-native-v2-ci-review-v1' -or
+              $review.sourceType -cne 'PUSH_SOURCE_TEST_ONLY' -or
+              $review.checkoutSha -cne $actual -or
+              $review.pullRequestHeadSha -or
+              $review.platform -cne 'win32-x64' -or
+              $review.signed -ne $false -or
+              $review.eligibleForSigning -ne $false -or
+              @($review.components).Count -ne 2) {
+            throw 'NATIVE_MAIN_CANDIDATE_REVIEW_MISMATCH'
+          }
+          $target = Join-Path $env:RUNNER_TEMP 'kmj-native-v2-main-candidate'
+          if (Test-Path -LiteralPath $target) { throw 'NATIVE_MAIN_CANDIDATE_EXISTS' }
+          New-Item -ItemType Directory -Path $target | Out-Null
+          $inventory = @()
+          foreach ($name in @('kmj-supervisor-v2.exe', 'kmj-supervisorctl.exe')) {
+            $entry = @($review.components | Where-Object { $_.name -ceq $name })
+            if ($entry.Count -ne 1 -or $entry[0].sha256 -cnotmatch '\A[a-f0-9]{64}\z') {
+              throw 'NATIVE_MAIN_CANDIDATE_INVENTORY_MISMATCH'
+            }
+            $file = Get-Item -LiteralPath (Join-Path $source $name)
+            if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $file.Length -lt 1 -or $file.Length -gt 1048576 -or
+                $file.Length -ne $entry[0].bytes) {
+              throw 'NATIVE_MAIN_CANDIDATE_FILE_MISMATCH'
+            }
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -cne $entry[0].sha256) { throw 'NATIVE_MAIN_CANDIDATE_HASH_MISMATCH' }
+            $destination = Join-Path $target $name
+            Copy-Item -LiteralPath $file.FullName -Destination $destination
+            if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash) {
+              throw 'NATIVE_MAIN_CANDIDATE_COPY_MISMATCH'
+            }
+            $inventory += [ordered]@{ name = $name; bytes = $file.Length; sha256 = $hash }
+          }
+          if ($inventory[0].sha256 -ceq $inventory[1].sha256) {
+            throw 'NATIVE_MAIN_CANDIDATE_ROLE_COLLISION'
+          }
+          $receipt = [ordered]@{
+            schema = 'kmj-native-v2-main-candidate-v1'
+            repository = 'kmjtechno/kmj-codebridge'
+            sourceRef = 'refs/heads/main'
+            checkoutSha = $actual
+            runId = $env:CI_RUN_ID
+            runAttempt = $env:CI_RUN_ATTEMPT
+            platform = 'win32-x64'
+            signed = $false
+            ownerApproved = $false
+            eligibleForSigning = $false
+            installationAuthorized = $false
+            activationVerified = $false
+            components = $inventory
+          }
+          $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $target 'NATIVE-MAIN-CANDIDATE.json') -Encoding utf8
+          Write-Output 'NATIVE_MAIN_CANDIDATE=UNSIGNED_AWAITING_ELITE_ADMISSION'
+      - name: Upload exact-main unsigned native candidate
+        if: matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kmj-native-v2-main-candidate-${{ github.sha }}
+          path: ${{ runner.temp }}/kmj-native-v2-main-candidate/
+          if-no-files-found: error
+          retention-days: 14
+  # CLIENTS: one MCP contract for every AI client, plus per-client packaging.
+  # Deterministic protocol tests; no paid AI API calls.
+  clients:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Vendor-neutral MCP interoperability contract
+        run: npm run test:interop
+      # Official Claude Code plugin validator; runs offline with no login.
+      - name: Install pinned Claude Code CLI for plugin validation
+        run: npm install -g @anthropic-ai/claude-code@2.1.285
+      - name: OpenAI and Claude Code package contracts
+        env:
+          CODEBRIDGE_REQUIRE_CLAUDE_CLI: "1"
+        run: npm run test:clients
+  # DISTRIBUTION: build every client package and scan for credentials.
+  distribution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # codebridge.example.invalid is an RFC 6761 reserved name used only to
+      # exercise packaging; it is not a deployed endpoint.
+      - name: Build OpenAI and Claude Code packages
+        run: |
+          node scripts/package-plugin.js https://codebridge.example.invalid/mcp --out "$RUNNER_TEMP/pkg/openai"
+          node scripts/package-claude.js https://codebridge.example.invalid/mcp --out "$RUNNER_TEMP/pkg/claude-oauth"
+          node scripts/package-claude.js https://codebridge.example.invalid/mcp --auth bearer-env --out "$RUNNER_TEMP/pkg/claude-env"
+          # Separate customer-facing package: no tokens, real production OAuth endpoint.
+          node scripts/package-claude.js https://kmjtechno.com/mcp --out "$RUNNER_TEMP/pkg/claude-production"
+      - name: Build isolated OpenAI public-directory candidate (not published)
+        run: node scripts/package-openai-directory.mjs --out "$RUNNER_TEMP/pkg/openai-directory"
+      # Owner-operated P520 can download one complete ZIP and double-click
+      # its locked-hash launcher. The package never auto-pairs a device.
+      - name: Build complete P520 Home Office one-click installer
+        run: node scripts/package-p520-ide.js --out "$RUNNER_TEMP/pkg/KMJ-P520-HomeOffice-OneClick.zip"
+      - name: Credential scan of repository and packages
+        run: npm run scan:secrets -- "$RUNNER_TEMP/pkg"
+      - name: Build release-candidate evidence
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-candidate"
+          npm run package:runtime -- "$RUNNER_TEMP/release-candidate/runtime"
+          node scripts/release-candidate-metadata.js "$RUNNER_TEMP/release-candidate/runtime/manifest.json" "$RUNNER_TEMP/release-candidate/metadata"
+          npm sbom --sbom-format cyclonedx > "$RUNNER_TEMP/release-candidate/sbom.cdx.json"
+          cp -R "$RUNNER_TEMP/pkg" "$RUNNER_TEMP/release-candidate/clients"
+          npm run scan:secrets -- "$RUNNER_TEMP/release-candidate"
+      # A pull_request checkout normally points at refs/pull/N/merge, which
+      # is NOT the PR head SHA or the eventual main commit. PR test archives
+      # must never be advertised as owner-signable stable candidates.
+      - name: Verify exact main SHA before release-candidate publication
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse --verify HEAD)" = "$EXPECTED_SHA"
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import path from "node:path";
+            const dir = process.env.RUNNER_TEMP + "/release-candidate";
+            const runtime = JSON.parse(fs.readFileSync(path.join(dir, "runtime/manifest.json"), "utf8"));
+            const request = JSON.parse(fs.readFileSync(path.join(dir, "metadata/signing-request.json"), "utf8"));
+            if (
+              runtime.revision !== process.env.EXPECTED_SHA ||
+              request.revision !== process.env.EXPECTED_SHA ||
+              runtime.signed !== false ||
+              request.state !== "owner_signing_required"
+            ) throw Error("RELEASE_CANDIDATE_SOURCE_MISMATCH");
+          '
+          echo 'RELEASE_CANDIDATE_MAIN_SOURCE_PIN=PASS'
+      - name: Attest release-candidate provenance
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest@v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release-candidate/**/*
+      - name: Attest runtime SBOM
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest@v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release-candidate/runtime/*.tar.gz
+          sbom-path: ${{ runner.temp }}/release-candidate/sbom.cdx.json
+      - name: Upload complete P520 Home Office one-click installer
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: KMJ-P520-HomeOffice-OneClick
+          path: ${{ runner.temp }}/pkg/KMJ-P520-HomeOffice-OneClick.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload OpenAI public-directory review ZIP
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kmj-codebridge-openai-directory-candidate
+          path: ${{ runner.temp }}/pkg/openai-directory/kmj-codebridge-openai-directory.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload canonical Claude OAuth marketplace
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: kmj-codebridge-claude-oauth-marketplace
+          path: ${{ runner.temp }}/pkg/claude-production/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+      - name: Upload release-candidate evidence
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: codebridge-release-candidate
+          path: ${{ runner.temp }}/release-candidate/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+
       # D3 lifecycle tests are Python and are not exercised by npm test.
       # Keep the root-only repair script strictly unexecuted in CI; run its
       # injected-runner negative tests without sudo or service mutations.
