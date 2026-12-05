@@ -129,6 +129,17 @@ if(WIN32)
   target_link_libraries(kmj_native_journal_file_custody_test PRIVATE kmj_supervisor_core)
   add_test(NAME native_journal_file_acl_negatives COMMAND kmj_native_journal_file_custody_test)
   set_tests_properties(native_journal_file_acl_negatives PROPERTIES TIMEOUT 20)
+  # Separate disposable held-handle maintenance-intent append storage test.
+  # This source is NOT linked to production SCM, RPC, owner CLI or signer.
+  add_executable(kmj_native_maintenance_intent_append_test
+    native_maintenance_intent_review.cpp
+    native_maintenance_intent_append.cpp
+    native_maintenance_intent_append_test.cpp)
+  target_compile_definitions(kmj_native_maintenance_intent_append_test PRIVATE
+    _WIN32_WINNT=0x0A00)
+  add_test(NAME native_maintenance_intent_append_disposable
+    COMMAND kmj_native_maintenance_intent_append_test)
+  set_tests_properties(native_maintenance_intent_append_disposable PROPERTIES TIMEOUT 20)
   add_executable(kmj_native_journal_append_test native_journal_append_test.cpp)
   target_compile_definitions(kmj_native_journal_append_test PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj_native_journal_append_test PRIVATE kmj_supervisor_core)
