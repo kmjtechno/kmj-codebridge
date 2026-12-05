@@ -26,6 +26,7 @@ import {
 } from "./autopilot-coding-worker.js";
 import { createVerifiedFreeCloudCodingModel } from "./cloud-coding-model.js";
 import { createNativeModelFabricWorkerModel } from "./native-modelfabric-worker-model.js";
+import { modelFabricOnlyCodingProjects } from "./native-modelfabric-runtime-policy.js";
 import { createConfiguredFreeLlmApiClient } from "./freellmapi-runtime.js";
 import { createLocalModelClient } from "./local-model.js";
 import { AuditLedger } from "./audit.js";
@@ -328,7 +329,9 @@ export async function startAgent(
   const localDraftWorker = startLocalAutopilotDraftWorker({
     activity,
     canStart: () => activity.canStart(),
-    projects: c.projects,
+    // Owner requires ModelFabric exclusively; legacy local draft execution is
+    // deliberately not enrolled in this signed agent runtime.
+    projects: [],
     journal: autopilot,
     licenseProvider,
     localModel,
@@ -338,52 +341,43 @@ export async function startAgent(
   const codingWorker = startLocalFirstCodingWorker({
     activity,
     canStart: () => activity.canStart(),
-    projects: c.projects,
+    // Never enroll local/FreeLLMAPI worker configs in the actual agent.
+    projects: modelFabricOnlyCodingProjects(c.projects),
     journal: autopilot,
     runner,
     licenseProvider,
     localModel,
     cloudModel: (project) => {
       const approvedConfig = project.autopilotCodingWorker;
-      if (
-        approvedConfig?.inferenceRoute === "native-verified-free-cloud-only"
-      ) {
-        const tokenEnv = approvedConfig.nativeTokenEnv;
-        const token = process.env[tokenEnv];
-        const cached = nativeCodingModels.get(project);
-        if (cached?.config === approvedConfig && cached.token === token)
-          return cached.model;
-        const model = createNativeModelFabricWorkerModel({
-          token,
-          authorized: () =>
-            project.writable === true &&
-            project.autopilotCodingWorker === approvedConfig &&
-            approvedConfig.inferenceRoute ===
-              "native-verified-free-cloud-only" &&
-            approvedConfig.nativeTokenEnv === tokenEnv &&
-            process.env[tokenEnv] === token &&
-            codingRouteApproved(approvedConfig),
-        });
-        nativeCodingModels.set(project, {
-          config: approvedConfig,
-          token,
-          model,
-        });
-        return model;
+      if (!modelFabricOnlyCodingProjects([project]).length) {
+        return {
+          status: async () => ({ available: false, activeRequest: false, models: [] }),
+          generate: async () => {
+            throw new Error("MODELFABRIC_ONLY_CODING_POLICY_REQUIRED");
+          },
+        };
       }
-      return createVerifiedFreeCloudCodingModel({
-        // Use the SAME owner-controlled zero-cost verifier wiring as the
-        // read-only FreeLLMAPI tools. The plain client rejects all routes
-        // even when independently attested device proofs are installed.
-        // This remains fail-closed if the device's owner-controlled key,
-        // pinned route manifest, snapshot or verified free quota is absent.
-        createClient: createConfiguredFreeLlmApiClient,
+      const tokenEnv = approvedConfig.nativeTokenEnv;
+      const token = process.env[tokenEnv];
+      const cached = nativeCodingModels.get(project);
+      if (cached?.config === approvedConfig && cached.token === token)
+        return cached.model;
+      const model = createNativeModelFabricWorkerModel({
+        token,
         authorized: () =>
           project.writable === true &&
           project.autopilotCodingWorker === approvedConfig &&
-          approvedConfig?.inferenceRoute === "verified-free-cloud-only" &&
+          approvedConfig.inferenceRoute === "native-verified-free-cloud-only" &&
+          approvedConfig.nativeTokenEnv === tokenEnv &&
+          process.env[tokenEnv] === token &&
           codingRouteApproved(approvedConfig),
       });
+      nativeCodingModels.set(project, {
+        config: approvedConfig,
+        token,
+        model,
+      });
+      return model;
     },
     lanes: new WorktreeLanes(state, laneBase),
   });
