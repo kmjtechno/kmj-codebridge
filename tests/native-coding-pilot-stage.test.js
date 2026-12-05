@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { stageDisabledNativePilot } from "../src/native-coding-pilot-stage.js";
+import {
+  stageAdmittedNativePilot,
+  stageDisabledNativePilot,
+} from "../src/native-coding-pilot-stage.js";
+import { planNativeCodingPilot } from "../src/native-coding-pilot-plan.js";
 
 const head = "a".repeat(40);
 const scope = { head, ownerApprovedHead: head };
@@ -99,4 +103,135 @@ test("invalid candidate config fails closed without returning private details", 
   assert.deepEqual(stageDisabledNativePilot(other, scope), {
     status: "CONFIG_SCHEMA_VALIDATION_FAILED",
   });
+});
+
+const nativeToken = "kmjmf_" + "a".repeat(48);
+const nativeNow = () => 100_000;
+function admittedFixture() {
+  const config = fixture();
+  config.id = "kmj-codebridge-elite";
+  const plan = planNativeCodingPilot(scope);
+  return {
+    config,
+    approval: {
+      ...scope,
+      ownerApprovedDevice: config.id,
+      ownerApprovedProject: plan.project,
+      privateSourceTransferApproved: true,
+      ownerApprovedSourceScope: plan.sourceScope,
+      ownerApprovedGate: { ...plan.gate, autopilotCodingSafe: true },
+    },
+  };
+}
+
+function admissionResponse(options) {
+  return {
+    object: "list",
+    modelfabric: {
+      scope: "private-source-coding",
+      policy: "strict-free-cloud",
+      native_admission: {
+        source: "kmj_native_provider_admission",
+        request_digest: options.headers["X-ModelFabric-Request-Digest"],
+        ticket: "t".repeat(64),
+        requests_remaining: 1,
+        issued_at_ms: nativeNow(),
+        expires_at_ms: nativeNow() + 20_000,
+      },
+    },
+  };
+}
+
+test("admitted staging prepares only the fixed native pilot after real GET admission", async () => {
+  const { config, approval } = admittedFixture();
+  const before = structuredClone(config);
+  let calls = 0;
+  const result = await stageAdmittedNativePilot(config, approval, {
+    token: nativeToken,
+    now: nativeNow,
+    request: async (url, options) => {
+      calls++;
+      assert.equal(url, "https://kmjtechno.com/api/modelfabric/v1/models");
+      assert.equal(options.method, "GET");
+      assert.equal(options.body, undefined);
+      assert.equal(options.redirect, "error");
+      return Response.json(admissionResponse(options));
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.status, "ADMITTED_CANDIDATE_ONLY");
+  assert.equal(result.expectedHead, head);
+  assert.deepEqual(config, before);
+  const target = result.candidate.projects[0];
+  assert.equal(target.autopilotCodingWorker.enabled, true);
+  assert.equal(target.autopilotCodingWorker.nativeModelFabricApproved, true);
+  assert.equal(target.autopilotCodingWorker.cloudSourceTransferApproved, true);
+  assert.equal(target.autopilotCodingWorker.cloudProxyApproved, false);
+  assert.equal(target.autopilotCodingWorker.localProcessingApproved, false);
+  assert.deepEqual(target.autopilotCodingWorker.recipes.pilot.paths, [
+    "src/skill-packs.js",
+  ]);
+  assert.equal(target.gates.native_pilot_check.autopilotCodingSafe, true);
+  assert.equal(
+    target.autopilotCodingWorker.recipes.pilot.approvedSourceHead,
+    head,
+  );
+  assert.deepEqual(target.gates.existing, before.projects[0].gates.existing);
+  assert.deepEqual(result.candidate.projects[1], before.projects[1]);
+  assert.equal(result.candidate.token, before.token);
+  assert.ok(!JSON.stringify(result).includes(nativeToken));
+});
+
+test("missing consent, wrong device, widened scope and missing token fail before network", async () => {
+  for (const change of [
+    ({ approval }) => (approval.privateSourceTransferApproved = false),
+    ({ config }) => (config.id = "another-device"),
+    ({ approval }) => approval.ownerApprovedSourceScope.push("src/tools.js"),
+    ({ approval }) => (approval.ownerApprovedGate.command = "other"),
+    ({ approval }) => (approval.ownerApprovedGate.autopilotCodingSafe = false),
+  ]) {
+    const input = admittedFixture();
+    change(input);
+    assert.deepEqual(
+      await stageAdmittedNativePilot(input.config, input.approval, {
+        token: nativeToken,
+        request: () => assert.fail("unexpected request"),
+      }),
+      { status: "EXACT_NATIVE_PILOT_APPROVAL_REQUIRED" },
+    );
+  }
+  const { config, approval } = admittedFixture();
+  assert.deepEqual(await stageAdmittedNativePilot(config, approval), {
+    status: "SCOPED_TOKEN_NOT_CONFIGURED",
+  });
+});
+
+test("planning-only, zero quota, expired admission and changed preimages return no candidate", async () => {
+  for (const modify of [
+    (body) => delete body.modelfabric.native_admission,
+    (body) => (body.modelfabric.native_admission.requests_remaining = 0),
+    (body) => (body.modelfabric.native_admission.expires_at_ms = nativeNow()),
+  ]) {
+    const { config, approval } = admittedFixture();
+    const result = await stageAdmittedNativePilot(config, approval, {
+      token: nativeToken,
+      now: nativeNow,
+      request: async (_, options) => {
+        const body = admissionResponse(options);
+        modify(body);
+        return Response.json(body);
+      },
+    });
+    assert.deepEqual(result, { status: "FREE_ADMISSION_NOT_VERIFIED" });
+  }
+  const { config, approval } = admittedFixture();
+  const result = await stageAdmittedNativePilot(config, approval, {
+    token: nativeToken,
+    now: nativeNow,
+    request: async (_, options) => {
+      approval.privateSourceTransferApproved = false;
+      return Response.json(admissionResponse(options));
+    },
+  });
+  assert.deepEqual(result, { status: "NATIVE_PILOT_PREIMAGE_CHANGED" });
 });
