@@ -63,6 +63,7 @@ import { runtimeRevision } from "./runtime-revision.js";
 import { buildContextResume, unchangedResume } from "./context-resume.js";
 import { buildDevelopmentFlow } from "./development-flow.js";
 import { createGatewayReleaseDrain } from "./gateway-release-drain.js";
+import { createResultAcknowledgements } from "./result-acknowledgements.js";
 const GIT_SHA = /^[0-9a-f]{7,40}$/;
 // The critical workflow and lease tools reject extra top-level arguments
 // at runtime, exactly as both public MCP catalogs advertise.
@@ -405,6 +406,7 @@ export async function startGateway(
     agentHealth = new Map(),
     nativeResumeAgents = new Map(),
     rate = new Map();
+  const resultAcknowledgements = createResultAcknowledgements();
   const releaseDrain = releaseDrainFactory({
     revision: deployedCommit(),
     pendingRequests: () => pending.size,
@@ -617,6 +619,7 @@ export async function startGateway(
         !job.delivered
       ) {
         job.delivered = true;
+        job.credentialHash = agent.tokenHash;
         return {
           id: job.id,
           tool: job.tool,
@@ -647,6 +650,12 @@ export async function startGateway(
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
         () => {
+          const job = pending.get(id);
+          if (job)
+            resultAcknowledgements.remember(
+              job,
+              "CALLER_TIMEOUT_RESULT_DISCARDED",
+            );
           pending.delete(id);
           reject(Object.assign(new Error(), { code: "DEVICE_TIMEOUT" }));
         },
@@ -658,6 +667,7 @@ export async function startGateway(
         tenant: a.tenant,
         metering,
         tool: name,
+        access: definitions[name].access,
         args,
         permissions: allowedPermissions(user, a).filter(
           (permission) =>
@@ -1378,7 +1388,21 @@ export async function startGateway(
         }
         if (req.url === "/agent/result") {
           const p = pending.get(data?.id);
-          if (!p || p.agent !== a.id || p.tenant !== a.tenant || !p.delivered) {
+          const previous = p ? null : resultAcknowledgements.find(data?.id, a);
+          const previousAuthorized =
+            previous &&
+            (!a.dynamic || a.projects?.includes(previous.project)) &&
+            agentProjectPermissions(a, previous.project).includes(
+              previous.access,
+            );
+          if (
+            p
+              ? p.agent !== a.id ||
+                p.tenant !== a.tenant ||
+                p.credentialHash !== a.tokenHash ||
+                !p.delivered
+              : !previousAuthorized
+          ) {
             json(res, 404, { error: "REQUEST_NOT_FOUND" });
             return;
           }
@@ -1388,6 +1412,22 @@ export async function startGateway(
             !Array.isArray(data.result.content)
           ) {
             json(res, 400, { error: "INVALID_RESULT" });
+            return;
+          }
+          if (previous) {
+            const disposition = resultAcknowledgements.acknowledge(
+              previous,
+              data.result,
+            );
+            if (disposition === null) {
+              json(res, 409, { error: "RESULT_ACK_CONFLICT" });
+              return;
+            }
+            lastSeen.set(a.id, Date.now());
+            // This only acknowledges transport. An expired caller still
+            // receives DEVICE_TIMEOUT; no result or successful execution
+            // is inferred from an acknowledgement of discarded bytes.
+            json(res, 200, { ok: true, disposition });
             return;
           }
           if (p.settling) {
@@ -1407,6 +1447,11 @@ export async function startGateway(
             }
           }
           lastSeen.set(a.id, Date.now());
+          resultAcknowledgements.remember(
+            p,
+            "RESULT_ALREADY_ACCEPTED",
+            data.result,
+          );
           p.resolve(data.result);
           json(res, 200, { ok: true });
           return;

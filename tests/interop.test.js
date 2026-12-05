@@ -68,7 +68,7 @@ async function bridge(t, extra = {}) {
     ...(extra.oauth ? { oauth: extra.oauth } : {}),
   });
   let delayedAgentResults = 0;
-  if (extra.delayFirstAgentResultMs) {
+  if (extra.delayFirstAgentResultMs || extra.resultTransport) {
     const fetchNormally = globalThis.fetch;
     const resultUrl = new URL("/agent/result", gw.url).href;
     t.mock.method(globalThis, "fetch", async (input, init) => {
@@ -76,7 +76,11 @@ async function bridge(t, extra = {}) {
         typeof input === "string" || input instanceof URL
           ? String(input)
           : input.url;
-      if (requestUrl === resultUrl && delayedAgentResults === 0) {
+      if (
+        requestUrl === resultUrl &&
+        extra.delayFirstAgentResultMs &&
+        delayedAgentResults === 0
+      ) {
         delayedAgentResults++;
         // Delay only transport delivery after the real agent has executed
         // its first tool. No queue/journal/lease result is fabricated here.
@@ -84,6 +88,8 @@ async function bridge(t, extra = {}) {
           setTimeout(resolve, extra.delayFirstAgentResultMs),
         );
       }
+      if (requestUrl === resultUrl && extra.resultTransport)
+        return extra.resultTransport(() => fetchNormally(input, init), init);
       return fetchNormally(input, init);
     });
   }
@@ -743,4 +749,86 @@ test("OAuth discovery and scopes work for standards-based remote clients", async
       .device,
     "d1",
   );
+});
+
+test("a timed-out durable job has an explicit late-result transport acknowledgement and is not rerun", { timeout: 30000 }, async (t) => {
+  const release = Promise.withResolvers();
+  const acknowledged = Promise.withResolvers();
+  let original;
+  const { connect } = await bridge(t, {
+    deviceTimeoutMs: 3000,
+    resultTransport: async (send, init) => {
+      if (original) return send();
+      original = JSON.parse(init.body);
+      await release.promise;
+      const response = await send();
+      acknowledged.resolve(await response.clone().json());
+      return response;
+    },
+  });
+  const client = await connect(fullToken);
+  const args = { ...scoped, gate: "unit", requestKey: "late-result-contract" };
+  try {
+    const timedOut = await client.callTool({
+      name: "run_quality_gate",
+      arguments: args,
+    });
+    assert.equal(timedOut.isError, true);
+    assert.equal(body(timedOut).error, "DEVICE_TIMEOUT");
+    assert.ok(original, "the real job must have been admitted before expiry");
+  } finally {
+    release.resolve();
+  }
+  assert.deepEqual(await acknowledged.promise, {
+    ok: true,
+    disposition: "CALLER_TIMEOUT_RESULT_DISCARDED",
+  });
+  const recovered = successfulBody(
+    await client.callTool({ name: "run_quality_gate", arguments: args }),
+  );
+  assert.equal(recovered.id, body(original.result).id);
+  const jobs = successfulBody(
+    await client.callTool({ name: "list_project_jobs", arguments: scoped }),
+  );
+  assert.equal(jobs.jobs.length, 1);
+  assert.equal(jobs.jobs[0].id, recovered.id);
+});
+
+test("lost result acknowledgement retries the same result without dispatching the durable job again", { timeout: 30000 }, async (t) => {
+  const retried = Promise.withResolvers();
+  let original;
+  let attempts = 0;
+  const { connect } = await bridge(t, {
+    resultTransport: async (send, init) => {
+      const response = await send();
+      attempts++;
+      if (attempts === 1) {
+        original = init.body;
+        await response.arrayBuffer();
+        throw new TypeError("simulated lost response after gateway acceptance");
+      }
+      if (attempts === 2) {
+        assert.equal(init.body, original);
+        retried.resolve(await response.clone().json());
+      }
+      return response;
+    },
+  });
+  const client = await connect(fullToken);
+  const result = successfulBody(
+    await client.callTool({
+      name: "run_quality_gate",
+      arguments: { ...scoped, gate: "unit", requestKey: "lost-ack-contract" },
+    }),
+  );
+  assert.deepEqual(await retried.promise, {
+    ok: true,
+    disposition: "RESULT_ALREADY_ACCEPTED",
+  });
+  assert.equal(attempts, 2);
+  const jobs = successfulBody(
+    await client.callTool({ name: "list_project_jobs", arguments: scoped }),
+  );
+  assert.equal(jobs.jobs.length, 1);
+  assert.equal(jobs.jobs[0].id, result.id);
 });
