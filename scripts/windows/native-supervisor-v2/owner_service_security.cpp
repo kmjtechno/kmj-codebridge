@@ -181,6 +181,13 @@ bool valid_supervisor_service_config(const QUERY_SERVICE_CONFIGW& config,
   }
 }
 
+bool valid_dormant_service_status(
+    const SERVICE_STATUS_PROCESS& status) noexcept {
+  return status.dwServiceType == SERVICE_WIN32_OWN_PROCESS &&
+         status.dwCurrentState == SERVICE_STOPPED &&
+         status.dwProcessId == 0;
+}
+
 ServiceReadback readback_supervisor_service(
     std::wstring_view owner_sid, std::wstring_view expected_image,
     std::wstring_view expected_account,
@@ -190,8 +197,22 @@ ServiceReadback readback_supervisor_service(
     ScmHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT));
     if (!manager.get()) return access_error();
     ScmHandle service(OpenServiceW(manager.get(), kServiceName,
-                                  SERVICE_QUERY_CONFIG | READ_CONTROL));
+                                  SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS |
+                                  READ_CONTROL));
     if (!service.get()) return access_error();
+    const auto is_dormant = [&]() {
+      SERVICE_STATUS_PROCESS state{};
+      DWORD used = 0;
+      return QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
+          reinterpret_cast<LPBYTE>(&state), sizeof(state), &used) &&
+          used == sizeof(state) && valid_dormant_service_status(state);
+    };
+    // Never authorize a cleanup using demand-start configuration alone.
+    // This is read-only, twice-sampled state: a separate protected SCM
+    // transaction must still hold an exclusive signed maintenance fence.
+    if (mode == NativeServiceStartExpectation::provisioned_dormant &&
+        !is_dormant())
+      return ServiceReadback::state_mismatch;
     DWORD needed = 0;
     if (QueryServiceConfigW(service.get(), nullptr, 0, &needed) ||
         GetLastError() != ERROR_INSUFFICIENT_BUFFER ||
@@ -218,6 +239,9 @@ ServiceReadback readback_supervisor_service(
       return access_error();
     if (!verify_owner_service_dacl(descriptor.data(), owner))
       return ServiceReadback::acl_mismatch;
+    if (mode == NativeServiceStartExpectation::provisioned_dormant &&
+        !is_dormant())
+      return ServiceReadback::state_mismatch;
     return ServiceReadback::verified;
   } catch (...) {
     return ServiceReadback::unavailable;
