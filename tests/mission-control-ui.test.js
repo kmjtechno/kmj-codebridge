@@ -2239,7 +2239,6 @@ test("QA inspector does not treat hostile test summaries as verified results", (
   assert.doesNotMatch(details, /private value/);
 });
 
-
 function qaFileTreeCard() {
   const view = openCard();
   view.handshake();
@@ -2255,16 +2254,13 @@ function qaTreeReply(view, entries, truncated = false) {
   view.element("qaTestDiscover").handlers.click();
   const message = view.parentMessages.at(-1).message;
   assert.equal(message.params.name, "project_tree");
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(message.params.arguments)),
-    {
-      device: "device1",
-      project: "project1",
-      path: "tests",
-      maxDepth: 3,
-      maxEntries: 200,
-    },
-  );
+  assert.deepEqual(JSON.parse(JSON.stringify(message.params.arguments)), {
+    device: "device1",
+    project: "project1",
+    path: "tests",
+    maxDepth: 3,
+    maxEntries: 200,
+  });
   view.replyResult(message.id, {
     structuredContent: {
       path: "tests",
