@@ -24,6 +24,7 @@ import { progressRequested, notifyProgress } from "./chat-progress.js";
 import { readJsonLimited } from "./http.js";
 import http from "node:http";
 import { randomUUID, createHash, timingSafeEqual } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -63,6 +64,14 @@ import { runtimeRevision } from "./runtime-revision.js";
 import { buildContextResume, unchangedResume } from "./context-resume.js";
 import { buildDevelopmentFlow } from "./development-flow.js";
 import { createGatewayReleaseDrain } from "./gateway-release-drain.js";
+import {
+  WindowsNativeHealthTickets,
+  WINDOWS_NATIVE_HEALTH_ISSUE,
+  WINDOWS_NATIVE_HEALTH_VERIFY,
+  readWindowsNativeHealthRequest,
+  windowsNativeCatalogSha256,
+  windowsNativeHealthError,
+} from "./windows-native-health-tickets.js";
 const GIT_SHA = /^[0-9a-f]{7,40}$/;
 // The critical workflow and lease tools reject extra top-level arguments
 // at runtime, exactly as both public MCP catalogs advertise.
@@ -337,6 +346,43 @@ export async function startGateway(
     ...(githubDispatch ? enabledGitHubDefinitions : {}),
     ...(ciDispatch ? ciFailureDefinitions : {}),
   };
+  // One set of actual public catalog objects supplies both tools/list and the
+  // native health contract digest. The digest conveys compatibility evidence,
+  // never caller/runtime attestation or tool authorization.
+  const publicTools = Object.entries(allDefinitions).map(([name, d]) => {
+    const input = normalizeObjectSchema(toolInputContract(name, d));
+    const security = toolSecurityMeta(config.oauth, d.access, name);
+    return {
+      name,
+      title: d.title,
+      description: d.description,
+      inputSchema: input
+        ? toJsonSchemaCompat(input, {
+            strictUnions: true,
+            pipeStrategy: "input",
+          })
+        : { type: "object", properties: {} },
+      icons: iconsFor(name),
+      annotations: {
+        title: d.title,
+        readOnlyHint: d.access === "read",
+        destructiveHint: d.access !== "read",
+        idempotentHint: d.access === "read",
+        openWorldHint:
+          name === "run_quality_gate" || name.startsWith("github_"),
+      },
+      ...security,
+      ...(name === "render_codebridge_status"
+        ? {
+            _meta: {
+              ...security._meta,
+              ui: { resourceUri: KMJ_STATUS_RESOURCE_URI },
+              "openai/outputTemplate": KMJ_STATUS_RESOURCE_URI,
+            },
+          }
+        : {}),
+    };
+  });
   const probeGitHub = createGitHubReadiness(
     githubDispatch
       ? () =>
@@ -348,6 +394,7 @@ export async function startGateway(
   );
   const agents = new Map(config.agents.map((a) => [a.id, a]));
   const dynamicByToken = new Map();
+  const nativeAgentEvidence = new Map();
   const pending = new Map(),
     waiting = new Map(),
     lastSeen = new Map(),
@@ -357,6 +404,12 @@ export async function startGateway(
   const releaseDrain = releaseDrainFactory({
     revision: deployedCommit(),
     pendingRequests: () => pending.size,
+  });
+  const deployRevision = deployedCommit();
+  const nativeHealthTickets = new WindowsNativeHealthTickets({
+    currentAuthority: nativeHealthAuthority,
+    catalogSha256: windowsNativeCatalogSha256(publicTools),
+    gatewayRevision: deployRevision?.length === 40 ? deployRevision : null,
   });
   const membershipFor = (user, tenant) =>
     user.memberships?.find((membership) => membership.tenant === tenant) ??
@@ -392,7 +445,7 @@ export async function startGateway(
     );
   };
 
-  async function identifyAgent(req) {
+  async function identifyAgent(req, { bypassCache = false } = {}) {
     const configured = identify(req, config.agents);
     if (configured) return configured;
     if (!config.agentIntrospection) return null;
@@ -407,11 +460,19 @@ export async function startGateway(
     const tokenHash = createHash("sha256").update(raw.slice(7)).digest("hex");
     const cached = dynamicByToken.get(tokenHash);
     if (
+      !bypassCache &&
       cached &&
       Date.now() - cached.verifiedAt <
         config.agentIntrospection.cacheSeconds * 1000
     )
       return cached.agent;
+    const rejectFresh = () => {
+      // A newer unsuccessful authentication observation invalidates native
+      // issuance evidence even when legacy cache/forwarding state is retained.
+      // This also advances any in-flight native probe's invalidation generation.
+      invalidateNativeAuthority(tokenHash);
+      return null;
+    };
 
     let response;
     try {
@@ -426,17 +487,17 @@ export async function startGateway(
         signal: AbortSignal.timeout(5000),
       });
     } catch {
-      return null;
+      return rejectFresh();
     }
     if (!response.ok) {
       dynamicByToken.delete(tokenHash);
-      return null;
+      return rejectFresh();
     }
     let data;
     try {
       data = await readJsonLimited(response.body, 16384);
     } catch {
-      return null;
+      return rejectFresh();
     }
     if (
       data?.active !== true ||
@@ -489,7 +550,7 @@ export async function startGateway(
         (permission) => !["read", "write", "execute"].includes(permission),
       )
     )
-      return null;
+      return rejectFresh();
 
     const existing = agents.get(data.device_id);
     if (
@@ -498,7 +559,7 @@ export async function startGateway(
         existing.tenant !== data.tenant_id ||
         existing.tokenHash !== tokenHash)
     )
-      return null;
+      return rejectFresh();
 
     const normalizedProjectGrants = data.projects.map((project) =>
       typeof project === "string"
@@ -519,7 +580,7 @@ export async function startGateway(
       new Set(normalizedProjectGrants.map((project) => project.id)).size !==
       normalizedProjectGrants.length
     )
-      return null;
+      return rejectFresh();
     const agent = {
       id: data.device_id,
       tenant: data.tenant_id,
@@ -531,9 +592,145 @@ export async function startGateway(
       permissions: [...new Set(data.permissions)],
       dynamic: true,
     };
+    const native = nativeAgentEvidence.get(tokenHash);
+    if (
+      native?.scope &&
+      !sameNativeScope(
+        native.scope,
+        nativeScopeFromAgent(agent, native.scope.authenticatedAt),
+      )
+    )
+      invalidateNativeAuthority(tokenHash);
     agents.set(agent.id, agent);
     dynamicByToken.set(tokenHash, { agent, verifiedAt: Date.now() });
     return agent;
+  }
+
+  function nativeScopeFromAgent(agent, authenticatedAt) {
+    if (
+      !agent?.dynamic ||
+      !agent.permissions.includes("read") ||
+      !agent.projects.length ||
+      agent.projects.some(
+        (project) => !agentProjectPermissions(agent, project).includes("read"),
+      )
+    )
+      return null;
+    const grants = agent.projectGrants
+      .map((grant) => ({
+        id: grant.id,
+        status: grant.status,
+        permissions: [...grant.permissions].sort(),
+        gatePreset: grant.gatePreset,
+      }))
+      .sort((left, right) =>
+        left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+      );
+    return {
+      tenant: agent.tenant,
+      device: agent.id,
+      tokenHash: agent.tokenHash,
+      projects: [...agent.projects].sort(),
+      grantsSha256: createHash("sha256")
+        .update(
+          JSON.stringify({
+            permissions: [...agent.permissions].sort(),
+            grants,
+          }),
+        )
+        .digest("hex"),
+      authenticatedAt,
+    };
+  }
+  function sameNativeScope(left, right) {
+    return Boolean(
+      left &&
+      right &&
+      ["tenant", "device", "tokenHash", "grantsSha256"].every(
+        (key) => left[key] === right[key],
+      ) &&
+      JSON.stringify(left.projects) === JSON.stringify(right.projects),
+    );
+  }
+  function invalidateNativeAuthority(tokenHash) {
+    const evidence = nativeAgentEvidence.get(tokenHash);
+    if (evidence) {
+      evidence.scope = null;
+      evidence.generation += 1;
+    }
+    nativeHealthTickets.invalidateAuthority(tokenHash);
+  }
+  async function identifyNativeAgent(req) {
+    const raw = req.headers.authorization;
+    if (
+      typeof raw !== "string" ||
+      !raw.startsWith("Bearer ") ||
+      raw.length > 4096
+    )
+      return null;
+    const tokenHash = createHash("sha256").update(raw.slice(7)).digest("hex");
+    const now = performance.now();
+    for (const [hash, evidence] of nativeAgentEvidence) {
+      if (!evidence.pending && now - evidence.startedAt >= 30000) {
+        invalidateNativeAuthority(hash);
+        nativeAgentEvidence.delete(hash);
+      }
+    }
+    const previous = nativeAgentEvidence.get(tokenHash);
+    if (previous?.pending || (!previous && nativeAgentEvidence.size >= 256))
+      fail("NATIVE_HEALTH_CAPACITY");
+    // A separate native single-flight record cannot be resurrected by an
+    // older generic cache refresh completing after a failed native probe.
+    const evidence = {
+      pending: true,
+      startedAt: now,
+      scope: previous?.scope ?? null,
+      generation: previous?.generation ?? 0,
+    };
+    const generation = evidence.generation;
+    nativeAgentEvidence.set(tokenHash, evidence);
+    try {
+      const agent = await identifyAgent(req, { bypassCache: true });
+      if (evidence.generation !== generation) {
+        evidence.pending = false;
+        return null;
+      }
+      const scope = nativeScopeFromAgent(agent, performance.now());
+      if (!scope || (evidence.scope && !sameNativeScope(evidence.scope, scope)))
+        invalidateNativeAuthority(tokenHash);
+      evidence.scope = scope;
+      evidence.pending = false;
+      return agent;
+    } catch (error) {
+      invalidateNativeAuthority(tokenHash);
+      evidence.pending = false;
+      throw error;
+    } finally {
+      if (
+        !evidence.pending &&
+        !evidence.scope &&
+        nativeAgentEvidence.get(tokenHash) === evidence
+      )
+        nativeAgentEvidence.delete(tokenHash);
+    }
+  }
+  function nativeHealthAuthority({ tenant, device, tokenHash }) {
+    const evidence = nativeAgentEvidence.get(tokenHash);
+    const agent = agents.get(device);
+    if (
+      !evidence?.scope ||
+      evidence.pending ||
+      evidence.scope.tenant !== tenant ||
+      evidence.scope.device !== device ||
+      evidence.scope.tokenHash !== tokenHash ||
+      dynamicByToken.get(tokenHash)?.agent !== agent ||
+      !sameNativeScope(
+        evidence.scope,
+        nativeScopeFromAgent(agent, evidence.scope.authenticatedAt),
+      )
+    )
+      return null;
+    return evidence.scope;
   }
 
   function authorize(user, args, access) {
@@ -1260,6 +1457,46 @@ export async function startGateway(
         });
         return;
       }
+      if (
+        req.url === WINDOWS_NATIVE_HEALTH_ISSUE ||
+        req.url === WINDOWS_NATIVE_HEALTH_VERIFY
+      ) {
+        if (req.method !== "POST") {
+          json(res, 405, { error: "METHOD_NOT_ALLOWED" });
+          return;
+        }
+        try {
+          if (req.url === WINDOWS_NATIVE_HEALTH_ISSUE) {
+            const agent = await identifyNativeAgent(req);
+            if (!agent) {
+              json(res, 401, { error: "NATIVE_HEALTH_UNAUTHORIZED" });
+              return;
+            }
+            const request = await readWindowsNativeHealthRequest(req, "issue");
+            const authority = nativeHealthAuthority({
+              tenant: agent.tenant,
+              device: agent.id,
+              tokenHash: agent.tokenHash,
+            });
+            json(res, 200, nativeHealthTickets.issue(request, authority));
+          } else {
+            // A one-time launch preimage is usable only here. It is never an
+            // agent bearer and grants no poll, job, tool or configuration API.
+            const request = await readWindowsNativeHealthRequest(req, "verify");
+            json(
+              res,
+              200,
+              nativeHealthTickets.verify(request, req.headers.authorization),
+            );
+          }
+        } catch (error) {
+          const failure = windowsNativeHealthError(error);
+          // Incomplete/oversized bodies cannot retain an idle keepalive socket.
+          res.setHeader("connection", "close");
+          json(res, failure.status, failure.body);
+        }
+        return;
+      }
       if (req.url?.startsWith("/agent/")) {
         const a = await identifyAgent(req);
         if (!a) {
@@ -1900,41 +2137,7 @@ export async function startGateway(
       // additionalProperties:false, whereas the protected origin publishes
       // the closed contract. Keep authorization and handlers unchanged.
       mcp.server.setRequestHandler(ListToolsRequestSchema, () => ({
-        tools: Object.entries(allDefinitions).map(([name, d]) => {
-          const input = normalizeObjectSchema(toolInputContract(name, d));
-          const security = toolSecurityMeta(config.oauth, d.access, name);
-          return {
-            name,
-            title: d.title,
-            description: d.description,
-            inputSchema: input
-              ? toJsonSchemaCompat(input, {
-                  strictUnions: true,
-                  pipeStrategy: "input",
-                })
-              : { type: "object", properties: {} },
-            // The same icon policy on OAuth and non-OAuth catalogs.
-            icons: iconsFor(name),
-            annotations: {
-              title: d.title,
-              readOnlyHint: d.access === "read",
-              destructiveHint: d.access !== "read",
-              idempotentHint: d.access === "read",
-              openWorldHint:
-                name === "run_quality_gate" || name.startsWith("github_"),
-            },
-            ...security,
-            ...(name === "render_codebridge_status"
-              ? {
-                  _meta: {
-                    ...security._meta,
-                    ui: { resourceUri: KMJ_STATUS_RESOURCE_URI },
-                    "openai/outputTemplate": KMJ_STATUS_RESOURCE_URI,
-                  },
-                }
-              : {}),
-          };
-        }),
+        tools: publicTools,
       }));
 
       mcp.registerResource(
@@ -1990,6 +2193,8 @@ export async function startGateway(
   return {
     url: `http://${config.host}:${server.address().port}`,
     close: async () => {
+      nativeAgentEvidence.clear();
+      nativeHealthTickets.close();
       releaseDrain.close();
       for (const wake of waiting.values()) wake();
       for (const p of pending.values()) p.reject();
