@@ -2,6 +2,28 @@
 
 Status on 2026-12-05: NOT RECOVERED. This branch does not authorize activation.
 
+## Fresh live task custody, with no apply authority
+
+The source-only `scripts/windows/P520-LIVE-TASK-CUSTODY-READONLY.ps1`
+reconciles the contradictory dated P520 task observations without touching the
+agent or Scheduler. On the exact enrolled P520 it inventories **all task
+namespaces** (unknown/inaccessible inventory never means absent), rejects
+duplicates and wrong task paths, and classifies fixed owner SID, limited run
+level, one matching boot/logon trigger and one exact CLI/action/workdir.
+Its Windows PowerShell `-SelfTest` runs synthetic negative fixtures only.
+Real read-only execution always returns a blocking exit status, including
+when it sees a matching disabled or running candidate. The output never
+includes SIDs, paths, arguments, token bytes or other private process data.
+
+This classifier does **not** inspect task SDDL, verify Ed25519 signatures,
+attest running process identity, prove owner consent or authorize a task
+registration. It always prints `P520_TASK_SD=NOT_ATTESTED`,
+`P520_SIGNED_RUNTIME=NOT_ATTESTED`,
+`P520_PROCESS_IDENTITY=NOT_ATTESTED`, `P520_RESTORE_ELIGIBLE=FALSE`
+and `P520_AGENT_MUTATION=NONE`. It must be promoted through the verified
+single signed owner-controlled release before being treated as installed;
+source CI alone is not a P520 live readback.
+
 ## Consolidated implementation
 
 The recovery branch based on e4edcedb imports the nine RPC/CLI source and
