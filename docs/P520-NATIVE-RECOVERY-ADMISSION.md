@@ -80,6 +80,35 @@ actual stopped-service custody, the signed pair, held source handles and
 durable rollback receipts. Never start a native clean reinstall from this
 source contract or treat its CI tests as live P520 recovery.
 
+## Replay-resistant maintenance intent ledger: review-only source contract
+
+`src/windows-native-maintenance-intent.js` implements a bounded,
+canonical JSONL parser and unsigned proposal interface for a **separate**
+native maintenance intent history. Every history requires an existing
+protected-root genesis preimage; an empty, truncated, malformed or
+noncanonical log fails closed. The parser enforces the exact enrolled
+device/project/owner SID/enrollment ID, monotonic release sequence,
+no repeated grant IDs, exactly one pending intent at a time and a single
+matching `reinstalled` or `restored` terminal record. Pending,
+duplicated, conflicted or incomplete records cannot silently become a
+new maintenance admission. The proposal binds the exact canonical grant
+SHA-256 and original journal, stopped service, predecessor backup,
+replacement pair and fixed installer digests. Regression tests check
+replay, mismatched identities, partial tails, duplicate fields, altered
+UTF-8, invalid terminal receipts and unclosed intents.
+
+**CRITICAL:** The source functions are `planUnsigned...`: they perform
+no signature verification, file writes, locking, protected journal access,
+exclusive ownership or SCM actions. Every result explicitly reports
+`mutationAuthorized=false`, `protectedIntentConsumed=false` and
+`activationAuthorized=false`. A locally constructed genesis or append
+buffer is not accepted proof of a protected on-disk journal. Production
+requires a separately audited **native** Windows custody adapter that
+verifies the original Elite signature and exact live preimages, atomically
+appends a one-time grant under an exclusive protected lock, flushes and
+read-backs the intended bytes, retains ambiguity as a recovery fence, and
+proves signed rollback. No current source contract implements that writer.
+
 ## Signed bundle evidence
 
 Read-only verification at 2026-12-05T08:08:28Z used the production pinned
