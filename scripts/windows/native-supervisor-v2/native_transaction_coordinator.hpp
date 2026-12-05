@@ -10,6 +10,7 @@ enum class NativePreflight { verified_current, admitted_candidate, busy, blocked
 enum class NativeDrain { drained, busy_unchanged, uncertain };
 enum class NativeReservation { durable_pending, rejected, uncertain };
 enum class NativeActivation { verified_candidate, failed_reconcilable, uncertain };
+enum class NativeTerminal { activated, rolled_back };
 
 class NativeTransactionBackend {
  public:
@@ -32,6 +33,12 @@ class NativeTransactionBackend {
   // Recheck exact active identity, then append/read back one terminal row.
   virtual bool finalize_activated() = 0;
   virtual bool finalize_rolled_back() = 0;
+  // After the terminal journal write, obtain a NEW independently authenticated
+  // observation of the expected signed active pair/process and the exact
+  // durable terminal. Admission must still be closed, with zero running and
+  // queued jobs, under the same protected fence. Cached pre-terminal health
+  // or a successful journal write alone is never enough to reopen admission.
+  virtual bool verify_terminal_closed_state(NativeTerminal expected) = 0;
   // Release only the exact held transaction lock, no stale-lock removal.
   virtual bool release_completed_fence() = 0;
   // Reopen and re-observe the job gate only for independently verified
@@ -72,6 +79,7 @@ inline Outcome run_native_transaction(NativeTransactionBackend& backend) noexcep
     if (activation == NativeActivation::verified_candidate) {
       // An ambiguous terminal write is not a license to roll back or retry.
       if (!backend.finalize_activated()) return fail();
+      if (!backend.verify_terminal_closed_state(NativeTerminal::activated)) return fail();
       if (!backend.reopen_verified_admission()) return fail();
       if (!backend.release_completed_fence()) return fail();
       return Outcome::activated;
@@ -81,6 +89,7 @@ inline Outcome run_native_transaction(NativeTransactionBackend& backend) noexcep
     if (activation != NativeActivation::failed_reconcilable) return fail();
     if (!backend.restore_and_verify_predecessor()) return fail();
     if (!backend.finalize_rolled_back()) return fail();
+    if (!backend.verify_terminal_closed_state(NativeTerminal::rolled_back)) return fail();
     if (!backend.reopen_verified_admission()) return fail();
     if (!backend.release_completed_fence()) return fail();
     // The predecessor is healthy, but the consumed sequence is ROLLED_BACK.
