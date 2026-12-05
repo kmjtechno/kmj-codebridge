@@ -74,8 +74,7 @@ test("OAuth introspection cache is bounded and evicts least-recently used tokens
     { now: () => 1000 },
   );
   const auth = (index) => "Bearer " + String(index).padStart(48, "0");
-  for (let i = 0; i < 256; i++)
-    assert.ok(await resolve(auth(i), "kmj-user:7"));
+  for (let i = 0; i < 256; i++) assert.ok(await resolve(auth(i), "kmj-user:7"));
 
   // Touch the oldest entry, then insert a new one at the capacity boundary.
   assert.ok(await resolve(auth(0), "kmj-user:7"));

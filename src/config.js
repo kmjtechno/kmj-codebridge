@@ -374,6 +374,11 @@ export const agentSchema = z.object({
                   z
                     .object({
                       verifyGate: id,
+                      approvedSourceHead: z
+                        .string()
+                        .length(40)
+                        .regex(/^[a-f0-9]{40}$/)
+                        .optional(),
                       paths: z
                         .array(
                           z
