@@ -224,3 +224,70 @@ test("write grant is required to post or assign", async (t) => {
     /ACCESS_DENIED/,
   );
 });
+
+test("exact-ID mailbox readback preserves archived notes and project isolation", async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "cb-roundtrip-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const { dispatch, runner } = boot(base);
+  t.after(async () => runner.close());
+  const result = await dispatch(
+    "coordination_post",
+    {
+      ...scope,
+      actor: "chatgpt",
+      recipient: "worker-1",
+      requestKey: "historical-note",
+      kind: "handoff",
+      note: "Review the historical task",
+    },
+    CHATGPT,
+  );
+  const query = { ...scope, messageId: result.id };
+  const liveResult = await dispatch("coordination_list", query, ["read"]);
+  assert.equal(liveResult.storage, "live");
+  assert.equal(liveResult.message.id, result.id);
+  assert.equal(liveResult.actorLabelsVerified, false);
+  assert.match(liveResult.message.digest, /^[a-f0-9]{64}$/);
+
+  // Model an existing, atomically archived record without touching a real
+  // installation or filling hundreds of messages.
+  const state = path.join(base, "state");
+  const file = path.join(state, "agent-coordination", "p1", result.id + ".json");
+  const bytes = fs.readFileSync(file);
+  const archived = path.join(state, "agent-coordination-archive", "p1");
+  fs.mkdirSync(archived, { recursive: true, mode: 0o700 });
+  const target = path.join(
+    archived,
+    result.id + "." + liveResult.message.createdAtEpochMs + ".json",
+  );
+  fs.renameSync(file, target);
+  const historical = await dispatch("coordination_list", query, ["read"]);
+  assert.equal(historical.storage, "archive");
+  assert.deepEqual(historical.message, liveResult.message);
+  assert.deepEqual(fs.readFileSync(target), bytes);
+  assert.equal(
+    (await dispatch("coordination_list", scope, ["read"])).totalStored,
+    0,
+  );
+  await assert.rejects(
+    dispatch("coordination_list", { ...query, project: "p2" }, ["read"]),
+    /COORDINATION_MESSAGE_NOT_FOUND/,
+  );
+  await assert.rejects(
+    dispatch("coordination_list", { ...query, latest: true }, ["read"]),
+    /COORDINATION_INVALID_QUERY/,
+  );
+  await assert.rejects(
+    dispatch("coordination_list", { ...query, after: result.id }, ["read"]),
+    /COORDINATION_INVALID_QUERY/,
+  );
+  await assert.rejects(
+    dispatch("coordination_list", query, ["write"]),
+    /ACCESS_DENIED/,
+  );
+  fs.writeFileSync(target, "{}", { mode: 0o600 });
+  await assert.rejects(
+    dispatch("coordination_list", query, ["read"]),
+    /COORDINATION_JOURNAL_CORRUPT/,
+  );
+});
