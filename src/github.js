@@ -1523,10 +1523,6 @@ export function createGitHubBridge(config) {
       ]);
       const runs = checks.check_runs;
       const workflowRuns = workflows.workflow_runs;
-      const superseded = supersededCancelledWorkflowIds(
-        workflowRuns,
-        a.expectedHeadSha,
-      );
       if (
         !Array.isArray(runs) ||
         !Array.isArray(workflowRuns) ||
@@ -1553,7 +1549,7 @@ export function createGitHubBridge(config) {
             run.id < 1 ||
             run.head_sha !== a.expectedHeadSha ||
             run.status !== "completed" ||
-            (run.conclusion !== "success" && !superseded.has(run.id)),
+            run.conclusion !== "success",
         ) ||
         new Set(workflowRuns.map((run) => run.id)).size !==
           workflows.total_count
