@@ -8,7 +8,7 @@ find_package(Threads REQUIRED)
 add_library(kmj_supervisor_core STATIC supervisor_core.cpp)
 target_link_libraries(kmj_supervisor_core PUBLIC Threads::Threads)
 if(WIN32)
-  target_sources(kmj_supervisor_core PRIVATE scm_host.cpp native_broker_context.cpp native_current_observer.cpp owner_pipe_security.cpp owner_pipe_transport.cpp native_process_identity.cpp native_component_digest.cpp native_pair_component_handles.cpp native_update_root_acl.cpp native_journal_snapshot.cpp native_journal_state_machine.cpp native_journal_append.cpp native_journal_file_custody.cpp native_update_lock_custody.cpp native_update_directory_lock.cpp native_journal_signed_candidate.cpp native_ed25519_verify.cpp native_signed_pair_verifier.cpp third_party/tweetnacl.c)
+  target_sources(kmj_supervisor_core PRIVATE scm_host.cpp native_broker_context.cpp native_current_observer.cpp owner_pipe_security.cpp owner_pipe_transport.cpp native_process_identity.cpp native_component_digest.cpp native_pair_component_handles.cpp native_update_root_acl.cpp native_journal_snapshot.cpp native_journal_state_machine.cpp native_journal_append.cpp native_journal_file_custody.cpp native_maintenance_intent_review.cpp native_maintenance_intent_file_custody.cpp native_update_lock_custody.cpp native_update_directory_lock.cpp native_journal_signed_candidate.cpp native_ed25519_verify.cpp native_signed_pair_verifier.cpp third_party/tweetnacl.c)
   target_compile_definitions(kmj_supervisor_core PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj_supervisor_core PUBLIC Advapi32 Bcrypt)
   # Compile a real fixed-name SCM executable (not just the core library).
@@ -124,6 +124,18 @@ if(WIN32)
   target_link_libraries(kmj_native_update_lock_custody_test PRIVATE kmj_supervisor_core)
   add_test(NAME native_update_lock_directory_read_only COMMAND kmj_native_update_lock_custody_test)
   set_tests_properties(native_update_lock_directory_read_only PROPERTIES TIMEOUT 20)
+  # Fixed-root maintenance-intent observer only: no grant writer, signer,
+  # process launch or SCM service mutation. Safe for non-elevated CI.
+  add_executable(kmj_native_maintenance_intent_file_custody_test
+    native_maintenance_intent_file_custody_test.cpp)
+  target_compile_definitions(kmj_native_maintenance_intent_file_custody_test
+    PRIVATE _WIN32_WINNT=0x0A00)
+  target_link_libraries(kmj_native_maintenance_intent_file_custody_test
+    PRIVATE kmj_supervisor_core)
+  add_test(NAME native_maintenance_intent_file_custody_read_only
+    COMMAND kmj_native_maintenance_intent_file_custody_test)
+  set_tests_properties(native_maintenance_intent_file_custody_read_only
+    PROPERTIES TIMEOUT 20)
   add_executable(kmj_native_journal_file_custody_test native_journal_file_custody_test.cpp)
   target_compile_definitions(kmj_native_journal_file_custody_test PRIVATE _WIN32_WINNT=0x0A00)
   target_link_libraries(kmj_native_journal_file_custody_test PRIVATE kmj_supervisor_core)

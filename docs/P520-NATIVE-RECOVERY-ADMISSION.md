@@ -143,6 +143,29 @@ exclusive protected file-handle journal writer with exact signed-grant
 admission, one-use durability, immutable predecessor backup and verified
 rollback. Until those exist, **P520 activation stays HOLD**.
 
+## Fixed-root maintenance journal read-only custody
+
+The Windows native `native_maintenance_intent_file_custody.{hpp,cpp}`
+is a **read-only** observer for the fixed OS-known Program Files path
+`KMJ-CodeBridge-SignedUpdate/maintenance-intent.jsonl`. It requires the
+existing protected fixed-root ACL, an unaliased regular file with the
+same fixed normalized handle path, the existing Administrators/SYSTEM
+file ACL, bounded canonical JSONL parsed from one held handle, SHA-256,
+and unchanged file identity/time/size/ACL after reading. The `FILE_SHARE_READ`
+handle denies concurrent write/delete sharing during the observation.
+Missing and untrusted files remain different fail-closed states. The
+observation only returns a digest and bounded record metadata: **no**
+raw grant, owner token, private signing key or mutation permission.
+Windows CTest uses metadata negatives and the no-write observer.
+
+It does **not** claim an exclusive transaction fence across later actions,
+protected `FlushFileBuffers` provenance, maintenance-grant issuance,
+single-use consumption, immutable backup, SCM authority or rollback.
+The maintenance ledger is currently absent/not independently attested on
+P520; a source-code success cannot create it. Never feed this read-only
+result into a production SCM transaction without independent reviewed
+signed one-use issuer, protected writer, actual active lock and rollback.
+
 ## Signed bundle evidence
 
 Read-only verification at 2026-12-05T08:08:28Z used the production pinned
