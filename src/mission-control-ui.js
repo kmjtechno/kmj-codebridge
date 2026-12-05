@@ -440,7 +440,20 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      if(!okay)continue;
      var item=workers.items[i];
      text("worker-title-"+i,labels[i]);
-     text("worker-state-"+i,item.loopStarted?(item.configured?"Handle started":"Handle/config mismatch"):item.configured?"Configured only":"Not configured");
+     var state=item.loopStarted?(item.configured?"Handle started":"Handle/config mismatch"):item.configured?"Configured only":"Not configured";
+     if(item.kind==="coding"&&item.nativeModelFabric!==undefined){
+       var native=item.nativeModelFabric, readiness="not verified";
+       if(native&&native.evidence==="CACHED_OBSERVATION_ONLY"&&native.liveInferenceVerified===false){
+         if(native.readiness==="NOT_AUTHORIZED")readiness="not authorized";
+         else if(native.readiness==="NOT_INSTRUMENTED")readiness="not instrumented";
+         else if(item.configured&&item.loopStarted){
+           if(native.readiness==="FREE_ADMISSION_CACHED")readiness="free admission cached";
+           else if(native.readiness==="BUSY")readiness="busy (cached observation)";
+         }
+       }
+       state+=" · ModelFabric: "+readiness+"; live inference not verified";
+     }
+     text("worker-state-"+i,state);
    }
  }
  function renderActivity(activity){

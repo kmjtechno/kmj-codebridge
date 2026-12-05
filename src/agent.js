@@ -449,7 +449,7 @@ export async function startAgent(
     },
   };
   const connectionState = path.join(state, "connection.json");
-  const runtimeIdentity = () => {
+  const cachedRuntimeIdentity = (() => {
     const identity = { version: VERSION, release: null };
     try {
       const marker = JSON.parse(
@@ -476,7 +476,7 @@ export async function startAgent(
         };
     } catch {}
     return identity;
-  };
+  })();
   let connected = false;
   const connectionRecorder = new AgentConnectionRecorder(state);
   const markConnected = () => {
@@ -487,7 +487,7 @@ export async function startAgent(
       tmp,
       JSON.stringify({
         connectedAt: new Date(now).toISOString(),
-        ...runtimeIdentity(),
+        ...cachedRuntimeIdentity,
       }),
       { mode: 0o600 },
     );
