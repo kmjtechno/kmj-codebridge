@@ -99,7 +99,11 @@ test("completed or restored grant IDs cannot be replayed", () => {
     assert.equal(result.rows, 3);
     assert.equal(result.usedGrantIds.has(request.grantId), true);
     assert.throws(() => planUnsignedNativeMaintenanceIntent(completed, grant));
-    assert.throws(() => inspectNativeMaintenanceIntentLedger(join(completed, terminal.proposedAppend)));
+    assert.throws(() =>
+      inspectNativeMaintenanceIntentLedger(
+        join(completed, terminal.proposedAppend),
+      ),
+    );
   }
 });
 
@@ -133,7 +137,9 @@ test("maintenance journal enforces exact enrolled identity and monotonic release
     sequence: 60,
     grantId: "3".repeat(32),
   });
-  assert.throws(() => planUnsignedNativeMaintenanceIntent(completed, downgrade));
+  assert.throws(() =>
+    planUnsignedNativeMaintenanceIntent(completed, downgrade),
+  );
 });
 
 test("altered JSONL bytes, injected keys and duplicate genesis fail closed", () => {
@@ -146,13 +152,17 @@ test("altered JSONL bytes, injected keys and duplicate genesis fail closed", () 
     Buffer.from(text.replace('"schema":1', '"schema":1,"schema":1')),
     Buffer.from(text.replace('"kind":"genesis"', '"kind":"genesis","extra":1')),
     Buffer.from(text.replace('"device":"p520"', '"device":"p\\u003520"')),
-    Buffer.from(text.replace('"schema":1,"kind"', '"kind":"genesis","schema":1,"kind"')),
+    Buffer.from(
+      text.replace('"schema":1,"kind"', '"kind":"genesis","schema":1,"kind"'),
+    ),
     Buffer.from(text.replace(/\n$/, "\r\n")),
     Buffer.concat([seed, Buffer.from([0xff])]),
   ]) {
     assert.throws(() => inspectNativeMaintenanceIntentLedger(corrupted));
   }
-  assert.throws(() => inspectNativeMaintenanceIntentLedger(Buffer.alloc(1024 * 1024 + 1)));
+  assert.throws(() =>
+    inspectNativeMaintenanceIntentLedger(Buffer.alloc(1024 * 1024 + 1)),
+  );
 });
 
 test("terminal proposal rejects wrong grant, missing receipt, stale time and unknown outcome", () => {

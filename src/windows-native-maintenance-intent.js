@@ -65,7 +65,9 @@ function canonical(value, keys) {
   );
 }
 function goodHash(value) {
-  return typeof value === "string" && HASH.test(value) && value !== "0".repeat(64);
+  return (
+    typeof value === "string" && HASH.test(value) && value !== "0".repeat(64)
+  );
 }
 function time(value) {
   return Number.isSafeInteger(value) && value > 0 && value <= 253402300799;
@@ -74,7 +76,10 @@ function validOwnerSid(value) {
   return (
     typeof value === "string" &&
     SID.test(value) &&
-    value.split("-").slice(4).every((part) => Number(part) <= 0xffffffff)
+    value
+      .split("-")
+      .slice(4)
+      .every((part) => Number(part) <= 0xffffffff)
   );
 }
 function fieldsFor(row) {
@@ -94,7 +99,8 @@ function validRow(row) {
       row.enrollmentId === "0".repeat(32) ||
       !goodHash(row.protectedRootSha256) ||
       !time(row.createdAt)
-    ) reject();
+    )
+      reject();
   } else if (row.kind === "intent") {
     if (
       !NONCE.test(row.grantId) ||
@@ -113,19 +119,24 @@ function validRow(row) {
       !time(row.expiresAt) ||
       row.expiresAt <= row.issuedAt ||
       row.expiresAt - row.issuedAt > 600
-    ) reject();
+    )
+      reject();
   } else if (row.kind === "terminal") {
     if (
       !NONCE.test(row.grantId) ||
       !["reinstalled", "restored"].includes(row.outcome) ||
       !goodHash(row.receiptSha256) ||
       !time(row.completedAt)
-    ) reject();
+    )
+      reject();
   } else reject();
 }
 function appendPlan(record) {
   validRow(record);
-  const bytes = Buffer.from(canonical(record, fieldsFor(record)) + "\n", "utf8");
+  const bytes = Buffer.from(
+    canonical(record, fieldsFor(record)) + "\n",
+    "utf8",
+  );
   if (bytes.length > 4096) reject();
   // A proposed append cannot consume a grant. The native adapter still
   // needs an atomic, exclusive, flush/readback-proven protected writer.
@@ -143,7 +154,8 @@ export function inspectNativeMaintenanceIntentLedger(raw) {
     raw.length === 0 ||
     raw.length > MAX_BYTES ||
     raw[raw.length - 1] !== 10
-  ) reject();
+  )
+    reject();
   const text = raw.toString("utf8");
   if (Buffer.from(text, "utf8").compare(raw) !== 0) reject();
   const lines = text.slice(0, -1).split("\n");
@@ -177,7 +189,8 @@ export function inspectNativeMaintenanceIntentLedger(raw) {
         used.has(row.grantId) ||
         row.sequence < lastSequence ||
         row.issuedAt < genesis.createdAt
-      ) reject();
+      )
+        reject();
       used.add(row.grantId);
       pending = row;
       lastSequence = row.sequence;
@@ -186,7 +199,8 @@ export function inspectNativeMaintenanceIntentLedger(raw) {
         !pending ||
         row.grantId !== pending.grantId ||
         row.completedAt < pending.issuedAt
-      ) reject();
+      )
+        reject();
       pending = null;
     } else reject();
   }
@@ -218,7 +232,8 @@ export function planUnsignedNativeMaintenanceIntent(rawLedger, rawGrant) {
     state.genesis.enrollmentId !== grant.enrollmentId ||
     grant.issuedAt < state.genesis.createdAt ||
     grant.sequence < state.lastSequence
-  ) reject();
+  )
+    reject();
   const digest = createHash("sha256").update(rawGrant).digest("hex");
   const row = {
     schema: 1,
@@ -254,7 +269,8 @@ export function planUnsignedNativeMaintenanceTerminal(
     !state.pending ||
     state.rows >= MAX_ROWS ||
     grantId !== state.pending.grantId
-  ) reject();
+  )
+    reject();
   const row = {
     schema: 1,
     kind: "terminal",
