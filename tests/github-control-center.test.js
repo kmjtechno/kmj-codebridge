@@ -604,3 +604,71 @@ for (const scenario of [
     },
   );
 }
+
+test("CI accepts only a demonstrably superseded cancelled exact-head workflow", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const endpoint = pathOf(url);
+    calls.push({ endpoint, method: options.method });
+    if (endpoint.endsWith("/pulls/36"))
+      return resp({ state: "open", draft: false, head: { sha: SHA } });
+    if (endpoint.endsWith("/check-runs"))
+      return resp({
+        total_count: 1,
+        check_runs: [
+          {
+            id: 201,
+            head_sha: SHA,
+            name: "verify (windows-latest)",
+            status: "completed",
+            conclusion: "success",
+          },
+        ],
+      });
+    if (endpoint.endsWith("/actions/runs"))
+      return resp({
+        total_count: 2,
+        workflow_runs: [
+          {
+            id: 302,
+            workflow_id: 81,
+            name: "CodeBridge CI",
+            event: "pull_request",
+            created_at: "2026-12-05T16:40:00Z",
+            head_sha: SHA,
+            status: "completed",
+            conclusion: "success",
+          },
+          {
+            id: 301,
+            workflow_id: 81,
+            name: "CodeBridge CI",
+            event: "push",
+            created_at: "2026-12-05T16:35:00Z",
+            head_sha: SHA,
+            status: "completed",
+            conclusion: "cancelled",
+          },
+        ],
+      });
+    if (endpoint.endsWith("/pulls/36/merge"))
+      return resp({ merged: true, sha: "c".repeat(40) });
+    throw Error("Unexpected endpoint " + endpoint);
+  });
+  const dispatch = bridge(t);
+  const evidence = await dispatch("github_pull_request_ci", {
+    repository,
+    number: 36,
+  });
+  assert.equal(evidence.verdict, "green");
+  assert.equal(evidence.verifiedComplete, true);
+  assert.equal(evidence.workflows.length, 2, "preserve the cancelled evidence");
+  const merged = await dispatch("github_merge_pull_request", {
+    repository,
+    number: 36,
+    expectedHeadSha: SHA,
+    method: "squash",
+  });
+  assert.equal(merged.merged, true);
+  assert.equal(calls.filter((call) => call.method === "PUT").length, 1);
+});
