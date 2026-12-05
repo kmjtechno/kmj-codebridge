@@ -1727,3 +1727,54 @@ test("cloud coding rejects same-size context bytes not present at the approved c
     "export const value = 1;\n",
   );
 });
+
+test("a pinned coding recipe only admits its owner-approved revision", () => {
+  const recipes = { feature: { approvedSourceHead: HEAD } };
+  for (const prefix of [
+    "auto-code:feature:",
+    "mission:" + "a".repeat(12) + ":code.feature.",
+  ]) {
+    assert.deepEqual(parseCodingTask(prefix + HEAD, recipes), {
+      recipe: "feature",
+      expectedHead: HEAD,
+    });
+    assert.equal(parseCodingTask(prefix + "b".repeat(40), recipes), null);
+  }
+  assert.equal(
+    parseCodingTask("auto-code:feature:" + HEAD, {
+      feature: { approvedSourceHead: null },
+    }),
+    null,
+  );
+});
+
+test("a changed source HEAD never reaches an admitted native coding model", async (t) => {
+  let contacts = 0;
+  const f = fixture(t, {
+    cloudModel: () => {
+      contacts++;
+      throw new Error("UNAPPROVED_SOURCE_MODEL_CONTACT");
+    },
+    onStatus: () => {
+      throw new Error("LOCAL_MODEL_MUST_NOT_RUN");
+    },
+  });
+  const config = f.project.autopilotCodingWorker;
+  Object.assign(config, {
+    inferenceRoute: "native-verified-free-cloud-only",
+    nativeModelFabricApproved: true,
+    cloudSourceTransferApproved: true,
+    cloudProxyApproved: false,
+    localProcessingApproved: false,
+    nativeTokenEnv: "CODEBRIDGE_KMJ_MODELFABRIC_TOKEN",
+    model: "modelfabric-auto",
+  });
+  config.recipes.feature.approvedSourceHead = f.head;
+  const task = f.enqueue("auto-code:feature:" + "b".repeat(40));
+  await f.makeWorker().tick();
+  assert.equal(contacts, 0);
+  assert.equal(f.generated(), 0);
+  assert.equal(f.journal.get(task.id, "repo").state, "queued");
+  assert.deepEqual(f.lanes.status("repo", f.root).lanes, []);
+  assert.equal(f.starts.length, 0);
+});

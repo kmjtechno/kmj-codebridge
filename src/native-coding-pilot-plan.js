@@ -39,6 +39,7 @@ export function planNativeCodingPilot({ head, ownerApprovedHead } = {}) {
       recipes: {
         pilot: {
           verifyGate: GATE,
+          approvedSourceHead: head,
           paths: [SOURCE],
           contextPaths: [SOURCE],
         },

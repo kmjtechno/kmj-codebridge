@@ -71,7 +71,10 @@ The owner-side `stageAdmittedNativePilot` helper in
 `src/native-coding-pilot-stage.js` reuses the fixed Elite pilot plan and
 candidate schema. It requires exact device/project, reviewed source revision,
 explicit source-transfer consent for `src/skill-packs.js`, and the exact
-reviewed `native_pilot_check` test gate. The protected scoped token must pass
+reviewed `native_pilot_check` test gate with explicit
+`autopilotCodingSafe: true`. The generated recipe pins
+`approvedSourceHead` to the approved immutable commit; a different task
+revision is rejected before model contact. The protected scoped token must pass
 a fresh read-only native admission GET. Missing consent, token, quota,
 changed preimages or configuration conflicts fail closed.
 

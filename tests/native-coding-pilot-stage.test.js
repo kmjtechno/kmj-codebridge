@@ -119,7 +119,7 @@ function admittedFixture() {
       ownerApprovedProject: plan.project,
       privateSourceTransferApproved: true,
       ownerApprovedSourceScope: plan.sourceScope,
-      ownerApprovedGate: plan.gate,
+      ownerApprovedGate: { ...plan.gate, autopilotCodingSafe: true },
     },
   };
 }
@@ -175,6 +175,7 @@ test("admitted staging prepares only the fixed native pilot after real GET admis
     "src/skill-packs.js",
   ]);
   assert.equal(target.gates.native_pilot_check.autopilotCodingSafe, true);
+  assert.equal(target.autopilotCodingWorker.recipes.pilot.approvedSourceHead, head);
   assert.deepEqual(target.gates.existing, before.projects[0].gates.existing);
   assert.deepEqual(result.candidate.projects[1], before.projects[1]);
   assert.equal(result.candidate.token, before.token);
@@ -187,6 +188,7 @@ test("missing consent, wrong device, widened scope and missing token fail before
     ({ config }) => (config.id = "another-device"),
     ({ approval }) => approval.ownerApprovedSourceScope.push("src/tools.js"),
     ({ approval }) => (approval.ownerApprovedGate.command = "other"),
+    ({ approval }) => (approval.ownerApprovedGate.autopilotCodingSafe = false),
   ]) {
     const input = admittedFixture();
     change(input);

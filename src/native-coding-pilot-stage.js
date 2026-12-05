@@ -74,13 +74,14 @@ export async function stageAdmittedNativePilot(
   const plan = planNativeCodingPilot(scope);
   if (plan.status !== "PROPOSAL_ONLY_NOT_ACTIVATED")
     return { status: plan.status };
+  const approvedGate = { ...plan.gate, autopilotCodingSafe: true };
   if (
     config?.id !== "kmj-codebridge-elite" ||
     scope?.ownerApprovedDevice !== config.id ||
     scope.ownerApprovedProject !== plan.project ||
     scope.privateSourceTransferApproved !== true ||
     !isDeepStrictEqual(scope.ownerApprovedSourceScope, plan.sourceScope) ||
-    !isDeepStrictEqual(scope.ownerApprovedGate, plan.gate)
+    !isDeepStrictEqual(scope.ownerApprovedGate, approvedGate)
   )
     return { status: "EXACT_NATIVE_PILOT_APPROVAL_REQUIRED" };
 
@@ -97,7 +98,7 @@ export async function stageAdmittedNativePilot(
   // request. Preserve all unrelated project settings and enrollment bytes.
   const candidate = staged.candidate;
   const target = candidate.projects.find((p) => p.id === plan.project);
-  target.gates[plan.gateName].autopilotCodingSafe = true;
+  target.gates[plan.gateName] = approvedGate;
   Object.assign(target.autopilotCodingWorker, {
     enabled: true,
     nativeModelFabricApproved: true,
