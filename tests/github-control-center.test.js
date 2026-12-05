@@ -605,7 +605,7 @@ for (const scenario of [
   );
 }
 
-test("CI accepts only a demonstrably superseded cancelled exact-head workflow", async (t) => {
+test("CI allows proven superseded cancellation on exact head", async (t) => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const endpoint = pathOf(url);
@@ -663,6 +663,7 @@ test("CI accepts only a demonstrably superseded cancelled exact-head workflow", 
   assert.equal(evidence.verdict, "green");
   assert.equal(evidence.verifiedComplete, true);
   assert.equal(evidence.workflows.length, 2, "preserve the cancelled evidence");
+  assert.equal(evidence.workflows[1].supersededCancelled, true);
   const merged = await dispatch("github_merge_pull_request", {
     repository,
     number: 36,
