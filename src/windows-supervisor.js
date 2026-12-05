@@ -906,6 +906,12 @@ export async function startWindowsSupervisor({
     const nonce = randomBytes(16).toString("hex");
     let received = Buffer.alloc(0);
     let handled = false;
+    // Inactivity alone can be reset forever by unauthenticated partial frames.
+    // Keep the existing idle limit and bound total authentication time too.
+    const authenticationDeadline = setTimeout(
+      () => socket.destroy(),
+      Math.max(500, idleMs),
+    );
     socket.setTimeout(Math.max(500, idleMs), () => socket.destroy());
     socket.write(JSON.stringify({ nonce }) + "\n");
     socket.on("data", async (chunk) => {
@@ -972,6 +978,7 @@ export async function startWindowsSupervisor({
           !timingSafeEqual(expected, given)
         )
           fail("SUPERVISOR_UNAUTHENTICATED");
+        clearTimeout(authenticationDeadline);
         // Old clients may still use the old protocol during migration.
         // New clients require mutual authentication with no downgrade.
         if (v2)
@@ -996,6 +1003,7 @@ export async function startWindowsSupervisor({
       }
     });
     socket.once("close", () => {
+      clearTimeout(authenticationDeadline);
       active = Math.max(0, active - 1);
     });
     socket.once("error", () => {});

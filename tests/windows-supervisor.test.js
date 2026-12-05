@@ -732,6 +732,49 @@ async function withServer(t, handler, options = {}) {
   return sock;
 }
 
+test("unauthenticated partial frames cannot hold listener slots indefinitely", async (t) => {
+  let calls = 0;
+  const sock = await withServer(
+    t,
+    async () => {
+      calls++;
+      return { response: { verified: true } };
+    },
+    { idleMs: 500 },
+  );
+  const client = net.createConnection({ path: sock });
+  t.after(() => client.destroy());
+  const closedByServer = await new Promise((resolve, reject) => {
+    let expired = false;
+    let drip;
+    const guard = setTimeout(() => {
+      expired = true;
+      client.destroy();
+    }, 1800);
+    client.once("connect", () => {
+      drip = setInterval(() => client.write(" "), 80);
+    });
+    client.on("data", () => {});
+    client.once("error", reject);
+    client.once("close", () => {
+      clearTimeout(guard);
+      clearInterval(drip);
+      resolve(!expired);
+    });
+  });
+  assert.equal(closedByServer, true);
+  assert.equal(calls, 0);
+  assert.deepEqual(
+    await challengeResponseRequest({
+      socketPath: sock,
+      token: TOKEN,
+      request: { op: "device_status" },
+    }),
+    { verified: true },
+  );
+  assert.equal(calls, 1);
+});
+
 test("pipe protocol: authenticated request works, wrong secret and replay fail", async (t) => {
   const handler = async (request) => ({ response: { echoed: request.op } });
   const sock = await withServer(t, handler);
