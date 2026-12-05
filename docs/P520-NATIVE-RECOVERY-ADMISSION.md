@@ -25,6 +25,22 @@ and `P520_AGENT_MUTATION=NONE`. It must be promoted through the verified
 single signed owner-controlled release before being treated as installed;
 source CI alone is not a P520 live readback.
 
+## Reviewed legacy installer fail-closed guard
+
+The unified source candidate also retains the exact reviewed, unchanged files
+from [PR #1509](https://github.com/kmjtechno/kmj-codebridge/pull/1509)
+at head `ecfdc20ab7dafef94d8b4effc54f0c1b70789ca5`:
+`scripts/windows/install-windows-supervisor.ps1` (blob
+`70a1673967e7249023b3de2153e9cf06a62c55aa`) and its
+`tests/windows-supervisor-installer-dryrun.test.js` (blob
+`93f917e87bba741f1e1a230e522e6597d8acddfd`).
+On existing P520 enrollment, dry-run returns a **nonzero HOLD** when a token,
+proposed config, agent Supervisor binding or observed task collision exists.
+A caller cannot treat a friendly preview or exit zero as install admission.
+A successful inventory still may be incomplete because task ACLs can hide
+entries; `NO_KNOWN_COLLISION` always requires separate independent custody
+review and signed operator authorization before any `-Apply` action.
+
 ## Consolidated implementation
 
 The recovery branch based on e4edcedb imports the nine RPC/CLI source and
