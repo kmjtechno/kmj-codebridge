@@ -84,7 +84,10 @@ test("local display removes expandable handles, raw strings and unknown names", 
     { name: "missing", preview: null, status: "NOT_REPORTED" },
     { name: "object", preview: null, status: "WITHHELD" },
   ]);
-  assert.doesNotMatch(JSON.stringify(result), /private|unknown|memoryReference/);
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /private|unknown|memoryReference/,
+  );
 });
 
 test("duplicate admitted variables and oversized replies fail closed", async () => {

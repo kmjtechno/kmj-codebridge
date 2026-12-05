@@ -9,7 +9,8 @@ const MAX_VARIABLES = 64;
 const SENSITIVE =
   /password|passwd|secret|token|credential|api.?key|private.?key|cookie|session|authorization|bearer/i;
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;
-const SCALAR = /^(?:true|false|null|undefined|-?(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,8})?)$/;
+const SCALAR =
+  /^(?:true|false|null|undefined|-?(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,8})?)$/;
 
 function record(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);

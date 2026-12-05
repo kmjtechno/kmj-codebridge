@@ -2143,3 +2143,100 @@ test("an in-flight batch cannot publish old-scope data after a snapshot change",
   );
   assert.equal(view.element("workspaceApplyBatch").disabled, true);
 });
+
+function qaReceiptCard() {
+  const view = openCard();
+  const gate = "command:node_verify:test:build@qa#" + "a".repeat(40);
+  view.handshake();
+  view.send({
+    product: "KMJ CodeBridge",
+    device: "device1",
+    project: "project1",
+    activity: {
+      source: "AUTHORIZED_PROJECT_JOB_RECEIPTS",
+      status: "AVAILABLE",
+      items: [
+        {
+          id: "job-123",
+          gate,
+          state: "running",
+          at: "2026-10-16T02:00:00Z",
+        },
+      ],
+    },
+  });
+  return { view, gate };
+}
+
+function qaReceipt(gate) {
+  return {
+    job: "job-123",
+    gate,
+    state: "failed",
+    exitCode: 1,
+    terminal: true,
+    executionSucceeded: false,
+    approvalOrDeploymentProven: false,
+    evidenceScope: "LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT",
+    receiptSha256: "b".repeat(64),
+    truncated: false,
+    testSummariesVerified: false,
+    testSummaries: [
+      { framework: "node", total: 8, passed: 7, failed: 1 },
+    ],
+    output: "private raw log",
+  };
+}
+
+test("QA inspector reads only a selected scoped job and displays reported counts", () => {
+  const { view, gate } = qaReceiptCard();
+  assert.equal(view.element("activity-inspect-0").disabled, false);
+  const before = view.parentMessages.length;
+  view.element("activity-inspect-0").handlers.click();
+  const request = view.parentMessages.at(-1).message;
+  assert.equal(request.params.name, "ide_job_receipt");
+  assert.equal(request.params.arguments.device, "device1");
+  assert.equal(request.params.arguments.project, "project1");
+  assert.equal(request.params.arguments.job, "job-123");
+  assert.equal(request.params.arguments.waitMs, 0);
+  view.element("activity-inspect-0").handlers.click();
+  assert.equal(view.parentMessages.length, before + 1);
+  view.replyResult(request.id, { structuredContent: qaReceipt(gate) });
+  const details = view.element("qaReceiptDetails").textContent;
+  assert.match(details, /Runner state: failed/);
+  assert.match(details, /node: total: 8 · passed: 7 · failed: 1/);
+  assert.match(details, /not independently verified/);
+  assert.doesNotMatch(details, /private raw log/);
+  assert.equal(view.element("activity-inspect-0").disabled, false);
+});
+
+test("QA inspector refuses mismatched job receipts and stale scope results", () => {
+  const { view, gate } = qaReceiptCard();
+  view.element("activity-inspect-0").handlers.click();
+  const first = view.parentMessages.at(-1).message;
+  view.replyResult(first.id, {
+    structuredContent: { ...qaReceipt(gate), job: "foreign" },
+  });
+  assert.equal(view.element("qaReceiptDetails").textContent, "");
+  view.element("activity-inspect-0").handlers.click();
+  const next = view.parentMessages.at(-1).message;
+  view.send({ product: "KMJ CodeBridge", device: "other", project: "other" });
+  view.replyResult(next.id, { structuredContent: qaReceipt(gate) });
+  assert.equal(view.element("qaReceiptDetails").textContent, "");
+  assert.equal(view.element("activity-inspect-0").disabled, true);
+});
+
+test("QA inspector does not treat hostile test summaries as verified results", () => {
+  const { view, gate } = qaReceiptCard();
+  view.element("activity-inspect-0").handlers.click();
+  const first = view.parentMessages.at(-1).message;
+  view.replyResult(first.id, {
+    structuredContent: {
+      ...qaReceipt(gate),
+      testSummaries: [{ framework: "node", total: "private value" }],
+    },
+  });
+  const details = view.element("qaReceiptDetails").textContent;
+  assert.match(details, /No validated numeric summary/);
+  assert.doesNotMatch(details, /private value/);
+});

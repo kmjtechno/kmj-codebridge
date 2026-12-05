@@ -23,6 +23,14 @@ Receipts include local job ID, state, exit code, `executionSucceeded`, up to 16 
 
 Numeric test summaries cover CTest, Cargo, pytest, complete Node.js spec/TAP footers and supported PHPUnit text footers. Repeated Node/PHPUnit runs use the latest complete consistent report; an incomplete later footer suppresses the previous summary. These counts are reported-only (`testSummariesVerified=false`), not independently verified individual test outcomes or release evidence. No test names, arbitrary log text, rerun commands or private paths are exposed.
 
+Mission Control's Work panel can inspect an existing authorized recent job
+using `ide_job_receipt`. The job is correlated to the selected device, project
+and full gate label, including a bounded isolated-lane and exact-head suffix.
+It shows the runner state and exit code separately from supported numeric
+test summaries; raw output and test names are not rendered. Refreshing the
+project snapshot invalidates old receipt selections. This is a read-only
+result inspector, not test discovery, failed-test rerun or release approval.
+
 ## Example intended conversation workflow
 
 > Check the Home Office CodeBridge connection status. If READY, run the `calibration_v4_qa:full` approved profile via `ide_run_project_task`, then read `ide_job_receipt` for the resulting job. Show exact Git SHA, explicit PASS/FAIL, and only the most important failure if present. Do not enable projectors or deploy anything.

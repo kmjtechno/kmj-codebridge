@@ -76,6 +76,9 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .timeline li[data-state="queued"] i{background:var(--amber)}
 .timeline li strong{font-size:11px;font-weight:650;overflow-wrap:anywhere}
 .timeline li time{font-size:9px;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:right}
+.timeline .receipt-inspect{grid-column:2/-1;justify-self:start;margin-top:6px;border:1px solid var(--edge);border-radius:7px;padding:6px;color:inherit;background:transparent;cursor:pointer}
+.timeline .receipt-inspect:disabled{opacity:.45;cursor:default}
+.timeline .receipt-inspect:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
 @media(max-width:440px){.timeline li{grid-template-columns:8px 1fr}.timeline li time{grid-column:2;text-align:left;margin-top:4px}}
 .workspace-grid{display:grid;grid-template-columns:minmax(132px,1fr) minmax(0,2.2fr);gap:10px}
 .files-pane,.diff-pane{background:rgba(16,24,45,.73);border:1px solid var(--edge);border-radius:13px;padding:12px;min-width:0}
@@ -313,13 +316,19 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
   <h2 class="sectiontitle" style="margin-top:19px">Verified operation receipts</h2>
   <p class="note" id="activityNotice">No recent job receipts requested.</p>
   <ol class="timeline" aria-label="Recent authorized project jobs">
-    <li id="activity-0" hidden><i aria-hidden="true"></i><strong id="activity-title-0"></strong><time id="activity-time-0"></time></li>
-    <li id="activity-1" hidden><i aria-hidden="true"></i><strong id="activity-title-1"></strong><time id="activity-time-1"></time></li>
-    <li id="activity-2" hidden><i aria-hidden="true"></i><strong id="activity-title-2"></strong><time id="activity-time-2"></time></li>
-    <li id="activity-3" hidden><i aria-hidden="true"></i><strong id="activity-title-3"></strong><time id="activity-time-3"></time></li>
-    <li id="activity-4" hidden><i aria-hidden="true"></i><strong id="activity-title-4"></strong><time id="activity-time-4"></time></li>
-    <li id="activity-5" hidden><i aria-hidden="true"></i><strong id="activity-title-5"></strong><time id="activity-time-5"></time></li>
+    <li id="activity-0" hidden><i aria-hidden="true"></i><strong id="activity-title-0"></strong><time id="activity-time-0"></time><button type="button" class="receipt-inspect" id="activity-inspect-0" disabled>Inspect QA result</button></li>
+    <li id="activity-1" hidden><i aria-hidden="true"></i><strong id="activity-title-1"></strong><time id="activity-time-1"></time><button type="button" class="receipt-inspect" id="activity-inspect-1" disabled>Inspect QA result</button></li>
+    <li id="activity-2" hidden><i aria-hidden="true"></i><strong id="activity-title-2"></strong><time id="activity-time-2"></time><button type="button" class="receipt-inspect" id="activity-inspect-2" disabled>Inspect QA result</button></li>
+    <li id="activity-3" hidden><i aria-hidden="true"></i><strong id="activity-title-3"></strong><time id="activity-time-3"></time><button type="button" class="receipt-inspect" id="activity-inspect-3" disabled>Inspect QA result</button></li>
+    <li id="activity-4" hidden><i aria-hidden="true"></i><strong id="activity-title-4"></strong><time id="activity-time-4"></time><button type="button" class="receipt-inspect" id="activity-inspect-4" disabled>Inspect QA result</button></li>
+    <li id="activity-5" hidden><i aria-hidden="true"></i><strong id="activity-title-5"></strong><time id="activity-time-5"></time><button type="button" class="receipt-inspect" id="activity-inspect-5" disabled>Inspect QA result</button></li>
   </ol>
+  <section class="workspace-editor" aria-label="Selected project QA receipt">
+    <h3 class="sectiontitle">Test results · existing project job</h3>
+    <p class="note" id="qaReceiptStatus" role="status">Select an authorized job to read its compact result.</p>
+    <pre class="patch" id="qaReceiptDetails" aria-label="Runner state and reported test counts"></pre>
+    <p class="note">Runner state is separate from project-reported counts. Counts do not attest individual test results, hardware or deployment. Inspecting a result never executes or reruns a job.</p>
+  </section>
   <p class="note">Recent jobs are a snapshot, not a continuously streaming feed or whole-project completion metric.</p>
 </section>
 <section class="panel" id="panel-evidence" role="tabpanel" aria-labelledby="tab-evidence" hidden>
@@ -534,7 +543,116 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      text("worker-state-"+i,state);
    }
  }
+ var receiptItems=[],receiptEpoch=0,receiptSerial=0,receiptPending=null;
+ var receiptStates=["queued","running","succeeded","failed","cancelled","timed_out","interrupted"];
+ var terminalReceiptStates=["succeeded","failed","cancelled","timed_out","interrupted"];
+ function receiptGate(value){
+   return typeof value==="string"&&value.length<=128&&/^[A-Za-z0-9_.:-]{1,100}(?:@[A-Za-z0-9][A-Za-z0-9_-]{0,47})?(?:#[a-f0-9]{40})?$/.test(value);
+ }
+ function receiptScope(){
+   if(!latest||!validFleetId(latest.device)||!validFleetId(latest.project))return null;
+   return {device:latest.device,project:latest.project};
+ }
+ function receiptControls(){
+   for(var i=0;i<6;i++){
+     document.getElementById("activity-inspect-"+i).disabled=
+       initialized!==true||!!receiptPending||!receiptScope()||!receiptItems[i];
+   }
+ }
+ function resetReceiptView(){
+   receiptEpoch++;
+   receiptItems=[];
+   document.getElementById("qaReceiptDetails").textContent="";
+   text("qaReceiptStatus",receiptPending?
+     "Previous read pending; result cannot update this snapshot.":
+     "Select an authorized job to read its compact result.");
+ }
+ function inspectReceipt(index){
+   var scope=receiptScope(),item=receiptItems[index];
+   if(!initialized||receiptPending||!scope||!item)return;
+   var id="qa-receipt-"+(++receiptSerial);
+   receiptPending={id:id,epoch:receiptEpoch,scope:scope,job:item.id,gate:item.gate};
+   document.getElementById("qaReceiptDetails").textContent="";
+   text("qaReceiptStatus","Reading scoped runner receipt...");
+   receiptControls();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:"ide_job_receipt",arguments:{device:scope.device,project:scope.project,job:item.id,waitMs:0}
+   }},"*");
+ }
+ for(var receiptIndex=0;receiptIndex<6;receiptIndex++){
+   (function(index){
+     document.getElementById("activity-inspect-"+index).addEventListener("click",function(){
+       inspectReceipt(index);
+     });
+   })(receiptIndex);
+ }
+ var qaSummaryFields={
+   node:["total","suites","passed","failed","cancelled","skipped","todo"],
+   phpunit:["total","assertions","passed","failed","errors","skipped","incomplete","risky","warnings","deprecations","notices"],
+   ctest:["total","passed","failed"],
+   cargo:["passed","failed","ignored","measured","filteredOut"],
+   pytest:["passed","failed","skipped","errors","xfailed","xpassed","deselected","subtestsPassed","warnings"]
+ };
+ function reportTestCounts(data){
+   if(data.testSummariesVerified!==false||!Array.isArray(data.testSummaries)||
+      data.testSummaries.length>5)return [];
+   var result=[],seen=[];
+   for(var i=0;i<data.testSummaries.length;i++){
+     var summary=data.testSummaries[i];
+     if(!summary||!Object.prototype.hasOwnProperty.call(qaSummaryFields,summary.framework)||
+        seen.indexOf(summary.framework)>=0)return [];
+     seen.push(summary.framework);
+     var fields=qaSummaryFields[summary.framework],counts=[];
+     for(var j=0;j<fields.length;j++){
+       var key=fields[j];
+       if(!Object.prototype.hasOwnProperty.call(summary,key))continue;
+       var value=summary[key];
+       if(!Number.isSafeInteger(value)||value<0||value>9999999)return [];
+       counts.push(key+": "+value);
+     }
+     if(!counts.length)return [];
+     result.push(summary.framework+": "+counts.join(" · "));
+   }
+   return result;
+ }
+ function receiveReceiptReply(message){
+   if(!receiptPending||message.id!==receiptPending.id)return false;
+   var request=receiptPending;receiptPending=null;
+   var scope=receiptScope();
+   if(request.epoch!==receiptEpoch||!scope||scope.device!==request.scope.device||
+      scope.project!==request.scope.project){
+     text("qaReceiptStatus","Previous job result not shown after snapshot change.");
+     receiptControls();return true;
+   }
+   var data=!message.error&&message.result&&!message.result.isError?message.result.structuredContent:null;
+   var valid=data&&data.job===request.job&&data.gate===request.gate&&receiptGate(data.gate)&&
+     data.evidenceScope==="LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT"&&
+     typeof data.receiptSha256==="string"&&/^[a-f0-9]{64}$/.test(data.receiptSha256)&&
+     receiptStates.indexOf(data.state)>=0&&
+     data.terminal===(terminalReceiptStates.indexOf(data.state)>=0)&&
+     (data.exitCode===null||Number.isSafeInteger(data.exitCode))&&
+     data.executionSucceeded===(data.state==="succeeded"&&data.exitCode===0)&&
+     data.approvalOrDeploymentProven===false;
+   if(!valid){
+     text("qaReceiptStatus","Job result unavailable or not correlated. No test success inferred.");
+     receiptControls();return true;
+   }
+   var report=["Profile: "+data.gate,"Runner state: "+data.state,
+     "Exit code: "+(data.exitCode===null?"not reported":data.exitCode),
+     "Execution succeeded: "+(data.executionSucceeded?"yes":"no"),
+     "Receipt SHA-256 (not a signature): "+data.receiptSha256,
+     "Log tail truncated: "+(data.truncated===true?"yes":data.truncated===false?"no":"unknown")];
+   var counts=reportTestCounts(data);
+   report.push("", "Project-reported counts · not independently verified");
+   report.push.apply(report,counts.length?counts:["No validated numeric summary in this receipt."]);
+   document.getElementById("qaReceiptDetails").textContent=report.join("\n");
+   text("qaReceiptStatus",data.terminal?
+     "Terminal runner receipt received. Counts remain reported-only.":
+     "Job has not finished. Inspect again to read its updated receipt.");
+   receiptControls();return true;
+ }
  function renderActivity(activity){
+   resetReceiptView();
    var okay=activity&&activity.source==="AUTHORIZED_PROJECT_JOB_RECEIPTS"&&
      activity.status==="AVAILABLE"&&Array.isArray(activity.items)&&activity.items.length<=6;
    text("activityNotice",okay
@@ -543,16 +661,20 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    for(var i=0;i<6;i++){
      var row=document.getElementById("activity-"+i);
      var entry=okay?activity.items[i]:null;
-     var safe=entry&&typeof entry.gate==="string"&&
-       /^[A-Za-z0-9_.:-]{1,100}$/.test(entry.gate)&&
+     var safe=entry&&receiptGate(entry.gate)&&
        ["queued","running","succeeded","failed","cancelled","timed_out","interrupted"].indexOf(entry.state)>=0&&
        typeof entry.at==="string"&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(entry.at);
      row.hidden=!safe;
-     if(!safe)continue;
+     if(!safe){
+       text("activity-title-"+i,"");text("activity-time-"+i,"");
+       continue;
+     }
      row.setAttribute("data-state",entry.state);
-     text("activity-title-"+i,entry.gate+" · "+entry.state);
+     document.getElementById("activity-title-"+i).textContent=entry.gate+" · "+entry.state;
      text("activity-time-"+i,entry.at);
+     if(validFleetId(entry.id))receiptItems[i]={id:entry.id,gate:entry.gate};
    }
+   receiptControls();
  }
  var aiMessagePending=false;
  var handoffPending=false;
@@ -1276,13 +1398,14 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    if(message.id===initializeId){
      if(!initialized&&message.result&&message.result.protocolVersion){
        initialized=true;
-       editorControls();
+       editorControls();receiptControls();
        window.parent.postMessage({
          jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}
        },"*");
      }
      return;
    }
+   if(receiveReceiptReply(message))return;
    if(receiveBatchReply(message))return;
    if(receiveEditorReply(message))return;
    if(message.id===11&&verifyPending){
