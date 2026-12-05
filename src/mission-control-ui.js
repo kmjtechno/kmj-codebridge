@@ -332,6 +332,29 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
     <p class="note">Runner state is separate from project-reported counts. Counts do not attest individual test results, hardware or deployment. Inspecting a result never executes or reruns a job.</p>
   </section>
   <p class="note">Recent jobs are a snapshot, not a continuously streaming feed or whole-project completion metric.</p>
+  <section class="workspace-editor" aria-label="Approved isolated test suite runner">
+    <h3 class="sectiontitle">Approved QA suites · isolated runner</h3>
+    <p class="note">Only existing administrator-approved test/check profiles. No raw shell or caller-selected executable.</p>
+    <div class="workspace-editor-actions">
+      <button type="button" id="qaProfileLoad" disabled>Load approved QA profiles</button>
+    </div>
+    <p class="note" id="qaProfileStatus" role="status">Select a project to inspect its QA profiles.</p>
+    <div class="workspace-editor-actions" aria-label="Approved named QA profiles">
+      <button type="button" id="qaProfile-0" disabled hidden></button>
+      <button type="button" id="qaProfile-1" disabled hidden></button>
+      <button type="button" id="qaProfile-2" disabled hidden></button>
+      <button type="button" id="qaProfile-3" disabled hidden></button>
+      <button type="button" id="qaProfile-4" disabled hidden></button>
+      <button type="button" id="qaProfile-5" disabled hidden></button>
+    </div>
+    <div class="workspace-editor-actions">
+      <button type="button" id="qaRunIsolated" disabled>Prepare isolated lane and run selected QA</button>
+    </div>
+    <p class="note" id="qaRunStatus" role="status">No QA run requested.</p>
+    <pre class="patch" id="qaRunReceipt" aria-label="Selected suite runner receipt"></pre>
+    <p class="note">Run explicitly approves a new local Git checkout in a separate pinned lane. The host independently enforces capacity and permissions. Never automatically retry uncertain work, clear another lane, or infer a release approval.</p>
+  </section>
+
   <section class="workspace-editor" aria-label="Authorized test file explorer">
     <h3 class="sectiontitle">Test file explorer · read-only</h3>
     <p class="note">Browse the existing, authorized project tree. This is file discovery, not individual test discovery or execution.</p>
@@ -680,6 +703,183 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    showTestTreePage();
    if(!valid)text("qaTestDiscoverStatus","Test file tree unavailable or invalid; no test result inferred.");
    return true;
+ }
+ // Only explicitly selected, administrator-approved test/check profiles.
+ // The host independently authorizes exact-head checkout and execution.
+ var qaProfiles=[],qaSelected=null,qaEpoch=0,qaSerial=0;
+ var qaProfilePending=null,qaRunPending=null,qaAttempt=null;
+ function qaScope(){
+   if(!latest||!validFleetId(latest.device)||!validFleetId(latest.project))return null;
+   return {device:latest.device,project:latest.project};
+ }
+ function qaButtons(){
+   var usable=!!qaScope()&&initialized===true;
+   document.getElementById("qaProfileLoad").disabled=!usable||!!qaProfilePending||!!qaRunPending||!!qaAttempt;
+   for(var i=0;i<6;i++){
+     var profile=qaProfiles[i],button=document.getElementById("qaProfile-"+i);
+     button.hidden=!profile;
+     button.disabled=!profile||!usable||!!qaProfilePending||!!qaRunPending||!!qaAttempt;
+     button.textContent=profile?profile.command+":"+profile.variant:"";
+     button.setAttribute("aria-pressed",profile===qaSelected?"true":"false");
+   }
+   document.getElementById("qaRunIsolated").disabled=
+     !usable||!qaSelected||!!qaProfilePending||!!qaRunPending||!!qaAttempt||
+     typeof window.crypto?.randomUUID!=="function";
+ }
+ function resetQaProfile(){
+   qaEpoch++;qaProfiles=[];qaSelected=null;qaAttempt=null;
+   document.getElementById("qaRunReceipt").textContent="";
+   text("qaProfileStatus","Select a project to inspect its QA profiles.");
+   text("qaRunStatus",qaRunPending?
+     "Previous QA action may have taken effect; verify the host independently.":
+     "No QA run requested.");
+   qaButtons();
+ }
+ document.getElementById("qaProfileLoad").addEventListener("click",function(){
+   var scope=qaScope();
+   if(!initialized||!scope||qaProfilePending||qaRunPending||qaAttempt)return;
+   var id="qa-profile-"+(++qaSerial);
+   qaProfilePending={id:id,scope:scope,epoch:qaEpoch};
+   qaProfiles=[];qaSelected=null;
+   text("qaProfileStatus","Reading approved host profiles...");
+   qaButtons();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:"list_project_commands",arguments:scope
+   }},"*");
+ });
+ for(var qaProfileIndex=0;qaProfileIndex<6;qaProfileIndex++){
+   (function(index){
+     document.getElementById("qaProfile-"+index).addEventListener("click",function(){
+       if(document.getElementById("qaProfile-"+index).disabled||!qaProfiles[index]||
+          qaRunPending||qaAttempt)return;
+       qaSelected=qaProfiles[index];
+       text("qaProfileStatus","Selected "+qaSelected.command+":"+qaSelected.variant+".");
+       qaButtons();
+     });
+   })(qaProfileIndex);
+ }
+ function qaReceiveProfiles(message){
+   if(!qaProfilePending||message.id!==qaProfilePending.id)return false;
+   var request=qaProfilePending;qaProfilePending=null,scope=qaScope();
+   if(request.epoch!==qaEpoch||!scope||scope.device!==request.scope.device||
+      scope.project!==request.scope.project){qaButtons();return true;}
+   var data=!message.error&&message.result&&!message.result.isError?
+     message.result.structuredContent:null;
+   var valid=data&&Array.isArray(data.commands)&&data.commands.length<=64;
+   var chosen=[],seen={};
+   if(valid){
+     for(var i=0;i<data.commands.length;i++){
+       var command=data.commands[i];
+       if(!command||typeof command.id!=="string"||
+         !/^[A-Za-z0-9_-]{1,64}$/.test(command.id)||
+         !Array.isArray(command.variants)||command.variants.length>16){
+         valid=false;break;
+       }
+       if(command.risk!=="TEST"||command.approvalRequired!==false||
+          ["build","test"].indexOf(command.category)<0)continue;
+       for(var j=0;j<command.variants.length;j++){
+         var variant=command.variants[j];
+         if(variant!=="test"&&variant!=="check")continue;
+         var key=command.id+":"+variant;
+         if(Object.prototype.hasOwnProperty.call(seen,key)){valid=false;break;}
+         seen[key]=true;
+         if(chosen.length<6)chosen.push({command:command.id,variant:variant});
+       }
+       if(!valid)break;
+     }
+   }
+   qaProfiles=valid?chosen:[];qaSelected=null;
+   text("qaProfileStatus",valid?
+     (chosen.length?chosen.length+" approved QA profile(s); select one.":
+       "No eligible approved test/check profile."):
+     "Profile list invalid or unavailable; no execution allowed.");
+   qaButtons();return true;
+ }
+ function qaSend(stage,name,args){
+   var id="qa-run-"+(++qaSerial);
+   qaRunPending={id:id,stage:stage,attempt:qaAttempt};
+   qaButtons();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:name,arguments:args
+   }},"*");
+ }
+ document.getElementById("qaRunIsolated").addEventListener("click",function(){
+   var scope=qaScope();
+   if(!initialized||!scope||!qaSelected||qaProfilePending||qaRunPending||qaAttempt||
+      typeof window.crypto?.randomUUID!=="function")return;
+   var token=window.crypto.randomUUID();
+   if(typeof token!=="string"||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(token)){
+     text("qaRunStatus","Secure request ID unavailable; no command sent.");
+     return;
+   }
+   var suffix=token.replace(/-/g,"");
+   qaAttempt={scope:scope,profile:qaSelected,epoch:qaEpoch,
+     laneId:"qa-"+suffix.slice(0,20),requestKey:"mission-qa-"+suffix};
+   document.getElementById("qaRunReceipt").textContent="";
+   text("qaRunStatus","Verifying the local exact Git HEAD...");
+   qaSend("head","git_log",{device:scope.device,project:scope.project,limit:1});
+ });
+ function qaReceiveRun(message){
+   if(!qaRunPending||message.id!==qaRunPending.id)return false;
+   var pending=qaRunPending;qaRunPending=null,attempt=pending.attempt,scope=qaScope();
+   if(!qaAttempt||qaAttempt!==attempt||attempt.epoch!==qaEpoch||!scope||
+      scope.device!==attempt.scope.device||scope.project!==attempt.scope.project){
+     text("qaRunStatus","Old-scope QA result unverified; inspect host jobs and lanes.");
+     qaButtons();return true;
+   }
+   var data=!message.error&&message.result&&!message.result.isError?
+     message.result.structuredContent:null;
+   if(pending.stage==="head"){
+     var match=typeof data?.log==="string"&&data.log.length<=2048?
+       /^([a-f0-9]{40})\t[^\r\n]{1,1995}\r?\n?$/.exec(data.log):null;
+     if(!match){
+       text("qaRunStatus","Exact HEAD unverified; no checkout or job requested.");
+       qaButtons();return true;
+     }
+     attempt.head=match[1];
+     text("qaRunStatus","Requesting an explicitly approved isolated checkout...");
+     qaSend("prepare","worktree_lane_prepare",{
+       device:scope.device,project:scope.project,laneId:attempt.laneId,
+       expectedHead:attempt.head,approveLocalGitCheckout:true
+     });
+     return true;
+   }
+   if(pending.stage==="prepare"){
+     if(!data||data.device!==scope.device||data.project!==scope.project||
+        data.laneId!==attempt.laneId||data.head!==attempt.head||
+        data.dirty!==false||data.reused!==false){
+       text("qaRunStatus","Isolated lane unavailable or unverified; no QA job requested.");
+       qaButtons();return true;
+     }
+     text("qaRunStatus","Isolated lane verified; requesting the approved QA profile...");
+     qaSend("run","ide_run_project_task",{
+       device:scope.device,project:scope.project,
+       command:attempt.profile.command,variant:attempt.profile.variant,
+       laneId:attempt.laneId,expectedHead:attempt.head,
+       requestKey:attempt.requestKey,waitMs:0
+     });
+     return true;
+   }
+   var gate=data?.gate,tail="@"+attempt.laneId+"#"+attempt.head;
+   var accepted=data&&validFleetId(data.job)&&typeof gate==="string"&&
+     gate.endsWith(tail)&&
+     (gate.startsWith("command:")||gate.startsWith("command@"))&&
+     data.evidenceScope==="LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT"&&
+     data.approvalOrDeploymentProven===false&&receiptStates.indexOf(data.state)>=0;
+   if(!accepted){
+     text("qaRunStatus","Job outcome unverified; inspect isolated jobs before retry.");
+     qaButtons();return true;
+   }
+   document.getElementById("qaRunReceipt").textContent=[
+     "Approved profile: "+attempt.profile.command+":"+attempt.profile.variant,
+     "Isolated head: "+attempt.head,"Runner job: "+data.job,
+     "Runner state: "+data.state,"Not a release approval."
+   ].join("\n");
+   text("qaRunStatus",terminalReceiptStates.indexOf(data.state)>=0?
+     "Terminal runner receipt received; tests need independent review.":
+     "Authorized job submitted; inspect its receipt to verify completion.");
+   qaButtons();return true;
  }
  var receiptItems=[],receiptEpoch=0,receiptSerial=0,receiptPending=null;
  var receiptStates=["queued","running","succeeded","failed","cancelled","timed_out","interrupted"];
@@ -1523,6 +1723,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    renderActivity(data.activity);
    renderWorkspace(data.workspace);
    resetTestTree();
+   resetQaProfile();
  }
  // ChatGPT's legacy bridge is optional. The portable MCP Apps protocol
  // requires a JSON-RPC initialize/initialized handshake with the parent host.
@@ -1537,13 +1738,15 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    if(message.id===initializeId){
      if(!initialized&&message.result&&message.result.protocolVersion){
        initialized=true;
-       editorControls();receiptControls();showTestTreePage();
+       editorControls();receiptControls();showTestTreePage();qaButtons();
        window.parent.postMessage({
          jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}
        },"*");
      }
      return;
    }
+   if(qaReceiveRun(message))return;
+   if(qaReceiveProfiles(message))return;
    if(receiveTestTreeReply(message))return;
    if(receiveReceiptReply(message))return;
    if(receiveBatchReply(message))return;

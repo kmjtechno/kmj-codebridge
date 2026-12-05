@@ -52,6 +52,9 @@ function openCard(initialOutput = null) {
   };
   const window = {
     parent,
+    crypto: {
+      randomUUID: () => "11111111-1111-4111-8111-111111111111",
+    },
     openai: initialOutput ? { toolOutput: initialOutput } : {},
     addEventListener(name, callback) {
       handlers[name] = callback;
@@ -2354,4 +2357,128 @@ test("Test Explorer discards stale replies after a device or project change", ()
   assert.equal(view.element("qaTestFilter").value, "");
   assert.equal(view.element("qaTestPage").textContent, "—");
   assert.equal(view.element("qaTestDiscover").disabled, false);
+});
+
+
+function qaRunnerCard() {
+  const view = openCard();
+  view.handshake();
+  view.send({ product: "KMJ CodeBridge", device: "device1", project: "project1" });
+  return view;
+}
+
+function qaLoadProfiles(view) {
+  view.element("qaProfileLoad").handlers.click();
+  const request = view.parentMessages.at(-1).message;
+  assert.equal(request.params.name, "list_project_commands");
+  view.replyResult(request.id, {
+    structuredContent: {
+      commands: [
+        {
+          id: "node_verify",
+          category: "build",
+          risk: "TEST",
+          approvalRequired: false,
+          variants: ["test", "check", "build"],
+        },
+        {
+          id: "node_deps",
+          category: "network",
+          risk: "SERVICE",
+          approvalRequired: false,
+          variants: ["locked"],
+        },
+      ],
+    },
+  });
+  assert.equal(view.element("qaProfile-0").textContent, "node_verify:test");
+  assert.equal(view.element("qaProfile-1").textContent, "node_verify:check");
+  assert.equal(view.element("qaProfile-2").hidden, true);
+  assert.equal(view.element("qaRunIsolated").disabled, true);
+  view.element("qaProfile-0").handlers.click();
+  assert.equal(view.element("qaRunIsolated").disabled, false);
+}
+
+test("approved QA suite checks exact head and lane before execution", () => {
+  const view = qaRunnerCard();
+  qaLoadProfiles(view);
+  const before = view.parentMessages.length;
+  view.element("qaRunIsolated").handlers.click();
+  const head = view.parentMessages.at(-1).message;
+  assert.equal(head.params.name, "git_log");
+  assert.equal(head.params.arguments.limit, 1);
+  assert.equal(view.parentMessages.length, before + 1);
+  const sha = "a".repeat(40);
+  view.replyResult(head.id, {
+    structuredContent: { log: sha + "\t2026-12-05T11:00:00Z\towner\tcommit" },
+  });
+  const prepared = view.parentMessages.at(-1).message;
+  assert.equal(prepared.params.name, "worktree_lane_prepare");
+  assert.equal(prepared.params.arguments.expectedHead, sha);
+  assert.equal(prepared.params.arguments.approveLocalGitCheckout, true);
+  const lane = prepared.params.arguments.laneId;
+  view.replyResult(prepared.id, {
+    structuredContent: {
+      device: "device1",
+      project: "project1",
+      laneId: lane,
+      head: sha,
+      dirty: false,
+      reused: false,
+    },
+  });
+  const run = view.parentMessages.at(-1).message;
+  assert.equal(run.params.name, "ide_run_project_task");
+  assert.equal(run.params.arguments.command, "node_verify");
+  assert.equal(run.params.arguments.variant, "test");
+  assert.equal(run.params.arguments.laneId, lane);
+  assert.equal(run.params.arguments.expectedHead, sha);
+  assert.equal(run.params.arguments.waitMs, 0);
+  view.replyResult(run.id, {
+    structuredContent: {
+      job: "job-123",
+      gate: "command:node_verify:test:build@" + lane + "#" + sha,
+      state: "running",
+      evidenceScope: "LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT",
+      approvalOrDeploymentProven: false,
+    },
+  });
+  assert.match(view.element("qaRunReceipt").textContent, /Runner job: job-123/);
+  assert.match(view.element("qaRunStatus").textContent, /job submitted/);
+  assert.equal(view.element("qaRunIsolated").disabled, true);
+});
+
+test("full worktree capacity never falls back to shared checkout", () => {
+  const view = qaRunnerCard();
+  qaLoadProfiles(view);
+  view.element("qaRunIsolated").handlers.click();
+  const head = view.parentMessages.at(-1).message;
+  view.replyResult(head.id, {
+    structuredContent: {
+      log: "a".repeat(40) + "\t2026-12-05T11:00:00Z\towner\tcommit",
+    },
+  });
+  const prepare = view.parentMessages.at(-1).message;
+  const before = view.parentMessages.length;
+  view.replyHost(prepare.id, "WORKTREE_LIMIT_EXCEEDED");
+  assert.equal(view.parentMessages.length, before);
+  assert.match(view.element("qaRunStatus").textContent, /lane unavailable/);
+  assert.equal(view.element("qaRunIsolated").disabled, true);
+});
+
+test("stale QA head response cannot create a new lane or test job", () => {
+  const view = qaRunnerCard();
+  qaLoadProfiles(view);
+  view.element("qaRunIsolated").handlers.click();
+  const head = view.parentMessages.at(-1).message;
+  view.send({ product: "KMJ CodeBridge", device: "other", project: "other" });
+  const before = view.parentMessages.length;
+  view.replyResult(head.id, {
+    structuredContent: {
+      log: "a".repeat(40) + "\t2026-12-05T11:00:00Z\towner\tcommit",
+    },
+  });
+  assert.equal(view.parentMessages.length, before);
+  assert.match(view.element("qaRunStatus").textContent, /result unverified/);
+  assert.equal(view.element("qaRunIsolated").disabled, true);
 });

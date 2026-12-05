@@ -25,6 +25,8 @@ Numeric test summaries cover CTest, Cargo, pytest, complete Node.js spec/TAP foo
 
 Mission Control's Work panel can explicitly browse a bounded, read-only `project_tree` of the authorized project's `tests` directory. Test-file names can be filtered and paged locally without reading file contents or executing a test. Common JS/TS, Python, C/C++, PHPUnit and CTest file patterns are recognized. Only 200 entries are examined, and truncated listings are visibly labelled. This is not full individual-test discovery, test selection or failed-test rerun; the host's separately approved execution profiles remain authoritative.
 
+The optional QA profile runner lists already-approved test/check profiles without executing them. A separate explicit **Prepare isolated lane and run selected QA** click performs a fresh exact-head read, requests a new isolated `worktree_lane_prepare` with local checkout consent, then invokes exactly the named `ide_run_project_task` with its original SHA and fresh idempotency key. No caller-selected shell, raw argv, fallback shared checkout, automatic retry, force cleanup or release approval. When the existing isolated-lane capacity is full, no job is requested.
+
 Mission Control's Work panel can inspect an existing authorized recent job
 using `ide_job_receipt`. The job is correlated to the selected device, project
 and full gate label, including a bounded isolated-lane and exact-head suffix.
