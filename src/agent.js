@@ -26,7 +26,10 @@ import {
 } from "./autopilot-coding-worker.js";
 import { createNativeModelFabricWorkerModel } from "./native-modelfabric-worker-model.js";
 import { modelFabricOnlyCodingProjects } from "./native-modelfabric-runtime-policy.js";
-import { createLocalModelClient } from "./local-model.js";
+import {
+  createDisabledLocalModel,
+  createDisabledLegacyRouter,
+} from "./modelfabric-only-disabled-inference.js";
 import { AuditLedger } from "./audit.js";
 import {
   supervisorRequest,
@@ -271,8 +274,9 @@ export async function startAgent(
             ),
         }
       : null;
-  let localModelClient;
-  const localModel = () => (localModelClient ??= createLocalModelClient());
+  // Owner requires ModelFabric for every AI workflow. No loopback Ollama
+  // client or legacy provider router may be constructed in the live agent.
+  const localModel = createDisabledLocalModel;
   let workerHandles = null;
   let workers = [];
   const activity = createUpdateGuard({
@@ -296,6 +300,7 @@ export async function startAgent(
     localModel,
     () => workerHandles,
     toolGuardHost,
+    createDisabledLegacyRouter,
   );
   const gateWorker = startAutopilotGateWorker({
     activity,
