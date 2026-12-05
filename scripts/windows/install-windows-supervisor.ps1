@@ -90,13 +90,65 @@ $pipe = "\\.\pipe\$($cfg.pipeName)"
 $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfffZ') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)
 $backup = Join-Path $BackupRoot $stamp
 
+# The dry-run must not offer -Apply on a partially enrolled workstation.
+# This is read-only screening, NOT permission to install or activate anything.
+# In particular, absent Supervisor task + existing token or agent binding is
+# preserved for qualified restore-only review, not treated as a fresh install.
+function Get-DryRunCollisionReason {
+  try {
+    if (Test-Path -LiteralPath $tokenFile -ErrorAction Stop) {
+      return 'TOKEN_ALREADY_EXISTS'
+    }
+    if (Test-Path -LiteralPath "$AgentConfig.proposed" -ErrorAction Stop) {
+      return 'PROPOSED_AGENT_CONFIG_EXISTS'
+    }
+    $agentRead = Get-Content -LiteralPath $AgentConfig -Raw -ErrorAction Stop |
+      ConvertFrom-Json -ErrorAction Stop
+    $keys = @($agentRead.PSObject.Properties.Name)
+    if ($keys -contains 'supervisorSocket' -or
+        $keys -contains 'supervisorPipe' -or
+        $keys -contains 'supervisorTokenFile') {
+      return 'AGENT_SUPERVISOR_ALREADY_CONFIGURED'
+    }
+  } catch {
+    return 'LOCAL_STATE_UNVERIFIED'
+  }
+  try {
+    # Enumerate ALL task paths. Access errors are not proof of task absence.
+    $allTasks = @(Get-ScheduledTask -ErrorAction Stop)
+  } catch {
+    return 'TASK_INVENTORY_UNVERIFIED'
+  }
+  if (@($allTasks | Where-Object {
+        $null -ne $_ -and [string]$_.TaskName -ieq $TaskName
+      }).Count -gt 0) {
+    return 'TASK_ALREADY_EXISTS'
+  }
+  return $null
+}
+
+if (-not $Apply) {
+  $collision = Get-DryRunCollisionReason
+  if ($null -ne $collision) {
+    Write-Output 'SUPERVISOR_INSTALL_DRY_RUN=HOLD'
+    Write-Output ('SUPERVISOR_INSTALL_BLOCKER=' + $collision)
+    Write-Output 'SUPERVISOR_INSTALL_APPLY=NOT_AUTHORIZED'
+    return
+  }
+}
+
 Write-Output "Mode           : $(if ($Apply) { 'APPLY' } else { 'DRY-RUN (no changes)' })"
 Write-Output "Node           : $node (v$nodeMajor)"
 Write-Output "Backup folder  : $backup"
 Write-Output "Token file     : $tokenFile (created only if missing)"
 Write-Output "Pipe           : $pipe"
 Write-Output "Task (disabled): $TaskName as $ServiceAccount"
-if (-not $Apply) { Write-Output 'Re-run with -Apply to make these changes. Nothing is started either way.'; return }
+if (-not $Apply) {
+  Write-Output 'SUPERVISOR_INSTALL_DRY_RUN=NO_KNOWN_COLLISION'
+  Write-Output 'SUPERVISOR_INSTALL_APPLY=REQUIRES_SEPARATE_REVIEW'
+  Write-Output 'This preview is not installation admission; verify signed runtime and owner authorization.'
+  return
+}
 
 # Never replace a pre-existing task or proposed configuration. A backup alone
 # is not a rollback guarantee for a Windows Scheduled Task.
