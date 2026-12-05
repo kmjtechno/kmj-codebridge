@@ -726,7 +726,7 @@ test("CI rejects ambiguous cancelled workflow supersession", async (t) => {
   const variants = [
     ["different workflow", { workflow_id: 82 }, {}, "failed"],
     ["missing cancellation time", {}, { created_at: null }, "failed"],
-    ["later time earlier", { created_at: "2026-12-05T16:30:00Z" }, {}, "failed"],
+    ["time earlier", { created_at: "2026-12-05T16:30:00Z" }, {}, "failed"],
     ["later run id is not greater", { id: 300 }, {}, "failed"],
     ["old dispatch", {}, { event: "workflow_dispatch" }, "failed"],
     ["new dispatch", { event: "workflow_dispatch" }, {}, "failed"],
