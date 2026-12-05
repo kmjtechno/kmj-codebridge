@@ -7,10 +7,11 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const native = path.resolve(here, "../scripts/windows/native-supervisor-v2");
 const cmake = fs.readFileSync(path.join(native, "CMakeLists.txt"), "utf8");
-// Only a static direct-call guard: independent Win32 review must still
-// inspect dynamically loaded APIs, exported wrappers and actual runtime.
+// Only lexical source defense-in-depth: even address-of function pointers
+// and GetProcAddress string names are blocked. Independent Win32 review
+// must still inspect generated/linked modules and actual runtime behavior.
 const forbiddenLaunch =
-  /\b(?:CreateProcess(?:AsUser[AW]?|WithToken[AW]?|WithLogon[AW]?|[AW])?|WTSQueryUserToken|ShellExecute(?:Ex)?[AW]?|WinExec|NtCreateUserProcess|ZwCreateUserProcess)\s*\(/;
+  /\b(?:CreateProcess(?:AsUser[AW]?|WithToken[AW]?|WithLogon[AW]?|[AW])?|WTSQueryUserToken|ShellExecute(?:Ex)?[AW]?|WinExec|NtCreateUserProcess|ZwCreateUserProcess)\b/;
 
 function nativeProductionSources() {
   return fs
@@ -60,4 +61,12 @@ test("Native V2 does not call privileged owner-session launch APIs", () => {
   ]) {
     assert.match(entrypoint, forbiddenLaunch);
   }
+  // Review PR #1521's extra omission controls: an address-of reference,
+  // a dynamically resolved literal and decltype must be detected too.
+  assert.match("auto forbidden = &CreateProcessAsUserW;", forbiddenLaunch);
+  assert.match(
+    'GetProcAddress(kernel32, "CreateProcessAsUserW")',
+    forbiddenLaunch,
+  );
+  assert.match("decltype(&WTSQueryUserToken)", forbiddenLaunch);
 });
