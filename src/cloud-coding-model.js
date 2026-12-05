@@ -73,11 +73,7 @@ export function createVerifiedFreeCloudCodingModel({
         ) {
           if (!approved()) return unavailable();
           const name = chains[index];
-          if (
-            typeof name !== "string" ||
-            !CHAIN.test(name) ||
-            seen.has(name)
-          )
+          if (typeof name !== "string" || !CHAIN.test(name) || seen.has(name))
             continue;
           seen.add(name);
           candidates.push(name);
