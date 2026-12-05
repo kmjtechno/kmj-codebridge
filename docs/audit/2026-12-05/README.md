@@ -19,3 +19,30 @@ Baseline main: `5a42df73b03aabac32dc943053d8e36af7dd1ea2`. This snapshot is immu
 - PR 1516 head 0bd45f41: first bounded transport recovery, not generic persistent result recovery.
 - Elite: 4/4 worktree slots preserved; coding not configured. P520: authenticated read-only supervisor RPC succeeds, signed V2 activation and coding unverified.
 - Keep mission 34e9a2d4-c606-43bf-8e45-4a2aa44944ae, reuse existing coverage task. No extra roadmap mission for an evidence-only wave.
+
+## A14 implementation follow-up
+
+The candidate now serializes all cooperating agent-lock acquisitions,
+stale replacements and releases using exclusive creation of the
+`agent.lock.mutation` directory. Existing `agent.lock` JSON and supervisor
+readback remain unchanged. A live or reused legacy PID is no longer treated
+as stale merely because file mtime predates an estimated boot time.
+A different recorded Linux boot ID or a missing PID remains a supported
+stale proof.
+
+Eight isolated Linux Node v22.16.0 tests passed, including real child-process
+contention at stale proof and release proof, and a child process exiting
+while holding the guard. Tested blobs: src/agent-lock.js
+db9fb6ae432f06b9d0c04b429741171c94b6ec2f,
+tests/agent-lock.test.js 73711f201b00b3abb8b374a7abd422a2999ee521,
+src/errors.js fd2e759df2bf8862483d60857794f5688bd37c75.
+
+This is a cooperative, fail-closed mutation guard, not OS-level process
+locking against hostile writers. A process crash in the critical section
+can leave the guard behind. Do not automatically remove or age it out.
+Any operator reconciliation must first verify the exact state directory,
+all process identities and stopped launchers, preserve the lock and guard,
+and exclude old runtimes. Mixed-version simultaneous writers, external
+state mutations and shared/non-local filesystems are not supported. A
+drained, reviewed signed migration and real Windows/Linux restart tests
+remain required. No guard, lock or service was changed on Elite or P520.

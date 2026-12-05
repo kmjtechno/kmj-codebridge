@@ -732,9 +732,10 @@ engineering_audit_2026_12_05:
         acceptance: 'Full CI, independent review and runtime memory/revocation regression; no increased authorization lifetime.'
       - id: CB-A14
         priority: P0
-        state: deterministic_reproduction_fix_pending
+        state: cooperative_guard_candidate_linux_tests_pass_ci_pending
         title: 'Stale agent lock recovery can remove a replacement owner'
         evidence: 'Exact baseline agent-lock.js 08a402b9; isolated synthetic interleaving reproduced replacement owner removal before reacquisition. No live exploitation or host mutation.'
-        acceptance: 'Atomic cross-process custody and crash-safe recovery; concurrent Windows/Linux start, recovery and release tests; no unsafe automatic unlink.'
+        implementation: 'Exclusive mutation directory serializes cooperating new-runtime acquire, stale recovery and release; ambiguous legacy PID remains blocked; guard left by crash is retained for operator reconciliation. Eight isolated Linux Node 22 tests PASS; exact blobs db9fb6ae and 73711f20.'
+        acceptance: 'Hosted Windows/Linux CI, drained signed migration with no mixed-version writers, and real startup/restart/rollback acceptance. Orphan guard must fail closed; no automatic stale-guard removal. External state mutation not covered.'
     advisory_gap: 'Connected GitHub security-alert endpoints not accessible. Lockfile integrity/license metadata is not vulnerability clearance.'
     mission: '34e9a2d4-c606-43bf-8e45-4a2aa44944ae'

@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { fail } from "./errors.js";
 
@@ -18,8 +17,10 @@ function readBootId() {
 
 function parseLock(raw) {
   const text = raw.trim();
-  if (/^[1-9]\d*$/.test(text))
-    return { pid: Number(text), bootId: null, owner: null };
+  if (/^[1-9]\d*$/.test(text)) {
+    const pid = Number(text);
+    return Number.isSafeInteger(pid) ? { pid, bootId: null, owner: null } : null;
+  }
   try {
     const value = JSON.parse(text);
     if (
@@ -54,20 +55,33 @@ function processExists(pid) {
   }
 }
 
-function lockPredatesCurrentBoot(lockPath) {
-  try {
-    const bootTimeMs = Date.now() - os.uptime() * 1000;
-    return fs.statSync(lockPath).mtimeMs < bootTimeMs - 5000;
-  } catch {
-    return false;
-  }
-}
-
-function staleLockIsProven(record, bootId, lockPath) {
+function staleLockIsProven(record, bootId) {
   if (!record) return false;
-  if (lockPredatesCurrentBoot(lockPath)) return true;
+  // File mtime and wall-clock boot estimates cannot prove that a live PID
+  // belongs to an older boot. A legacy/reused PID remains ambiguous.
   if (record.bootId && bootId && record.bootId !== bootId) return true;
   return !processExists(record.pid);
+}
+
+// Serialize every cooperating acquisition, stale recovery and release.
+// Exclusive directory creation is the portable admission primitive. Never
+// automatically retire an existing guard, even if it appears old: a crash
+// in this short critical section requires separate operator reconciliation.
+// The protected state directory must not be shared with older writers that
+// do not honor this guard, or modified by external processes during use.
+function withMutationGuard(lockPath, operation) {
+  const guard = lockPath + ".mutation";
+  try {
+    fs.mkdirSync(guard, { mode: 0o700 });
+  } catch (error) {
+    if (error?.code === "EEXIST") fail("AGENT_LOCK_MUTATION_GUARD_HELD");
+    throw error;
+  }
+  try {
+    return operation();
+  } finally {
+    fs.rmdirSync(guard);
+  }
 }
 
 export function acquireAgentLock(stateDir) {
@@ -76,59 +90,63 @@ export function acquireAgentLock(stateDir) {
   const owner = randomUUID();
   const payload = JSON.stringify({ pid: process.pid, bootId, owner }) + "\n";
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let fd;
-    try {
-      fd = fs.openSync(lockPath, "wx", 0o600);
-      fs.writeFileSync(fd, payload);
-      fs.fsyncSync(fd);
-      fs.closeSync(fd);
-      return { path: lockPath, owner };
-    } catch (error) {
-      if (fd !== undefined) {
+  return withMutationGuard(lockPath, () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let fd;
+      try {
+        fd = fs.openSync(lockPath, "wx", 0o600);
+        fs.writeFileSync(fd, payload);
+        fs.fsyncSync(fd);
+        fs.closeSync(fd);
+        return { path: lockPath, owner };
+      } catch (error) {
+        if (fd !== undefined) {
+          try {
+            fs.closeSync(fd);
+          } catch {}
+          try {
+            fs.unlinkSync(lockPath);
+          } catch {}
+        }
+        if (error?.code !== "EEXIST") throw error;
+
+        let existing;
         try {
-          fs.closeSync(fd);
-        } catch {}
+          existing = parseLock(fs.readFileSync(lockPath, "utf8"));
+        } catch {
+          fail("AGENT_ALREADY_RUNNING_OR_STALE_LOCK");
+        }
+        if (!staleLockIsProven(existing, bootId))
+          fail("AGENT_ALREADY_RUNNING_OR_STALE_LOCK");
+
         try {
           fs.unlinkSync(lockPath);
-        } catch {}
-      }
-      if (error?.code !== "EEXIST") throw error;
-
-      let existing;
-      try {
-        existing = parseLock(fs.readFileSync(lockPath, "utf8"));
-      } catch {
-        fail("AGENT_ALREADY_RUNNING_OR_STALE_LOCK");
-      }
-      if (!staleLockIsProven(existing, bootId, lockPath))
-        fail("AGENT_ALREADY_RUNNING_OR_STALE_LOCK");
-
-      try {
-        fs.unlinkSync(lockPath);
-      } catch (unlinkError) {
-        if (unlinkError?.code !== "ENOENT")
-          fail("AGENT_ALREADY_RUNNING_OR_STALE_LOCK");
+        } catch (unlinkError) {
+          if (unlinkError?.code !== "ENOENT")
+            fail("AGENT_ALREADY_RUNNING_OR_STALE_LOCK");
+        }
       }
     }
-  }
 
-  fail("AGENT_ALREADY_RUNNING_OR_STALE_LOCK");
+    fail("AGENT_ALREADY_RUNNING_OR_STALE_LOCK");
+  });
 }
 
 export function releaseAgentLock(lock) {
   if (!lock?.path || !lock.owner) return;
-  let existing;
-  try {
-    existing = parseLock(fs.readFileSync(lock.path, "utf8"));
-  } catch (error) {
-    if (error?.code === "ENOENT") return;
-    throw error;
-  }
-  if (existing?.owner !== lock.owner) return;
-  try {
-    fs.unlinkSync(lock.path);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
+  return withMutationGuard(lock.path, () => {
+    let existing;
+    try {
+      existing = parseLock(fs.readFileSync(lock.path, "utf8"));
+    } catch (error) {
+      if (error?.code === "ENOENT") return;
+      throw error;
+    }
+    if (existing?.owner !== lock.owner) return;
+    try {
+      fs.unlinkSync(lock.path);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+  });
 }
