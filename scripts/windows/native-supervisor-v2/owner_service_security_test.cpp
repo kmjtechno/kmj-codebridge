@@ -27,6 +27,13 @@ void verify_dormant_service_state() {
   status.dwProcessId = 1234;
   require(!valid_dormant_service_status(status));
   status.dwProcessId = 0;
+  status.dwWin32ExitCode = ERROR_SERVICE_SPECIFIC_ERROR;
+  require(!valid_dormant_service_status(status));
+  status.dwWin32ExitCode = NO_ERROR;
+  status.dwServiceSpecificExitCode = 7;
+  require(!valid_dormant_service_status(status));
+  status.dwServiceSpecificExitCode = 0;
+  require(valid_dormant_service_status(status));
   status.dwServiceType = SERVICE_WIN32_SHARE_PROCESS;
   require(!valid_dormant_service_status(status));
 }

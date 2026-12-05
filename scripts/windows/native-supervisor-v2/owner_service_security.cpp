@@ -185,7 +185,9 @@ bool valid_dormant_service_status(
     const SERVICE_STATUS_PROCESS& status) noexcept {
   return status.dwServiceType == SERVICE_WIN32_OWN_PROCESS &&
          status.dwCurrentState == SERVICE_STOPPED &&
-         status.dwProcessId == 0;
+         status.dwProcessId == 0 &&
+         status.dwWin32ExitCode == NO_ERROR &&
+         status.dwServiceSpecificExitCode == 0;
 }
 
 ServiceReadback readback_supervisor_service(
