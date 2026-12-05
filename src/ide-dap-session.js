@@ -3,7 +3,9 @@
 // paths, and retain process cleanup authority. This does not launch or attach
 // to processes, grant access, or publish a new MCP endpoint.
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { approvedLocalNames, readApprovedDapLocals } from "./ide-dap-locals.js";
 
 const MAX_ID = 2147483647;
 const MAX_SOURCES = 128;
@@ -11,7 +13,13 @@ const MAX_FRAMES = 32;
 const MAX_THREADS = 64;
 const MAX_BREAKPOINTS = 32;
 const STEPS = new Set(["next", "stepIn", "stepOut", "continue"]);
-const METHODS = new Set(["threads", "stackTrace", "setBreakpoints", ...STEPS]);
+const METHODS = new Set([
+  "threads",
+  "stackTrace",
+  "setBreakpoints",
+  "inspectLocals",
+  ...STEPS,
+]);
 
 function positive(value) {
   return Number.isSafeInteger(value) && value > 0 && value <= MAX_ID;
@@ -145,6 +153,7 @@ export function createScopedDapSession({
   connection,
   authorizeSession,
   authorizeSources,
+  authorizeLocals,
 } = {}) {
   if (
     !connection ||
@@ -152,7 +161,8 @@ export function createScopedDapSession({
       (method) => typeof connection[method] === "function",
     ) ||
     typeof authorizeSession !== "function" ||
-    typeof authorizeSources !== "function"
+    typeof authorizeSources !== "function" ||
+    (authorizeLocals !== undefined && typeof authorizeLocals !== "function")
   )
     throw Error("DAP_SESSION_INVALID");
 
@@ -160,12 +170,18 @@ export function createScopedDapSession({
   let stoppedThread = null;
   let epoch = 0;
   let busy = false;
+  const inspectionFrames = new Map();
+
+  function advanceEpoch() {
+    epoch++;
+    inspectionFrames.clear();
+  }
 
   function close() {
     if (state === "CLOSED") return;
     state = "CLOSED";
     stoppedThread = null;
-    epoch++;
+    advanceEpoch();
     connection.close();
   }
 
@@ -197,17 +213,17 @@ export function createScopedDapSession({
         return;
       }
       if (event.event === "stopped") {
-        epoch++;
+        advanceEpoch();
         stoppedThread = positive(event.threadId) ? event.threadId : null;
         state = stoppedThread === null ? "AWAITING_STOP" : "STOPPED";
       } else if (event.event === "continued") {
-        epoch++;
+        advanceEpoch();
         stoppedThread = null;
         state = "RUNNING";
       } else if (event.event === "thread" || event.event === "invalidated") {
         // Conservative: a thread-list change or invalidation invalidates the
         // stop ticket. Require a new observed stopped event before inspection.
-        epoch++;
+        advanceEpoch();
         stoppedThread = null;
         state = "AWAITING_STOP";
       }
@@ -226,6 +242,72 @@ export function createScopedDapSession({
     }
   }
 
+  // The opaque key is issued only for a source-approved stack frame in this
+  // exact stop. A key is not permission: the host must separately authorize
+  // passive local inspection and exact variable names on every round trip.
+  async function inspectLocals(options) {
+    const key = options.inspectionKey;
+    const frame =
+      typeof key === "string" && key.length === 36
+        ? inspectionFrames.get(key)
+        : null;
+    if (
+      !authorizeLocals ||
+      !frame ||
+      Object.keys(options).length !== 1 ||
+      frame.epoch !== epoch
+    )
+      throw Error("DAP_LOCAL_INSPECTION_DENIED");
+
+    const ticket = epoch;
+    let names;
+    busy = true;
+    function guard() {
+      checkAuthorization();
+      syncEvents();
+      if (state !== "STOPPED" || epoch !== ticket)
+        throw Error("DAP_STOP_TICKET_STALE");
+      const sources = checkedSources(authorizeSources());
+      const current = sources.find((entry) => entry.key === frame.source.key);
+      if (!isDeepStrictEqual(current, frame.source))
+        throw Error("DAP_SOURCE_SCOPE_CHANGED");
+      const allowed = approvedLocalNames(
+        authorizeLocals({
+          sourceKey: frame.source.key,
+          revision: frame.source.revision,
+          line: frame.line,
+          column: frame.column,
+        }),
+      );
+      if (names && !isDeepStrictEqual(names, allowed))
+        throw Error("DAP_LOCAL_POLICY_CHANGED");
+      names = allowed;
+      checkAuthorization();
+      syncEvents();
+      if (state !== "STOPPED" || epoch !== ticket)
+        throw Error("DAP_STOP_TICKET_STALE");
+    }
+
+    try {
+      guard();
+      return await readApprovedDapLocals({
+        frameId: frame.id,
+        names,
+        async request(command, args) {
+          guard();
+          const body = await connection.request(command, args);
+          guard();
+          return body;
+        },
+      });
+    } catch {
+      close();
+      throw Error("DAP_LOCAL_INSPECTION_UNVERIFIED");
+    } finally {
+      busy = false;
+    }
+  }
+
   async function request(method, options = {}) {
     if (busy) throw Error("DAP_SESSION_BUSY");
     if (!METHODS.has(method) || !record(options))
@@ -233,6 +315,7 @@ export function createScopedDapSession({
     checkAuthorization();
     syncEvents();
     if (state !== "STOPPED") throw Error("DAP_STOP_REQUIRED");
+    if (method === "inspectLocals") return inspectLocals(options);
 
     // All command parameters are reconstructed, never passed through from
     // the caller. No attach, evaluate, conditions, logpoints or mutation of
@@ -282,7 +365,7 @@ export function createScopedDapSession({
     if (stepping) {
       state = "TRANSITION";
       stoppedThread = null;
-      epoch++;
+      advanceEpoch();
     }
     try {
       const body = await connection.request(method, args);
@@ -307,7 +390,24 @@ export function createScopedDapSession({
       if (state !== "STOPPED" || epoch !== ticket)
         throw Error("DAP_STOP_TICKET_STALE");
       if (method === "threads") return threads(body, thread);
-      if (method === "stackTrace") return stack(body, sources);
+      if (method === "stackTrace") {
+        const result = stack(body, sources);
+        inspectionFrames.clear();
+        if (authorizeLocals) {
+          for (const frame of result.frames) {
+            const key = randomUUID();
+            inspectionFrames.set(key, {
+              id: frame.id,
+              epoch: ticket,
+              source: sources.find((entry) => entry.key === frame.sourceKey),
+              line: frame.line,
+              column: frame.column,
+            });
+            frame.inspectionKey = key;
+          }
+        }
+        return result;
+      }
       return breakpoints(body, source, lines);
     } catch {
       // An adapter failure or state-changing command with ambiguous outcome

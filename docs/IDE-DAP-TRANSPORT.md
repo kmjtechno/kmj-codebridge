@@ -35,11 +35,24 @@ unrelated process. Callback completion and direct-child close are reported
 separately; neither attests descendant cleanup. Offline tests spawn a fixed
 Node DAP fixture without a debuggee or network access.
 
+Optional passive local inspection is disabled unless the trusted host
+supplies a separate `authorizeLocals` policy. An approved source frame receives
+an opaque stop-generation key; the host must independently establish passive
+adapter behavior and explicitly allow each non-sensitive variable name.
+Inspection uses one non-expensive local scope only, with bounded results.
+Authorization, stop generation and source revision are checked across both
+protocol round trips. Only bounded adapter-reported scalar previews of
+allowlisted leaf variables are displayed. Raw strings, expandable handles,
+global scopes, arbitrary watches and expression evaluation remain denied.
+The host is responsible for confirming the allowed names are non-secret;
+name filtering and scalar formatting alone cannot establish confidentiality.
+
 Next acceptance: use the existing isolated exact-head lane and a separately
 approved, pinned debugger binary; implement trusted launch configuration,
 verified process-tree cleanup and authenticated project-scoped host/client
-wiring. Add separately reviewed variable, watch and pause policies. Prove
-the actual adapter on P520 and Linux. The in-memory and child-process fixture
+wiring. Prove passive inspection for the actual selected adapter and add
+separately reviewed watch and pause policies. Prove the actual adapter on
+P520 and Linux. The in-memory and child-process fixture
 tests establish transport/controller behavior only, not functional native Qt
 debugging or physical hardware evidence. No package install, network debugger,
 signed update or production mutation is part of this source batch.

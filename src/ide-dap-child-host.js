@@ -9,6 +9,7 @@ export function bindOwnedDapChild({
   child,
   authorizeSession,
   authorizeSources,
+  authorizeLocals,
   stopOwnedTree,
   timeoutMs = 5000,
   lifetimeMs = 120000,
@@ -22,6 +23,7 @@ export function bindOwnedDapChild({
     child.signalCode !== null ||
     typeof authorizeSession !== "function" ||
     typeof authorizeSources !== "function" ||
+    (authorizeLocals !== undefined && typeof authorizeLocals !== "function") ||
     typeof stopOwnedTree !== "function" ||
     !Number.isSafeInteger(lifetimeMs) ||
     lifetimeMs < 1000 ||
@@ -92,6 +94,7 @@ export function bindOwnedDapChild({
     connection,
     authorizeSession,
     authorizeSources,
+    authorizeLocals,
   });
 
   function onStdout(chunk) {

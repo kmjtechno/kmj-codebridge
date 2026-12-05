@@ -21,7 +21,7 @@ function frame(value) {
   ]);
 }
 
-function fixture() {
+function fixture(authorizeLocals) {
   let approved = true;
   let sources = [source];
   let closed = 0;
@@ -39,6 +39,7 @@ function fixture() {
     connection,
     authorizeSession: () => approved,
     authorizeSources: () => sources,
+    authorizeLocals,
   });
   function stop(threadId = 7) {
     session.receive(
@@ -255,4 +256,134 @@ test("unsupported debugger operations remain denied and termination closes", asy
   assert.equal(f.session.status().state, "CLOSED");
   assert.equal(f.writes.length, 0);
   assert.equal(f.closed(), 1);
+});
+
+async function inspectableFrame(f) {
+  f.stop();
+  const pending = f.session.request("stackTrace");
+  f.reply({
+    stackFrames: [
+      {
+        id: 1,
+        source: { path: source.path },
+        line: 4,
+        column: 2,
+      },
+    ],
+  });
+  return (await pending).frames[0];
+}
+
+test("local inspection uses issued frame keys and separately admitted names", async () => {
+  const f = fixture(() => ({
+    passiveInspectionVerified: true,
+    names: ["count", "ready", "message"],
+  }));
+  const current = await inspectableFrame(f);
+  await assert.rejects(
+    f.session.request("inspectLocals", { inspectionKey: "not-issued" }),
+    /DAP_LOCAL_INSPECTION_DENIED/,
+  );
+  const result = f.session.request("inspectLocals", {
+    inspectionKey: current.inspectionKey,
+  });
+  assert.deepEqual(f.writes.at(-1).arguments, { frameId: 1 });
+  assert.equal(f.writes.at(-1).command, "scopes");
+  f.reply({
+    scopes: [
+      {
+        presentationHint: "locals",
+        expensive: false,
+        variablesReference: 8,
+      },
+      {
+        presentationHint: "globals",
+        expensive: false,
+        variablesReference: 99,
+      },
+    ],
+  });
+  await new Promise(setImmediate);
+  assert.equal(f.writes.at(-1).command, "variables");
+  assert.deepEqual(f.writes.at(-1).arguments, {
+    variablesReference: 8,
+    start: 0,
+    count: 64,
+  });
+  f.reply({
+    variables: [
+      { name: "count", value: "12", variablesReference: 0 },
+      { name: "ready", value: "true", variablesReference: 0 },
+      { name: "message", value: "private text", variablesReference: 0 },
+      { name: "secret", value: "private token", variablesReference: 0 },
+    ],
+  });
+  assert.deepEqual(await result, {
+    locals: [
+      { name: "count", preview: "12", status: "SCALAR_PREVIEW" },
+      { name: "message", preview: null, status: "WITHHELD" },
+      { name: "ready", preview: "true", status: "SCALAR_PREVIEW" },
+    ],
+    valuesAreAdapterReported: true,
+    rawStringsExposed: false,
+  });
+  f.session.close();
+});
+
+test("new stopped generation invalidates all old inspection keys", async () => {
+  const f = fixture(() => ({
+    passiveInspectionVerified: true,
+    names: ["count"],
+  }));
+  const first = await inspectableFrame(f);
+  const second = await inspectableFrame(f);
+  assert.notEqual(first.inspectionKey, second.inspectionKey);
+  const before = f.writes.length;
+  await assert.rejects(
+    f.session.request("inspectLocals", { inspectionKey: first.inspectionKey }),
+    /DAP_LOCAL_INSPECTION_DENIED/,
+  );
+  assert.equal(f.writes.length, before);
+  f.session.close();
+});
+
+test("revoked local consent during scope request prevents variable access", async () => {
+  let allowed = true;
+  const f = fixture(() => ({
+    passiveInspectionVerified: allowed,
+    names: ["count"],
+  }));
+  const current = await inspectableFrame(f);
+  const pending = assert.rejects(
+    f.session.request("inspectLocals", {
+      inspectionKey: current.inspectionKey,
+    }),
+    /DAP_LOCAL_INSPECTION_UNVERIFIED/,
+  );
+  const before = f.writes.length;
+  allowed = false;
+  f.reply({
+    scopes: [
+      {
+        presentationHint: "locals",
+        expensive: false,
+        variablesReference: 8,
+      },
+    ],
+  });
+  await pending;
+  assert.equal(f.writes.length, before);
+  assert.equal(f.session.status().state, "CLOSED");
+});
+
+test("without explicit passive-inspection policy no frame key is issued", async () => {
+  const f = fixture();
+  const current = await inspectableFrame(f);
+  assert.equal(current.inspectionKey, undefined);
+  await assert.rejects(
+    f.session.request("inspectLocals", { inspectionKey: "not-issued" }),
+    /DAP_LOCAL_INSPECTION_DENIED/,
+  );
+  assert.equal(f.writes.length, 1);
+  f.session.close();
 });
