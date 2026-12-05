@@ -74,7 +74,7 @@ function openCard(initialOutput = null) {
   };
   const script = KMJ_STATUS_HTML.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script, "The widget must contain its local UI controller");
-  vm.runInNewContext(script, { window, document }, { timeout: 1000 });
+  vm.runInNewContext(script, { window, document, TextEncoder }, { timeout: 1000 });
   return {
     element,
     parentMessages,
@@ -1820,4 +1820,183 @@ test("Mission Control shows dedicated process measurements and clears them on un
   view.send({ product: "KMJ CodeBridge", project: "other", device: "d2" });
   assert.equal(view.element("processMetricsPanel").hidden, true);
   assert.equal(view.element("processUptime").textContent, "—");
+});
+
+function editorCard() {
+  const view = openCard();
+  view.handshake();
+  view.send({
+    product: "KMJ CodeBridge",
+    device: "device1",
+    project: "project1",
+    workspace: {
+      source: "AUTHORIZED_PROJECT_READS",
+      tree: {
+        status: "AVAILABLE",
+        entries: [
+          { path: "src/example.js", type: "file" },
+          { path: "src/other.js", type: "file" },
+        ],
+      },
+      diff: { status: "AVAILABLE", patch: "" },
+    },
+  });
+  view.element("workspace-file-0").handlers.click();
+  return view;
+}
+
+function editorRead(view, data) {
+  view.element("workspaceLoadFile").handlers.click();
+  const message = view.parentMessages.at(-1).message;
+  assert.equal(message.params.name, "read_file");
+  view.replyResult(message.id, { structuredContent: data });
+  return message;
+}
+
+test("Workspace editor uses explicit exact-hash edit and independent readback", () => {
+  const view = editorCard();
+  const original = "const value = 1;\n";
+  const after = "const value = 2;\n";
+  const hash = "a".repeat(64);
+  const read = editorRead(view, {
+    path: "src/example.js",
+    content: original,
+    bytes: original.length,
+    sha256: hash,
+    redacted: false,
+  });
+  assert.equal(read.params.arguments.device, "device1");
+  assert.equal(read.params.arguments.project, "project1");
+  assert.equal(read.params.arguments.path, "src/example.js");
+  assert.equal(view.element("workspaceEditorOriginal").textContent, original);
+  view.element("workspaceOldText").value = "value = 1";
+  view.element("workspaceNewText").value = "value = 2";
+  const beforePreview = view.parentMessages.length;
+  view.element("workspacePreviewEdit").handlers.click();
+  assert.equal(view.parentMessages.length, beforePreview);
+  assert.equal(view.element("workspaceEditorPreview").textContent, after);
+  assert.equal(view.element("workspaceApplyEdit").disabled, false);
+  view.element("workspaceApplyEdit").handlers.click();
+  const write = view.parentMessages.at(-1).message;
+  assert.equal(write.params.name, "edit_file");
+  assert.equal(write.params.arguments.expectedHash, hash);
+  assert.equal(write.params.arguments.oldText, "value = 1");
+  assert.equal(write.params.arguments.newText, "value = 2");
+  view.element("workspaceApplyEdit").handlers.click();
+  assert.equal(view.parentMessages.length, beforePreview + 1);
+  const nextHash = "b".repeat(64);
+  view.replyResult(write.id, {
+    structuredContent: {
+      path: "src/example.js",
+      previous_sha256: hash,
+      sha256: nextHash,
+      bytes: after.length,
+      changed: true,
+    },
+  });
+  const verify = view.parentMessages.at(-1).message;
+  assert.equal(verify.params.name, "read_file");
+  assert.notEqual(verify.id, read.id);
+  assert.notEqual(verify.id, write.id);
+  view.replyResult(verify.id, {
+    structuredContent: {
+      path: "src/example.js",
+      content: after,
+      bytes: after.length,
+      sha256: nextHash,
+      redacted: false,
+    },
+  });
+  assert.equal(view.element("workspaceEditorOriginal").textContent, after);
+  assert.equal(
+    view.element("workspaceEditorStatus").textContent,
+    "Edit applied and fresh file readback matched.",
+  );
+  assert.equal(view.element("workspaceApplyEdit").disabled, true);
+});
+
+test("Workspace editor rejects redacted, ambiguous and changed previews", () => {
+  const view = editorCard();
+  const data = {
+    path: "src/example.js",
+    content: "same same",
+    bytes: 9,
+    sha256: "a".repeat(64),
+    redacted: true,
+  };
+  editorRead(view, data);
+  assert.equal(view.element("workspacePreviewEdit").disabled, true);
+  editorRead(view, { ...data, redacted: false });
+  view.element("workspaceOldText").value = "same";
+  view.element("workspaceNewText").value = "new";
+  view.element("workspacePreviewEdit").handlers.click();
+  assert.equal(view.element("workspaceApplyEdit").disabled, true);
+  view.element("workspaceOldText").value = "same same";
+  view.element("workspacePreviewEdit").handlers.click();
+  assert.equal(view.element("workspaceApplyEdit").disabled, false);
+  view.element("workspaceNewText").value = "different";
+  const before = view.parentMessages.length;
+  view.element("workspaceApplyEdit").handlers.click();
+  assert.equal(view.parentMessages.length, before);
+  view.element("workspaceNewText").handlers.input();
+  assert.equal(view.element("workspaceApplyEdit").disabled, true);
+});
+
+test("Workspace editor ignores stale read responses after file or scope changes", () => {
+  const view = editorCard();
+  view.element("workspaceLoadFile").handlers.click();
+  const read = view.parentMessages.at(-1).message;
+  view.element("workspace-file-1").handlers.click();
+  assert.equal(view.element("workspaceLoadFile").disabled, true);
+  view.replyResult(read.id, {
+    structuredContent: {
+      path: "src/example.js",
+      content: "private old selection",
+      bytes: 21,
+      sha256: "a".repeat(64),
+      redacted: false,
+    },
+  });
+  assert.equal(view.element("workspaceEditorOriginal").textContent, "");
+  assert.equal(view.element("workspaceLoadFile").disabled, false);
+  view.element("workspaceLoadFile").handlers.click();
+  const next = view.parentMessages.at(-1).message;
+  view.send({ product: "KMJ CodeBridge", device: "other", project: "other" });
+  view.replyResult(next.id, {
+    structuredContent: {
+      path: "src/other.js",
+      content: "secret",
+      bytes: 6,
+      sha256: "a".repeat(64),
+      redacted: false,
+    },
+  });
+  assert.equal(view.element("workspaceEditorOriginal").textContent, "");
+  assert.equal(view.element("workspaceLoadFile").disabled, true);
+});
+
+test("Workspace editor requires a fresh load after ambiguous write outcome", () => {
+  const view = editorCard();
+  editorRead(view, {
+    path: "src/example.js",
+    content: "old",
+    bytes: 3,
+    sha256: "a".repeat(64),
+    redacted: false,
+  });
+  view.element("workspaceOldText").value = "old";
+  view.element("workspaceNewText").value = "new";
+  view.element("workspacePreviewEdit").handlers.click();
+  view.element("workspaceApplyEdit").handlers.click();
+  const write = view.parentMessages.at(-1).message;
+  const before = view.parentMessages.length;
+  view.replyHost(write.id, "denied or uncertain");
+  view.element("workspaceApplyEdit").handlers.click();
+  assert.equal(view.parentMessages.length, before);
+  assert.match(
+    view.element("workspaceEditorStatus").textContent,
+    /Reload before any retry/,
+  );
+  assert.equal(view.element("workspaceLoadFile").disabled, false);
+  assert.equal(view.element("workspacePreviewEdit").disabled, true);
 });

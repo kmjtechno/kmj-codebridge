@@ -80,6 +80,13 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .workspace-grid{display:grid;grid-template-columns:minmax(132px,1fr) minmax(0,2.2fr);gap:10px}
 .files-pane,.diff-pane{background:rgba(16,24,45,.73);border:1px solid var(--edge);border-radius:13px;padding:12px;min-width:0}
 .workspace-filter{display:block;width:100%;min-width:0;padding:9px 7px;color:inherit;background:transparent;border:1px solid var(--edge);border-radius:7px;font:inherit}
+.workspace-editor{margin-top:12px;padding:12px;border:1px solid var(--edge);border-radius:12px;min-width:0}
+.workspace-editor label{display:block;margin:9px 0 4px}
+.workspace-editor textarea{display:block;box-sizing:border-box;width:100%;min-height:72px;resize:vertical;border:1px solid var(--edge);border-radius:7px;padding:8px;color:inherit;background:transparent;font:12px/1.5 ui-monospace,Consolas,monospace}
+.workspace-editor-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.workspace-editor-actions button{border:1px solid var(--edge);border-radius:7px;padding:9px;color:inherit;background:transparent;cursor:pointer}
+.workspace-editor-actions button:disabled{opacity:.4;cursor:default}
+.workspace-editor textarea:focus-visible,.workspace-editor-actions button:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
 .workspace-pages{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-top:8px;font-size:11px}
 .workspace-pages button{color:inherit;background:transparent;border:1px solid var(--edge);border-radius:7px;padding:6px;cursor:pointer}
 .workspace-pages button:disabled{opacity:.4;cursor:default}
@@ -364,7 +371,32 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
       <pre class="patch" id="workspaceDiff" aria-label="Redacted working-tree patch"></pre>
     </div>
   </div>
-  <p class="note">Read-only. The diff excludes untracked file content. Files are bounded and may be truncated; no build, edit or script is executed in this view.</p>
+  <p class="note">Tracked diff is read-only and excludes untracked file contents. The separate editor below requires an explicit file read, preview and approved write.</p>
+  <section class="workspace-editor" aria-label="Guarded exact fragment editor">
+    <h3 class="sectiontitle">File editor · exact replacement</h3>
+    <p class="note" id="workspaceEditorPath">Select a file from the authorized snapshot.</p>
+    <p class="note" id="workspaceEditorStatus" role="status">No file loaded.</p>
+    <div class="workspace-editor-actions">
+      <button type="button" id="workspaceLoadFile" disabled>Load selected file</button>
+    </div>
+    <div id="workspaceEditorBody" hidden>
+      <h4 class="sectiontitle">Current file · plain text</h4>
+      <pre class="patch" id="workspaceEditorOriginal" aria-label="Current file contents"></pre>
+      <label for="workspaceOldText" class="note">Find exact text (one occurrence)</label>
+      <textarea id="workspaceOldText" maxlength="4096" spellcheck="false" disabled></textarea>
+      <label for="workspaceNewText" class="note">Replacement text (empty means delete fragment)</label>
+      <textarea id="workspaceNewText" maxlength="4096" spellcheck="false" disabled></textarea>
+      <div class="workspace-editor-actions">
+        <button type="button" id="workspacePreviewEdit" disabled>Preview replacement</button>
+        <button type="button" id="workspaceApplyEdit" disabled>Apply previewed edit</button>
+      </div>
+      <div id="workspaceEditorPreviewPanel" hidden>
+        <h4 class="sectiontitle">Proposed file · not saved</h4>
+        <pre class="patch" id="workspaceEditorPreview" aria-label="Proposed file contents"></pre>
+      </div>
+    </div>
+    <p class="note">Only a bounded text file (32 KiB), one unique fragment and its exact SHA-256 precondition. Redacted files are read-only. No autosave, shell, automatic retry, or permission bypass.</p>
+  </section>
 </section>
 
 <div class="kmj-composer" aria-label="Project-scoped AI prompt composer">
@@ -785,7 +817,168 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  var snapshotWorkspaceFiles=[];
  var workspacePage=0,workspaceTreeAvailable=false,workspaceTreeTruncated=false;
  var selectedPatch=null;
+ var editorPath=null,editorBase=null,editorPreview=null,editorRequest=null;
+ var editorEpoch=0,editorSerial=0;
+ var editorLimit=32768,fragmentLimit=4096;
+ function editorElement(id){return document.getElementById(id);}
+ function editorScope(){
+   if(!editorPath||selectedWorkspaceFiles.indexOf(editorPath)<0||!latest||
+      !validFleetId(latest.device)||!validFleetId(latest.project))return null;
+   return {device:latest.device,project:latest.project,path:editorPath};
+ }
+ function safeEditorPath(path){
+   return typeof path==="string"&&path.length>0&&path.length<=512&&
+     !path.startsWith("/")&&!/[\\:\x00-\x1f\x7f]/.test(path)&&
+     path.split("/").every(function(part){
+       return part.length>0&&!/^(?:\.\.?|\.git|\.env(?:\..*)?|\.ssh|node_modules|\.codebridge-.*)$/i.test(part)&&!/[<>]/.test(part);
+     });
+ }
+ function editorBytes(value){
+   try{return new TextEncoder().encode(value).length;}catch(_){return null;}
+ }
+ function editorControls(){
+   var ready=initialized===true&&!editorRequest&&!!editorScope();
+   var editable=ready&&editorBase&&editorBase.redacted===false;
+   editorElement("workspaceLoadFile").disabled=!ready;
+   editorElement("workspaceOldText").disabled=!editable;
+   editorElement("workspaceNewText").disabled=!editable;
+   editorElement("workspacePreviewEdit").disabled=!editable;
+   editorElement("workspaceApplyEdit").disabled=!(editable&&editorPreview);
+ }
+ function clearEditorPreview(){
+   editorPreview=null;
+   editorElement("workspaceEditorPreviewPanel").hidden=true;
+   editorElement("workspaceEditorPreview").textContent="";
+ }
+ function clearEditorData(){
+   editorBase=null;
+   clearEditorPreview();
+   editorElement("workspaceEditorBody").hidden=true;
+   editorElement("workspaceEditorOriginal").textContent="";
+   editorElement("workspaceOldText").value="";
+   editorElement("workspaceNewText").value="";
+ }
+ function selectEditorFile(path){
+   editorEpoch++;
+   editorPath=safeEditorPath(path)?path:null;
+   clearEditorData();
+   editorElement("workspaceEditorPath").textContent=editorPath||"Select a file from the authorized snapshot.";
+   text("workspaceEditorStatus",editorRequest?
+     "Previous request pending; its reply cannot update this selection.":
+     editorPath?"Load the selected file to read its current version.":"No file loaded.");
+   editorControls();
+ }
+ function editorSend(phase,scope,args,extra){
+   var id="workspace-editor-"+(++editorSerial);
+   editorRequest={id:id,phase:phase,scope:scope,epoch:editorEpoch,extra:extra||null};
+   editorControls();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:phase==="write"?"edit_file":"read_file",arguments:args
+   }},"*");
+ }
+ function validEditorRead(data,path){
+   return data&&data.path===path&&typeof data.content==="string"&&
+     data.content.length<=editorLimit&&Number.isSafeInteger(data.bytes)&&data.bytes>=0&&data.bytes<=editorLimit&&
+     typeof data.sha256==="string"&&/^[a-f0-9]{64}$/.test(data.sha256)&&
+     typeof data.redacted==="boolean"&&
+     (data.redacted||editorBytes(data.content)===data.bytes);
+ }
+ function showEditorRead(data){
+   editorBase={content:data.content,sha256:data.sha256,redacted:data.redacted};
+   editorElement("workspaceEditorBody").hidden=false;
+   editorElement("workspaceEditorOriginal").textContent=data.content;
+ }
+ editorElement("workspaceLoadFile").addEventListener("click",function(){
+   var scope=editorScope();
+   if(!initialized||!scope||editorRequest)return;
+   clearEditorData();
+   text("workspaceEditorStatus","Reading authorized file and version...");
+   editorSend("read",scope,scope,null);
+ });
+ function editorFragmentsChanged(){
+   clearEditorPreview();editorControls();
+   if(editorBase&&!editorRequest)text("workspaceEditorStatus","Preview the exact replacement before applying.");
+ }
+ editorElement("workspaceOldText").addEventListener("input",editorFragmentsChanged);
+ editorElement("workspaceNewText").addEventListener("input",editorFragmentsChanged);
+ editorElement("workspacePreviewEdit").addEventListener("click",function(){
+   if(!initialized||editorRequest||!editorScope()||!editorBase||editorBase.redacted)return;
+   clearEditorPreview();
+   var oldText=editorElement("workspaceOldText").value,newText=editorElement("workspaceNewText").value;
+   if(typeof oldText!=="string"||typeof newText!=="string"||!oldText||
+      oldText.length>fragmentLimit||newText.length>fragmentLimit||oldText===newText||
+      oldText.indexOf(String.fromCharCode(0))>=0||newText.indexOf(String.fromCharCode(0))>=0){
+     text("workspaceEditorStatus","Enter a nonempty exact fragment and a different bounded replacement.");editorControls();return;
+   }
+   var first=editorBase.content.indexOf(oldText);
+   if(first<0||editorBase.content.indexOf(oldText,first+1)>=0){
+     text("workspaceEditorStatus","Find text must occur exactly once.");editorControls();return;
+   }
+   var after=editorBase.content.slice(0,first)+newText+editorBase.content.slice(first+oldText.length);
+   var bytes=editorBytes(after);
+   if(bytes===null||bytes>editorLimit){
+     text("workspaceEditorStatus","Proposed file exceeds the editor byte budget.");editorControls();return;
+   }
+   editorPreview={oldText:oldText,newText:newText,after:after,bytes:bytes,hash:editorBase.sha256};
+   editorElement("workspaceEditorPreview").textContent=after;
+   editorElement("workspaceEditorPreviewPanel").hidden=false;
+   text("workspaceEditorStatus","Preview only. Apply explicitly to request the guarded write.");
+   editorControls();
+ });
+ editorElement("workspaceApplyEdit").addEventListener("click",function(){
+   var scope=editorScope(),preview=editorPreview;
+   if(!initialized||!scope||editorRequest||!editorBase||editorBase.redacted||!preview||
+      preview.hash!==editorBase.sha256||preview.oldText!==editorElement("workspaceOldText").value||
+      preview.newText!==editorElement("workspaceNewText").value)return;
+   // The host still authorizes this explicit action. The existing edit tool
+   // independently enforces project grant, write lane, exact hash and policy.
+   clearEditorData();
+   text("workspaceEditorStatus","Requesting approved write; outcome not verified.");
+   editorSend("write",scope,{
+     device:scope.device,project:scope.project,path:scope.path,
+     expectedHash:preview.hash,oldText:preview.oldText,newText:preview.newText
+   },preview);
+ });
+ function receiveEditorReply(message){
+   if(!editorRequest||message.id!==editorRequest.id)return false;
+   var request=editorRequest;editorRequest=null;
+   var scope=editorScope();
+   if(request.epoch!==editorEpoch||!scope||scope.device!==request.scope.device||
+      scope.project!==request.scope.project||scope.path!==request.scope.path){
+     editorControls();return true;
+   }
+   var data=!message.error&&message.result&&!message.result.isError?message.result.structuredContent:null;
+   if(request.phase==="write"){
+     var preview=request.extra;
+     if(!data||data.path!==scope.path||data.previous_sha256!==preview.hash||
+        typeof data.sha256!=="string"||!/^[a-f0-9]{64}$/.test(data.sha256)||
+        data.sha256===preview.hash||data.changed!==true||data.bytes!==preview.bytes){
+       text("workspaceEditorStatus","Write not verified. Reload before any retry.");
+       editorControls();return true;
+     }
+     text("workspaceEditorStatus","Write receipt received; verifying fresh readback...");
+     editorSend("readback",scope,scope,{hash:data.sha256,after:preview.after});
+     return true;
+   }
+   if(!validEditorRead(data,scope.path)){
+     clearEditorData();
+     text("workspaceEditorStatus",request.phase==="readback"?
+       "Write receipt received; readback not verified. Reload before editing.":
+       "File unavailable, oversized or not verified.");
+     editorControls();return true;
+   }
+   if(request.phase==="readback"&&(data.redacted||data.sha256!==request.extra.hash||data.content!==request.extra.after)){
+     clearEditorData();
+     text("workspaceEditorStatus","Write receipt received; readback differs. Reload before editing.");
+     editorControls();return true;
+   }
+   showEditorRead(data);
+   text("workspaceEditorStatus",request.phase==="readback"?"Edit applied and fresh file readback matched.":
+     data.redacted?"Redacted file loaded for viewing only.":"Current file loaded. Preview a unique replacement.");
+   editorControls();return true;
+ }
  function showAllWorkspaceDiff(){
+   selectEditorFile(null);
    for(var i=0;i<12;i++){
      document.getElementById("workspace-file-"+i).setAttribute("aria-pressed","false");
    }
@@ -799,6 +992,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      var file=document.getElementById("workspace-file-"+i);
      file.setAttribute("aria-pressed",String(file.getAttribute("data-path")===selected));
    }
+   selectEditorFile(selected);
    if(selected===null)return;
    text("workspaceDiffTitle",selected+" · Tracked changes");
    if(selectedPatch===null){
@@ -936,12 +1130,14 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    if(message.id===initializeId){
      if(!initialized&&message.result&&message.result.protocolVersion){
        initialized=true;
+       editorControls();
        window.parent.postMessage({
          jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}
        },"*");
      }
      return;
    }
+   if(receiveEditorReply(message))return;
    if(message.id===11&&verifyPending){
      verifyPending=false;
      var checked=message.result&&message.result.structuredContent;
