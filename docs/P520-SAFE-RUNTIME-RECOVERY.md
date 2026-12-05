@@ -4,6 +4,11 @@ Status: source recovery fixes, not a recovered workstation. Related: #1130,
 #1279, #1498 and PR #1499. Existing enrollment and all other KMJ applications
 remain outside this change. No paid services or inference are introduced.
 
+Follow-up evidence: [local baseline comparison](P520-LOCAL-BASELINE-COMPARISON.md)
+and [qualified operator review plan](P520-OPERATOR-REVIEW-PLAN.md). The latter
+records why the current absent-task plus existing-token state is not eligible
+for the generic create-only installer.
+
 ## Root causes and evidence boundaries
 
 | Symptom                               | Evidence                                                                                                      | Consequence                                                                              |

@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { pathToFileURL } from "node:url";
+import { isMainModule } from "../src/is-main-module.js";
 
 export const OWNER_SPKI_SHA256 =
   "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
@@ -173,10 +173,7 @@ export function verifyOwnerReleaseFolder(root, revision) {
   });
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
-) {
+if (isMainModule(import.meta.url)) {
   try {
     need(process.argv.length === 3, "OWNER_RELEASE_USAGE");
     const result = verifyOwnerReleaseFolder(process.cwd(), process.argv[2]);
