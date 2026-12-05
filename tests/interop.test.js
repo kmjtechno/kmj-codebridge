@@ -751,84 +751,113 @@ test("OAuth discovery and scopes work for standards-based remote clients", async
   );
 });
 
-test("a timed-out durable job has an explicit late-result transport acknowledgement and is not rerun", { timeout: 30000 }, async (t) => {
-  const release = Promise.withResolvers();
-  const acknowledged = Promise.withResolvers();
-  let original;
-  const { connect } = await bridge(t, {
-    deviceTimeoutMs: 3000,
-    resultTransport: async (send, init) => {
-      if (original) return send();
-      original = JSON.parse(init.body);
-      await release.promise;
-      const response = await send();
-      acknowledged.resolve(await response.clone().json());
-      return response;
-    },
-  });
-  const client = await connect(fullToken);
-  const args = { ...scoped, gate: "unit", requestKey: "late-result-contract" };
-  try {
-    const timedOut = await client.callTool({
-      name: "run_quality_gate",
-      arguments: args,
+test(
+  "a timed-out durable job acknowledges a late result without replay",
+  { timeout: 45000 },
+  async (t) => {
+    const release = Promise.withResolvers();
+    const acknowledged = Promise.withResolvers();
+    let original;
+    const { gw, connect } = await bridge(t, {
+      deviceTimeoutMs: 10000,
+      resultTransport: async (send, init) => {
+        if (original) return send();
+        original = JSON.parse(init.body);
+        await release.promise;
+        const response = await send();
+        acknowledged.resolve(await response.clone().json());
+        return response;
+      },
     });
-    assert.equal(timedOut.isError, true);
-    assert.equal(body(timedOut).error, "DEVICE_TIMEOUT");
-    assert.ok(original, "the real job must have been admitted before expiry");
-  } finally {
-    release.resolve();
-  }
-  assert.deepEqual(await acknowledged.promise, {
-    ok: true,
-    disposition: "CALLER_TIMEOUT_RESULT_DISCARDED",
-  });
-  const recovered = successfulBody(
-    await client.callTool({ name: "run_quality_gate", arguments: args }),
-  );
-  assert.equal(recovered.id, body(original.result).id);
-  const jobs = successfulBody(
-    await client.callTool({ name: "list_project_jobs", arguments: scoped }),
-  );
-  assert.equal(jobs.jobs.length, 1);
-  assert.equal(jobs.jobs[0].id, recovered.id);
-});
+    const client = await connect(fullToken);
+    const args = { ...scoped, gate: "unit", requestKey: "late-result-contract" };
+    try {
+      const timedOut = await client.callTool({
+        name: "run_quality_gate",
+        arguments: args,
+      });
+      assert.equal(timedOut.isError, true);
+      assert.equal(body(timedOut).error, "DEVICE_TIMEOUT");
+      assert.ok(original, "the real job must have been admitted before expiry");
+    } finally {
+      release.resolve();
+    }
+    assert.deepEqual(await acknowledged.promise, {
+      ok: true,
+      disposition: "CALLER_TIMEOUT_RESULT_DISCARDED",
+    });
+    // A different enrolled agent cannot acknowledge the old request.
+    const foreign = await fetch(gw.url + "/agent/result", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + "o".repeat(48),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(original),
+    });
+    assert.equal(foreign.status, 404);
+    const conflicting = await fetch(gw.url + "/agent/result", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + agentToken,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ ...original, result: { content: [] } }),
+    });
+    assert.equal(conflicting.status, 409);
+    assert.deepEqual(await conflicting.json(), { error: "RESULT_ACK_CONFLICT" });
 
-test("lost result acknowledgement retries the same result without dispatching the durable job again", { timeout: 30000 }, async (t) => {
-  const retried = Promise.withResolvers();
-  let original;
-  let attempts = 0;
-  const { connect } = await bridge(t, {
-    resultTransport: async (send, init) => {
-      const response = await send();
-      attempts++;
-      if (attempts === 1) {
-        original = init.body;
-        await response.arrayBuffer();
-        throw new TypeError("simulated lost response after gateway acceptance");
-      }
-      if (attempts === 2) {
-        assert.equal(init.body, original);
-        retried.resolve(await response.clone().json());
-      }
-      return response;
-    },
-  });
-  const client = await connect(fullToken);
-  const result = successfulBody(
-    await client.callTool({
-      name: "run_quality_gate",
-      arguments: { ...scoped, gate: "unit", requestKey: "lost-ack-contract" },
-    }),
-  );
-  assert.deepEqual(await retried.promise, {
-    ok: true,
-    disposition: "RESULT_ALREADY_ACCEPTED",
-  });
-  assert.equal(attempts, 2);
-  const jobs = successfulBody(
-    await client.callTool({ name: "list_project_jobs", arguments: scoped }),
-  );
-  assert.equal(jobs.jobs.length, 1);
-  assert.equal(jobs.jobs[0].id, result.id);
-});
+    const recovered = successfulBody(
+      await client.callTool({ name: "run_quality_gate", arguments: args }),
+    );
+    assert.equal(recovered.id, body(original.result).id);
+    const jobs = successfulBody(
+      await client.callTool({ name: "list_project_jobs", arguments: scoped }),
+    );
+    assert.equal(jobs.jobs.length, 1);
+    assert.equal(jobs.jobs[0].id, recovered.id);
+  },
+);
+
+test(
+  "lost result acknowledgement retries delivery without redispatch",
+  { timeout: 45000 },
+  async (t) => {
+    const retried = Promise.withResolvers();
+    let original;
+    let attempts = 0;
+    const { connect } = await bridge(t, {
+      resultTransport: async (send, init) => {
+        const response = await send();
+        attempts++;
+        if (attempts === 1) {
+          original = init.body;
+          await response.arrayBuffer();
+          throw new TypeError("simulated lost response after gateway acceptance");
+        }
+        if (attempts === 2) {
+          assert.equal(init.body, original);
+          retried.resolve(await response.clone().json());
+        }
+        return response;
+      },
+    });
+    const client = await connect(fullToken);
+    const result = successfulBody(
+      await client.callTool({
+        name: "run_quality_gate",
+        arguments: { ...scoped, gate: "unit", requestKey: "lost-ack-contract" },
+      }),
+    );
+    assert.deepEqual(await retried.promise, {
+      ok: true,
+      disposition: "RESULT_ALREADY_ACCEPTED",
+    });
+    assert.equal(attempts, 2);
+    const jobs = successfulBody(
+      await client.callTool({ name: "list_project_jobs", arguments: scoped }),
+    );
+    assert.equal(jobs.jobs.length, 1);
+    assert.equal(jobs.jobs[0].id, result.id);
+  },
+);
