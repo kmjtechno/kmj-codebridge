@@ -25,6 +25,24 @@ test("entrypoint identity rejects imports with a query/fragment and unreadable o
 
 const cases = [
   [
+    "scripts/windows/P520-EXACT-AGENT-BINDING-PREFLIGHT-20261119.mjs",
+    ["--invalid"],
+    2,
+    /P520_AGENT_BINDING_PREFLIGHT=BLOCKED_BINDING_INSPECT_ONLY/,
+  ],
+  [
+    "scripts/windows/P520-PERSISTENT-HMAC-VERIFY-20261119.mjs",
+    ["--invalid"],
+    2,
+    /P520_PERSISTENT_HMAC_STATUS=BLOCKED_UNEXPECTED_ARGUMENTS/,
+  ],
+  [
+    "scripts/windows/P520-POST-HANDOFF-BINDING-VERIFY-20261119.mjs",
+    ["--invalid"],
+    2,
+    /P520_POST_HANDOFF_STATE=BLOCKED_POST_BINDING_READ_ONLY_MODE/,
+  ],
+  [
     "scripts/verify-stable-release.mjs",
     ["main"],
     2,
@@ -70,6 +88,9 @@ for (const [file, args, status, marker] of cases) {
   // their bytes unchanged and use their canonical path; do not repin them as
   // part of a workstation portability fix.
   const pinned =
+    file ===
+      "scripts/windows/P520-EXACT-AGENT-BINDING-PREFLIGHT-20261119.mjs" ||
+    file === "scripts/windows/P520-PERSISTENT-HMAC-VERIFY-20261119.mjs" ||
     file === "scripts/release-ci-gate.mjs" ||
     file === "scripts/verify-signed-owner-release.mjs";
   test(
