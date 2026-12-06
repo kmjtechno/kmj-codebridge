@@ -1,20 +1,24 @@
 """Disposable V3 dispatcher upgrade qualification; never touch the live host."""
 from contextlib import redirect_stdout
-import fcntl
 import hashlib
 import importlib.util
 import io
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
+import stat
 import unittest
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts' / 'production'
 SPEC = importlib.util.spec_from_file_location(
     'dispatcher_upgrade', SCRIPTS / 'owner_upgrade_elite_fast_dispatcher_v3.py')
-upgrade = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(upgrade)
+upgrade = None
+if os.name == 'posix':
+    import fcntl
+    upgrade = importlib.util.module_from_spec(SPEC)
+    SPEC.loader.exec_module(upgrade)
 
 
 @unittest.skipUnless(os.name == 'posix' and hasattr(os, 'O_NOFOLLOW'), 'Linux custody')
@@ -49,6 +53,7 @@ class DispatcherUpgradeTests(unittest.TestCase):
                 self.assertFalse(folder.is_symlink())
                 self.assertEqual(folder.stat().st_uid, uid)
                 self.assertFalse(folder.stat().st_mode & 0o022)
+        self.real_parents = upgrade.trusted_parents
         mock = patch.object(upgrade, 'trusted_parents', side_effect=fixture_parents)
         mock.start()
         self.addCleanup(mock.stop)
@@ -149,6 +154,19 @@ class DispatcherUpgradeTests(unittest.TestCase):
         self.assertTrue(observed)
         self.assertEqual(self.target.read_bytes(), self.new)
         self.assertEqual(self.backups()[0].read_bytes(), self.old)
+
+    def test_root_ancestor_validator_denies_writable_or_linked_parents(self):
+        file = Path('/owner/trusted/source.py')
+        good = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+        with patch.object(Path, 'lstat', return_value=good):
+            self.real_parents(file)
+        for bad in (
+                SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_uid=0),
+                SimpleNamespace(st_mode=stat.S_IFLNK | 0o755, st_uid=0),
+                SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=1)):
+            with patch.object(Path, 'lstat', side_effect=lambda p: bad if p == file.parent else good):
+                with self.assertRaisesRegex(upgrade.Blocked, 'PARENT_UNTRUSTED'):
+                    self.real_parents(file)
 
     def test_cli_denies_without_owner_confirmation(self):
         with patch.object(upgrade.os, 'geteuid', return_value=0), \
