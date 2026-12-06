@@ -59,7 +59,11 @@ test("AX compaction exports no names, form values, node IDs or raw properties", 
       backendDOMNodeId: 42,
     },
     { ignored: false, role: { value: "button" }, name: { value: "" } },
-    { ignored: false, role: { value: "StaticText" }, name: { value: "secret" } },
+    {
+      ignored: false,
+      role: { value: "StaticText" },
+      name: { value: "secret" },
+    },
     { ignored: true, role: { value: "link" } },
   ]);
   assert.deepEqual(data.roleCounts, { textbox: 1, button: 1 });
