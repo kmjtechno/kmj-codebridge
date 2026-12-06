@@ -84,13 +84,19 @@ export function hyperIndexOperation(
     )
       throw Error("INDEX_MISSING");
     index = new HyperIndex(files, dir);
-    if (name === "hyperindex_build")
+    if (name === "hyperindex_build") {
+      const coverage = index.refresh();
       return {
         built: true,
         adapter: "sqlite-trigram-v1",
-        coverage: index.refresh(),
+        coverage,
+        ...index.verifyIntegrity(),
       };
-    return { ...index.search(query, { maxResults }), fallback: false };
+    }
+    const result = index.search(query, { maxResults });
+    if (!result.indexConsistencyVerified)
+      throw Error("INDEX_ROW_PARITY_UNVERIFIED");
+    return { ...result, fallback: false };
   } catch (error) {
     if (name === "hyperindex_build") throw error;
     const result = files.search(query, { maxResults });
