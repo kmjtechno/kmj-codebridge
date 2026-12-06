@@ -980,6 +980,52 @@ test("context pack is delta-first, bounded and deterministic", async (t) => {
     }),
   );
   assert.equal(repeated.contextKey, first.contextKey);
+  assert.equal(repeated.responseDigest, first.responseDigest);
+  const microArgs = {
+    device: "d1",
+    project: "p1",
+    query: "authenticate",
+    budget: "micro",
+  };
+  const micro = content(
+    await client.callTool({ name: "context_pack", arguments: microArgs }),
+  );
+  assert.equal(micro.budgetBytes, 4096);
+  assert.ok(micro.bytes <= 4096);
+  assert.ok(micro.files.length <= 2);
+  assert.match(micro.responseDigest, /^[a-f0-9]{64}$/);
+  const unchanged = content(
+    await client.callTool({
+      name: "context_pack",
+      arguments: { ...microArgs, ifNoneMatch: micro.responseDigest },
+    }),
+  );
+  assert.equal(unchanged.unchanged, true);
+  assert.equal(unchanged.revalidated, true);
+  assert.equal(unchanged.files, undefined);
+  fs.appendFileSync(path.join(root, "src", "auth.ts"), "// fresh bytes\n");
+  const updated = content(
+    await client.callTool({
+      name: "context_pack",
+      arguments: { ...microArgs, ifNoneMatch: micro.responseDigest },
+    }),
+  );
+  assert.equal(updated.unchanged, undefined);
+  assert.notEqual(updated.responseDigest, micro.responseDigest);
+  const preflight = content(
+    await client.callTool({
+      name: "verification_plan",
+      arguments: {
+        device: "d1",
+        project: "p1",
+        preflightPaths: ["src/auth.ts", ".env"],
+      },
+    }),
+  );
+  assert.equal(preflight.preflight.checked, 1);
+  assert.equal(preflight.preflight.incomplete, true);
+  assert.equal(preflight.preflight.releaseAuthorized, false);
+  assert.equal(preflight.preflight.observations[1].status, "NOT_INSPECTED");
 
   fs.appendFileSync(
     path.join(root, "src", "billing.ts"),
