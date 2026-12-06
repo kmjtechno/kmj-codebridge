@@ -1287,7 +1287,11 @@ export const definitions = {
       "Select deterministic targeted or full configured quality gates from bounded Git change classes and detected project stacks. Optionally inspect up to eight selected files for strict manifest errors and possible merge markers before coding. Returns digests and issue codes, no source excerpts or repository execution.",
     input: {
       ...scoped,
-      preflightPaths: z.array(z.string().min(1).max(240)).min(1).max(8).optional(),
+      preflightPaths: z
+        .array(z.string().min(1).max(240))
+        .min(1)
+        .max(8)
+        .optional(),
     },
     access: "read",
   },
@@ -1566,7 +1570,10 @@ export const definitions = {
       ...scoped,
       query: z.string().max(120).default(""),
       budget: contextBudget.default("medium"),
-      ifNoneMatch: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      ifNoneMatch: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
     },
     access: "read",
   },
