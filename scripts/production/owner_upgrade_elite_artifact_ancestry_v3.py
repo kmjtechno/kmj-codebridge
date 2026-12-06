@@ -157,6 +157,12 @@ def replace_dependencies(helper, install, original, replacements, check):
         staged[name] = (pending, candidate)
     helper.exclusive(stage / "prepared.json", encode({
         "schema": 1, "state": "PREPARED", "files": list(names),
+        "originals": {name: {"identity": list(original[name]["identity"]),
+                              "sha256": old_hashes[name]}
+                      for name in names},
+        "replacements": {name: {"identity": list(staged[name][1]["identity"]),
+                                 "sha256": new_hashes[name]}
+                         for name in names},
         "oldManifestSha256": OLD_MANIFEST_SHA256,
         "newManifestSha256": NEW_MANIFEST_SHA256,
     }), 0o600)
@@ -386,7 +392,7 @@ def run_fenced_migration(helper, host, baseline, plan, exclusion, verify,
         return result
 
 
-def qualify():
+def read_qualification():
     """Read-only installed and candidate identity qualification."""
     helper_file = SOURCE / HELPER
     raw = trusted_root_bytes(helper_file)
@@ -399,6 +405,7 @@ def qualify():
     installed = {name: trusted_root_bytes(INSTALL / name) for name in OLD_PINS}
     candidate = {name: trusted_root_bytes(SOURCE / name) for name in CHANGES}
     plan = plan_change_set(controller, installed, candidate, manifest)
+    existing = None
     if plan["state"] == "EXACT_PREDECESSOR":
         # The existing reviewed controller-only plan independently checks
         # policy/state, root flock, service/timer identities, all old dependency
@@ -414,15 +421,43 @@ def qualify():
              "V3_ANCESTRY_PENDING_TRANSACTION")
         # No lock deletion or stale lock recovery is allowed by qualification.
         # An existing signer fence is an explicit blocker for a later upgrade.
-        fence = Path("/var/lib/kmj-codebridge-signer/.local/state/kmj-codebridge/auto-sign")
-        for name in ("single-flight.lock", "single-flight-recovery.lock"):
-            need(not os.path.lexists(fence / name), "V3_ANCESTRY_SIGNER_FENCE_PRESENT")
+    for fence in (SIGNER_LOCK, SIGNER_RECOVERY):
+        need(not os.path.lexists(fence), "V3_ANCESTRY_SIGNER_FENCE_PRESENT")
+    return helper, plan, existing
+
+
+def qualify():
+    """Public read-only entrypoint; never returns the privileged adapter."""
+    _, plan, _ = read_qualification()
     return {"state": plan["state"], "installedManifestSha256": plan["manifestSha256"],
             "candidateManifestSha256": plan["candidateManifestSha256"],
             "plannedFiles": list(plan["replacements"]),
             "authorization": "NONE", "changesApplied": False,
             "signingStarted": False, "deploymentStarted": False,
             "applyAvailable": False}
+
+
+def reviewed_owner_candidate():
+    """Fixed owner-host integration seam for independent source review.
+
+    Not exposed by the CLI, timer, gateway, or any remote MCP capability.
+    A subsequent reviewed activation change must explicitly enable it.
+    """
+    need(os.geteuid() == 0 and sys.platform == "linux"
+         and socket.gethostname().split(".")[0].lower() == "kmj-elite",
+         "V3_ANCESTRY_OWNER_HOST_REQUIRED")
+    helper, plan, baseline = read_qualification()
+    if plan["state"] == "ALREADY_CURRENT":
+        return {"state": "ALREADY_CURRENT", "changesApplied": False,
+                "signingStarted": False, "deploymentStarted": False}
+    need(baseline is not None, "V3_ANCESTRY_BASELINE_UNVERIFIED")
+    outcome = run_fenced_migration(
+        helper, helper.Host(), baseline, plan, OwnerSignerExclusion(helper),
+        verify_host_transition)
+    return {"state": outcome["state"],
+            "changesApplied": outcome["state"] == "REPLACEMENTS_VERIFIED",
+            "backup": outcome["backup"].name,
+            "signingStarted": False, "deploymentStarted": False}
 
 
 def main(argv):

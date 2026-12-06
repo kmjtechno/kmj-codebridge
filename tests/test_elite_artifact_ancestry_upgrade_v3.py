@@ -1,6 +1,7 @@
 """Exact installed/candidate change-set regressions; no host operations."""
 import contextlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
@@ -137,6 +138,17 @@ class ReplacementTests(unittest.TestCase):
             self.assertEqual((result["backup"] / (str(index) + ".original")).read_bytes(),
                              self.original[name]["data"])
         self.assertTrue((result["backup"] / "committed.json").is_file())
+        journal = json.loads((result["backup"] / "prepared.json").read_bytes())
+        self.assertEqual(journal["files"], list(self.names))
+        for name in self.names:
+            self.assertEqual(journal["originals"][name]["identity"],
+                             list(self.original[name]["identity"]))
+            self.assertEqual(journal["originals"][name]["sha256"],
+                             p.digest(self.original[name]["data"]))
+            self.assertEqual(journal["replacements"][name]["identity"],
+                             list(result["expected"][name]["identity"]))
+            self.assertEqual(journal["replacements"][name]["sha256"],
+                             p.digest(self.new[name]))
 
     def test_replace_fault_at_each_target_restores_exact_original_bytes(self):
         real_replace = os.replace

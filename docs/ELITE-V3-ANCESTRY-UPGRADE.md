@@ -47,3 +47,11 @@ remote MCP operation should install it.
 
 The new source manifest hash is
 `edb4b62f95a699ae30764a9a9e1df77232b23243bc40953c28578efe23304e83`.
+
+The transaction journal records original and staged file identities and
+hashes, not private policy or signer data. The fixed owner-host integration
+seam binds the qualified predecessor to the existing locks and guard
+adapter, but is intentionally not called by the CLI or any other service.
+No activation instruction is issued before independent exact-head review,
+host qualification and durable recovery verification. A retained migration
+fence remains a blocker even when the installed byte map is already current.
