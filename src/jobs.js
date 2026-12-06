@@ -6,6 +6,7 @@ import os from "node:os";
 import { fail } from "./errors.js";
 import { hash } from "./policy.js";
 import { DurableJobArchive } from "./job-archive.js";
+import { localResourceAdmission } from "./local-resource-admission.js";
 import { resolveWindowsNpm } from "./windows-command.js";
 import { performance } from "node:perf_hooks";
 import {
@@ -181,6 +182,7 @@ export class JobRunner {
       recheckIntervalMs = 1000,
       journalLimit = JOURNAL_LIMIT,
       archiveMaxEntries = 100000,
+      localResourceMode,
     } = {},
   ) {
     if (
@@ -198,6 +200,12 @@ export class JobRunner {
     this.journalLimit = journalLimit;
     this.dir = dir;
     this.maxConcurrent = maxConcurrent;
+    if (
+      localResourceMode !== undefined &&
+      !["eco", "balanced", "dedicated"].includes(localResourceMode)
+    )
+      fail("LOCAL_RESOURCE_MODE_INVALID");
+    this.localResourceMode = localResourceMode;
     this.resourceProbe = resourceProbe;
     this.recheckIntervalMs = recheckIntervalMs;
     this.recheckTimer = null;
@@ -457,16 +465,31 @@ export class JobRunner {
       : Math.max(1, Math.floor(boundedNonNegative(this.maxConcurrent, 1)));
     // A finite licensed limit is also a ceiling, not a promise that the
     // current machine can sustain that many simultaneous jobs.
-    const effectiveMaxConcurrent = blockReason
+    const baseCapacity = blockReason
       ? 0
       : constrained
         ? 1
         : Math.min(configuredMaxConcurrent, cpuCount, memorySlots);
+    const admission = this.localResourceMode
+      ? localResourceAdmission(this.localResourceMode, {
+          cpuCount,
+          loadPerCpu,
+          totalMemoryBytes,
+          freeMemoryBytes,
+          freeDiskBytes,
+          activeJobs: this.active.size,
+          licensedCapacity: baseCapacity,
+          windowsCpu: raw?.windowsCpu,
+        })
+      : null;
+    const effectiveMaxConcurrent = admission?.effectiveSlots ?? baseCapacity;
 
     return {
       blocked: blockReason !== null,
       blockReason,
-      constrained,
+      constrained:
+        constrained || (admission !== null && effectiveMaxConcurrent === 0),
+      ...(admission ? { localResourceAdmission: admission } : {}),
       configuredMaxConcurrent,
       ...(resourceOnly ? { commercialConcurrencyUnlimited: true } : {}),
       effectiveMaxConcurrent,
