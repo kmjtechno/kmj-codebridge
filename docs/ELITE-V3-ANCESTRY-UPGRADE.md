@@ -1,57 +1,56 @@
-# Enrolled V3 ancestry repair qualification
+# Enrolled V3 ancestry repair — owner migration candidate
 
-The owner reported installed manifest
-`c557cf94a2aa22818a38d13224da58fea977ece234db83a36c5f2ae5287b0e19`
-and controller
-`cb6c4e730264db3f3949836ff5e5de1897995295e1e6094f1982ee5b8faa3828`
-on 06-12-2026. Both installed ancestry dependencies also match the exact
-historical V3 enrollment. PR #1547's latest independently approved source
-and 5/5 successful checks establish a source candidate, not host permission.
+The owner reported the exact historical installed V3 manifest, controller
+and two ancestry dependency SHA256 values on 06-12-2026. The original
+source repair PR #1547 passed 5/5 CI and independent review. The combined
+migration candidate requires its own exact-head CI and independent review.
 
-The qualification module independently checks all thirteen installed pins,
-the exact installed controller, both candidate dependencies, and the exact
-successor manifest. Only the two reviewed dependency files and
-`installed-sources.json` (last) belong to its change set. It reuses the
-previous reviewed host plan for the original installation, including unit,
-policy, state, lock and verified live gateway checks. It does not access
-signing keys or expose private state.
+The fixed manifest transition is:
 
-This is a **read-only qualification**, not an installer. Apply is intentionally
-unavailable. A missing or mixed dependency, unknown predecessor, unresolved
-transaction or existing signer fence remains blocked. A matching successor
-map means the bytes match, not that a release succeeded.
+- Original: `c557cf94a2aa22818a38d13224da58fea977ece234db83a36c5f2ae5287b0e19`
+- Successor: `edb4b62f95a699ae30764a9a9e1df77232b23243bc40953c28578efe23304e83`
 
-Before enabling any production migration, independently review the
-multi-file transaction: retain the existing root controller flock and shared
-signer exclusion, quiesce only the existing release timer, preserve
-enrollment and signing state, create durable exact backups and staged
-replacements, update the manifest last, verify the complete resulting
-dependency map and unchanged gateway baseline, and reconcile interrupted
-transactions without clearing an unknown lease or changing the owner policy.
-Only the owner-controlled reviewed installation path may apply the migration.
-The fixed three-file replacement core is now implemented and tested in
-disposable fixtures. It creates durable original backups and a prepared
-record, updates the manifest last, verifies replacement identities, and
-restores originals on an attributable failure. An unknown inode or backup
-is never overwritten by recovery. Tests inject faults immediately after
-each rename and an independent target mutation. The candidate orchestration adapter now holds the existing root
-controller lock and the shared exclusive signer marker, verifies unchanged
-host guards and runtime around every mutation, stops only the release
-timer, and restores the original timer only after a complete verified
-old/new map. The same signer lock is retained if a transaction or receipt
-is uncertain. Tests exercise the orchestration order and fail-closed
-outcomes. The production CLI still has no apply operation: independent
-review, full host adapter qualification, and durable crash reconciliation
-must establish the final executable migration before installation. No
-remote MCP operation should install it.
+Only the two fixed reviewed ancestry dependencies and their installed
+manifest are changed. The default CLI is read-only qualification, checking
+the pinned historical helper, all thirteen installed dependency identities,
+the controller, candidate dependency bytes, owner policy, release state,
+units and actual live baseline for the predecessor. Unknown or mixed bytes,
+pending transactions, existing fences and unsafe directories fail closed.
 
-The new source manifest hash is
-`edb4b62f95a699ae30764a9a9e1df77232b23243bc40953c28578efe23304e83`.
+The proposed local owner apply entrypoint requires exactly the fixed
+confirmation argument defined in the source and the existing root
+KMJ-elite host identity. It is not enabled remotely and must not be
+installed or used before independent exact-source review and CI.
+The owner must first qualify the pinned candidate from a trusted checkout.
+There is no generic path, command, key, policy, release target or
+force-unlock argument.
 
-The transaction journal records original and staged file identities and
-hashes, not private policy or signer data. The fixed owner-host integration
-seam binds the qualified predecessor to the existing locks and guard
-adapter, but is intentionally not called by the CLI or any other service.
-No activation instruction is issued before independent exact-head review,
-host qualification and durable recovery verification. A retained migration
-fence remains a blocker even when the installed byte map is already current.
+The migration retains the root controller flock, acquires the existing
+shared signer exclusion without deleting another lease, stops only the
+existing release timer, verifies unchanged guards and live runtime, creates
+durable private exact backups and stages all three replacements, updates
+the manifest last, and validates the complete resulting map. The original
+timer state is restored only after a complete verified new or rolled-back
+map. A rolled-back operation exits nonzero. The migration itself never
+signs or publishes an artifact; the existing timer may later operate under
+its unchanged admission rules.
+
+The durable prepared journal records original, candidate and backup file
+identities and hashes. Each rollback replacement also has a pre-rename
+identity record. A hard crash or uncertain failure deliberately retains
+the migration fence and recovery artifacts for explicit owner
+reconciliation. The candidate does not automatically clear a retained
+fence, infer ownership of an unknown inode, resume a mixed installation,
+or reset signing state. A failure after apply begins reports unknown
+mutation status rather than asserting that no change occurred.
+A complete installed successor map is not evidence of a live release.
+
+Tests exercise exact pin qualification, file replacement and post-rename
+rollback boundaries, unknown inode refusal, durable rollback identities,
+exclusive signer marker creation and refusal of existing/altered markers,
+orchestration order, uncertain-result fences and the strict local owner
+CLI. These are disposable fixtures, not actual host qualification or
+production release evidence. Actual host dry-run, independent review,
+exact CI, owner authorization, migration readback, signer admission and
+verified signed live runtime remain separate gates. No host activation
+instruction is issued until the candidate has passed its review gates.

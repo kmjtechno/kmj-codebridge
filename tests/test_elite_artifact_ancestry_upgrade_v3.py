@@ -79,10 +79,33 @@ class PlanTests(unittest.TestCase):
         with self.assertRaisesRegex(p.Blocked, "INSTALLED_DEPENDENCY_CHANGED"):
             self.plan()
 
-    def test_apply_and_arbitrary_arguments_are_not_available(self):
-        for args in (["--apply"], ["--apply", "--confirm"], ["--path", "/tmp"]):
-            with self.subTest(args=args), self.assertRaisesRegex(p.Blocked, "PLAN_ONLY"):
+    def test_unconfirmed_apply_and_arbitrary_arguments_are_rejected(self):
+        for args in (["--apply"], ["--apply", "--confirm"], ["--path", "/tmp"],
+                     [p.CONFIRM], ["--apply", p.CONFIRM, "--force"]):
+            with self.subTest(args=args), self.assertRaisesRegex(
+                    p.Blocked, "EXPLICIT_OWNER_CONFIRMATION_REQUIRED"):
                 p.main(args)
+
+    def test_exact_local_owner_arguments_dispatch_only_to_fixed_candidate(self):
+        with patch.object(p.os, "geteuid", return_value=0), \
+                patch.object(p.sys, "platform", "linux"), \
+                patch.object(p.socket, "gethostname", return_value="KMJ-elite"), \
+                patch.object(p, "qualify", return_value={"state": "EXACT_PREDECESSOR"}) as dry, \
+                patch.object(p, "reviewed_owner_candidate",
+                             return_value={"state": "REPLACEMENTS_VERIFIED"}) as apply, \
+                patch("builtins.print"):
+            self.assertEqual(p.main([]), 0)
+            dry.assert_called_once_with()
+            apply.assert_not_called()
+            self.assertEqual(p.main(["--apply", p.CONFIRM]), 0)
+            apply.assert_called_once_with()
+            apply.return_value = {"state": "ROLLED_BACK"}
+            self.assertEqual(p.main(["--apply", p.CONFIRM]), 2)
+            apply.reset_mock()
+            with patch.object(p.socket, "gethostname", return_value="other-host"):
+                with self.assertRaisesRegex(p.Blocked, "OWNER_HOST_REQUIRED"):
+                    p.main(["--apply", p.CONFIRM])
+            apply.assert_not_called()
 
 @unittest.skipUnless(sys.platform == "linux", "Linux replacement transaction")
 class ReplacementTests(unittest.TestCase):
@@ -149,6 +172,12 @@ class ReplacementTests(unittest.TestCase):
                              list(result["expected"][name]["identity"]))
             self.assertEqual(journal["replacements"][name]["sha256"],
                              p.digest(self.new[name]))
+            index = self.names.index(name)
+            backup = result["backup"] / (str(index) + ".original")
+            self.assertEqual(journal["backups"][name]["identity"],
+                             list(self.helper.snapshot(backup, private=True)["identity"]))
+            self.assertEqual(journal["backups"][name]["sha256"],
+                             p.digest(self.original[name]["data"]))
 
     def test_replace_fault_at_each_target_restores_exact_original_bytes(self):
         real_replace = os.replace
@@ -169,6 +198,12 @@ class ReplacementTests(unittest.TestCase):
                 self.assertTrue(fired)
                 self.assert_original_bytes()
                 self.assertTrue((result["backup"] / "rolled-back.json").is_file())
+                for index, restored in enumerate(self.names[:self.names.index(name) + 1]):
+                    journal = json.loads((result["backup"] /
+                                          (str(index) + ".rollback-prepared.json")).read_bytes())
+                    actual = self.helper.snapshot(self.install / restored)
+                    self.assertEqual(journal["restorationIdentity"], list(actual["identity"]))
+                    self.assertEqual(journal["sha256"], p.digest(actual["data"]))
                 self.original = {name: self.helper.snapshot(self.install / name)
                                  for name in self.names}
 
@@ -198,6 +233,58 @@ class ReplacementTests(unittest.TestCase):
         self.assertEqual(set(self.install.iterdir()), before)
         self.assert_original_bytes()
 
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux exclusive signer marker")
+class SignerExclusionTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("fence_helper", ROOT / p.HELPER)
+        self.helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.helper)
+        self.tmp = tempfile.TemporaryDirectory(prefix="v3-fence-fixture-")
+        self.addCleanup(self.tmp.cleanup)
+        self.directory = Path(self.tmp.name)
+        self.lock = self.directory / "single-flight.lock"
+        self.recovery = self.directory / "single-flight-recovery.lock"
+        for name, value in (("SIGNER_DIR", self.directory),
+                            ("SIGNER_LOCK", self.lock), ("SIGNER_RECOVERY", self.recovery)):
+            change = patch.object(p, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+        self.fence = p.OwnerSignerExclusion(self.helper)
+        identity = patch.object(self.fence, "directory_identity", return_value=((1, 2, 3, 4),))
+        self.identity = identity.start()
+        self.addCleanup(identity.stop)
+
+    def test_verified_owned_marker_and_exclusive_creation(self):
+        self.fence.acquire()
+        self.assertEqual(self.lock.read_bytes(), p.FENCE_MARKER)
+        self.assertEqual(self.lock.stat().st_mode & 0o777, 0o600)
+        self.fence.verify()
+        other = p.OwnerSignerExclusion(self.helper)
+        with patch.object(other, "directory_identity", return_value=((1, 2, 3, 4),)):
+            with self.assertRaisesRegex(p.Blocked, "SIGNER_FENCE_PRESENT"):
+                other.acquire()
+        self.fence.release()
+        self.assertFalse(self.lock.exists())
+
+    def test_existing_recovery_marker_remains_untouched(self):
+        self.recovery.write_bytes(b"existing recovery")
+        with self.assertRaisesRegex(p.Blocked, "SIGNER_FENCE_PRESENT"):
+            self.fence.acquire()
+        self.assertEqual(self.recovery.read_bytes(), b"existing recovery")
+        self.assertFalse(self.lock.exists())
+
+    def test_replaced_marker_or_directory_change_never_released(self):
+        self.fence.acquire()
+        original = self.directory / "original-marker"
+        self.lock.rename(original)
+        self.lock.write_bytes(p.FENCE_MARKER)
+        self.lock.chmod(0o600)
+        with self.assertRaisesRegex(p.Blocked, "SIGNER_FENCE_CHANGED"):
+            self.fence.release()
+        self.assertTrue(self.lock.exists())
+        self.assertTrue(original.exists())
 
 
 class OrchestrationTests(unittest.TestCase):

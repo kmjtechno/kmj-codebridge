@@ -3,9 +3,9 @@
 
 The default operation is read-only. The transaction core stages durable
 backups, applies the manifest last, and restores only known replacement
-identities. The owner-host fence adapter is a candidate for independent
-review. The CLI deliberately does not enable live apply or expose a new
-privileged operation. No signing keys, policy edits or release dispatch.
+identities. The explicit local owner apply interface is a source candidate
+requiring independent review and exact-head CI before host installation.
+No remote operation, signing keys, policy edits or release dispatch.
 """
 import hashlib
 import json
@@ -47,6 +47,7 @@ CHANGES = {
     "scripts/production/elite-artifact-local-ancestry-v3.mjs": "27842d7918853569c10068b20bc94bb1eeb0c32bc7d6447789fa26cc730a729e",
 }
 NEW_PINS = {**OLD_PINS, **CHANGES}
+CONFIRM = "--confirm-owner-reviewed-v3-ancestry-upgrade"
 
 
 class Blocked(Exception):
@@ -163,6 +164,9 @@ def replace_dependencies(helper, install, original, replacements, check):
         "replacements": {name: {"identity": list(staged[name][1]["identity"]),
                                  "sha256": new_hashes[name]}
                          for name in names},
+        "backups": {name: {"identity": list(backups[name][1]["identity"]),
+                            "sha256": old_hashes[name]}
+                    for name in names},
         "oldManifestSha256": OLD_MANIFEST_SHA256,
         "newManifestSha256": NEW_MANIFEST_SHA256,
     }), 0o600)
@@ -212,6 +216,16 @@ def replace_dependencies(helper, install, original, replacements, check):
             need(created["identity"][0] == original[name]["identity"][0]
                  and helper.snapshot(target) == current[name],
                  "V3_ANCESTRY_RECOVERY_TARGET_CHANGED")
+            helper.exclusive(stage / (str(index) + ".rollback-prepared.json"), encode({
+                "schema": 1, "file": name,
+                "priorIdentity": list(current[name]["identity"]),
+                "restorationIdentity": list(created["identity"]),
+                "sha256": old_hashes[name],
+            }), 0o600)
+            check(current)
+            need(helper.snapshot(pending) == created
+                 and helper.snapshot(target) == current[name],
+                 "V3_ANCESTRY_RECOVERY_TARGET_CHANGED")
             os.replace(pending, target)
             helper.sync_directory(target.parent)
             helper.sync_directory(stage)
@@ -239,7 +253,7 @@ SIGNER_HOME = Path("/var/lib/kmj-codebridge-signer")
 SIGNER_DIR = SIGNER_HOME / ".local/state/kmj-codebridge/auto-sign"
 SIGNER_LOCK = SIGNER_DIR / "single-flight.lock"
 SIGNER_RECOVERY = SIGNER_DIR / "single-flight-recovery.lock"
-FENCE_MARKER = b"V3_OWNER_ANCESTRY_MIGRATION\\n".replace(b"\\n", b"\n")
+FENCE_MARKER = b"V3_OWNER_ANCESTRY_MIGRATION\n"
 
 
 class OwnerSignerExclusion:
@@ -421,6 +435,7 @@ def read_qualification():
              "V3_ANCESTRY_PENDING_TRANSACTION")
         # No lock deletion or stale lock recovery is allowed by qualification.
         # An existing signer fence is an explicit blocker for a later upgrade.
+    OwnerSignerExclusion(helper).directory_identity()
     for fence in (SIGNER_LOCK, SIGNER_RECOVERY):
         need(not os.path.lexists(fence), "V3_ANCESTRY_SIGNER_FENCE_PRESENT")
     return helper, plan, existing
@@ -434,14 +449,15 @@ def qualify():
             "plannedFiles": list(plan["replacements"]),
             "authorization": "NONE", "changesApplied": False,
             "signingStarted": False, "deploymentStarted": False,
-            "applyAvailable": False}
+            "applyRequiresReviewedLocalOwnerConfirmation": True}
 
 
 def reviewed_owner_candidate():
-    """Fixed owner-host integration seam for independent source review.
+    """Fixed owner-host activation candidate.
 
-    Not exposed by the CLI, timer, gateway, or any remote MCP capability.
-    A subsequent reviewed activation change must explicitly enable it.
+    Only the explicit local CLI confirmation may call this function.
+    It does not acquire new signing authority, launch a release or
+    expose a remote capability.
     """
     need(os.geteuid() == 0 and sys.platform == "linux"
          and socket.gethostname().split(".")[0].lower() == "kmj-elite",
@@ -449,7 +465,7 @@ def reviewed_owner_candidate():
     helper, plan, baseline = read_qualification()
     if plan["state"] == "ALREADY_CURRENT":
         return {"state": "ALREADY_CURRENT", "changesApplied": False,
-                "signingStarted": False, "deploymentStarted": False}
+                "directSigningInvoked": False, "directDeploymentInvoked": False}
     need(baseline is not None, "V3_ANCESTRY_BASELINE_UNVERIFIED")
     outcome = run_fenced_migration(
         helper, helper.Host(), baseline, plan, OwnerSignerExclusion(helper),
@@ -457,25 +473,30 @@ def reviewed_owner_candidate():
     return {"state": outcome["state"],
             "changesApplied": outcome["state"] == "REPLACEMENTS_VERIFIED",
             "backup": outcome["backup"].name,
-            "signingStarted": False, "deploymentStarted": False}
+            "originalTimerActive": baseline["timerActive"],
+            "directSigningInvoked": False, "directDeploymentInvoked": False}
 
 
 def main(argv):
-    need(argv == [], "V3_ANCESTRY_PLAN_ONLY")
+    need(argv in ([], ["--apply", CONFIRM]),
+         "V3_ANCESTRY_EXPLICIT_OWNER_CONFIRMATION_REQUIRED")
     need(os.geteuid() == 0 and sys.platform == "linux"
          and socket.gethostname().split(".")[0].lower() == "kmj-elite",
          "V3_ANCESTRY_OWNER_HOST_REQUIRED")
-    print(json.dumps(qualify(), separators=(",", ":")))
-    return 0
+    result = reviewed_owner_candidate() if argv else qualify()
+    print(json.dumps(result, separators=(",", ":")))
+    return 2 if result["state"] == "ROLLED_BACK" else 0
 
 
 if __name__ == "__main__":
     try:
         raise SystemExit(main(sys.argv[1:]))
     except Exception as error:
+        applying = sys.argv[1:] == ["--apply", CONFIRM]
         print(json.dumps({"state": "BLOCKED",
                           "reason": str(error) if isinstance(error, Blocked)
-                          else "V3_ANCESTRY_QUALIFICATION_UNVERIFIED",
-                          "changesApplied": False, "signingStarted": False,
-                          "deploymentStarted": False}))
+                          else "V3_ANCESTRY_OPERATION_UNVERIFIED",
+                          "changesApplied": "UNVERIFIED" if applying else False,
+                          "directSigningInvoked": False,
+                          "directDeploymentInvoked": False}))
         raise SystemExit(2) from None
