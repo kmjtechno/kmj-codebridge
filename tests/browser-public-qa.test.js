@@ -194,7 +194,7 @@ test("browser readiness waits for hydrated text without suppressing genuine blan
 test("browser compatibility profile uses captured commands without widening execution", () => {
   const src = fs.readFileSync("src/tools.js", "utf8");
   assert.match(src, /a\.command === "browser_public_qa"/);
-  assert.match(src, /a\.variant !== "start"/);
+  assert.match(src, /\["start", "semantic"\]\.includes\(a\.variant\)/);
   assert.match(src, /a\.laneId !== undefined/);
   assert.match(src, /a\.expectedHead !== undefined/);
   assert.match(src, /p\.id !== "kmj-main-platform" \|\| !p\.writable/);
