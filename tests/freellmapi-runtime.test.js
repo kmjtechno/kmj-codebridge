@@ -123,15 +123,24 @@ test("chain names cannot escape the pins or snapshot directories", async () => {
   }
 });
 
-test("MCP tools and agent cloud coding both use the owner-configured verifier", () => {
-  const t = fs.readFileSync("src/tools.js", "utf8");
-  assert.match(t, /freeLlmApiFactory = createConfiguredFreeLlmApiClient/);
-  assert.ok(!/from "\.\/freellmapi-zero-cost-verifier\.js"/.test(t));
+test("legacy zero-cost verifier remains isolated from ModelFabric-only agent", () => {
+  const tools = fs.readFileSync("src/tools.js", "utf8");
+  const agent = fs.readFileSync("src/agent.js", "utf8");
+  assert.match(tools, /freeLlmApiFactory = createConfiguredFreeLlmApiClient/);
+  assert.doesNotMatch(tools, /from "\.\/freellmapi-zero-cost-verifier\.js"/);
   const dir = fs.readdirSync("src").filter((f) => f.endsWith(".js"));
   const importers = dir.filter((f) =>
     /freellmapi-runtime/.test(fs.readFileSync(path.join("src", f), "utf8")),
   );
-  assert.deepEqual(importers.sort(), ["agent.js", "tools.js"]);
+  // Legacy verification still has isolated tests. The signed production
+  // agent must never import its provider client or construct a paid fallback.
+  assert.deepEqual(importers.sort(), ["tools.js"]);
+  assert.match(agent, /createNativeModelFabricWorkerModel/);
+  assert.match(agent, /createDisabledLegacyRouter/);
+  assert.doesNotMatch(
+    agent,
+    /freellmapi-runtime|cloud-coding-model\.js|local-model\.js/,
+  );
 });
 
 test("runtime forwards the trusted live generation consent callback", () => {
