@@ -266,9 +266,10 @@ test("rejects coerced identifiers, costs, capacity and data classifications", ()
   }
   for (const slots of ["4", Infinity, NaN, -1, 1.5, null, undefined]) {
     assert.throws(
-      () => plan([task("a")], [], slots, {
-        capacity: { blocked: false, effectiveMaxConcurrent: slots },
-      }),
+      () =>
+        plan([task("a")], [], slots, {
+          capacity: { blocked: false, effectiveMaxConcurrent: slots },
+        }),
       /INVALID_HYPERSPEED_PLAN/,
     );
   }
@@ -296,7 +297,10 @@ test("case-insensitive aliases cannot run together", () => {
     ],
     [pool("free")],
   );
-  assert.deepEqual(result.waves.map((wave) => wave.length), [1, 1]);
+  assert.deepEqual(
+    result.waves.map((wave) => wave.length),
+    [1, 1],
+  );
   assert.throws(
     () => plan([task("a", { paths: ["src/file."] })], []),
     /INVALID_HYPERSPEED_PLAN/,
