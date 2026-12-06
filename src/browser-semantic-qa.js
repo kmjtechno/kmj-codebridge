@@ -233,7 +233,12 @@ export function compactSemanticReceipt(data) {
     (seen.size !== 9 ||
       data.reason !== undefined ||
       samples.some(
-        (sample) => sample.httpStatus !== 200 || sample.failures.length,
+        (sample) =>
+          sample.httpStatus !== 200 ||
+          sample.failures.length ||
+          sample.overflowPx > 2 ||
+          sample.brokenImages > 0 ||
+          sample.exceptions > 0,
       ))
   )
     throw Error("BROWSER_SEMANTIC_RECEIPT_INVALID");
@@ -303,7 +308,7 @@ export function compareSemanticReceipts(previous, current) {
         limited,
       });
   }
-  return {
+  const result = {
     baselineAt: before.sampledAt,
     sampledAt: after.sampledAt,
     baselineKind: "prior_observed_health_receipt",
@@ -317,4 +322,8 @@ export function compareSemanticReceipts(previous, current) {
     designBaselineVerified: false,
     completeCoverageVerified: false,
   };
+  // Measure serialized payload bytes only, not tokenizer usage or AI billing.
+  const fullEvidenceBytes = Buffer.byteLength(JSON.stringify(after), "utf8");
+  const deltaEvidenceBytes = Buffer.byteLength(JSON.stringify(result), "utf8");
+  return { ...result, fullEvidenceBytes, deltaEvidenceBytes };
 }
