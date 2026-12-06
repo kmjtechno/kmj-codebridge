@@ -72,11 +72,9 @@ test("default dispatcher keeps retired inference endpoints disabled without netw
     /MODELFABRIC_ONLY_INFERENCE_REQUIRED/,
   );
   await assert.rejects(
-    dispatch(
-      "freellmapi_generate",
-      { ...args, upstreamCloudApproved: true },
-      ["execute"],
-    ),
+    dispatch("freellmapi_generate", { ...args, upstreamCloudApproved: true }, [
+      "execute",
+    ]),
     /MODELFABRIC_ONLY_INFERENCE_REQUIRED/,
   );
   assert.equal(fetch.mock.callCount(), 0);
