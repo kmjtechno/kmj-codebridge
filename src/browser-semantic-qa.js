@@ -145,3 +145,121 @@ export function layoutCountDelta(previous, current) {
     comparable: !before.truncated && !after.truncated,
   };
 }
+
+const paths = new Set(["/", "/products", "/login"]);
+const views = new Set(["desktop", "tablet", "mobile"]);
+const healthFailures = new Set([
+  "UNEXPECTED_NAVIGATION",
+  "HTTP_NOT_200",
+  "BLANK_PAGE",
+  "BROKEN_IMAGES",
+  "PENDING_IMAGES_TIMEOUT",
+  "JS_EXCEPTIONS",
+  "HORIZONTAL_OVERFLOW",
+]);
+
+function compactAxSummary(ax) {
+  if (
+    !ax ||
+    !boundedInteger(ax.scanned) ||
+    ax.depthLimited !== true ||
+    typeof ax.truncated !== "boolean" ||
+    !ax.roleCounts ||
+    typeof ax.roleCounts !== "object" ||
+    Array.isArray(ax.roleCounts)
+  )
+    throw Error("BROWSER_SEMANTIC_RECEIPT_INVALID");
+  let total = 0;
+  const roleCounts = {};
+  for (const [role, count] of Object.entries(ax.roleCounts)) {
+    if (!roles.has(role) || !boundedInteger(count, ax.scanned))
+      throw Error("BROWSER_SEMANTIC_RECEIPT_INVALID");
+    roleCounts[role] = count;
+    total += count;
+  }
+  if (total > ax.scanned || !boundedInteger(ax.unnamed, total))
+    throw Error("BROWSER_SEMANTIC_RECEIPT_INVALID");
+  return {
+    scanned: ax.scanned,
+    depthLimited: true,
+    truncated: ax.truncated,
+    roleCounts,
+    unnamed: ax.unnamed,
+  };
+}
+
+// This is validated private-job evidence, not a signature or a visual proof.
+// Only known route names and numeric diagnostics can leave the device.
+export function compactSemanticReceipt(data) {
+  if (
+    data?.schema !== "kmj-browser-semantic-v1" ||
+    data.target !== "kmj_public" ||
+    data.origin !== "https://kmjtechno.com" ||
+    data.mode !== "anonymous_read_only_semantic" ||
+    !["PASS", "FAIL"].includes(data.verdict) ||
+    !Array.isArray(data.samples) ||
+    data.samples.length > 9 ||
+    typeof data.checkedAt !== "string" ||
+    !Number.isFinite(Date.parse(data.checkedAt)) ||
+    new Date(data.checkedAt).toISOString() !== data.checkedAt
+  )
+    throw Error("BROWSER_SEMANTIC_RECEIPT_INVALID");
+  const seen = new Set();
+  const samples = data.samples.map((sample) => {
+    const key = sample?.viewport + ":" + sample?.path;
+    if (
+      !views.has(sample?.viewport) ||
+      !paths.has(sample?.path) ||
+      seen.has(key) ||
+      !Array.isArray(sample.failures) ||
+      sample.failures.length > healthFailures.size ||
+      sample.failures.some((code) => !healthFailures.has(code)) ||
+      !(sample.httpStatus === null || boundedInteger(sample.httpStatus, 599)) ||
+      !boundedInteger(sample.overflowPx, 1000000) ||
+      !boundedInteger(sample.brokenImages, 1000000) ||
+      !boundedInteger(sample.exceptions, 1000000)
+    )
+      throw Error("BROWSER_SEMANTIC_RECEIPT_INVALID");
+    seen.add(key);
+    const layout = compactLayoutEvidence(sample.layout);
+    const accessibility = compactAxSummary(sample.accessibility);
+    return {
+      viewport: sample.viewport,
+      path: sample.path,
+      httpStatus: sample.httpStatus,
+      overflowPx: sample.overflowPx,
+      brokenImages: sample.brokenImages,
+      exceptions: sample.exceptions,
+      failures: [...sample.failures],
+      layout: {
+        ...layout,
+        findings: layout.findings.slice(0, 3),
+        findingsOmitted: Math.max(0, layout.findings.length - 3),
+      },
+      accessibility,
+      reviewSuggested:
+        layout.truncated ||
+        accessibility.truncated ||
+        accessibility.unnamed > 0 ||
+        Object.values(layout.counts).some((n) => n > 0),
+    };
+  });
+  if (
+    data.verdict === "PASS" &&
+    (seen.size !== 9 ||
+      data.reason !== undefined ||
+      samples.some(
+        (sample) => sample.httpStatus !== 200 || sample.failures.length,
+      ))
+  )
+    throw Error("BROWSER_SEMANTIC_RECEIPT_INVALID");
+  return {
+    verdict: data.verdict === "PASS" ? "SEMANTIC_HEALTH_PASS" : "FAIL",
+    sampledAt: data.checkedAt,
+    screenshotCount: 0,
+    visualFidelityVerified: false,
+    designBaselineVerified: false,
+    completeCoverageVerified: false,
+    samples,
+  };
+}
