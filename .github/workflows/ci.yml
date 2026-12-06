@@ -1,7 +1,7 @@
+# Full CI for every branch PR; one identical push+PR source SHA must not
+# spend two runner matrices or leave cancelled duplicate check noise.
 name: CodeBridge CI
 on:
-  # Full CI for every branch PR; one identical push+PR source SHA must not
-  # spend two runner matrices or leave cancelled duplicate check noise.
   push:
     branches: [main]
   pull_request:
