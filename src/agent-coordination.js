@@ -323,19 +323,46 @@ export class AgentCoordination {
       fail("COORDINATION_INVALID_MESSAGE");
     safeNote(note);
     const dir = this.directory(project);
+    return this.#withWriterLock(project, () =>
+      this.#postLocked(project, dir, {
+        actor,
+        recipient,
+        requestKey,
+        kind,
+        note,
+        replyTo,
+        evidenceSha,
+        reportedGate,
+      }),
+    );
+  }
+
+  #withWriterLock(project, operation) {
+    // Serialize all cooperating writers, including capacity checks and
+    // archival. Keep locks out of the live and archive message directories.
+    const locks = path.join(this.base, ".writer-locks");
+    checkDir(locks);
+    const lock = path.join(locks, project);
+    try {
+      fs.mkdirSync(lock, { mode: 0o700 });
+    } catch (error) {
+      if (error?.code === "EEXIST") fail("COORDINATION_MAILBOX_BUSY");
+      throw error;
+    }
+    try {
+      return operation();
+    } finally {
+      // Never recursively remove a lock or reclaim an abandoned lock on a
+      // timeout: after interruption an operator must reconcile ownership.
+      fs.rmdirSync(lock);
+    }
+  }
+
+  #postLocked(project, dir, body) {
+    const { actor, requestKey, replyTo } = body;
     // Actor + project + request key provides deterministic retry identity.
     const id = hash(JSON.stringify([project, actor, requestKey]));
     const file = this.filename(dir, id);
-    const body = {
-      actor,
-      recipient,
-      requestKey,
-      kind,
-      note,
-      replyTo,
-      evidenceSha,
-      reportedGate,
-    };
     // Existing replies stay idempotent after their parent is archived.
     // A genuinely new reply still requires a current live parent.
     const existing = this.existingReceipt(project, dir, id, body);
@@ -345,8 +372,8 @@ export class AgentCoordination {
         fail("COORDINATION_REPLY_NOT_FOUND");
       this.readMessage(dir, project, replyTo);
     }
-    // One immutable file per message: no read-modify-write race between
-    // different agents/processes, even when they post simultaneously.
+    // One immutable file per message. The per-project writer lock also
+    // serializes capacity admission and eviction across cooperating processes.
     const createdAtEpochMs = this.now();
     if (!Number.isSafeInteger(createdAtEpochMs) || createdAtEpochMs < 0)
       fail("COORDINATION_INVALID_CLOCK");
