@@ -186,9 +186,15 @@ test(
     const next = journal.begin({ imageId, daemonId });
     const unexpected = path.join(journal.dir, "unexpected");
     fs.writeFileSync(unexpected, "unknown", { mode: 0o600 });
-    assert.throws(() => journal.inventory(), /TERMINAL_RECOVERY_UNTRUSTED_RECORD/);
+    assert.throws(
+      () => journal.inventory(),
+      /TERMINAL_RECOVERY_UNTRUSTED_RECORD/,
+    );
     fs.unlinkSync(unexpected);
     fs.linkSync(journal.file(next.name, ".intent"), unexpected);
-    assert.throws(() => journal.inventory(), /TERMINAL_RECOVERY_UNTRUSTED_RECORD/);
+    assert.throws(
+      () => journal.inventory(),
+      /TERMINAL_RECOVERY_UNTRUSTED_RECORD/,
+    );
   },
 );

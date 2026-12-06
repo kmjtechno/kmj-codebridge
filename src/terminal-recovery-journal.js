@@ -161,15 +161,14 @@ export class TerminalRecoveryJournal {
     const directory = fs.opendirSync(this.dir);
     let count = 0;
     try {
-      for (let entry; (entry = directory.readSync()) !== null; ) {
+      for (let entry; (entry = directory.readSync()) !== null;) {
         if (++count > maxEntries)
           throw new Error("TERMINAL_RECOVERY_INVENTORY_LIMIT");
         const suffix = /\.(intent|bound|complete)$/.exec(entry.name);
         if (!entry.isFile() || !suffix)
           throw new Error("TERMINAL_RECOVERY_UNTRUSTED_RECORD");
         const name = entry.name.slice(0, -suffix[0].length);
-        if (!NAME.test(name))
-          throw new Error("TERMINAL_RECOVERY_INVALID_NAME");
+        if (!NAME.test(name)) throw new Error("TERMINAL_RECOVERY_INVALID_NAME");
         if (!groups.has(name)) groups.set(name, new Set());
         const group = groups.get(name);
         if (group.has(suffix[1]))
@@ -203,7 +202,8 @@ export class TerminalRecoveryJournal {
       pending.push({
         intent: record.intent,
         boundId: record.boundId,
-        state: record.boundId === null ? "AMBIGUOUS_CREATE" : "BOUND_UNVERIFIED",
+        state:
+          record.boundId === null ? "AMBIGUOUS_CREATE" : "BOUND_UNVERIFIED",
       });
     }
     privateDirectory(this.root);
