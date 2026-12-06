@@ -31,3 +31,21 @@ and sequence ceilings are never extended by either V2 action. A future bounded
 owner enrollment and authenticated dashboard broker are separate work. The
 existing independent review and signed deployment/rollback timers remain
 authoritative. Live activation and health still require verification.
+
+## Existing Artifact V3 enrollment
+
+Any V3 enrollment, recorded state or sequence-ledger marker fences the legacy
+signer, even if the marker is malformed or a dangling link. On such a host,
+`inspect` and `status` read the bounded root-owned V3 record and timer state.
+They explicitly report that independent live attestation has not been performed.
+If the recorded live revision already matches exact main, `release` reports
+that recorded match without signing again. A different revision remains the
+responsibility of the independently enrolled V3 automatic controller. The
+legacy preflight and sign actions are refused. The dispatcher does not start
+the V3 unit, change enrollment, extend a policy or claim a new deployment.
+
+Existing V2 installations are not automatically overwritten. This source change
+requires independent review, the offline dispatcher regression gate and a
+separately verified root-owned upgrade. The installer pin must match the exact
+reviewed dispatcher bytes. Do not enable the retired timer, remove V3 markers
+or bypass the signer.
