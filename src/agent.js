@@ -24,10 +24,12 @@ import {
   startLocalFirstCodingWorker,
   codingRouteApproved,
 } from "./autopilot-coding-worker.js";
-import { createVerifiedFreeCloudCodingModel } from "./cloud-coding-model.js";
 import { createNativeModelFabricWorkerModel } from "./native-modelfabric-worker-model.js";
-import { createConfiguredFreeLlmApiClient } from "./freellmapi-runtime.js";
-import { createLocalModelClient } from "./local-model.js";
+import { modelFabricOnlyCodingProjects } from "./native-modelfabric-runtime-policy.js";
+import {
+  createDisabledLocalModel,
+  createDisabledLegacyRouter,
+} from "./modelfabric-only-disabled-inference.js";
 import { AuditLedger } from "./audit.js";
 import {
   supervisorRequest,
@@ -348,8 +350,9 @@ export async function startAgent(
             ),
         }
       : null;
-  let localModelClient;
-  const localModel = () => (localModelClient ??= createLocalModelClient());
+  // Owner requires ModelFabric for every AI workflow. No loopback Ollama
+  // client or legacy provider router may be constructed in the live agent.
+  const localModel = createDisabledLocalModel;
   let workerHandles = null;
   let workers = [];
   const activity = createUpdateGuard({
@@ -373,6 +376,7 @@ export async function startAgent(
     localModel,
     () => workerHandles,
     toolGuardHost,
+    createDisabledLegacyRouter,
   );
   const gateWorker = startAutopilotGateWorker({
     activity,
@@ -404,7 +408,9 @@ export async function startAgent(
   const localDraftWorker = startLocalAutopilotDraftWorker({
     activity,
     canStart: () => activity.canStart(),
-    projects: c.projects,
+    // Owner requires ModelFabric exclusively; legacy local draft execution is
+    // deliberately not enrolled in this signed agent runtime.
+    projects: [],
     journal: autopilot,
     licenseProvider,
     localModel,
@@ -414,52 +420,47 @@ export async function startAgent(
   const codingWorker = startLocalFirstCodingWorker({
     activity,
     canStart: () => activity.canStart(),
-    projects: c.projects,
+    // Never enroll local/FreeLLMAPI worker configs in the actual agent.
+    projects: modelFabricOnlyCodingProjects(c.projects),
     journal: autopilot,
     runner,
     licenseProvider,
     localModel,
     cloudModel: (project) => {
       const approvedConfig = project.autopilotCodingWorker;
-      if (
-        approvedConfig?.inferenceRoute === "native-verified-free-cloud-only"
-      ) {
-        const tokenEnv = approvedConfig.nativeTokenEnv;
-        const token = process.env[tokenEnv];
-        const cached = nativeCodingModels.get(project);
-        if (cached?.config === approvedConfig && cached.token === token)
-          return cached.model;
-        const model = createNativeModelFabricWorkerModel({
-          token,
-          authorized: () =>
-            project.writable === true &&
-            project.autopilotCodingWorker === approvedConfig &&
-            approvedConfig.inferenceRoute ===
-              "native-verified-free-cloud-only" &&
-            approvedConfig.nativeTokenEnv === tokenEnv &&
-            process.env[tokenEnv] === token &&
-            codingRouteApproved(approvedConfig),
-        });
-        nativeCodingModels.set(project, {
-          config: approvedConfig,
-          token,
-          model,
-        });
-        return model;
+      if (!modelFabricOnlyCodingProjects([project]).length) {
+        return {
+          status: async () => ({
+            available: false,
+            activeRequest: false,
+            models: [],
+          }),
+          generate: async () => {
+            throw new Error("MODELFABRIC_ONLY_CODING_POLICY_REQUIRED");
+          },
+        };
       }
-      return createVerifiedFreeCloudCodingModel({
-        // Use the SAME owner-controlled zero-cost verifier wiring as the
-        // read-only FreeLLMAPI tools. The plain client rejects all routes
-        // even when independently attested device proofs are installed.
-        // This remains fail-closed if the device's owner-controlled key,
-        // pinned route manifest, snapshot or verified free quota is absent.
-        createClient: createConfiguredFreeLlmApiClient,
+      const tokenEnv = approvedConfig.nativeTokenEnv;
+      const token = process.env[tokenEnv];
+      const cached = nativeCodingModels.get(project);
+      if (cached?.config === approvedConfig && cached.token === token)
+        return cached.model;
+      const model = createNativeModelFabricWorkerModel({
+        token,
         authorized: () =>
           project.writable === true &&
           project.autopilotCodingWorker === approvedConfig &&
-          approvedConfig?.inferenceRoute === "verified-free-cloud-only" &&
+          approvedConfig.inferenceRoute === "native-verified-free-cloud-only" &&
+          approvedConfig.nativeTokenEnv === tokenEnv &&
+          process.env[tokenEnv] === token &&
           codingRouteApproved(approvedConfig),
       });
+      nativeCodingModels.set(project, {
+        config: approvedConfig,
+        token,
+        model,
+      });
+      return model;
     },
     lanes: new WorktreeLanes(state, laneBase),
   });
@@ -571,7 +572,7 @@ export async function startAgent(
     connected = true;
     connectionRecorder.record("CONNECTED");
   };
-  const post = async (endpoint, data) => {
+  const post = async (endpoint, data, timeoutMs = AGENT_REQUEST_TIMEOUT_MS) => {
     const response = await fetch(new URL(endpoint, c.gateway), {
       method: "POST",
       headers: {
@@ -581,7 +582,7 @@ export async function startAgent(
       body: JSON.stringify(data),
       signal: AbortSignal.any([
         controller.signal,
-        AbortSignal.timeout(AGENT_REQUEST_TIMEOUT_MS),
+        AbortSignal.timeout(timeoutMs),
       ]),
       redirect: "error",
     });
@@ -647,10 +648,16 @@ export async function startAgent(
       try {
         await renew();
         if (needsHealthProbe) {
-          await post("/agent/health", { nativeContextResume: 1 });
+          await post("/agent/health", {
+            nativeContextResume: 1,
+            targetedAutopilotClaim: 1,
+          });
           needsHealthProbe = false;
         }
-        const work = await post("/agent/poll", { nativeContextResume: 1 });
+        const work = await post("/agent/poll", {
+          nativeContextResume: 1,
+          targetedAutopilotClaim: 1,
+        });
         failures = 0;
         if (work) {
           await activity.track(async () => {
@@ -676,13 +683,32 @@ export async function startAgent(
                 ],
               };
             }
-            await post("/agent/result", {
+            const delivery = {
               id: work.id,
               result,
               ...(receiptMessage && !result.isError
                 ? { receiptSignature: receiptSigner(receiptMessage) }
                 : {}),
-            });
+            };
+            try {
+              await post("/agent/result", delivery);
+            } catch (error) {
+              // Retry only the identical already-executed unmetered result
+              // once on a transient transport failure. Never dispatch
+              // again, retry an authorization denial, or settle a meter twice.
+              if (
+                work.metering !== undefined ||
+                controller.signal.aborted ||
+                !(
+                  error instanceof TypeError ||
+                  error?.name === "TimeoutError" ||
+                  error?.code === "GATEWAY_UNAVAILABLE"
+                )
+              )
+                throw error;
+              await delay(200, undefined, { signal: controller.signal });
+              await post("/agent/result", delivery, 5000);
+            }
           });
         }
       } catch (error) {

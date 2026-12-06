@@ -113,22 +113,55 @@ function build({ ownerEvidence = true, configured = true } = {}) {
   };
 }
 
-test("agent coding worker uses the same configured zero-cost verifier as the MCP tools", () => {
+test("production agent permits ModelFabric-only coding with no legacy inference fallback", () => {
   const agent = fs.readFileSync("src/agent.js", "utf8");
   const tools = fs.readFileSync("src/tools.js", "utf8");
+  const policy = fs.readFileSync(
+    "src/native-modelfabric-runtime-policy.js",
+    "utf8",
+  );
+  const disabled = fs.readFileSync(
+    "src/modelfabric-only-disabled-inference.js",
+    "utf8",
+  );
+
+  // Legacy router tests below are isolated security regressions, not an
+  // approval to wire FreeLlmAPI, local models or paid routes into the agent.
   assert.match(
     agent,
-    /import \{ createConfiguredFreeLlmApiClient \} from "\.\/freellmapi-runtime\.js";/,
+    /import \{ createNativeModelFabricWorkerModel \} from "\.\/native-modelfabric-worker-model\.js";/,
   );
   assert.match(
     agent,
-    /createVerifiedFreeCloudCodingModel\(\{[\s\S]*?createClient: createConfiguredFreeLlmApiClient,/,
+    /projects: modelFabricOnlyCodingProjects\(c\.projects\),/,
   );
+  assert.match(agent, /cloudModel: \(project\) => \{/);
+  assert.match(agent, /const model = createNativeModelFabricWorkerModel\(\{/);
+  assert.match(agent, /const localModel = createDisabledLocalModel;/);
+  assert.match(
+    agent,
+    /createDispatcher\([\s\S]*?createDisabledLegacyRouter,\s*\);/,
+  );
+  assert.match(agent, /projects: \[\],/);
+  assert.match(
+    policy,
+    /project\.autopilotCodingWorker\?\.inferenceRoute ===\s*"native-verified-free-cloud-only"/,
+  );
+  assert.match(disabled, /MODELFABRIC_ONLY_INFERENCE_REQUIRED/);
   assert.match(tools, /freeLlmApiFactory = createConfiguredFreeLlmApiClient/);
-  assert.doesNotMatch(
-    agent,
-    /createVerifiedFreeCloudCodingModel\(\{[\s\S]*?createClient: createFreeLlmApiClient,/,
-  );
+
+  for (const unsafe of [
+    /createVerifiedFreeCloudCodingModel/,
+    /createConfiguredFreeLlmApiClient/,
+    /createLocalModelClient/,
+    /createFreeLlmApiClient/,
+  ]) {
+    assert.doesNotMatch(
+      agent,
+      unsafe,
+      "production agent must not select a legacy route",
+    );
+  }
 });
 
 test("no owner-verified provider evidence means zero eligible models and zero outbound prompts", async () => {

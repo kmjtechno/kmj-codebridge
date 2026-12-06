@@ -76,6 +76,10 @@ void UpdateLoop::run() {
       first_transaction_result_ =
           result == Outcome::current || result == Outcome::activated
               ? StartupResult::accepted : StartupResult::failed;
+      // An SCM instance whose first admission failed must not retry in the
+      // interval before its host observes the failed startup and stops it.
+      // Only a later deferred tick after verified startup is retryable.
+      if (first_transaction_result_ == StartupResult::failed) faulted_ = true;
     }
     if (result != Outcome::current && result != Outcome::activated &&
         result != Outcome::deferred) {

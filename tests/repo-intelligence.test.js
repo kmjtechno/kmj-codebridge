@@ -239,7 +239,8 @@ test("metadata cache is bounded, content-keyed and returns independent copies", 
   other.summarize(first, "javascript", 12);
   assert.equal(other.status().hits, 0);
   cache.summarize(first, "javascript", 1);
-  assert.equal(cache.status().misses, 2);
+  assert.equal(cache.status().misses, 1);
+  assert.equal(cache.status().hits, 2);
   for (let i = 0; i < 1100; i++) {
     cache.summarize(
       {
@@ -312,4 +313,43 @@ test("graph metadata never reuses a cache entry for a missing content digest", (
   assert.equal(second.symbols[0].name, "second");
   assert.equal(cache.status().entries, 0);
   assert.equal(cache.status().hits, 0);
+});
+
+test("content-addressed metadata reuses wider budgets without expanding small responses", () => {
+  const cache = new GraphMetadataCache();
+  const file = {
+    sha256: "b".repeat(64),
+    content: "function one() {}\nfunction two() {}\nfunction three() {}\n",
+  };
+  assert.equal(cache.summarize(file, "javascript", 1).symbols.length, 1);
+  assert.equal(cache.summarize(file, "javascript", 3).symbols.length, 3);
+  assert.equal(cache.summarize(file, "javascript", 2).symbols.length, 2);
+  assert.equal(cache.status().entries, 1);
+  assert.equal(cache.status().misses, 2);
+  assert.equal(cache.status().hits, 1);
+  assert.equal(cache.summarize(file, "javascript", 1).symbols[0].name, "one");
+});
+
+test("repository graph reports partial coverage and keeps readable neighbors", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-graph-partial-"));
+  try {
+    fs.writeFileSync(path.join(root, "a.mts"), 'import "./z.cts";\n');
+    fs.writeFileSync(path.join(root, "z.cts"), "function target() {}\n");
+    fs.writeFileSync(path.join(root, "b.py"), "def hidden(): pass\n");
+    const files = new ProjectFiles(root);
+    const read = files.read.bind(files);
+    files.read = (relative, ...args) => {
+      if (relative === "b.py") throw Error("fixture unavailable");
+      return read(relative, ...args);
+    };
+    const result = files.repoMap("", 20, 10);
+    assert.equal(result.truncated, true);
+    assert.equal(result.dependencyGraph.truncated, true);
+    assert.deepEqual(result.dependencyGraph.edges, [
+      { from: "a.mts", to: "z.cts" },
+    ]);
+    assert.equal(result.files.length, 2);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -122,3 +122,79 @@ test(
     );
   },
 );
+
+test(
+  "bounded recovery inventory distinguishes ambiguous, bound and completed intents",
+  { skip: process.platform !== "linux" },
+  (t) => {
+    const root = fs.mkdtempSync(
+      path.join(os.tmpdir(), "kmj-terminal-inventory-"),
+    );
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const journal = new TerminalRecoveryJournal(root);
+    assert.deepEqual(journal.inventory(), {
+      state: "READ_ONLY_INVENTORY",
+      complete: true,
+      intentCount: 0,
+      completed: 0,
+      pending: [],
+    });
+    const ambiguous = journal.begin({ imageId, daemonId });
+    const bound = journal.begin({ imageId, daemonId });
+    const done = journal.begin({ imageId, daemonId });
+    journal.bind(bound.name, id);
+    journal.bind(done.name, "c".repeat(64));
+    journal.complete(done.name, "c".repeat(64));
+    const reopened = new TerminalRecoveryJournal(root);
+    const observed = reopened.inventory();
+    assert.equal(observed.complete, true);
+    assert.equal(observed.intentCount, 3);
+    assert.equal(observed.completed, 1);
+    assert.deepEqual(
+      observed.pending,
+      [
+        { intent: ambiguous, boundId: null, state: "AMBIGUOUS_CREATE" },
+        { intent: bound, boundId: id, state: "BOUND_UNVERIFIED" },
+      ].sort((a, b) => a.intent.name.localeCompare(b.intent.name)),
+    );
+    assert.equal(reopened.completion(bound.name), false);
+    assert.throws(
+      () => reopened.inventory({ maxEntries: 1 }),
+      /TERMINAL_RECOVERY_INVENTORY_LIMIT/,
+    );
+    assert.throws(
+      () => reopened.inventory({ maxEntries: 3073 }),
+      /TERMINAL_RECOVERY_INVALID_INVENTORY_LIMIT/,
+    );
+  },
+);
+
+test(
+  "inventory fails closed for orphan, unexpected and linked records",
+  { skip: process.platform !== "linux" },
+  (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-terminal-orphan-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const journal = new TerminalRecoveryJournal(root);
+    const created = journal.begin({ imageId, daemonId });
+    journal.bind(created.name, id);
+    const intentFile = journal.file(created.name, ".intent");
+    fs.unlinkSync(intentFile);
+    assert.throws(() => journal.inventory(), /TERMINAL_RECOVERY_ORPHAN_RECORD/);
+    assert.equal(fs.existsSync(journal.file(created.name, ".bound")), true);
+    fs.unlinkSync(journal.file(created.name, ".bound"));
+    const next = journal.begin({ imageId, daemonId });
+    const unexpected = path.join(journal.dir, "unexpected");
+    fs.writeFileSync(unexpected, "unknown", { mode: 0o600 });
+    assert.throws(
+      () => journal.inventory(),
+      /TERMINAL_RECOVERY_UNTRUSTED_RECORD/,
+    );
+    fs.unlinkSync(unexpected);
+    fs.linkSync(journal.file(next.name, ".intent"), unexpected);
+    assert.throws(
+      () => journal.inventory(),
+      /TERMINAL_RECOVERY_UNTRUSTED_RECORD/,
+    );
+  },
+);

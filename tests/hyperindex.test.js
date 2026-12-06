@@ -186,3 +186,41 @@ nodeTest(
     assert.equal(result.matches[29].line, 30);
   },
 );
+
+test("unreadable indexed files cannot be reported as complete coverage", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, "a.js"), "needle");
+  fs.writeFileSync(path.join(f.root, "b.js"), "needle");
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  assert.equal(index.search("needle").matches.length, 2);
+  const read = f.files.read.bind(f.files);
+  f.files.read = (relative, ...args) => {
+    if (relative === "b.js") throw Error("fixture read unavailable");
+    return read(relative, ...args);
+  };
+  const result = index.search("needle");
+  assert.equal(result.truncated, true);
+  assert.equal(result.coverage.skipped, 1);
+  assert.deepEqual(
+    result.matches.map((row) => row.path),
+    ["a.js"],
+  );
+});
+
+test("duplicate or orphaned FTS rows never produce extra or complete hits", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, "a.js"), "needle");
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  index.refresh();
+  const insert = index.db.prepare("INSERT INTO search VALUES (?,?)");
+  insert.run("a.js", "needle");
+  insert.run("missing.js", "needle");
+  const result = index.search("needle");
+  assert.equal(result.truncated, true);
+  assert.deepEqual(
+    result.matches.map((row) => row.path),
+    ["a.js"],
+  );
+});

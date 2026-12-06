@@ -264,3 +264,124 @@ test("approved desktop inspection blocker is bounded and never implies control",
     );
   }
 });
+
+function nodeFooter(prefix = "ℹ", changes = {}) {
+  const fields = {
+    tests: 7,
+    suites: 1,
+    pass: 4,
+    fail: 1,
+    cancelled: 0,
+    skipped: 1,
+    todo: 1,
+    ...changes,
+  };
+  return Object.entries(fields)
+    .map(([key, value]) => prefix + " " + key + " " + value)
+    .join("\n");
+}
+
+test("Node spec and TAP receipts expose complete consistent numeric counts", () => {
+  for (const prefix of ["ℹ", "#"]) {
+    const result = compactIdeJobReceipt(
+      job({
+        state: "failed",
+        exitCode: 1,
+        output: nodeFooter(prefix) + "\nPRIVATE_TOKEN=not-for-chat",
+      }),
+    );
+    assert.deepEqual(result.testSummaries, [
+      {
+        framework: "node",
+        total: 7,
+        suites: 1,
+        passed: 4,
+        failed: 1,
+        cancelled: 0,
+        skipped: 1,
+        todo: 1,
+      },
+    ]);
+    assert.equal(result.testSummariesVerified, false);
+    assert.equal(result.executionSucceeded, false);
+    assert.ok(!JSON.stringify(result).includes("not-for-chat"));
+  }
+});
+
+test("Node receipts reject incomplete, mixed, inconsistent or oversized footers", () => {
+  const valid = nodeFooter();
+  for (const output of [
+    valid.split("\n").slice(0, -1).join("\n"),
+    valid.replace("ℹ pass", "# pass"),
+    nodeFooter("ℹ", { tests: 99 }),
+    nodeFooter("ℹ", { fail: 10000000 }),
+    valid.replace("ℹ pass 4", "ℹ skipped 4"),
+    valid + "\nℹ tests 8\nℹ suites 1",
+  ]) {
+    assert.equal(
+      compactIdeJobReceipt(job({ output })).testSummaries,
+      undefined,
+    );
+  }
+});
+
+test("the latest complete Node footer replaces earlier counts", () => {
+  const output = nodeFooter() + "\n" + nodeFooter("#", { tests: 8, pass: 5 });
+  const result = compactIdeJobReceipt(job({ output }));
+  assert.equal(result.testSummaries.length, 1);
+  assert.equal(result.testSummaries[0].total, 8);
+  assert.equal(result.testSummaries[0].passed, 5);
+});
+
+test("PHPUnit receipts preserve reported counts without inferring failures as passed", () => {
+  const result = compactIdeJobReceipt(
+    job({
+      output:
+        "OK (5 tests, 10 assertions)\n" +
+        "Tests: 8, Assertions: 17, Errors: 1, Failures: 2, Skipped: 1",
+      state: "failed",
+      exitCode: 1,
+    }),
+  );
+  assert.deepEqual(result.testSummaries, [
+    {
+      framework: "phpunit",
+      total: 8,
+      assertions: 17,
+      errors: 1,
+      failed: 2,
+      skipped: 1,
+    },
+  ]);
+  assert.equal(result.testSummariesVerified, false);
+  assert.equal(result.executionSucceeded, false);
+  assert.deepEqual(
+    compactIdeJobReceipt(job({ output: "OK (1 test, 2 assertions)" }))
+      .testSummaries,
+    [
+      {
+        framework: "phpunit",
+        total: 1,
+        assertions: 2,
+        passed: 1,
+        failed: 0,
+        errors: 0,
+      },
+    ],
+  );
+});
+
+test("PHPUnit summaries reject duplicate, oversized, unknown and malformed fields", () => {
+  for (const output of [
+    "Tests: 1, Assertions: 2, Failures: 1, Failures: 0",
+    "Tests: 1, Assertions: 2, Errors: 2",
+    "Tests: 1, Assertions: 10000000",
+    "Tests: 1, Assertions: 2, Token: private",
+    "OK (1 test, 2 assertions)\nTests: 2",
+  ]) {
+    assert.equal(
+      compactIdeJobReceipt(job({ output })).testSummaries,
+      undefined,
+    );
+  }
+});

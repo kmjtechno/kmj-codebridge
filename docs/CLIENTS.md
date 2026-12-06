@@ -158,6 +158,33 @@ registrations.
 Claude Desktop's legacy local `claude_desktop_config.json` is not the path for
 this hosted Streamable HTTP service.
 
+## Project-local VS Code and Cursor setup
+
+From a trusted local checkout, an operator can create the credential-free
+connection in an existing, trusted project directory:
+
+```sh
+node scripts/client-config.js https://kmjtechno.com/mcp --format vscode-json --install-workspace .
+node scripts/client-config.js https://kmjtechno.com/mcp --format cursor-json --install-workspace .
+```
+
+The first command creates `.vscode/mcp.json`; the second creates
+`.cursor/mcp.json`. Neither modifies global settings, installs extensions,
+starts the IDE, or grants project access. Existing matching configuration is
+left byte-for-byte unchanged. Other existing files (including JSONC, broken
+JSON, and different servers) require manual review rather than automatic
+replacement or merging. Symlinked workspace/config directories and linked
+existing configuration files are refused. The setup is intended for a local
+operator-controlled directory, not adversarial or concurrently modified
+filesystem trees. If exclusive creation is interrupted, inspect the file
+before another attempt.
+
+A `CREATED` or `ALREADY_CONFIGURED` receipt proves only the local configuration,
+not an installed extension or a live MCP session. Complete the client's native
+OAuth flow and use its authenticated tool interface to verify the device and
+project. All other client template formats remain available without the
+installation option.
+
 ## IDE OAuth sign-in troubleshooting
 
 With the native Streamable HTTP setup at `https://kmjtechno.com/mcp`,

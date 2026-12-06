@@ -156,6 +156,89 @@ export function evaluateEngineeringObservations({
       };
     });
 
+  // A new skill requires recurrence of the actual gap, not two unrelated
+  // verified failures that happen to share its cause code. Keep the output
+  // review-only and never upgrade caller assertions to external evidence.
+  const gapGroups = new Map();
+  const crossGroups = new Map();
+  for (const event of byId.values()) {
+    if (event.kind === "skill_gap") {
+      const key = JSON.stringify([event.skill, event.causeCode]);
+      if (!gapGroups.has(key))
+        gapGroups.set(key, {
+          skill: event.skill,
+          causeCode: event.causeCode,
+          sessions: new Set(),
+          assertedSessions: new Set(),
+        });
+      const gap = gapGroups.get(key);
+      gap.sessions.add(event.sessionId);
+      if (event.evidence !== "UNVERIFIED")
+        gap.assertedSessions.add(event.sessionId);
+    }
+    if (!crossGroups.has(event.causeCode))
+      crossGroups.set(event.causeCode, {
+        skills: new Set(),
+        sessions: new Set(),
+        assertedSkills: new Set(),
+        assertedSessions: new Set(),
+      });
+    const cross = crossGroups.get(event.causeCode);
+    cross.skills.add(event.skill);
+    cross.sessions.add(event.sessionId);
+    if (event.evidence !== "UNVERIFIED") {
+      cross.assertedSkills.add(event.skill);
+      cross.assertedSessions.add(event.sessionId);
+    }
+  }
+  const newSkillCandidates = [...gapGroups.values()]
+    .sort(
+      (a, b) =>
+        a.skill.localeCompare(b.skill) ||
+        a.causeCode.localeCompare(b.causeCode),
+    )
+    .map((gap) => ({
+      candidateId: digest([project, "new-skill", gap.skill, gap.causeCode]),
+      observedInSkill: gap.skill,
+      causeCode: gap.causeCode,
+      distinctSessions: gap.sessions.size,
+      sessionsWithAssertedEvidence: gap.assertedSessions.size,
+      stage:
+        gap.assertedSessions.size >= 2
+          ? "NEW_SKILL_DESIGN_REVIEW"
+          : "EVIDENCE_COLLECTION",
+      status: "PROPOSED_NOT_INSTALLED",
+      externalEvidenceVerified: false,
+      requiredGates: [
+        "verify actual gap against existing skill catalog",
+        "project-scoped owner review",
+        "negative regression tests and exact-head required CI",
+        "isolated staged candidate and rollback plan",
+      ],
+    }));
+  const crossCuttingCandidates = [...crossGroups.entries()]
+    .filter(([, group]) => group.skills.size >= 2)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([causeCode, group]) => ({
+      candidateId: digest([project, "cross-cutting", causeCode]),
+      causeCode,
+      affectedSkills: [...group.skills].sort(),
+      distinctSessions: group.sessions.size,
+      sessionsWithAssertedEvidence: group.assertedSessions.size,
+      stage:
+        group.assertedSkills.size >= 2 && group.assertedSessions.size >= 2
+          ? "CROSS_SKILL_REVIEW"
+          : "EVIDENCE_COLLECTION",
+      status: "PROPOSED_NOT_INSTALLED",
+      externalEvidenceVerified: false,
+      requiredGates: [
+        "independently verify shared cause and skill scope",
+        "project-scoped owner review",
+        "negative regression tests and exact-head required CI",
+        "isolated staged candidate and rollback plan",
+      ],
+    }));
+
   return {
     version: 1,
     kind: "kmj.engineering_observer_review",
@@ -164,6 +247,8 @@ export function evaluateEngineeringObservations({
     idempotentReplays: replayed,
     proposalCount: proposals.length,
     proposals,
+    newSkillCandidates,
+    crossCuttingCandidates,
     source: "CALLER_SUPPLIED_STRUCTURED_SIGNALS",
     externalEvidenceVerified: false,
     durableStateSaved: false,

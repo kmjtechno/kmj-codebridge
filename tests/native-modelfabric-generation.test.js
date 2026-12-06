@@ -140,3 +140,92 @@ test("incomplete or policy-mismatched output cannot become a patch", async () =>
     await assert.rejects(client.generate(input));
   }
 });
+
+// Remote cancellation has no authority to extend a failed, bounded
+// response indefinitely. This fixture never resolves cancel().
+test("oversized generated content rejects promptly despite hung cancellation", async () => {
+  let cancels = 0;
+  let releases = 0;
+  const client = createNativeModelFabricGeneration({
+    token,
+    authorized: () => true,
+    verifyAdmission: async (args) => proof(args),
+    now,
+    request: async () => ({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: async () => ({
+            done: false,
+            value: new Uint8Array(256 * 1024 + 1),
+          }),
+          cancel: () => {
+            cancels++;
+            return new Promise(() => {});
+          },
+          releaseLock: () => {
+            releases++;
+          },
+        }),
+      },
+    }),
+  });
+  let timer;
+  try {
+    await assert.rejects(
+      Promise.race([
+        client.generate(input),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("NATIVE_GENERATION_CANCEL_HUNG")),
+            2_000,
+          );
+        }),
+      ]),
+      /NATIVE_MODEL_FABRIC_NOT_AUTHORIZED/,
+    );
+    assert.equal(cancels, 1);
+    assert.equal(releases, 1);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+test("invalid or regressed generation clock cannot authorize prompt transfer", async () => {
+  let calls = 0;
+  for (const initial of [NaN, Infinity, -1, 0, 100000.5]) {
+    const client = createNativeModelFabricGeneration({
+      token,
+      authorized: () => true,
+      verifyAdmission: async (args) => proof(args),
+      request: async () => {
+        calls++;
+        return Response.json(output);
+      },
+      now: () => initial,
+    });
+    await assert.rejects(
+      client.generate(input),
+      /NATIVE_MODEL_FABRIC_NOT_AUTHORIZED/,
+    );
+  }
+  let time = 100_001;
+  const client = createNativeModelFabricGeneration({
+    token,
+    authorized: () => true,
+    verifyAdmission: async (args) => {
+      time = 100_000;
+      return proof(args);
+    },
+    request: async () => {
+      calls++;
+      return Response.json(output);
+    },
+    now: () => time,
+  });
+  await assert.rejects(
+    client.generate(input),
+    /NATIVE_MODEL_FABRIC_NOT_AUTHORIZED/,
+  );
+  assert.equal(calls, 0);
+});

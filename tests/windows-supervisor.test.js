@@ -732,6 +732,102 @@ async function withServer(t, handler, options = {}) {
   return sock;
 }
 
+test("unauthenticated partial frames cannot hold listener slots indefinitely", async (t) => {
+  let calls = 0;
+  const sock = await withServer(
+    t,
+    async () => {
+      calls++;
+      return { response: { verified: true } };
+    },
+    { idleMs: 500 },
+  );
+  const client = net.createConnection({ path: sock });
+  t.after(() => client.destroy());
+  const closedByServer = await new Promise((resolve, reject) => {
+    let expired = false;
+    let drip;
+    const guard = setTimeout(() => {
+      expired = true;
+      client.destroy();
+    }, 1800);
+    client.once("connect", () => {
+      drip = setInterval(() => client.write(" "), 80);
+    });
+    client.on("data", () => {});
+    client.on("error", (error) => {
+      // The authentication deadline intentionally destroys unauthenticated
+      // sockets. A pending drip can hit the peer-close edge on Windows; the
+      // following close event still proves the listener released the slot.
+      if (error.code === "EPIPE" || error.code === "ECONNRESET") {
+        clearInterval(drip);
+        return;
+      }
+      reject(error);
+    });
+    client.once("close", () => {
+      clearTimeout(guard);
+      clearInterval(drip);
+      resolve(!expired);
+    });
+  });
+  assert.equal(closedByServer, true);
+  assert.equal(calls, 0);
+  assert.deepEqual(
+    await challengeResponseRequest({
+      socketPath: sock,
+      token: TOKEN,
+      request: { op: "device_status" },
+    }),
+    { verified: true },
+  );
+  assert.equal(calls, 1);
+});
+
+test("listener shutdown waits for a handler after its client disconnects", async (t) => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const sock = listenAddress(t);
+  let entered = false;
+  const server = await startWindowsSupervisor({
+    pipePath: sock,
+    token: TOKEN,
+    handler: async () => {
+      entered = true;
+      await gate;
+      return { response: { completed: true } };
+    },
+  });
+  t.after(async () => {
+    release();
+    await server.close();
+  });
+  await assert.rejects(
+    challengeResponseRequest({
+      socketPath: sock,
+      token: TOKEN,
+      request: { op: "device_status" },
+      timeoutMs: 150,
+    }),
+    /SUPERVISOR_TIMEOUT/,
+  );
+  assert.equal(entered, true);
+  let closed = false;
+  const closing = server.close().then(() => {
+    closed = true;
+  });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(closed, false);
+  } finally {
+    release();
+    await closing;
+  }
+  assert.equal(closed, true);
+});
+
 test("pipe protocol: authenticated request works, wrong secret and replay fail", async (t) => {
   const handler = async (request) => ({ response: { echoed: request.op } });
   const sock = await withServer(t, handler);

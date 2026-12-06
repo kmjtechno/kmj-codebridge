@@ -58,7 +58,11 @@ export function createNativeModelFabricPreflight({
             if (done) break;
             bytes += value.byteLength;
             if (bytes > MAX_RESPONSE || !approved()) {
-              await reader.cancel();
+              // Cancellation is best-effort; an untrusted stream cannot
+              // delay denial of revoked or oversized discovery evidence.
+              try {
+                void reader.cancel().catch(() => {});
+              } catch {}
               return unavailable();
             }
             raw += decoder.decode(value, { stream: true });

@@ -76,9 +76,26 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .timeline li[data-state="queued"] i{background:var(--amber)}
 .timeline li strong{font-size:11px;font-weight:650;overflow-wrap:anywhere}
 .timeline li time{font-size:9px;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:right}
+.timeline .receipt-inspect{grid-column:2/-1;justify-self:start;margin-top:6px;border:1px solid var(--edge);border-radius:7px;padding:6px;color:inherit;background:transparent;cursor:pointer}
+.timeline .receipt-inspect:disabled{opacity:.45;cursor:default}
+.timeline .receipt-inspect:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+.qa-test-file{padding:7px 9px;border:1px solid var(--edge);border-radius:7px;font:12px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.qa-test-file[hidden]{display:none}
 @media(max-width:440px){.timeline li{grid-template-columns:8px 1fr}.timeline li time{grid-column:2;text-align:left;margin-top:4px}}
 .workspace-grid{display:grid;grid-template-columns:minmax(132px,1fr) minmax(0,2.2fr);gap:10px}
 .files-pane,.diff-pane{background:rgba(16,24,45,.73);border:1px solid var(--edge);border-radius:13px;padding:12px;min-width:0}
+.workspace-filter{display:block;width:100%;min-width:0;padding:9px 7px;color:inherit;background:transparent;border:1px solid var(--edge);border-radius:7px;font:inherit}
+.workspace-editor{margin-top:12px;padding:12px;border:1px solid var(--edge);border-radius:12px;min-width:0}
+.workspace-editor label{display:block;margin:9px 0 4px}
+.workspace-editor textarea{display:block;box-sizing:border-box;width:100%;min-height:72px;resize:vertical;border:1px solid var(--edge);border-radius:7px;padding:8px;color:inherit;background:transparent;font:12px/1.5 ui-monospace,Consolas,monospace}
+.workspace-editor-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.workspace-editor-actions button{border:1px solid var(--edge);border-radius:7px;padding:9px;color:inherit;background:transparent;cursor:pointer}
+.workspace-editor-actions button:disabled{opacity:.4;cursor:default}
+.workspace-editor textarea:focus-visible,.workspace-editor-actions button:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+.workspace-pages{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-top:8px;font-size:11px}
+.workspace-pages button{color:inherit;background:transparent;border:1px solid var(--edge);border-radius:7px;padding:6px;cursor:pointer}
+.workspace-pages button:disabled{opacity:.4;cursor:default}
+.workspace-pages button:focus-visible,.workspace-filter:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
 .file-list{display:flex;flex-direction:column;gap:4px;max-height:320px;overflow:auto;margin-top:10px}
 .file-button{display:block;text-align:left;white-space:normal;word-break:break-word;width:100%;border:1px solid transparent;border-radius:7px;background:transparent;color:#c0cde3;font-size:10px;padding:8px 7px;cursor:pointer}
 .file-button[aria-pressed="true"]{background:rgba(121,230,227,.09);border-color:rgba(121,230,227,.3);color:#e3ffff}
@@ -289,17 +306,86 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
     <li id="worker-3" hidden><i aria-hidden="true"></i><strong id="worker-title-3"></strong><span id="worker-state-3"></span></li>
     <li id="worker-4" hidden><i aria-hidden="true"></i><strong id="worker-title-4"></strong><span id="worker-state-4"></span></li>
   </ol>
+  <h2 class="sectiontitle" style="margin-top:19px">Agent process resources</h2>
+  <p class="note" id="processMetricsNotice" role="status">Dedicated agent counters not verified.</p>
+  <div class="list" id="processMetricsPanel" hidden>
+    <div class="cell"><small>Resident RAM</small><strong id="processRss">—</strong></div>
+    <div class="cell"><small>Heap used</small><strong id="processHeap">—</strong></div>
+    <div class="cell"><small>User CPU time</small><strong id="processUserCpu">—</strong></div>
+    <div class="cell"><small>System CPU time</small><strong id="processSystemCpu">—</strong></div>
+    <div class="cell"><small>Process uptime</small><strong id="processUptime">—</strong></div>
+  </div>
   <h2 class="sectiontitle" style="margin-top:19px">Verified operation receipts</h2>
   <p class="note" id="activityNotice">No recent job receipts requested.</p>
   <ol class="timeline" aria-label="Recent authorized project jobs">
-    <li id="activity-0" hidden><i aria-hidden="true"></i><strong id="activity-title-0"></strong><time id="activity-time-0"></time></li>
-    <li id="activity-1" hidden><i aria-hidden="true"></i><strong id="activity-title-1"></strong><time id="activity-time-1"></time></li>
-    <li id="activity-2" hidden><i aria-hidden="true"></i><strong id="activity-title-2"></strong><time id="activity-time-2"></time></li>
-    <li id="activity-3" hidden><i aria-hidden="true"></i><strong id="activity-title-3"></strong><time id="activity-time-3"></time></li>
-    <li id="activity-4" hidden><i aria-hidden="true"></i><strong id="activity-title-4"></strong><time id="activity-time-4"></time></li>
-    <li id="activity-5" hidden><i aria-hidden="true"></i><strong id="activity-title-5"></strong><time id="activity-time-5"></time></li>
+    <li id="activity-0" hidden><i aria-hidden="true"></i><strong id="activity-title-0"></strong><time id="activity-time-0"></time><button type="button" class="receipt-inspect" id="activity-inspect-0" disabled>Inspect QA result</button></li>
+    <li id="activity-1" hidden><i aria-hidden="true"></i><strong id="activity-title-1"></strong><time id="activity-time-1"></time><button type="button" class="receipt-inspect" id="activity-inspect-1" disabled>Inspect QA result</button></li>
+    <li id="activity-2" hidden><i aria-hidden="true"></i><strong id="activity-title-2"></strong><time id="activity-time-2"></time><button type="button" class="receipt-inspect" id="activity-inspect-2" disabled>Inspect QA result</button></li>
+    <li id="activity-3" hidden><i aria-hidden="true"></i><strong id="activity-title-3"></strong><time id="activity-time-3"></time><button type="button" class="receipt-inspect" id="activity-inspect-3" disabled>Inspect QA result</button></li>
+    <li id="activity-4" hidden><i aria-hidden="true"></i><strong id="activity-title-4"></strong><time id="activity-time-4"></time><button type="button" class="receipt-inspect" id="activity-inspect-4" disabled>Inspect QA result</button></li>
+    <li id="activity-5" hidden><i aria-hidden="true"></i><strong id="activity-title-5"></strong><time id="activity-time-5"></time><button type="button" class="receipt-inspect" id="activity-inspect-5" disabled>Inspect QA result</button></li>
   </ol>
+  <section class="workspace-editor" aria-label="Selected project QA receipt">
+    <h3 class="sectiontitle">Test results · existing project job</h3>
+    <p class="note" id="qaReceiptStatus" role="status">Select an authorized job to read its compact result.</p>
+    <pre class="patch" id="qaReceiptDetails" aria-label="Runner state and reported test counts"></pre>
+    <p class="note">Runner state is separate from project-reported counts. Counts do not attest individual test results, hardware or deployment. Inspecting a result never executes or reruns a job.</p>
+  </section>
   <p class="note">Recent jobs are a snapshot, not a continuously streaming feed or whole-project completion metric.</p>
+  <section class="workspace-editor" aria-label="Approved isolated test suite runner">
+    <h3 class="sectiontitle">Approved QA suites · isolated runner</h3>
+    <p class="note">Only existing administrator-approved test/check profiles. No raw shell or caller-selected executable.</p>
+    <div class="workspace-editor-actions">
+      <button type="button" id="qaProfileLoad" disabled>Load approved QA profiles</button>
+    </div>
+    <p class="note" id="qaProfileStatus" role="status">Select a project to inspect its QA profiles.</p>
+    <div class="workspace-editor-actions" aria-label="Approved named QA profiles">
+      <button type="button" id="qaProfile-0" disabled hidden></button>
+      <button type="button" id="qaProfile-1" disabled hidden></button>
+      <button type="button" id="qaProfile-2" disabled hidden></button>
+      <button type="button" id="qaProfile-3" disabled hidden></button>
+      <button type="button" id="qaProfile-4" disabled hidden></button>
+      <button type="button" id="qaProfile-5" disabled hidden></button>
+    </div>
+    <div class="workspace-editor-actions">
+      <button type="button" id="qaRunIsolated" disabled>Prepare isolated lane and run selected QA</button>
+    </div>
+    <p class="note" id="qaRunStatus" role="status">No QA run requested.</p>
+    <pre class="patch" id="qaRunReceipt" aria-label="Selected suite runner receipt"></pre>
+    <p class="note">Run explicitly approves a new local Git checkout in a separate pinned lane. The host independently enforces capacity and permissions. Never automatically retry uncertain work, clear another lane, or infer a release approval.</p>
+  </section>
+
+  <section class="workspace-editor" aria-label="Authorized test file explorer">
+    <h3 class="sectiontitle">Test file explorer · read-only</h3>
+    <p class="note">Browse the existing, authorized project tree. This is file discovery, not individual test discovery or execution.</p>
+    <div class="workspace-editor-actions">
+      <button type="button" id="qaTestDiscover" disabled>Discover test files</button>
+    </div>
+    <p class="note" id="qaTestDiscoverStatus" role="status">Choose an authorized project to discover test files.</p>
+    <label for="qaTestFilter" class="note">Filter file paths</label>
+    <input id="qaTestFilter" class="workspace-filter" type="search" maxlength="128" autocomplete="off" disabled>
+    <ol class="file-list" aria-label="Authorized test file paths">
+      <li class="qa-test-file" id="qa-test-file-0" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-1" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-2" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-3" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-4" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-5" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-6" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-7" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-8" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-9" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-10" hidden></li>
+      <li class="qa-test-file" id="qa-test-file-11" hidden></li>
+    </ol>
+    <div class="workspace-pages">
+      <button type="button" id="qaTestPrev" disabled>Previous</button>
+      <span id="qaTestPage" aria-live="polite">—</span>
+      <button type="button" id="qaTestNext" disabled>Next</button>
+    </div>
+    <p class="note">Up to 200 entries. Partial snapshots are labelled. No code runs and no file content is retrieved.</p>
+  </section>
+
 </section>
 <section class="panel" id="panel-evidence" role="tabpanel" aria-labelledby="tab-evidence" hidden>
   <h2 class="sectiontitle">Provenance and operating boundaries</h2>
@@ -320,7 +406,14 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
   <div class="workspace-grid">
     <div class="files-pane">
       <strong class="sectiontitle">Project files</strong>
-      <p class="note" id="workspaceFilesHint">Request includeWorkspace=true for a bounded device snapshot.</p>
+      <label for="workspaceFileFilter" class="note">Search file names in snapshot</label>
+      <input id="workspaceFileFilter" class="workspace-filter" type="search" maxlength="128" autocomplete="off" disabled>
+      <p class="note" id="workspaceFilesHint" role="status">Request includeWorkspace=true for a bounded device snapshot.</p>
+      <div class="workspace-pages">
+        <button type="button" id="workspacePrev" aria-label="Previous file page" disabled>Prev</button>
+        <span id="workspacePage" aria-live="polite">—</span>
+        <button type="button" id="workspaceNext" aria-label="Next file page" disabled>Next</button>
+      </div>
       <div class="file-list" aria-label="Authorized project file names">
       <button type="button" class="file-button" id="workspace-file-0" hidden aria-pressed="false"></button>
       <button type="button" class="file-button" id="workspace-file-1" hidden aria-pressed="false"></button>
@@ -343,7 +436,43 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
       <pre class="patch" id="workspaceDiff" aria-label="Redacted working-tree patch"></pre>
     </div>
   </div>
-  <p class="note">Read-only. The diff excludes untracked file content. Files are bounded and may be truncated; no build, edit or script is executed in this view.</p>
+  <p class="note">Tracked diff is read-only and excludes untracked file contents. The separate editor below requires an explicit file read, preview and approved write.</p>
+  <section class="workspace-editor" aria-label="Guarded exact fragment editor">
+    <h3 class="sectiontitle">File editor · exact replacement</h3>
+    <p class="note" id="workspaceEditorPath">Select a file from the authorized snapshot.</p>
+    <p class="note" id="workspaceEditorStatus" role="status">No file loaded.</p>
+    <div class="workspace-editor-actions">
+      <button type="button" id="workspaceLoadFile" disabled>Load selected file</button>
+    </div>
+    <div id="workspaceEditorBody" hidden>
+      <h4 class="sectiontitle">Current file · plain text</h4>
+      <pre class="patch" id="workspaceEditorOriginal" aria-label="Current file contents"></pre>
+      <label for="workspaceOldText" class="note">Find exact text (one occurrence)</label>
+      <textarea id="workspaceOldText" maxlength="4096" spellcheck="false" disabled></textarea>
+      <label for="workspaceNewText" class="note">Replacement text (empty means delete fragment)</label>
+      <textarea id="workspaceNewText" maxlength="4096" spellcheck="false" disabled></textarea>
+      <div class="workspace-editor-actions">
+        <button type="button" id="workspacePreviewEdit" disabled>Preview replacement</button>
+        <button type="button" id="workspaceApplyEdit" disabled>Apply previewed edit</button>
+        <button type="button" id="workspaceStageEdit" disabled>Stage preview for batch</button>
+      </div>
+      <div id="workspaceEditorPreviewPanel" hidden>
+        <h4 class="sectiontitle">Proposed file · not saved</h4>
+        <pre class="patch" id="workspaceEditorPreview" aria-label="Proposed file contents"></pre>
+      </div>
+    </div>
+    <p class="note">Only a bounded text file (32 KiB), one unique fragment and its exact SHA-256 precondition. Redacted files are read-only. No autosave, shell, automatic retry, or permission bypass.</p>
+  </section>
+  <section class="workspace-editor" aria-label="Reviewed multi-file edit batch">
+    <h3 class="sectiontitle">Multi-file review · unsaved drafts</h3>
+    <p class="note" id="workspaceBatchStatus" role="status">No staged changes.</p>
+    <pre class="patch" id="workspaceBatchReview" aria-label="Staged paths and exact replacements"></pre>
+    <div class="workspace-editor-actions">
+      <button type="button" id="workspaceClearBatch" disabled>Discard staged previews</button>
+      <button type="button" id="workspaceApplyBatch" disabled>Apply all staged changes</button>
+    </div>
+    <p class="note">Up to four reviewed files in this snapshot only. Staging and browsing do not write files. The existing guarded batch tool requires host permission and each original file hash. Success requires fresh readback of every file. New snapshots discard unsaved drafts; nothing is stored in the browser.</p>
+  </section>
 </section>
 
 <div class="kmj-composer" aria-label="Project-scoped AI prompt composer">
@@ -425,6 +554,19 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      tab(view);document.getElementById("tab-"+view).focus();
    });
  });
+ function renderProcessMetrics(metrics){
+   var fields=["uptimeSeconds","cpuUserMs","cpuSystemMs","rssBytes","heapUsedBytes","heapTotalBytes"];
+   var okay=metrics&&metrics.scope==="DEDICATED_AGENT_PROCESS"&&
+     fields.every(function(key){return Number.isSafeInteger(metrics[key])&&metrics[key]>=0;})&&
+     metrics.heapUsedBytes<=metrics.heapTotalBytes;
+   document.getElementById("processMetricsPanel").hidden=!okay;
+   text("processMetricsNotice",okay?"Current process snapshot · CPU times since start, not CPU load or child jobs.":"Dedicated agent counters not verified.");
+   text("processRss",okay?(metrics.rssBytes/1048576).toFixed(1)+" MiB":"—");
+   text("processHeap",okay?(metrics.heapUsedBytes/1048576).toFixed(1)+" / "+(metrics.heapTotalBytes/1048576).toFixed(1)+" MiB":"—");
+   text("processUserCpu",okay?(metrics.cpuUserMs/1000).toFixed(2)+" s":"—");
+   text("processSystemCpu",okay?(metrics.cpuSystemMs/1000).toFixed(2)+" s":"—");
+   text("processUptime",okay?metrics.uptimeSeconds+" s":"—");
+ }
  function renderWorkers(workers){
    var kinds=["gate","repair","githubCiWatch","localDraft","coding"];
    var labels=["Quality gates","Repair","GitHub CI watch","Local draft","Coding"];
@@ -433,6 +575,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      workers.items.every(function(item,index){
        return item&&item.kind===kinds[index]&&typeof item.configured==="boolean"&&typeof item.loopStarted==="boolean";
      });
+   renderProcessMetrics(okay?workers.processMetrics:null);
    text("workerNotice",okay?"Observed worker-loop handles only; active inference and task completion not verified.":"Worker handles not verified.");
    for(var i=0;i<5;i++){
      var row=document.getElementById("worker-"+i);
@@ -456,7 +599,406 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      text("worker-state-"+i,state);
    }
  }
+ // Read-only test file discovery via existing authorized project_tree.
+ var testTreeEntries=[],testTreeEpoch=0,testTreeSerial=0,testTreePending=null;
+ var testTreeReady=false,testTreeTruncated=false,testTreePage=0;
+ function testTreeScope(){
+   if(!latest||!validFleetId(latest.device)||!validFleetId(latest.project))return null;
+   return {device:latest.device,project:latest.project};
+ }
+ function safeTestTreePath(path){
+   return typeof path==="string"&&path.length>6&&path.length<=512&&
+     /^tests\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+){0,3}$/.test(path)&&
+     path.split("/").every(function(part){
+       return part!=="."&&part!==".."&&part!==".git"&&
+         part!==".ssh"&&!part.startsWith(".env");
+     });
+ }
+ function testFileCandidate(path){
+   return /(?:^|\/)(?:test_[A-Za-z0-9_.-]+\.py|[A-Za-z0-9_.-]+\.(?:test|spec)\.(?:[cm]?js|jsx|ts|tsx)|[A-Za-z0-9_.-]+(?:_test|Test)\.(?:cpp|cc|cxx|php)|CTestTestfile\.cmake)$/i.test(path);
+ }
+ function showTestTreePage(){
+   var scope=testTreeScope(),filter=document.getElementById("qaTestFilter");
+   var query=typeof filter.value==="string"?filter.value.slice(0,128).toLowerCase():"";
+   var matches=testTreeEntries.filter(function(path){return path.toLowerCase().indexOf(query)>=0;});
+   var pages=Math.ceil(matches.length/12);
+   testTreePage=Math.max(0,Math.min(testTreePage,Math.max(0,pages-1)));
+   var start=testTreePage*12,chosen=matches.slice(start,start+12);
+   document.getElementById("qaTestDiscover").disabled=!initialized||!scope||!!testTreePending;
+   filter.disabled=!testTreeReady||!!testTreePending;
+   document.getElementById("qaTestPrev").disabled=!testTreeReady||testTreePage===0;
+   document.getElementById("qaTestNext").disabled=!testTreeReady||testTreePage+1>=pages;
+   text("qaTestPage",pages?(testTreePage+1)+" / "+pages:"—");
+   for(var i=0;i<12;i++){
+     var row=document.getElementById("qa-test-file-"+i);
+     row.hidden=!chosen[i];row.textContent=chosen[i]||"";
+   }
+   text("qaTestDiscoverStatus",testTreePending?"Reading authorized test file tree...":
+     testTreeReady?
+       (matches.length?(start+1)+"–"+(start+chosen.length)+" of "+matches.length+
+         " matching test files":"No matching test files")+
+       (testTreeTruncated?" · partial project tree":" · bounded project tree"):
+       "Choose an authorized project to discover test files.");
+ }
+ function resetTestTree(){
+   testTreeEpoch++;
+   testTreeEntries=[];testTreeReady=false;testTreeTruncated=false;testTreePage=0;
+   document.getElementById("qaTestFilter").value="";
+   showTestTreePage();
+ }
+ document.getElementById("qaTestDiscover").addEventListener("click",function(){
+   var scope=testTreeScope();
+   if(!initialized||!scope||testTreePending)return;
+   testTreeEntries=[];testTreeReady=false;testTreePage=0;
+   var id="qa-tree-"+(++testTreeSerial);
+   testTreePending={id:id,scope:scope,epoch:testTreeEpoch};
+   showTestTreePage();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:"project_tree",
+     arguments:{device:scope.device,project:scope.project,path:"tests",maxDepth:3,maxEntries:200}
+   }},"*");
+ });
+ document.getElementById("qaTestFilter").addEventListener("input",function(){
+   if(!testTreeReady||testTreePending)return;
+   testTreePage=0;showTestTreePage();
+ });
+ document.getElementById("qaTestPrev").addEventListener("click",function(){
+   if(this.disabled)return;
+   testTreePage--;showTestTreePage();
+ });
+ document.getElementById("qaTestNext").addEventListener("click",function(){
+   if(this.disabled)return;
+   testTreePage++;showTestTreePage();
+ });
+ function receiveTestTreeReply(message){
+   if(!testTreePending||message.id!==testTreePending.id)return false;
+   var request=testTreePending;testTreePending=null;
+   var scope=testTreeScope();
+   if(request.epoch!==testTreeEpoch||!scope||scope.device!==request.scope.device||
+      scope.project!==request.scope.project){
+     showTestTreePage();return true;
+   }
+   var report=!message.error&&message.result&&!message.result.isError?
+     message.result.structuredContent:null;
+   var valid=report&&report.path==="tests"&&report.maxDepth===3&&
+     report.maxEntries===200&&typeof report.truncated==="boolean"&&
+     Array.isArray(report.entries)&&report.entries.length<=200;
+   var files=[],seen={};
+   if(valid){
+     for(var i=0;i<report.entries.length;i++){
+       var entry=report.entries[i];
+       if(!entry||!safeTestTreePath(entry.path)||
+          !Number.isSafeInteger(entry.depth)||entry.depth<0||entry.depth>3||
+          ["file","directory","dir"].indexOf(entry.type)<0||
+          Object.prototype.hasOwnProperty.call(seen,entry.path)){
+         valid=false;break;
+       }
+       seen[entry.path]=true;
+       if(entry.type==="file"&&testFileCandidate(entry.path))files.push(entry.path);
+     }
+   }
+   testTreeEntries=valid?files:[];
+   testTreeReady=!!valid;
+   testTreeTruncated=valid&&report.truncated;
+   showTestTreePage();
+   if(!valid)text("qaTestDiscoverStatus","Test file tree unavailable or invalid; no test result inferred.");
+   return true;
+ }
+ // Only explicitly selected, administrator-approved test/check profiles.
+ // The host independently authorizes exact-head checkout and execution.
+ var qaProfiles=[],qaSelected=null,qaEpoch=0,qaSerial=0;
+ var qaProfilePending=null,qaRunPending=null,qaAttempt=null;
+ function qaScope(){
+   if(!latest||!validFleetId(latest.device)||!validFleetId(latest.project))return null;
+   return {device:latest.device,project:latest.project};
+ }
+ function qaButtons(){
+   var usable=!!qaScope()&&initialized===true;
+   document.getElementById("qaProfileLoad").disabled=!usable||!!qaProfilePending||!!qaRunPending||!!qaAttempt;
+   for(var i=0;i<6;i++){
+     var profile=qaProfiles[i],button=document.getElementById("qaProfile-"+i);
+     button.hidden=!profile;
+     button.disabled=!profile||!usable||!!qaProfilePending||!!qaRunPending||!!qaAttempt;
+     button.textContent=profile?profile.command+":"+profile.variant:"";
+     button.setAttribute("aria-pressed",profile===qaSelected?"true":"false");
+   }
+   document.getElementById("qaRunIsolated").disabled=
+     !usable||!qaSelected||!!qaProfilePending||!!qaRunPending||!!qaAttempt||
+     typeof window.crypto?.randomUUID!=="function";
+ }
+ function resetQaProfile(){
+   qaEpoch++;qaProfiles=[];qaSelected=null;qaAttempt=null;
+   document.getElementById("qaRunReceipt").textContent="";
+   text("qaProfileStatus","Select a project to inspect its QA profiles.");
+   text("qaRunStatus",qaRunPending?
+     "Previous QA action may have taken effect; verify the host independently.":
+     "No QA run requested.");
+   qaButtons();
+ }
+ document.getElementById("qaProfileLoad").addEventListener("click",function(){
+   var scope=qaScope();
+   if(!initialized||!scope||qaProfilePending||qaRunPending||qaAttempt)return;
+   var id="qa-profile-"+(++qaSerial);
+   qaProfilePending={id:id,scope:scope,epoch:qaEpoch};
+   qaProfiles=[];qaSelected=null;
+   text("qaProfileStatus","Reading approved host profiles...");
+   qaButtons();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:"list_project_commands",arguments:scope
+   }},"*");
+ });
+ for(var qaProfileIndex=0;qaProfileIndex<6;qaProfileIndex++){
+   (function(index){
+     document.getElementById("qaProfile-"+index).addEventListener("click",function(){
+       if(document.getElementById("qaProfile-"+index).disabled||!qaProfiles[index]||
+          qaRunPending||qaAttempt)return;
+       qaSelected=qaProfiles[index];
+       text("qaProfileStatus","Selected "+qaSelected.command+":"+qaSelected.variant+".");
+       qaButtons();
+     });
+   })(qaProfileIndex);
+ }
+ function qaReceiveProfiles(message){
+   if(!qaProfilePending||message.id!==qaProfilePending.id)return false;
+   var request=qaProfilePending;
+   qaProfilePending=null;
+   var scope=qaScope();
+   if(request.epoch!==qaEpoch||!scope||scope.device!==request.scope.device||
+      scope.project!==request.scope.project){qaButtons();return true;}
+   var data=!message.error&&message.result&&!message.result.isError?
+     message.result.structuredContent:null;
+   var valid=data&&Array.isArray(data.commands)&&data.commands.length<=64;
+   var chosen=[],seen={};
+   if(valid){
+     for(var i=0;i<data.commands.length;i++){
+       var command=data.commands[i];
+       if(!command||typeof command.id!=="string"||
+         !/^[A-Za-z0-9_-]{1,64}$/.test(command.id)||
+         !Array.isArray(command.variants)||command.variants.length>16){
+         valid=false;break;
+       }
+       if(command.risk!=="TEST"||command.approvalRequired!==false||
+          ["build","test"].indexOf(command.category)<0)continue;
+       for(var j=0;j<command.variants.length;j++){
+         var variant=command.variants[j];
+         if(variant!=="test"&&variant!=="check")continue;
+         var key=command.id+":"+variant;
+         if(Object.prototype.hasOwnProperty.call(seen,key)){valid=false;break;}
+         seen[key]=true;
+         if(chosen.length<6)chosen.push({
+           command:command.id,variant:variant,category:command.category
+         });
+       }
+       if(!valid)break;
+     }
+   }
+   qaProfiles=valid?chosen:[];qaSelected=null;
+   text("qaProfileStatus",valid?
+     (chosen.length?chosen.length+" approved QA profile(s); select one.":
+       "No eligible approved test/check profile."):
+     "Profile list invalid or unavailable; no execution allowed.");
+   qaButtons();return true;
+ }
+ function qaSend(stage,name,args){
+   var id="qa-run-"+(++qaSerial);
+   qaRunPending={id:id,stage:stage,attempt:qaAttempt};
+   qaButtons();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:name,arguments:args
+   }},"*");
+ }
+ document.getElementById("qaRunIsolated").addEventListener("click",function(){
+   var scope=qaScope();
+   if(!initialized||!scope||!qaSelected||qaProfilePending||qaRunPending||qaAttempt||
+      typeof window.crypto?.randomUUID!=="function")return;
+   var token=window.crypto.randomUUID();
+   if(typeof token!=="string"||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(token)){
+     text("qaRunStatus","Secure request ID unavailable; no command sent.");
+     return;
+   }
+   var suffix=token.replace(/-/g,"");
+   qaAttempt={scope:scope,profile:qaSelected,epoch:qaEpoch,
+     laneId:"qa-"+suffix.slice(0,20),requestKey:"mission-qa-"+suffix};
+   document.getElementById("qaRunReceipt").textContent="";
+   text("qaRunStatus","Verifying the local exact Git HEAD...");
+   qaSend("head","git_log",{device:scope.device,project:scope.project,limit:1});
+ });
+ function qaReceiveRun(message){
+   if(!qaRunPending||message.id!==qaRunPending.id)return false;
+   var pending=qaRunPending;
+   qaRunPending=null;
+   var attempt=pending.attempt,scope=qaScope();
+   if(!qaAttempt||qaAttempt!==attempt||attempt.epoch!==qaEpoch||!scope||
+      scope.device!==attempt.scope.device||scope.project!==attempt.scope.project){
+     text("qaRunStatus","Old-scope QA result unverified; inspect host jobs and lanes.");
+     qaButtons();return true;
+   }
+   var data=!message.error&&message.result&&!message.result.isError?
+     message.result.structuredContent:null;
+   if(pending.stage==="head"){
+     var match=typeof data?.log==="string"&&data.log.length<=2048?
+       /^([a-f0-9]{40})\t[^\r\n]{1,1995}\r?\n?$/.exec(data.log):null;
+     if(!match){
+       text("qaRunStatus","Exact HEAD unverified; no checkout or job requested.");
+       qaButtons();return true;
+     }
+     attempt.head=match[1];
+     text("qaRunStatus","Requesting an explicitly approved isolated checkout...");
+     qaSend("prepare","worktree_lane_prepare",{
+       device:scope.device,project:scope.project,laneId:attempt.laneId,
+       expectedHead:attempt.head,approveLocalGitCheckout:true
+     });
+     return true;
+   }
+   if(pending.stage==="prepare"){
+     if(!data||data.device!==scope.device||data.project!==scope.project||
+        data.laneId!==attempt.laneId||data.head!==attempt.head||
+        data.dirty!==false||data.reused!==false){
+       text("qaRunStatus","Isolated lane unavailable or unverified; no QA job requested.");
+       qaButtons();return true;
+     }
+     text("qaRunStatus","Isolated lane verified; requesting the approved QA profile...");
+     qaSend("run","ide_run_project_task",{
+       device:scope.device,project:scope.project,
+       command:attempt.profile.command,variant:attempt.profile.variant,
+       laneId:attempt.laneId,expectedHead:attempt.head,
+       requestKey:attempt.requestKey,waitMs:0
+     });
+     return true;
+   }
+   // Require the exact approved command identity, not merely an arbitrary
+   // job whose label shares the isolated lane and pinned Git HEAD suffix.
+   var expectedGate="command:"+attempt.profile.command+":"+
+     attempt.profile.variant+":"+attempt.profile.category+
+     "@"+attempt.laneId+"#"+attempt.head;
+   var accepted=data&&validFleetId(data.job)&&data.gate===expectedGate&&
+     data.evidenceScope==="LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT"&&
+     data.approvalOrDeploymentProven===false&&receiptStates.indexOf(data.state)>=0;
+   if(!accepted){
+     text("qaRunStatus","Job outcome unverified; inspect isolated jobs before retry.");
+     qaButtons();return true;
+   }
+   document.getElementById("qaRunReceipt").textContent=[
+     "Approved profile: "+attempt.profile.command+":"+attempt.profile.variant,
+     "Isolated head: "+attempt.head,"Runner job: "+data.job,
+     "Runner state: "+data.state,"Not a release approval."
+   ].join("\n");
+   text("qaRunStatus",terminalReceiptStates.indexOf(data.state)>=0?
+     "Terminal runner receipt received; tests need independent review.":
+     "Authorized job submitted; inspect its receipt to verify completion.");
+   qaButtons();return true;
+ }
+ var receiptItems=[],receiptEpoch=0,receiptSerial=0,receiptPending=null;
+ var receiptStates=["queued","running","succeeded","failed","cancelled","timed_out","interrupted"];
+ var terminalReceiptStates=["succeeded","failed","cancelled","timed_out","interrupted"];
+ function receiptGate(value){
+   return typeof value==="string"&&value.length<=128&&/^[A-Za-z0-9_.:-]{1,100}(?:@[A-Za-z0-9][A-Za-z0-9_-]{0,47})?(?:#[a-f0-9]{40})?$/.test(value);
+ }
+ function receiptScope(){
+   if(!latest||!validFleetId(latest.device)||!validFleetId(latest.project))return null;
+   return {device:latest.device,project:latest.project};
+ }
+ function receiptControls(){
+   for(var i=0;i<6;i++){
+     document.getElementById("activity-inspect-"+i).disabled=
+       initialized!==true||!!receiptPending||!receiptScope()||!receiptItems[i];
+   }
+ }
+ function resetReceiptView(){
+   receiptEpoch++;
+   receiptItems=[];
+   document.getElementById("qaReceiptDetails").textContent="";
+   text("qaReceiptStatus",receiptPending?
+     "Previous read pending; result cannot update this snapshot.":
+     "Select an authorized job to read its compact result.");
+ }
+ function inspectReceipt(index){
+   var scope=receiptScope(),item=receiptItems[index];
+   if(!initialized||receiptPending||!scope||!item)return;
+   var id="qa-receipt-"+(++receiptSerial);
+   receiptPending={id:id,epoch:receiptEpoch,scope:scope,job:item.id,gate:item.gate};
+   document.getElementById("qaReceiptDetails").textContent="";
+   text("qaReceiptStatus","Reading scoped runner receipt...");
+   receiptControls();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:"ide_job_receipt",arguments:{device:scope.device,project:scope.project,job:item.id,waitMs:0}
+   }},"*");
+ }
+ for(var receiptIndex=0;receiptIndex<6;receiptIndex++){
+   (function(index){
+     document.getElementById("activity-inspect-"+index).addEventListener("click",function(){
+       inspectReceipt(index);
+     });
+   })(receiptIndex);
+ }
+ var qaSummaryFields={
+   node:["total","suites","passed","failed","cancelled","skipped","todo"],
+   phpunit:["total","assertions","passed","failed","errors","skipped","incomplete","risky","warnings","deprecations","notices"],
+   ctest:["total","passed","failed"],
+   cargo:["passed","failed","ignored","measured","filteredOut"],
+   pytest:["passed","failed","skipped","errors","xfailed","xpassed","deselected","subtestsPassed","warnings"]
+ };
+ function reportTestCounts(data){
+   if(data.testSummariesVerified!==false||!Array.isArray(data.testSummaries)||
+      data.testSummaries.length>5)return [];
+   var result=[],seen=[];
+   for(var i=0;i<data.testSummaries.length;i++){
+     var summary=data.testSummaries[i];
+     if(!summary||!Object.prototype.hasOwnProperty.call(qaSummaryFields,summary.framework)||
+        seen.indexOf(summary.framework)>=0)return [];
+     seen.push(summary.framework);
+     var fields=qaSummaryFields[summary.framework],counts=[];
+     for(var j=0;j<fields.length;j++){
+       var key=fields[j];
+       if(!Object.prototype.hasOwnProperty.call(summary,key))continue;
+       var value=summary[key];
+       if(!Number.isSafeInteger(value)||value<0||value>9999999)return [];
+       counts.push(key+": "+value);
+     }
+     if(!counts.length)return [];
+     result.push(summary.framework+": "+counts.join(" · "));
+   }
+   return result;
+ }
+ function receiveReceiptReply(message){
+   if(!receiptPending||message.id!==receiptPending.id)return false;
+   var request=receiptPending;receiptPending=null;
+   var scope=receiptScope();
+   if(request.epoch!==receiptEpoch||!scope||scope.device!==request.scope.device||
+      scope.project!==request.scope.project){
+     text("qaReceiptStatus","Previous job result not shown after snapshot change.");
+     receiptControls();return true;
+   }
+   var data=!message.error&&message.result&&!message.result.isError?message.result.structuredContent:null;
+   var valid=data&&data.job===request.job&&data.gate===request.gate&&receiptGate(data.gate)&&
+     data.evidenceScope==="LOCAL_RUNNER_AND_UNTRUSTED_PROJECT_OUTPUT"&&
+     typeof data.receiptSha256==="string"&&/^[a-f0-9]{64}$/.test(data.receiptSha256)&&
+     receiptStates.indexOf(data.state)>=0&&
+     data.terminal===(terminalReceiptStates.indexOf(data.state)>=0)&&
+     (data.exitCode===null||Number.isSafeInteger(data.exitCode))&&
+     data.executionSucceeded===(data.state==="succeeded"&&data.exitCode===0)&&
+     data.approvalOrDeploymentProven===false;
+   if(!valid){
+     text("qaReceiptStatus","Job result unavailable or not correlated. No test success inferred.");
+     receiptControls();return true;
+   }
+   var report=["Profile: "+data.gate,"Runner state: "+data.state,
+     "Exit code: "+(data.exitCode===null?"not reported":data.exitCode),
+     "Execution succeeded: "+(data.executionSucceeded?"yes":"no"),
+     "Receipt SHA-256 (not a signature): "+data.receiptSha256,
+     "Log tail truncated: "+(data.truncated===true?"yes":data.truncated===false?"no":"unknown")];
+   var counts=reportTestCounts(data);
+   report.push("", "Project-reported counts · not independently verified");
+   report.push.apply(report,counts.length?counts:["No validated numeric summary in this receipt."]);
+   document.getElementById("qaReceiptDetails").textContent=report.join("\n");
+   text("qaReceiptStatus",data.terminal?
+     "Terminal runner receipt received. Counts remain reported-only.":
+     "Job has not finished. Inspect again to read its updated receipt.");
+   receiptControls();return true;
+ }
  function renderActivity(activity){
+   resetReceiptView();
    var okay=activity&&activity.source==="AUTHORIZED_PROJECT_JOB_RECEIPTS"&&
      activity.status==="AVAILABLE"&&Array.isArray(activity.items)&&activity.items.length<=6;
    text("activityNotice",okay
@@ -465,20 +1007,24 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    for(var i=0;i<6;i++){
      var row=document.getElementById("activity-"+i);
      var entry=okay?activity.items[i]:null;
-     var safe=entry&&typeof entry.gate==="string"&&
-       /^[A-Za-z0-9_.:-]{1,100}$/.test(entry.gate)&&
+     var safe=entry&&receiptGate(entry.gate)&&
        ["queued","running","succeeded","failed","cancelled","timed_out","interrupted"].indexOf(entry.state)>=0&&
        typeof entry.at==="string"&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(entry.at);
      row.hidden=!safe;
-     if(!safe)continue;
+     if(!safe){
+       text("activity-title-"+i,"");text("activity-time-"+i,"");
+       continue;
+     }
      row.setAttribute("data-state",entry.state);
-     text("activity-title-"+i,entry.gate+" · "+entry.state);
+     document.getElementById("activity-title-"+i).textContent=entry.gate+" · "+entry.state;
      text("activity-time-"+i,entry.at);
+     if(validFleetId(entry.id))receiptItems[i]={id:entry.id,gate:entry.gate};
    }
+   receiptControls();
  }
  var aiMessagePending=false;
  var handoffPending=false;
- var refreshPending=false;
+ var refreshPending=null,refreshSerial=0;
  var queuePending=false;
  var queueSerial=0;
  // Preserve the idempotency key across ambiguous host replies to avoid duplicate tasks.
@@ -537,9 +1083,10 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
       typeof project!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(project)){
      text("progressRefreshNotice","No authorized device/project snapshot.");return;
    }
-   refreshPending=true;
+   var id="progress-refresh-"+(++refreshSerial);
+   refreshPending={id:id,device:device,project:project};
    text("progressRefreshNotice","Checking fresh server-authorized progress...");
-   window.parent.postMessage({jsonrpc:"2.0",id:4,method:"tools/call",params:{
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
      name:"render_codebridge_status",
      arguments:{device:device,project:project,includeWorkspace:false}
    }},"*");
@@ -747,21 +1294,329 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  document.getElementById("beginPairing").addEventListener("click",function(){hostConnect("pair");});
 
  var selectedWorkspaceFiles=[];
+ var snapshotWorkspaceFiles=[];
+ var workspacePage=0,workspaceTreeAvailable=false,workspaceTreeTruncated=false;
  var selectedPatch=null;
- document.getElementById("showAllDiff").addEventListener("click",function(){
+ var editorPath=null,editorBase=null,editorPreview=null,editorRequest=null;
+ var editorEpoch=0,editorSerial=0;
+ var editorLimit=32768,fragmentLimit=4096;
+ var batchEntries=[],batchRequest=null,batchEpoch=0,batchSerial=0;
+ function editorElement(id){return document.getElementById(id);}
+ function editorScope(){
+   if(!editorPath||selectedWorkspaceFiles.indexOf(editorPath)<0||!latest||
+      !validFleetId(latest.device)||!validFleetId(latest.project))return null;
+   return {device:latest.device,project:latest.project,path:editorPath};
+ }
+ function safeEditorPath(path){
+   return typeof path==="string"&&path.length>0&&path.length<=512&&
+     !path.startsWith("/")&&!/[\\:\x00-\x1f\x7f]/.test(path)&&
+     path.split("/").every(function(part){
+       return part.length>0&&!/^(?:\.\.?|\.git|\.env(?:\..*)?|\.ssh|node_modules|\.codebridge-.*)$/i.test(part)&&!/[<>]/.test(part);
+     });
+ }
+ function editorBytes(value){
+   try{return new TextEncoder().encode(value).length;}catch(_){return null;}
+ }
+ function editorControls(){
+   var ready=initialized===true&&!editorRequest&&!batchRequest&&!!editorScope();
+   var editable=ready&&editorBase&&editorBase.redacted===false;
+   editorElement("workspaceLoadFile").disabled=!ready;
+   editorElement("workspaceOldText").disabled=!editable;
+   editorElement("workspaceNewText").disabled=!editable;
+   editorElement("workspacePreviewEdit").disabled=!editable;
+   editorElement("workspaceApplyEdit").disabled=!(editable&&editorPreview&&!batchEntries.length);
+   batchControls();
+ }
+ function clearEditorPreview(){
+   editorPreview=null;
+   editorElement("workspaceEditorPreviewPanel").hidden=true;
+   editorElement("workspaceEditorPreview").textContent="";
+ }
+ function clearEditorData(){
+   editorBase=null;
+   clearEditorPreview();
+   editorElement("workspaceEditorBody").hidden=true;
+   editorElement("workspaceEditorOriginal").textContent="";
+   editorElement("workspaceOldText").value="";
+   editorElement("workspaceNewText").value="";
+ }
+ function selectEditorFile(path){
+   editorEpoch++;
+   editorPath=safeEditorPath(path)?path:null;
+   clearEditorData();
+   editorElement("workspaceEditorPath").textContent=editorPath||"Select a file from the authorized snapshot.";
+   text("workspaceEditorStatus",editorRequest?
+     "Previous request pending; its reply cannot update this selection.":
+     editorPath?"Load the selected file to read its current version.":"No file loaded.");
+   editorControls();
+ }
+ function editorSend(phase,scope,args,extra){
+   var id="workspace-editor-"+(++editorSerial);
+   editorRequest={id:id,phase:phase,scope:scope,epoch:editorEpoch,extra:extra||null};
+   editorControls();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:phase==="write"?"edit_file":"read_file",arguments:args
+   }},"*");
+ }
+ function validEditorRead(data,path){
+   return data&&data.path===path&&typeof data.content==="string"&&
+     data.content.length<=editorLimit&&Number.isSafeInteger(data.bytes)&&data.bytes>=0&&data.bytes<=editorLimit&&
+     typeof data.sha256==="string"&&/^[a-f0-9]{64}$/.test(data.sha256)&&
+     typeof data.redacted==="boolean"&&
+     (data.redacted||editorBytes(data.content)===data.bytes);
+ }
+ function showEditorRead(data){
+   editorBase={content:data.content,sha256:data.sha256,redacted:data.redacted};
+   editorElement("workspaceEditorBody").hidden=false;
+   editorElement("workspaceEditorOriginal").textContent=data.content;
+ }
+ editorElement("workspaceLoadFile").addEventListener("click",function(){
+   var scope=editorScope();
+   if(!initialized||!scope||editorRequest||batchRequest)return;
+   clearEditorData();
+   text("workspaceEditorStatus","Reading authorized file and version...");
+   editorSend("read",scope,scope,null);
+ });
+ function editorFragmentsChanged(){
+   clearEditorPreview();editorControls();
+   if(editorBase&&!editorRequest)text("workspaceEditorStatus","Preview the exact replacement before applying.");
+ }
+ editorElement("workspaceOldText").addEventListener("input",editorFragmentsChanged);
+ editorElement("workspaceNewText").addEventListener("input",editorFragmentsChanged);
+ editorElement("workspacePreviewEdit").addEventListener("click",function(){
+   if(!initialized||editorRequest||batchRequest||!editorScope()||!editorBase||editorBase.redacted)return;
+   clearEditorPreview();
+   var oldText=editorElement("workspaceOldText").value,newText=editorElement("workspaceNewText").value;
+   if(typeof oldText!=="string"||typeof newText!=="string"||!oldText||
+      oldText.length>fragmentLimit||newText.length>fragmentLimit||oldText===newText||
+      oldText.indexOf(String.fromCharCode(0))>=0||newText.indexOf(String.fromCharCode(0))>=0){
+     text("workspaceEditorStatus","Enter a nonempty exact fragment and a different bounded replacement.");editorControls();return;
+   }
+   var first=editorBase.content.indexOf(oldText);
+   if(first<0||editorBase.content.indexOf(oldText,first+1)>=0){
+     text("workspaceEditorStatus","Find text must occur exactly once.");editorControls();return;
+   }
+   var after=editorBase.content.slice(0,first)+newText+editorBase.content.slice(first+oldText.length);
+   var bytes=editorBytes(after);
+   if(bytes===null||bytes>editorLimit){
+     text("workspaceEditorStatus","Proposed file exceeds the editor byte budget.");editorControls();return;
+   }
+   editorPreview={oldText:oldText,newText:newText,after:after,bytes:bytes,hash:editorBase.sha256};
+   editorElement("workspaceEditorPreview").textContent=after;
+   editorElement("workspaceEditorPreviewPanel").hidden=false;
+   text("workspaceEditorStatus","Preview only. Apply explicitly to request the guarded write.");
+   editorControls();
+ });
+ editorElement("workspaceApplyEdit").addEventListener("click",function(){
+   var scope=editorScope(),preview=editorPreview;
+   if(!initialized||!scope||editorRequest||batchRequest||batchEntries.length||!editorBase||editorBase.redacted||!preview||
+      preview.hash!==editorBase.sha256||preview.oldText!==editorElement("workspaceOldText").value||
+      preview.newText!==editorElement("workspaceNewText").value)return;
+   // The host still authorizes this explicit action. The existing edit tool
+   // independently enforces project grant, write lane, exact hash and policy.
+   clearEditorData();
+   text("workspaceEditorStatus","Requesting approved write; outcome not verified.");
+   editorSend("write",scope,{
+     device:scope.device,project:scope.project,path:scope.path,
+     expectedHash:preview.hash,oldText:preview.oldText,newText:preview.newText
+   },preview);
+ });
+ function receiveEditorReply(message){
+   if(!editorRequest||message.id!==editorRequest.id)return false;
+   var request=editorRequest;editorRequest=null;
+   var scope=editorScope();
+   if(request.epoch!==editorEpoch||!scope||scope.device!==request.scope.device||
+      scope.project!==request.scope.project||scope.path!==request.scope.path){
+     editorControls();return true;
+   }
+   var data=!message.error&&message.result&&!message.result.isError?message.result.structuredContent:null;
+   if(request.phase==="write"){
+     var preview=request.extra;
+     if(!data||data.path!==scope.path||data.previous_sha256!==preview.hash||
+        typeof data.sha256!=="string"||!/^[a-f0-9]{64}$/.test(data.sha256)||
+        data.sha256===preview.hash||data.changed!==true||data.bytes!==preview.bytes){
+       text("workspaceEditorStatus","Write not verified. Reload before any retry.");
+       editorControls();return true;
+     }
+     text("workspaceEditorStatus","Write receipt received; verifying fresh readback...");
+     editorSend("readback",scope,scope,{hash:data.sha256,after:preview.after});
+     return true;
+   }
+   if(!validEditorRead(data,scope.path)){
+     clearEditorData();
+     text("workspaceEditorStatus",request.phase==="readback"?
+       "Write receipt received; readback not verified. Reload before editing.":
+       "File unavailable, oversized or not verified.");
+     editorControls();return true;
+   }
+   if(request.phase==="readback"&&(data.redacted||data.sha256!==request.extra.hash||data.content!==request.extra.after)){
+     clearEditorData();
+     text("workspaceEditorStatus","Write receipt received; readback differs. Reload before editing.");
+     editorControls();return true;
+   }
+   showEditorRead(data);
+   text("workspaceEditorStatus",request.phase==="readback"?"Edit applied and fresh file readback matched.":
+     data.redacted?"Redacted file loaded for viewing only.":"Current file loaded. Preview a unique replacement.");
+   editorControls();return true;
+ }
+ // In-memory review only. Nothing enters a write request before an explicit
+ // Apply action. A batch is tied to one authenticated snapshot and scope.
+ function batchScope(){
+   if(!latest||!validFleetId(latest.device)||!validFleetId(latest.project)||
+      !workspaceTreeAvailable||!batchEntries.length)return null;
+   if(!batchEntries.every(function(entry){
+     return entry.device===latest.device&&entry.project===latest.project&&
+       safeEditorPath(entry.path)&&snapshotWorkspaceFiles.indexOf(entry.path)>=0;
+   }))return null;
+   return {device:latest.device,project:latest.project};
+ }
+ function currentPreview(){
+   var scope=editorScope(),preview=editorPreview;
+   if(!scope||!editorBase||editorBase.redacted||!preview||
+      preview.hash!==editorBase.sha256||
+      preview.oldText!==editorElement("workspaceOldText").value||
+      preview.newText!==editorElement("workspaceNewText").value)return null;
+   return {device:scope.device,project:scope.project,path:scope.path,
+     hash:preview.hash,oldText:preview.oldText,newText:preview.newText,
+     after:preview.after,bytes:preview.bytes};
+ }
+ function batchControls(){
+   var ready=initialized===true&&!editorRequest&&!batchRequest;
+   var preview=ready?currentPreview():null;
+   editorElement("workspaceStageEdit").disabled=!preview||
+     (batchEntries.length>=4&&!batchEntries.some(function(entry){return entry.path===preview.path;}));
+   editorElement("workspaceClearBatch").disabled=!!batchRequest||!batchEntries.length;
+   editorElement("workspaceApplyBatch").disabled=!(ready&&batchScope());
+   editorElement("workspaceBatchReview").textContent=batchEntries.map(function(entry,index){
+     return (index+1)+". "+entry.path+"\nExpected SHA-256: "+entry.hash+
+       "\nFind exactly:\n"+entry.oldText+"\nReplace with:\n"+entry.newText;
+   }).join("\n\n");
+ }
+ function resetBatch(){
+   batchEpoch++;
+   batchEntries=[];
+   // Release private draft contents if a new snapshot invalidates a pending
+   // request. Keep only its correlation metadata until the reply is consumed.
+   if(batchRequest)batchRequest.entries=null;
+   text("workspaceBatchStatus",batchRequest?
+     "Previous batch request pending; result cannot update this snapshot.":
+     "No staged changes.");
+ }
+ editorElement("workspaceStageEdit").addEventListener("click",function(){
+   if(!initialized||editorRequest||batchRequest)return;
+   var preview=currentPreview();
+   if(!preview)return;
+   var alias=preview.path.toLowerCase();
+   var existing=batchEntries.findIndex(function(entry){return entry.path.toLowerCase()===alias;});
+   if(existing>=0&&batchEntries[existing].path!==preview.path){
+     text("workspaceBatchStatus","Ambiguous case-aliased file path; not staged.");return;
+   }
+   if(existing<0&&batchEntries.length>=4){
+     text("workspaceBatchStatus","Four-file review limit reached.");return;
+   }
+   if(existing>=0)batchEntries[existing]=preview;else batchEntries.push(preview);
+   text("workspaceBatchStatus",batchEntries.length+" reviewed file(s) staged; not written.");
+   editorControls();
+ });
+ editorElement("workspaceClearBatch").addEventListener("click",function(){
+   if(batchRequest)return;
+   batchEntries=[];
+   text("workspaceBatchStatus","Staged previews discarded; no write requested.");
+   editorControls();
+ });
+ function sendBatch(phase,scope,entries,args){
+   var id="workspace-batch-"+(++batchSerial);
+   batchRequest={id:id,phase:phase,scope:scope,entries:entries,epoch:batchEpoch};
+   editorControls();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:phase==="write"?"write_files_atomic":"read_files_batch",arguments:args
+   }},"*");
+ }
+ editorElement("workspaceApplyBatch").addEventListener("click",function(){
+   var scope=batchScope();
+   if(!initialized||!scope||editorRequest||batchRequest)return;
+   // Freeze reviewed values before clearing the visible draft queue. Neither
+   // later input changes nor selection changes can alter the submitted batch.
+   var entries=batchEntries.slice();
+   batchEntries=[];clearEditorData();
+   text("workspaceEditorStatus","Batch requested; reload a file before further editing.");
+   text("workspaceBatchStatus","Requesting approved batch write; outcome not verified.");
+   sendBatch("write",scope,entries,{
+     device:scope.device,project:scope.project,
+     changes:entries.map(function(entry){
+       return {path:entry.path,content:entry.after,expectedHash:entry.hash};
+     })
+   });
+ });
+ function receiveBatchReply(message){
+   if(!batchRequest||message.id!==batchRequest.id)return false;
+   var request=batchRequest;batchRequest=null;
+   if(request.epoch!==batchEpoch||!request.entries||!latest||
+      latest.device!==request.scope.device||latest.project!==request.scope.project){
+     text("workspaceBatchStatus","Previous batch outcome not shown; reload files to verify.");
+     editorControls();return true;
+   }
+   var entries=request.entries,scope=request.scope;
+   var data=!message.error&&message.result&&!message.result.isError?message.result.structuredContent:null;
+   if(request.phase==="write"){
+     var valid=data&&data.count===entries.length&&Array.isArray(data.changed)&&
+       data.changed.length===entries.length&&entries.every(function(entry,index){
+         var receipt=data.changed[index];
+         return receipt&&receipt.path===entry.path&&receipt.previous_sha256===entry.hash&&
+           typeof receipt.sha256==="string"&&/^[a-f0-9]{64}$/.test(receipt.sha256)&&
+           receipt.sha256!==entry.hash&&receipt.bytes===entry.bytes&&receipt.changed===true;
+       });
+     if(!valid){
+       text("workspaceBatchStatus","Batch write not verified. Reload every affected file before retrying.");
+       editorControls();return true;
+     }
+     var verifiedEntries=entries.map(function(entry,index){
+       return {path:entry.path,after:entry.after,hash:data.changed[index].sha256};
+     });
+     text("workspaceBatchStatus","Batch receipt received; verifying all files...");
+     sendBatch("readback",scope,verifiedEntries,{
+       device:scope.device,project:scope.project,
+       files:entries.map(function(entry){return {path:entry.path};})
+     });
+     return true;
+   }
+   var matched=data&&data.count===entries.length&&Array.isArray(data.files)&&
+     data.files.length===entries.length&&entries.every(function(entry,index){
+       var file=data.files[index];
+       return validEditorRead(file,entry.path)&&!file.redacted&&
+         file.sha256===entry.hash&&file.content===entry.after;
+     });
+   text("workspaceBatchStatus",matched?
+     entries.length+" file(s) applied and fresh readback matched.":
+     "Batch receipt received; full readback not verified. Reload affected files.");
+   editorControls();return true;
+ }
+ function showAllWorkspaceDiff(){
+   selectEditorFile(null);
    for(var i=0;i<12;i++){
      document.getElementById("workspace-file-"+i).setAttribute("aria-pressed","false");
    }
    text("workspaceDiffTitle","Tracked changes");
    patchText(selectedPatch===null?"":selectedPatch||"Working tree has no tracked changes.");
- });
+ }
+ document.getElementById("showAllDiff").addEventListener("click",showAllWorkspaceDiff);
  function renderSelectedFile(path){
    var selected=selectedWorkspaceFiles.indexOf(path)>=0?path:null;
    for(var i=0;i<12;i++){
      var file=document.getElementById("workspace-file-"+i);
      file.setAttribute("aria-pressed",String(file.getAttribute("data-path")===selected));
    }
-   if(!selectedPatch||selected===null)return;
+   selectEditorFile(selected);
+   if(selected===null)return;
+   text("workspaceDiffTitle",selected+" · Tracked changes");
+   if(selectedPatch===null){
+     patchText("");
+     return;
+   }
+   if(!selectedPatch){
+     patchText("Working tree has no tracked changes.");
+     return;
+   }
    var token="diff --git a/"+selected+" b/"+selected;
    var chunks=selectedPatch.split(/(?=^diff --git )/m);
    var selectedPart=null;
@@ -781,17 +1636,23 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      });
    })(fileIndex);
  }
- function renderWorkspace(workspace){
-   var tree=workspace&&workspace.source==="AUTHORIZED_PROJECT_READS"&&
-     workspace.tree&&workspace.tree.status==="AVAILABLE"?workspace.tree:null;
-   var diff=workspace&&workspace.source==="AUTHORIZED_PROJECT_READS"&&
-     workspace.diff&&workspace.diff.status==="AVAILABLE"?workspace.diff:null;
-   var entries=tree&&Array.isArray(tree.entries)?tree.entries.filter(function(e){
-     return e&&e.type==="file"&&typeof e.path==="string"&&e.path.length<513;
-   }):[];
-   selectedWorkspaceFiles=entries.slice(0,12).map(function(e){return e.path;});
-   text("workspaceFilesHint",tree
-     ? selectedWorkspaceFiles.length+" files shown"+(tree.truncated||entries.length>12?" · partial view":"")
+ function renderWorkspacePage(){
+   var filter=document.getElementById("workspaceFileFilter");
+   var query=typeof filter.value==="string"?filter.value.slice(0,128).toLowerCase():"";
+   var matches=snapshotWorkspaceFiles.filter(function(path){
+     return path.toLowerCase().indexOf(query)>=0;
+   });
+   var pages=Math.ceil(matches.length/12);
+   workspacePage=Math.max(0,Math.min(workspacePage,Math.max(0,pages-1)));
+   var start=workspacePage*12;
+   selectedWorkspaceFiles=matches.slice(start,start+12);
+   filter.disabled=!workspaceTreeAvailable;
+   document.getElementById("workspacePrev").disabled=!workspaceTreeAvailable||workspacePage===0;
+   document.getElementById("workspaceNext").disabled=!workspaceTreeAvailable||workspacePage+1>=pages;
+   text("workspacePage",pages?(workspacePage+1)+" / "+pages:"—");
+   text("workspaceFilesHint",workspaceTreeAvailable
+     ? (matches.length?(start+1)+"–"+(start+selectedWorkspaceFiles.length)+" of "+matches.length:"No matching files")+
+       " in snapshot"+(workspaceTreeTruncated?" · partial snapshot":"")
      : "Request includeWorkspace=true for a verified project tree.");
    for(var i=0;i<12;i++){
      var row=document.getElementById("workspace-file-"+i);
@@ -799,18 +1660,54 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      row.hidden=!entry;
      row.setAttribute("data-path",entry||"");
      row.setAttribute("aria-pressed","false");
-     if(entry)text("workspace-file-"+i,entry);
+     // Full bounded path is needed to distinguish similarly named files.
+     row.textContent=entry||"";
    }
+   showAllWorkspaceDiff();
+ }
+ document.getElementById("workspaceFileFilter").addEventListener("input",function(){
+   if(!workspaceTreeAvailable)return;
+   workspacePage=0;renderWorkspacePage();
+ });
+ document.getElementById("workspacePrev").addEventListener("click",function(){
+   if(document.getElementById("workspacePrev").disabled)return;
+   workspacePage--;renderWorkspacePage();
+ });
+ document.getElementById("workspaceNext").addEventListener("click",function(){
+   if(document.getElementById("workspaceNext").disabled)return;
+   workspacePage++;renderWorkspacePage();
+ });
+ function renderWorkspace(workspace){
+   resetBatch();
+   var tree=workspace&&workspace.source==="AUTHORIZED_PROJECT_READS"&&
+     workspace.tree&&workspace.tree.status==="AVAILABLE"?workspace.tree:null;
+   var diff=workspace&&workspace.source==="AUTHORIZED_PROJECT_READS"&&
+     workspace.diff&&workspace.diff.status==="AVAILABLE"?workspace.diff:null;
+   var entries=tree&&Array.isArray(tree.entries)?tree.entries.slice(0,48).filter(function(e){
+     return e&&e.type==="file"&&typeof e.path==="string"&&e.path.length>0&&e.path.length<513;
+   }):[];
+   snapshotWorkspaceFiles=entries.map(function(e){return e.path;});
+   workspaceTreeAvailable=!!tree&&Array.isArray(tree.entries);
+   workspaceTreeTruncated=workspaceTreeAvailable&&(tree.truncated===true||tree.entries.length>48);
+   // A new snapshot may represent a different device, project or grant.
+   // Never keep a previous selection, filter, page or path across it.
+   workspacePage=0;
+   document.getElementById("workspaceFileFilter").value="";
    selectedPatch=diff&&typeof diff.patch==="string"?diff.patch:null;
-   text("workspaceDiffTitle","Tracked changes");
    text("workspaceDiffHint",selectedPatch!==null
      ? diff.truncated?"Tracked diff · truncated to safe UI limit":"Tracked diff · authorized repository"
      : "No verified tracked diff available.");
-   patchText(selectedPatch===null?"":selectedPatch||"Working tree has no tracked changes.");
+   renderWorkspacePage();
  }
  function render(input){
    var data=input&&input.structuredContent&&input.structuredContent.product==="KMJ CodeBridge"?input.structuredContent:input;
    if(!data||data.product!=="KMJ CodeBridge")return;
+   // Any accepted snapshot supersedes a previously requested refresh, even
+   // for the same scope. Retired response IDs are never reused.
+   if(refreshPending){
+     refreshPending=null;
+     text("progressRefreshNotice","Newer snapshot received; previous refresh retired.");
+   }
    latest=data;
    document.getElementById("signalPill").classList.add("has-data");
    text("signalText","SNAPSHOT RECEIVED");
@@ -840,6 +1737,8 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    renderWorkers(data.workers);
    renderActivity(data.activity);
    renderWorkspace(data.workspace);
+   resetTestTree();
+   resetQaProfile();
  }
  // ChatGPT's legacy bridge is optional. The portable MCP Apps protocol
  // requires a JSON-RPC initialize/initialized handshake with the parent host.
@@ -854,12 +1753,19 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    if(message.id===initializeId){
      if(!initialized&&message.result&&message.result.protocolVersion){
        initialized=true;
+       editorControls();receiptControls();showTestTreePage();qaButtons();
        window.parent.postMessage({
          jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}
        },"*");
      }
      return;
    }
+   if(qaReceiveRun(message))return;
+   if(qaReceiveProfiles(message))return;
+   if(receiveTestTreeReply(message))return;
+   if(receiveReceiptReply(message))return;
+   if(receiveBatchReply(message))return;
+   if(receiveEditorReply(message))return;
    if(message.id===11&&verifyPending){
      verifyPending=false;
      var checked=message.result&&message.result.structuredContent;
@@ -980,11 +1886,13 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
        action+" was denied or failed at host. No device or service change is verified.");
      return;
    }
-   if(message.id===4&&refreshPending){
-     refreshPending=false;
+   if(refreshPending&&message.id===refreshPending.id){
+     var request=refreshPending;refreshPending=null;
      var scope=message.result&&message.result.structuredContent;
-     if(!message.error&&scope&&latest&&scope.product==="KMJ CodeBridge"&&
-        scope.device===latest.device&&scope.project===latest.project){
+     if(!message.error&&message.result&&!message.result.isError&&
+        scope&&latest&&scope.product==="KMJ CodeBridge"&&
+        latest.device===request.device&&latest.project===request.project&&
+        scope.device===request.device&&scope.project===request.project){
        render(scope);
        text("progressRefreshNotice","New authenticated snapshot received; not a continuous stream.");
      }else text("progressRefreshNotice","Fresh progress unavailable or host denied the request.");

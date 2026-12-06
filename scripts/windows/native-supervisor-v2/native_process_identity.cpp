@@ -1,4 +1,5 @@
 #include "native_process_identity.hpp"
+#include "native_service_status_readback.hpp"
 #include "owner_control.hpp"
 #include <winsvc.h>
 #include <string>
@@ -36,10 +37,7 @@ bool same_path(std::wstring_view a, std::wstring_view b) noexcept {
          CSTR_EQUAL;
 }
 bool read_status(SC_HANDLE service, SERVICE_STATUS_PROCESS& out) noexcept {
-  DWORD returned = 0;
-  return QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO,
-             reinterpret_cast<BYTE*>(&out), sizeof(out), &returned) != FALSE &&
-         returned >= sizeof(out);
+  return read_native_service_status(service, out);
 }
 std::wstring_view strip_long_prefix(std::wstring_view value) noexcept {
   if (value.starts_with(L"\\\\?\\"))

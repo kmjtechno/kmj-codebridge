@@ -61,47 +61,50 @@ function fixture(t, overrides = {}) {
     assert.ok(String(url).startsWith("https://api.github.com/repos/" + REPO));
     if (overrides.httpFailure)
       return new Response("", { status: overrides.httpFailure });
+    const page = Number(new URL(url).searchParams.get("page") ?? 1);
     if (String(url).includes("/actions/runs?"))
       return Response.json({
         total_count: overrides.runCount ?? 1,
-        workflow_runs: overrides.runs ?? [
-          {
-            id: 101,
-            head_sha: overrides.runSha ?? HEAD,
-            head_branch: "main",
-            name: "CodeBridge CI",
-            event: overrides.event ?? "push",
-            status: overrides.runStatus ?? "completed",
-            conclusion: overrides.runConclusion ?? "failure",
-          },
-        ],
+        workflow_runs: overrides.runPages?.[page - 1] ??
+          overrides.runs ?? [
+            {
+              id: 101,
+              head_sha: overrides.runSha ?? HEAD,
+              head_branch: "main",
+              name: "CodeBridge CI",
+              event: overrides.event ?? "push",
+              status: overrides.runStatus ?? "completed",
+              conclusion: overrides.runConclusion ?? "failure",
+            },
+          ],
       });
     if (String(url).includes("/actions/runs/101/jobs?"))
       return Response.json({
         total_count: overrides.jobCount ?? 1,
-        jobs: overrides.jobs ?? [
-          {
-            id: 202,
-            head_sha: overrides.jobSha ?? HEAD,
-            name: "verify (ubuntu-24.04)",
-            status: "completed",
-            conclusion: overrides.jobConclusion ?? "failure",
-            ...(overrides.omitSteps
-              ? {}
-              : {
-                  steps:
-                    overrides.steps === undefined
-                      ? [
-                          {
-                            name: "Custom verification gate",
-                            status: "completed",
-                            conclusion: "failure",
-                          },
-                        ]
-                      : overrides.steps,
-                }),
-          },
-        ],
+        jobs: overrides.jobPages?.[page - 1] ??
+          overrides.jobs ?? [
+            {
+              id: 202,
+              head_sha: overrides.jobSha ?? HEAD,
+              name: "verify (ubuntu-24.04)",
+              status: "completed",
+              conclusion: overrides.jobConclusion ?? "failure",
+              ...(overrides.omitSteps
+                ? {}
+                : {
+                    steps:
+                      overrides.steps === undefined
+                        ? [
+                            {
+                              name: "Custom verification gate",
+                              status: "completed",
+                              conclusion: "failure",
+                            },
+                          ]
+                        : overrides.steps,
+                  }),
+            },
+          ],
       });
     throw Error("UNEXPECTED_API_REQUEST");
   };
@@ -567,6 +570,102 @@ test("CI watch rechecks admission before fetching job details", async (t) => {
     };
     await f.worker.tick();
     assert.equal(f.calls.length, 1);
+    assert.equal(f.journal.state.tasks.length, 0);
+  }
+});
+
+test("complete bounded multi-page CI snapshots admit exact-head repair", async (t) => {
+  const run = {
+    id: 101,
+    head_sha: HEAD,
+    head_branch: "main",
+    name: "CodeBridge CI",
+    event: "push",
+    status: "completed",
+    conclusion: "failure",
+  };
+  const job = {
+    id: 202,
+    head_sha: HEAD,
+    name: "verify (ubuntu-24.04)",
+    status: "completed",
+    conclusion: "failure",
+    steps: [{ name: "Tests", status: "completed", conclusion: "failure" }],
+  };
+  const otherRuns = Array.from({ length: 10 }, (_, i) => ({
+    ...run,
+    id: 300 + i,
+    name: "other workflow",
+  }));
+  const otherJobs = Array.from({ length: 50 }, (_, i) => ({
+    ...job,
+    id: 400 + i,
+    name: "other job",
+  }));
+  const f = fixture(t, {
+    runCount: 11,
+    runPages: [otherRuns, [run]],
+    jobCount: 51,
+    jobPages: [otherJobs, [job]],
+  });
+  await f.worker.tick();
+  assert.equal(f.calls.length, 4);
+  assert.equal(f.journal.state.tasks.length, 1);
+  assert.equal(f.journal.state.tasks[0].key, "auto-repair:format:" + HEAD);
+
+  const repeated = fixture(t, {
+    runCount: 11,
+    runPages: [otherRuns, [otherRuns[0]]],
+  });
+  await repeated.worker.tick();
+  assert.equal(repeated.calls.length, 2);
+  assert.equal(repeated.journal.state.tasks.length, 0);
+
+  const pending = fixture(t, {
+    runCount: 11,
+    runPages: [
+      [run, ...otherRuns.slice(0, 9)],
+      [{ ...run, id: 999, status: "in_progress", conclusion: null }],
+    ],
+  });
+  await pending.worker.tick();
+  assert.equal(pending.calls.length, 2);
+  assert.equal(pending.journal.state.tasks.length, 0);
+
+  const ambiguous = fixture(t, {
+    jobCount: 51,
+    jobPages: [[job, ...otherJobs.slice(0, 49)], [{ ...job, id: 999 }]],
+  });
+  await ambiguous.worker.tick();
+  assert.equal(ambiguous.calls.length, 3);
+  assert.equal(ambiguous.journal.state.tasks.length, 0);
+});
+
+test("unsafe CI clocks and deadline overflow fail closed", async (t) => {
+  for (const clock of [-1, 1.5, Infinity, Number.MAX_SAFE_INTEGER - 100]) {
+    const f = fixture(t);
+    f.setClock(clock);
+    await f.worker.tick();
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.journal.state.tasks.length, 0);
+    f.setClock(1000000);
+    await f.worker.tick();
+    assert.equal(f.calls.length, 2);
+  }
+});
+
+test("CI API failure cooldown holds for authorization and server errors", async (t) => {
+  for (const status of [403, 429, 500, 502, 503, 504]) {
+    const f = fixture(t, { httpFailure: status });
+    await f.worker.tick();
+    await f.worker.tick();
+    assert.equal(f.calls.length, 1);
+    f.advance(899999);
+    await f.worker.tick();
+    assert.equal(f.calls.length, 1);
+    f.advance(1);
+    await f.worker.tick();
+    assert.equal(f.calls.length, 2);
     assert.equal(f.journal.state.tasks.length, 0);
   }
 });
