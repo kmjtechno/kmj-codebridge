@@ -742,8 +742,17 @@ test(
       name: "autopilot_claim",
       arguments: args,
     });
+    // Ensure the authenticated request has actually entered the gateway
+    // queue before the legacy poll. Otherwise RPC scheduling could race and
+    // reject admission instead of exercising per-poller delivery fencing.
+    for (let attempt = 0; attempt < 200 && f.guard.pendingRequests() !== 1; attempt++)
+      await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(f.guard.pendingRequests(), 1);
     assert.equal(await f.agent("poll"), null);
-    const work = await f.agent("poll", { targetedAutopilotClaim: 1 });
+    let work = null;
+    for (let attempt = 0; attempt < 20 && work === null; attempt++)
+      work = await f.agent("poll", { targetedAutopilotClaim: 1 });
+    assert.ok(work, "only the opted-in poller should receive the queued claim");
     assert.equal(work.tool, "autopilot_claim");
     assert.equal(work.args.task, args.task);
     await f.agent("result", {
