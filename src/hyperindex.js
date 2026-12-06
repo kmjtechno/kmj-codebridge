@@ -153,11 +153,7 @@ export class HyperIndex {
       if (previous.length > MAX_INDEX_ROWS) throw Error("INDEX_ROW_LIMIT");
       for (const row of previous) {
         const file = accepted.get(row.path);
-        if (
-          !file ||
-          file.sha256 !== row.sha ||
-          file.content !== row.content
-        ) {
+        if (!file || file.sha256 !== row.sha || file.content !== row.content) {
           deleteFile.run(row.path);
           deleteSearch.run(row.path);
           removed++;
