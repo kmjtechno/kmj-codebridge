@@ -47,13 +47,18 @@ functions are invoker-security and do not grant public or agent DB access.
 They are **not** a complete authentication, entitlement, tenant-isolation
 or distributed-execution layer: the trusted central service must bind each
 call to authenticated scope and prove atomic capacity admission, receipt
-authentication and reconciliation before deployment. No runtime adapter is
-enabled or supplied by this initial contract.
+authentication and reconciliation before deployment. The internal parameterized
+`postgres-coordination-store.js` adapter is supplied, but it is not wired
+into the live gateway. It requires a trusted authorization callback, bound
+authenticated scope and an approved locked PostgreSQL driver connection.
+Database calls never automatically retry an unknown transaction outcome.
 
 The test script `scripts/test-postgres-coordination.sh` starts a fresh
 non-root PostgreSQL fixture with a private Unix socket and no TCP listener.
-The Linux CI gate runs the schema and single-session fixtures. Existing
+The Linux CI gate runs the schema, single-session fixtures, competing
+connections, restart and independent archive-restore comparisons. Existing
 ELITE and Main Platform databases are never contacted by this test.
+These new gates require actual successful CI evidence before release.
 
 Qualify the installed PostgreSQL version first; benchmark and test newer
 stable major versions in a disposable cluster before choosing an upgrade.
