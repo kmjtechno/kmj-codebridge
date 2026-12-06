@@ -4839,10 +4839,10 @@ export function createDispatcher(
                   invocationTool: "run_project_command",
                   category: "build",
                   description:
-                    "Start fixed-origin anonymous Chrome QA via the existing run_project_command tool. Nine private screenshots and SHA-256 receipts; no arbitrary URL, login, shell, or sandbox bypass.",
+                    "Fixed-origin anonymous Chrome QA: start captures private screenshots; semantic returns bounded layout/accessibility diagnostics without screenshots. No arbitrary URL, login, shell, or sandbox bypass.",
                   risk: "TEST",
                   approvalRequired: false,
-                  variants: ["start"],
+                  variants: ["start", "semantic"],
                 },
                 {
                   id: "main_platform_ui_deps",
@@ -5813,7 +5813,7 @@ export function createDispatcher(
       // browser job; no arbitrary scripts, paths, URL or terminal execution.
       if (a.command === "browser_public_qa") {
         if (
-          a.variant !== "start" ||
+          !["start", "semantic"].includes(a.variant) ||
           a.laneId !== undefined ||
           a.expectedHead !== undefined
         )
@@ -5828,6 +5828,22 @@ export function createDispatcher(
         const receiptKey = createHash("sha256")
           .update(p.id + ":" + a.requestKey)
           .digest("hex");
+        if (a.variant === "semantic") {
+          return runner.run({
+            project: p.id,
+            gate: "browser-semantic:kmj-public",
+            key: a.requestKey,
+            cwd: p.files.root,
+            command: process.execPath,
+            args: [
+              script,
+              "kmj_public",
+              path.join(laneStateDir, "browser-semantic", receiptKey),
+              "semantic",
+            ],
+            timeoutMs: 120000,
+          });
+        }
         return runner.run({
           project: p.id,
           gate: "browser-qa:kmj-public",
