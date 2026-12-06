@@ -1,0 +1,79 @@
+# Local-first distributed development engine
+
+Status: combined source candidate. No live migration or new authorization.
+
+## Policy
+
+- Execute only on the authenticated tenant/device/project's approved local
+  agent. No automatic redistribution to other customers' machines.
+- Keep source trees, build artifacts, dependency caches and search indices
+  local unless an independently authorized transfer is required.
+- AI inference remains native ModelFabric, verified free cloud only.
+  The local resource policy does not enable local or paid model inference.
+- Existing signed entitlements are ceilings. More worktrees are not more
+  licensed job slots.
+
+## Device resource admission
+
+The protected device-owner configuration may explicitly select
+`localResourceMode`: `eco`, `balanced`, or `dedicated`. Omitted keeps
+the previous runner behavior. The new policy only narrows the existing
+resource and license ceiling. It waits for adequate local memory, free
+disk and CPU headroom before starting new jobs. On Windows, an unavailable
+CPU sample waits for a valid measurement. It does not kill running jobs
+or grant a new command. These are admission budgets, not per-process
+CPU or RAM quotas; future native OS-level enforcement is a separate
+acceptance gate.
+
+| Mode      | CPU slot fraction | Busy threshold | Memory reserve | Per-new-job estimate |
+| --------- | ----------------- | -------------- | -------------- | -------------------- |
+| eco       | 25%               | 65%            | 30%, min 1 GiB | 1 GiB                |
+| balanced  | 50%               | 80%            | 25%, min 1 GiB | 1 GiB                |
+| dedicated | 80%               | 90%            | 15%, min 2 GiB | 1 GiB                |
+
+On Linux the CPU-pressure threshold uses load per logical CPU, not
+percentage utilization. These initial heuristics require real foreground
+responsiveness and heavy-build benchmarks before broad enrollment.
+
+## Central PostgreSQL candidate
+
+The isolated SQL contract in
+`database/codebridge-control/001_coordination.sql` defines
+explicit execution scopes and a durable metadata-only job queue. It uses
+exact source SHA, request fingerprint and request-key uniqueness,
+`FOR UPDATE SKIP LOCKED` claiming and exact lease/epoch checks.
+An expired job enters reconciliation, never automatic replay. The SQL
+functions are invoker-security and do not grant public or agent DB access.
+They are **not** a complete authentication, entitlement, tenant-isolation
+or distributed-execution layer: the trusted central service must bind each
+call to authenticated scope and prove atomic capacity admission, receipt
+authentication and reconciliation before deployment. No runtime adapter is
+enabled or supplied by this initial contract.
+
+The test script `scripts/test-postgres-coordination.sh` starts a fresh
+non-root PostgreSQL fixture with a private Unix socket and no TCP listener.
+The Linux CI gate runs the schema and single-session fixtures. Existing
+ELITE and Main Platform databases are never contacted by this test.
+
+Qualify the installed PostgreSQL version first; benchmark and test newer
+stable major versions in a disposable cluster before choosing an upgrade.
+No main platform upgrade or shared production migration is implied.
+
+## Remaining release gates
+
+1. Prove concurrent claim/admission, heartbeat, late-result reconciliation,
+   tenant separation, durable restore, rolling restart and migration.
+2. Implement the authenticated central adapter behind a default-off
+   feature gate, with a lossless migration ledger and readback.
+3. Preserve existing JSON journals and SQLite search. Qualify transactional
+   local job storage, crash recovery and import/export before cutover.
+4. Enroll the reviewed development presets and extra ELITE lanes through
+   the existing protected owner configuration. Prove actual exact-head jobs.
+5. Complete the native ModelFabric worker and quality gate acceptance,
+   signed concurrency enrollment, Windows signed runtime and fleet recovery.
+6. Independently verify the combined candidate, sign exactly one eligible
+   release and verify runtime, rollback and resource benchmarks on the
+   authorized devices.
+
+Source, CI, queued tasks and runtime markers do not establish live
+deployment, full autonomy or zero-cost AI execution.
