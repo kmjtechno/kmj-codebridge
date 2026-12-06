@@ -156,3 +156,87 @@ test("dispatcher enforces real project and read access for project_progress", as
     ),
   );
 });
+
+test("incomplete or unsafe task journals cannot claim progress or readiness", () => {
+  const valid = {
+    queued: 1,
+    running: 0,
+    waiting: 0,
+    succeeded: 2,
+    failed: 0,
+    cancelled: 0,
+  };
+  for (const counts of [
+    null,
+    [],
+    {},
+    { succeeded: 2 },
+    { ...valid, failed: -1 },
+    { ...valid, waiting: "0" },
+    { ...valid, running: NaN },
+    { ...valid, succeeded: Number.MAX_SAFE_INTEGER },
+  ]) {
+    const out = buildProjectProgress({
+      autopilotState: { counts, next: { id: "unverified" } },
+    });
+    assert.equal(out.taskTrackingAvailable, false);
+    assert.equal(out.tasks, null);
+    assert.equal(out.trackedTasksTotal, null);
+    assert.equal(out.trackedTasksSucceededPercent, null);
+    assert.equal(out.trackedTasksTerminalPercent, null);
+    assert.equal(out.nextReadyTaskId, null);
+    assert.ok(out.attention.includes("AUTOPILOT_JOURNAL_INVALID"));
+  }
+  const out = buildProjectProgress({
+    autopilotState: {
+      counts: { ...valid, queued: 0 },
+      next: { id: "not-ready" },
+    },
+  });
+  assert.equal(out.taskTrackingAvailable, true);
+  assert.equal(out.nextReadyTaskId, null);
+});
+
+test("malformed job summaries and receipts are never presented as complete evidence", () => {
+  for (const summary of [
+    null,
+    [],
+    {},
+    { succeeded: "2" },
+    { succeeded: -1 },
+    { succeeded: Number.MAX_SAFE_INTEGER, failed: 1 },
+  ]) {
+    const out = buildProjectProgress({ sessions: { summary, jobs: [] } });
+    assert.equal(out.jobs.evidenceAvailable, false);
+    assert.equal(out.jobs.counts, null);
+    assert.equal(out.jobs.totalVisible, null);
+    assert.ok(out.attention.includes("JOB_JOURNAL_UNAVAILABLE"));
+  }
+  const good = { id: "good", gate: "test", state: "succeeded", exitCode: 0 };
+  const out = buildProjectProgress({
+    sessions: {
+      summary: { succeeded: 1 },
+      archivedJobs: -1,
+      jobs: [
+        null,
+        { ...good, id: "bad", exitCode: 1 },
+        good,
+        good,
+        { ...good, id: "unknown", state: "invalid" },
+      ],
+    },
+  });
+  assert.equal(out.jobs.evidenceAvailable, false);
+  assert.equal(out.jobs.archivedCount, null);
+  assert.deepEqual(
+    out.jobs.recent.map((job) => job.id),
+    ["good"],
+  );
+  assert.ok(out.attention.includes("JOB_RECEIPTS_INCOMPLETE"));
+  assert.ok(out.attention.includes("ARCHIVED_JOB_COUNT_INVALID"));
+  const malformed = buildProjectProgress({
+    sessions: { summary: { succeeded: 0 }, jobs: {} },
+  });
+  assert.equal(malformed.jobs.evidenceAvailable, false);
+  assert.deepEqual(malformed.jobs.recent, []);
+});
