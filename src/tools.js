@@ -48,7 +48,10 @@ import { evaluateEngineeringObservations } from "./engineering-observer.js";
 import { planSmartModelRoute } from "./smart-model-router.js";
 import { buildRoutingInventory } from "./model-inventory.js";
 import { BrowserGrantRegistry } from "./browser-grants.js";
-import { compactSemanticReceipt } from "./browser-semantic-qa.js";
+import {
+  compactSemanticReceipt,
+  compareSemanticReceipts,
+} from "./browser-semantic-qa.js";
 import { planHyperSpeed } from "./hyperspeed-plan.js";
 import { planLargePrompt } from "./large-prompt-plan.js";
 import { buildProjectProgress } from "./project-progress.js";
@@ -1495,8 +1498,8 @@ export const definitions = {
   browser_qa_receipt: {
     title: "Browser QA evidence receipt",
     description:
-      "Read a finished private browser QA receipt from a known job: fixed public routes, viewport result codes and screenshot hashes or bounded semantic diagnostics. No image bytes, page text, browser cookies or credentials.",
-    input: { ...scoped, job: identifier },
+      "Read a finished private browser QA receipt from a known job: fixed public routes, viewport result codes and screenshot hashes or bounded semantic diagnostics. An optional earlier semantic job returns only measured count deltas. No image bytes, page text, browser cookies or credentials.",
+    input: { ...scoped, job: identifier, baselineJob: identifier.optional() },
     access: "read",
   },
   list_project_jobs: {
@@ -6119,6 +6122,8 @@ export function createDispatcher(
         .update(p.id + ":" + internalJob.key)
         .digest("hex");
       const semantic = job.gate === "browser-semantic:kmj-public";
+      if (a.baselineJob !== undefined && !semantic)
+        fail("BROWSER_SEMANTIC_BASELINE_INVALID");
       const reportPath = path.join(
         laneStateDir,
         semantic ? "browser-semantic" : "browser-qa",
@@ -6147,9 +6152,49 @@ export function createDispatcher(
             (proof.verdict === "SEMANTIC_HEALTH_PASS")
           )
             fail("BROWSER_QA_RECEIPT_INVALID");
-          return { job: a.job, state: job.state, ...proof };
+          if (a.baselineJob === undefined)
+            return { job: a.job, state: job.state, ...proof };
         } catch {
           fail("BROWSER_QA_RECEIPT_INVALID");
+        }
+        if (a.baselineJob === a.job)
+          fail("BROWSER_SEMANTIC_BASELINE_INVALID");
+        const baseline = runner.get(a.baselineJob, p.id);
+        const internal =
+          runner.jobs.get(a.baselineJob) ?? runner.archive.get(a.baselineJob);
+        if (
+          baseline?.gate !== "browser-semantic:kmj-public" ||
+          baseline.state !== "succeeded" ||
+          typeof internal?.key !== "string"
+        )
+          fail("BROWSER_SEMANTIC_BASELINE_INVALID");
+        const baselineKey = createHash("sha256")
+          .update(p.id + ":" + internal.key)
+          .digest("hex");
+        const baselinePath = path.join(
+          laneStateDir,
+          "browser-semantic",
+          baselineKey,
+          "receipt.json",
+        );
+        try {
+          const stat = fs.lstatSync(baselinePath);
+          if (
+            !stat.isFile() ||
+            stat.isSymbolicLink() ||
+            stat.nlink !== 1 ||
+            stat.size > 32768
+          )
+            fail("BROWSER_SEMANTIC_BASELINE_INVALID");
+          const prior = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
+          return {
+            job: a.job,
+            state: job.state,
+            baselineJob: a.baselineJob,
+            ...compareSemanticReceipts(prior, data),
+          };
+        } catch {
+          fail("BROWSER_SEMANTIC_BASELINE_INVALID");
         }
       }
       if (
@@ -6321,7 +6366,9 @@ export function createDispatcher(
       // A failed/absent receipt never becomes a false PASS and must not mask
       // the ordinary terminal job status or safe diagnostic output.
       if (
-        job.gate === "browser-qa:kmj-public" &&
+        ["browser-qa:kmj-public", "browser-semantic:kmj-public"].includes(
+          job.gate,
+        ) &&
         ["succeeded", "failed"].includes(job.state)
       ) {
         try {
