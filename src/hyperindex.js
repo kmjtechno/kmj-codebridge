@@ -82,7 +82,9 @@ export class HyperIndex {
     const accepted = new Map();
     let visited = 0,
       bytes = 0,
+      redactedBytes = 0,
       truncated = false,
+      exhausted = false,
       skipped = 0;
     const walk = (dir, depth) => {
       if (depth > 12) {
@@ -98,26 +100,38 @@ export class HyperIndex {
       }
       if (listing.truncated) truncated = true;
       for (const entry of listing.entries) {
-        if (++visited > 2000 || bytes >= 8 * 1024 * 1024) {
+        if (visited >= MAX_INDEX_ROWS || bytes >= MAX_INDEX_TEXT_BYTES) {
           truncated = true;
+          exhausted = true;
           return;
         }
+        visited++;
         const relative = dir ? `${dir}/${entry.name}` : entry.name;
         if (entry.type === "directory") {
           walk(relative, depth + 1);
+          if (exhausted) return;
           continue;
         }
         if (entry.type !== "file") continue;
         try {
           const file = this.files.read(relative);
-          bytes += file.bytes;
-          if (bytes > 8 * 1024 * 1024) {
+          if (bytes + file.bytes > MAX_INDEX_TEXT_BYTES) {
             truncated = true;
+            exhausted = true;
             return;
           }
-          // Recognized credential bindings never enter the database. Filename policy
-          // and this detector are defense in depth, not a universal secret detector.
-          accepted.set(relative, file);
+          // Compute redaction once per observed file. Retain only the
+          // policy-checked digest and sanitized content in the working map.
+          const content = safeIndexContent(file.content);
+          const contentBytes = Buffer.byteLength(content, "utf8");
+          if (redactedBytes + contentBytes > MAX_INDEX_TEXT_BYTES) {
+            truncated = true;
+            exhausted = true;
+            return;
+          }
+          bytes += file.bytes;
+          redactedBytes += contentBytes;
+          accepted.set(relative, { sha256: file.sha256, content });
         } catch {
           skipped++;
           truncated = true;
@@ -142,7 +156,7 @@ export class HyperIndex {
         if (
           !file ||
           file.sha256 !== row.sha ||
-          safeIndexContent(file.content) !== row.content
+          file.content !== row.content
         ) {
           deleteFile.run(row.path);
           deleteSearch.run(row.path);
@@ -150,9 +164,8 @@ export class HyperIndex {
         } else accepted.delete(row.path);
       }
       for (const [name, file] of accepted) {
-        const content = safeIndexContent(file.content);
-        insertFile.run(name, file.sha256, content);
-        insertSearch.run(name, content);
+        insertFile.run(name, file.sha256, file.content);
+        insertSearch.run(name, file.content);
         updated++;
       }
       this.db.exec("COMMIT");
@@ -167,17 +180,14 @@ export class HyperIndex {
   // missing. Check the bounded cache's logical file/content parity, including
   // duplicate and orphan rows, before treating a search as complete.
   rowParity({ query, candidates } = {}) {
+    // Stream the two tables instead of materializing both arrays of
+    // potentially large text rows. Equality and coverage checks are unchanged.
     const fileRows = this.db
       .prepare("SELECT path,content FROM files LIMIT 2001")
-      .all();
-    const searchRows = this.db
-      .prepare("SELECT path,content FROM search LIMIT 2001")
-      .all();
-    if (
-      fileRows.length > MAX_INDEX_ROWS ||
-      searchRows.length !== fileRows.length
-    )
-      return false;
+      .iterate();
+    const searchRows = this.db.prepare(
+      "SELECT path,content FROM search LIMIT 2001",
+    );
     // Matching content rows do not prove that the FTS posting list includes
     // every exact substring hit. Check the query's candidate coverage as part
     // of the existing bounded parity scan, without another database walk.
@@ -188,6 +198,7 @@ export class HyperIndex {
     const expected = new Map();
     for (const row of fileRows) {
       if (
+        expected.size >= MAX_INDEX_ROWS ||
         typeof row.path !== "string" ||
         typeof row.content !== "string" ||
         expected.has(row.path)
@@ -203,7 +214,7 @@ export class HyperIndex {
         return false;
       expected.set(row.path, row.content);
     }
-    for (const row of searchRows) {
+    for (const row of searchRows.iterate()) {
       if (!expected.has(row.path) || expected.get(row.path) !== row.content)
         return false;
       expected.delete(row.path);
