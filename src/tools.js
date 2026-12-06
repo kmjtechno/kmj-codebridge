@@ -53,6 +53,7 @@ import {
   compareSemanticReceipts,
 } from "./browser-semantic-qa.js";
 import { planHyperSpeed } from "./hyperspeed-plan.js";
+import { preCodingDiagnostics } from "./pre-coding-diagnostics.js";
 import { planLargePrompt } from "./large-prompt-plan.js";
 import { buildProjectProgress } from "./project-progress.js";
 import { ChatLaneRegistry } from "./chat-lanes.js";
@@ -1283,8 +1284,11 @@ export const definitions = {
   verification_plan: {
     title: "Smart verification plan",
     description:
-      "Select deterministic targeted or full configured quality gates from bounded Git change classes and detected project stacks without executing repository code.",
-    input: scoped,
+      "Select deterministic targeted or full configured quality gates from bounded Git change classes and detected project stacks. Optionally inspect up to eight selected files for strict manifest errors and possible merge markers before coding. Returns digests and issue codes, no source excerpts or repository execution.",
+    input: {
+      ...scoped,
+      preflightPaths: z.array(z.string().min(1).max(240)).min(1).max(8).optional(),
+    },
     access: "read",
   },
   project_snapshot: {
@@ -3280,6 +3284,9 @@ export function createDispatcher(
           truncated: changes.truncated,
           environment,
         }),
+        ...(a.preflightPaths
+          ? { preflight: preCodingDiagnostics(p.files, a.preflightPaths) }
+          : {}),
       };
     }
     if (name === "chat_workspace_open") {
