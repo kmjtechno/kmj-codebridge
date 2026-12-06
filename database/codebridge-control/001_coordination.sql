@@ -10,6 +10,8 @@ CREATE TABLE codebridge_control.execution_scope (
     device_id text NOT NULL CHECK (device_id ~ '^[A-Za-z0-9_-]{1,64}$'),
     project_id text NOT NULL CHECK (project_id ~ '^[A-Za-z0-9_-]{1,64}$'),
     enabled boolean NOT NULL DEFAULT false,
+    -- Trusted control-plane enrollment only; never a customer tool argument.
+    max_active_jobs smallint NOT NULL DEFAULT 1 CHECK (max_active_jobs BETWEEN 1 AND 64),
     PRIMARY KEY (tenant_id, device_id, project_id)
 );
 
@@ -34,13 +36,18 @@ CREATE TABLE codebridge_control.job (
         REFERENCES codebridge_control.execution_scope,
     CHECK ((state IN ('leased', 'needs_reconcile')) = (lease_id IS NOT NULL)),
     CHECK ((lease_id IS NULL) = (lease_expires_at IS NULL)),
-    CHECK ((state IN ('succeeded', 'failed')) = (receipt_digest IS NOT NULL))
+    CHECK ((state IN ('succeeded', 'failed')) = (receipt_digest IS NOT NULL)),
+    CHECK (state <> 'queued' OR lease_epoch = 0)
 );
 
 CREATE INDEX job_claim_ready
     ON codebridge_control.job
     (tenant_id, device_id, project_id, priority DESC, created_at, job_id)
     WHERE state = 'queued';
+
+CREATE INDEX job_active_scope
+    ON codebridge_control.job (tenant_id, device_id, project_id)
+    WHERE state IN ('leased', 'needs_reconcile');
 
 CREATE INDEX job_lease_expiry
     ON codebridge_control.job (lease_expires_at)
@@ -92,13 +99,23 @@ CREATE FUNCTION codebridge_control.claim_job(
 LANGUAGE plpgsql SECURITY INVOKER
 SET search_path = pg_catalog, codebridge_control
 AS $$
+DECLARE allowed_slots smallint;
 BEGIN
     IF p_lease IS NULL THEN RAISE EXCEPTION 'LEASE_ID_REQUIRED'; END IF;
-    PERFORM 1 FROM codebridge_control.execution_scope
+    -- Serialize capacity admission for this exact scope. Requires READ COMMITTED
+    -- transactions, so each count sees claims committed by the previous holder.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+      RAISE EXCEPTION 'CLAIM_ISOLATION_UNSUPPORTED';
+    END IF;
+    SELECT max_active_jobs INTO allowed_slots FROM codebridge_control.execution_scope
       WHERE tenant_id = p_tenant AND device_id = p_device
         AND project_id = p_project AND enabled
-      FOR SHARE;
+      FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'EXECUTION_SCOPE_NOT_ENROLLED'; END IF;
+    IF (SELECT count(*) FROM codebridge_control.job j
+      WHERE j.tenant_id = p_tenant AND j.device_id = p_device
+        AND j.project_id = p_project AND j.state IN ('leased', 'needs_reconcile'))
+      >= allowed_slots THEN RETURN; END IF;
     RETURN QUERY
     WITH candidate AS (
       SELECT j.job_id FROM codebridge_control.job j
@@ -149,7 +166,7 @@ LANGUAGE plpgsql SECURITY INVOKER
 SET search_path = pg_catalog, codebridge_control
 AS $$
 BEGIN
-    IF p_state NOT IN ('succeeded', 'failed')
+    IF p_state IS NULL OR p_state NOT IN ('succeeded', 'failed')
       OR p_digest IS NULL OR p_digest !~ '^[0-9a-f]{64}$'
       THEN RAISE EXCEPTION 'INVALID_TERMINAL_RECEIPT'; END IF;
     UPDATE codebridge_control.job j
