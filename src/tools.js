@@ -62,7 +62,10 @@ import { AgentCoordination } from "./agent-coordination.js";
 import { createLocalModelClient } from "./local-model.js";
 import { createConfiguredFreeLlmApiClient } from "./freellmapi-runtime.js";
 import { localModelReceipt, unknownModelReceipt } from "./model-attribution.js";
-import { WorktreeLanes } from "./worktree-lanes.js";
+import {
+  configuredWorktreeLaneLimit,
+  WorktreeLanes,
+} from "./worktree-lanes.js";
 import {
   canQueueAutopilotGate,
   canQueueMissionTasks,
@@ -2575,7 +2578,11 @@ export function createDispatcher(
   let worktrees;
   const worktreeLanes = () => {
     if (!laneStateDir) fail("WORKTREE_STATE_UNAVAILABLE");
-    return (worktrees ??= new WorktreeLanes(laneStateDir, config.laneBaseDir));
+    return (worktrees ??= new WorktreeLanes(
+      laneStateDir,
+      config.laneBaseDir,
+      configuredWorktreeLaneLimit(config),
+    ));
   };
   let checkpointStore;
   const checkpoints = () =>
