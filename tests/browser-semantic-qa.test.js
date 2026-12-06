@@ -148,6 +148,18 @@ test("semantic receipt cannot represent partial coverage as a health pass", () =
   assert.equal(proof.designBaselineVerified, false);
   assert.equal(proof.completeCoverageVerified, false);
   assert.equal(proof.samples[0].reviewSuggested, true);
+  for (const [field, value] of [
+    ["overflowPx", 3],
+    ["brokenImages", 1],
+    ["exceptions", 1],
+  ]) {
+    const invalid = structuredClone(report);
+    invalid.samples[0][field] = value;
+    assert.throws(
+      () => compactSemanticReceipt(invalid),
+      /BROWSER_SEMANTIC_RECEIPT_INVALID/,
+    );
+  }
   report.samples[0].path = "/private";
   assert.throws(
     () => compactSemanticReceipt(report),
@@ -182,7 +194,13 @@ test("delta reports only affected routes and refuses invalid baseline order", ()
   }
   const after = structuredClone(before);
   after.checkedAt = "2026-12-06T12:01:00.000Z";
-  assert.deepEqual(compareSemanticReceipts(before, after).changes, []);
+  const unchanged = compareSemanticReceipts(before, after);
+  assert.deepEqual(unchanged.changes, []);
+  assert.ok(unchanged.deltaEvidenceBytes < unchanged.fullEvidenceBytes);
+  assert.equal(
+    unchanged.fullEvidenceBytes,
+    Buffer.byteLength(JSON.stringify(compactSemanticReceipt(after)), "utf8"),
+  );
   after.samples[0].layout.counts.SMALL_CONTROL_TARGET++;
   const delta = compareSemanticReceipts(before, after);
   assert.equal(delta.comparedRoutes, 9);
