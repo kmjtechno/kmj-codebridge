@@ -29,7 +29,9 @@ export function localFeedbackPlan({
   ci = false,
 }) {
   const key = createHash("sha256")
-    .update(JSON.stringify(["kmj-local-preflight-v1", nodeVersion, platform, arch]))
+    .update(
+      JSON.stringify(["kmj-local-preflight-v1", nodeVersion, platform, arch]),
+    )
     .update(createHash("sha256").update(lock).digest("hex"))
     .update(createHash("sha256").update(manifest).digest("hex"))
     .update(createHash("sha256").update(ignore).digest("hex"))
