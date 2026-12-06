@@ -12,6 +12,8 @@ import {
 const MAX_ROWS = 4096;
 const MAX_JSON_BYTES = 4096;
 const MAX_DB_BYTES = 32 * 1024 * 1024;
+const INTENT_TABLE_SQL =
+  "CREATE TABLE intents (id TEXT PRIMARY KEY NOT NULL, intent_json TEXT NOT NULL) STRICT";
 
 function need(ok, reason) {
   if (!ok) throw Error(reason);
@@ -117,7 +119,27 @@ function encode(intent) {
   return json;
 }
 
-function validateStored(raw, id, context) {
+function verifyLedgerSchema(db) {
+  const rows = db
+    .prepare(
+      "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name LIMIT 3",
+    )
+    .all();
+  need(
+    rows.length === 2 &&
+      rows[0].type === "table" &&
+      rows[0].name === "intents" &&
+      rows[0].tbl_name === "intents" &&
+      rows[0].sql === INTENT_TABLE_SQL &&
+      rows[1].type === "index" &&
+      rows[1].name === "sqlite_autoindex_intents_1" &&
+      rows[1].tbl_name === "intents" &&
+      rows[1].sql === null,
+    "RELEASE_LEDGER_SCHEMA_UNSUPPORTED",
+  );
+}
+
+function validateStored(raw, id, context, expectedProjectId) {
   need(
     typeof raw === "string" && Buffer.byteLength(raw, "utf8") <= MAX_JSON_BYTES,
     "RELEASE_LEDGER_ROW_INVALID",
@@ -135,6 +157,10 @@ function validateStored(raw, id, context) {
       releaseIntentId(intent) === id,
     "RELEASE_LEDGER_SCOPE_DENIED",
   );
+  // The same subject's key may belong to another pilot project. Do not
+  // expose that project's receipt or distinguish its presence from absence.
+  if (expectedProjectId !== undefined && intent.projectId !== expectedProjectId)
+    return null;
   // Rebuild at the original time, with the CURRENT authenticated scope.
   // Compare the complete canonical record, not just its reported digest.
   const rebuilt = buildReleaseIntent(
@@ -177,12 +203,11 @@ export class UniversalReleaseIntentStore {
             db.prepare("SELECT count(*) AS n FROM sqlite_schema").get().n === 0,
             "RELEASE_LEDGER_SCHEMA_UNSUPPORTED",
           );
-          db.exec(
-            "CREATE TABLE intents (id TEXT PRIMARY KEY NOT NULL, intent_json TEXT NOT NULL) STRICT; PRAGMA user_version = 1;",
-          );
+          db.exec(INTENT_TABLE_SQL + "; PRAGMA user_version = 1;");
         } else {
           need(version === 1, "RELEASE_LEDGER_SCHEMA_UNSUPPORTED");
         }
+        verifyLedgerSchema(db);
         db.exec("COMMIT;");
       } catch (error) {
         db.exec("ROLLBACK;");
@@ -203,6 +228,7 @@ export class UniversalReleaseIntentStore {
     const db = this.#db;
     db.exec("BEGIN IMMEDIATE;");
     try {
+      verifyLedgerSchema(db);
       const existing = db
         .prepare("SELECT intent_json FROM intents WHERE id = ?")
         .get(id);
@@ -278,17 +304,18 @@ export function readReleaseIntent(stateDir, requestKey, projectId, context) {
   }
   const db = new DatabaseSync(file, { readOnly: true });
   try {
-    db.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF;");
+    db.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF; BEGIN;");
     need(
       db.prepare("PRAGMA user_version").get().user_version === 1,
       "RELEASE_LEDGER_SCHEMA_UNSUPPORTED",
     );
+    verifyLedgerSchema(db);
     const row = db
       .prepare("SELECT intent_json FROM intents WHERE id = ?")
       .get(id);
     if (!row) return notFound;
-    const intent = validateStored(row.intent_json, id, context);
-    if (intent.projectId !== projectId) return notFound;
+    const intent = validateStored(row.intent_json, id, context, projectId);
+    if (!intent) return notFound;
     return {
       id,
       intent,

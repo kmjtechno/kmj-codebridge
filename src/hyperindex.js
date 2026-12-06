@@ -4,6 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import { hash, ProjectFiles } from "./policy.js";
 import { redact } from "./jobs.js";
 
+const MAX_INDEX_ROWS = 2000;
+const MAX_INDEX_TEXT_BYTES = 8 * 1024 * 1024;
+
 export function safeIndexContent(text) {
   return redact(
     text.replace(
@@ -48,6 +51,7 @@ export class HyperIndex {
       const s = fs.fstatSync(fd);
       if (
         !s.isFile() ||
+        s.size > 64 * 1024 * 1024 ||
         s.nlink !== 1 ||
         s.mode & 0o077 ||
         (process.getuid && s.uid !== process.getuid())
@@ -129,9 +133,17 @@ export class HyperIndex {
       const deleteSearch = this.db.prepare("DELETE FROM search WHERE path=?");
       const insertFile = this.db.prepare("INSERT INTO files VALUES (?,?,?)");
       const insertSearch = this.db.prepare("INSERT INTO search VALUES (?,?)");
-      for (const row of this.db.prepare("SELECT path,sha FROM files").all()) {
+      const previous = this.db
+        .prepare("SELECT path,sha,content FROM files LIMIT 2001")
+        .all();
+      if (previous.length > MAX_INDEX_ROWS) throw Error("INDEX_ROW_LIMIT");
+      for (const row of previous) {
         const file = accepted.get(row.path);
-        if (!file || file.sha256 !== row.sha) {
+        if (
+          !file ||
+          file.sha256 !== row.sha ||
+          safeIndexContent(file.content) !== row.content
+        ) {
           deleteFile.run(row.path);
           deleteSearch.run(row.path);
           removed++;
@@ -151,6 +163,87 @@ export class HyperIndex {
     this.coverage = { visited, bytes, truncated, skipped, updated, removed };
     return this.coverage;
   }
+  // An FTS candidate can silently omit a valid file if its content row is
+  // missing. Check the bounded cache's logical file/content parity, including
+  // duplicate and orphan rows, before treating a search as complete.
+  rowParity({ query, candidates } = {}) {
+    const fileRows = this.db
+      .prepare("SELECT path,content FROM files LIMIT 2001")
+      .all();
+    const searchRows = this.db
+      .prepare("SELECT path,content FROM search LIMIT 2001")
+      .all();
+    if (
+      fileRows.length > MAX_INDEX_ROWS ||
+      searchRows.length !== fileRows.length
+    )
+      return false;
+    // Matching content rows do not prove that the FTS posting list includes
+    // every exact substring hit. Check the query's candidate coverage as part
+    // of the existing bounded parity scan, without another database walk.
+    const candidatePaths = candidates
+      ? new Set(candidates.map((row) => row.path))
+      : null;
+    let bytes = 0;
+    const expected = new Map();
+    for (const row of fileRows) {
+      if (
+        typeof row.path !== "string" ||
+        typeof row.content !== "string" ||
+        expected.has(row.path)
+      )
+        return false;
+      bytes += Buffer.byteLength(row.content, "utf8");
+      if (bytes > MAX_INDEX_TEXT_BYTES) return false;
+      if (
+        candidatePaths &&
+        row.content.includes(query) &&
+        !candidatePaths.has(row.path)
+      )
+        return false;
+      expected.set(row.path, row.content);
+    }
+    for (const row of searchRows) {
+      if (!expected.has(row.path) || expected.get(row.path) !== row.content)
+        return false;
+      expected.delete(row.path);
+    }
+    return expected.size === 0;
+  }
+
+  // Only an explicit execute-granted build performs SQLite and FTS physical
+  // checks or repairs derived cache rows. No source data or owner files change.
+  verifyIntegrity() {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const quick = this.db.prepare("PRAGMA quick_check(1)").all();
+      if (quick.length !== 1 || quick[0].quick_check !== "ok")
+        throw Error("INDEX_SQLITE_INTEGRITY_UNVERIFIED");
+      let repaired = false;
+      if (!this.rowParity()) {
+        // Recreate derived FTS content solely from the freshly reconciled
+        // redacted file table; do not remove or replace the database file.
+        this.db.exec(
+          "DELETE FROM search; INSERT INTO search(path,content) SELECT path,content FROM files;",
+        );
+        repaired = true;
+      }
+      if (!this.rowParity()) throw Error("INDEX_ROW_PARITY_UNVERIFIED");
+      // FTS5's native integrity-check validates the posting index against
+      // its internal content table; matching row counts alone is inadequate.
+      this.db.exec("INSERT INTO search(search) VALUES ('integrity-check');");
+      this.db.exec("COMMIT");
+      return {
+        integrityVerified: true,
+        integrityScope: "SQLITE_AND_FTS_RECONCILED_SNAPSHOT",
+        derivedRowsRepaired: repaired,
+      };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   search(query, { maxResults = 100 } = {}) {
     if (typeof query !== "string" || !query || query.length > 200)
       throw Error("INVALID_QUERY");
@@ -168,7 +261,11 @@ export class HyperIndex {
             .all('"' + query.replaceAll('"', '""') + '"')
         : this.db.prepare("SELECT path,sha FROM files ORDER BY path").all();
     const matches = [];
-    let truncated = coverage.truncated;
+    const indexConsistencyVerified = this.rowParity({
+      query,
+      candidates: rows,
+    });
+    let truncated = coverage.truncated || !indexConsistencyVerified;
     // Fetch candidate digests in one statement instead of one per file.
     // Missing/duplicate index rows are incomplete evidence, never extra hits.
     const seen = new Set();
@@ -212,6 +309,7 @@ export class HyperIndex {
       matches,
       truncated,
       freshness: "reconciled",
+      indexConsistencyVerified,
       adapter: "sqlite-trigram-v1",
       coverage,
     };

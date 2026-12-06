@@ -224,3 +224,73 @@ test("duplicate or orphaned FTS rows never produce extra or complete hits", (t) 
     ["a.js"],
   );
 });
+
+test("explicit index build verifies physical and logical integrity and repairs missing derived rows", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, "a.js"), "const uniqueNeedle = 1;");
+  const options = { files: f.files, stateDir: f.state, project: "fixture" };
+  const built = hyperIndexOperation("hyperindex_build", options);
+  assert.equal(built.integrityVerified, true);
+  assert.equal(built.derivedRowsRepaired, false);
+  assert.equal(built.integrityScope, "SQLITE_AND_FTS_RECONCILED_SNAPSHOT");
+  const privateDir = path.join(f.state, "hyperindex");
+  const index = new HyperIndex(
+    f.files,
+    path.join(privateDir, fs.readdirSync(privateDir)[0]),
+  );
+  try {
+    index.db.exec("DELETE FROM search;");
+    const incomplete = index.search("uniqueNeedle");
+    assert.equal(incomplete.indexConsistencyVerified, false);
+    assert.equal(incomplete.truncated, true);
+  } finally {
+    index.close();
+  }
+  const recovered = hyperIndexOperation("hyperindex_search", {
+    ...options,
+    query: "uniqueNeedle",
+  });
+  assert.equal(recovered.fallback, true);
+  assert.equal(recovered.matches.length, 1);
+  const repaired = hyperIndexOperation("hyperindex_build", options);
+  assert.equal(repaired.integrityVerified, true);
+  assert.equal(repaired.derivedRowsRepaired, true);
+  const hit = hyperIndexOperation("hyperindex_search", {
+    ...options,
+    query: "uniqueNeedle",
+  });
+  assert.equal(hit.fallback, false);
+  assert.equal(hit.indexConsistencyVerified, true);
+  assert.equal(hit.matches.length, 1);
+  const status = hyperIndexOperation("hyperindex_status", options);
+  assert.equal(status.state, "present_unverified");
+  assert.equal(status.integrityVerified, false);
+});
+
+test("missing FTS candidates fail closed even when content rows agree", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, "a.js"), "uniqueNeedle");
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  assert.equal(index.search("uniqueNeedle").matches.length, 1);
+  assert.equal(index.rowParity(), true);
+  const db = index.db;
+  // Simulate an incomplete posting-list result without mutating SQLite's
+  // internal tables or the indexed project.
+  index.db = {
+    exec: db.exec.bind(db),
+    prepare(sql) {
+      if (sql.includes("WHERE search MATCH ?")) return { all: () => [] };
+      return db.prepare(sql);
+    },
+    close: db.close.bind(db),
+  };
+  assert.equal(index.rowParity(), true);
+  const result = index.search("uniqueNeedle");
+  assert.equal(result.matches.length, 0);
+  assert.equal(result.indexConsistencyVerified, false);
+  assert.equal(result.truncated, true);
+  const absent = index.search("notPresent");
+  assert.equal(absent.indexConsistencyVerified, true);
+  assert.equal(absent.truncated, false);
+});

@@ -196,3 +196,72 @@ test(
     assert.throws(status, /RELEASE_LEDGER_SCOPE_DENIED/);
   },
 );
+
+test(
+  "Read-only receipt lookup does not reveal the same key on a different project",
+  { skip: !hostSupported },
+  (t) => {
+    const f = fixture(t);
+    const store = new UniversalReleaseIntentStore(f.stateDir);
+    try {
+      record(store, f);
+      const context = { ...f.context, allowedProjectIds: ["main-platform"] };
+      const result = readReleaseIntent(
+        f.stateDir,
+        f.request.requestKey,
+        "main-platform",
+        context,
+      );
+      assert.equal(result.state, "REQUEST_NOT_FOUND");
+      assert.equal(result.intent, undefined);
+    } finally {
+      store.close();
+    }
+  },
+);
+
+test(
+  "Unexpected ledger schema fails both read and write before a trigger can run",
+  { skip: !hostSupported },
+  (t) => {
+    const f = fixture(t);
+    const store = new UniversalReleaseIntentStore(f.stateDir);
+    try {
+      record(store, f);
+      const db = new DatabaseSync(
+        path.join(
+          f.stateDir,
+          "universal-release-intents-v1",
+          "requests.sqlite",
+        ),
+      );
+      try {
+        db.exec(
+          "CREATE TRIGGER fixture_no_insert BEFORE INSERT ON intents BEGIN SELECT RAISE(ABORT, 'unexpected trigger'); END;",
+        );
+      } finally {
+        db.close();
+      }
+      assert.throws(
+        () =>
+          readReleaseIntent(
+            f.stateDir,
+            f.request.requestKey,
+            f.request.projectId,
+            f.context,
+          ),
+        /RELEASE_LEDGER_SCHEMA_UNSUPPORTED/,
+      );
+      assert.throws(
+        () => record(store, f),
+        /RELEASE_LEDGER_SCHEMA_UNSUPPORTED/,
+      );
+      assert.throws(
+        () => new UniversalReleaseIntentStore(f.stateDir),
+        /RELEASE_LEDGER_SCHEMA_UNSUPPORTED/,
+      );
+    } finally {
+      store.close();
+    }
+  },
+);

@@ -142,3 +142,13 @@ is not needed. Missing storage is not initialized by the lookup, and a
 different owner or ungranted target cannot obtain the stored receipt.
 The result explicitly marks `liveStatus: UNVERIFIED`. It is not a runtime
 deployment status, adapter receipt, queue consumer, or proof of signing.
+
+### Ledger admission hardening
+
+Both write and read-only status paths must verify the exact version-one
+table and internal primary-key index, not only the SQLite version number.
+Unexpected triggers, views, tables or indexes fail closed. A status read
+for a different project under the same owner/request key returns the
+ordinary not-found receipt. It does not grant authority or initialize storage.
+These checks are source-level hardening; the optional pilot still needs
+actual owner enrollment and independent adapter execution evidence.
