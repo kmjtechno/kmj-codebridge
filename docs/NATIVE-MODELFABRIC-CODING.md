@@ -148,3 +148,22 @@ ticket, provider quota evidence and protected configuration are separate
 activation gates. Do not send source using the exchange endpoint. Both
 ModelFabric credential formats are protected by secret scans, context
 filters, redaction and Git-child environment filtering.
+
+## Exact device pilot transport (candidate)
+
+The `createNativeDevicePilot` helper implements the paired exact-body pilot
+contract of Main Platform PR #1383. The protected caller supplies the reviewed
+tenant, device, project, exact source revision, SHA-256 of the approved compact
+JSON body, and matching consent scope digest. Both the client and server
+independently bind the body to that digest. An authorization callback must
+remain true throughout exchange and dispatch. The transport sends no prompt
+during credential exchange and sends the reviewed body only to the fixed
+first-party pilot endpoint. The server owns all provider admission and
+the durable one-attempt consent fence. A lost result must be reconciled
+without retrying the source request. Output is untrusted and billing
+verification is not claimed.
+
+This helper does not prove local source provenance by itself, issue owner
+consent, enroll a live credential, configure an agent or start autonomous
+coding. Use a reviewed exact-head lease and safe-gate integration, qualified
+with the corresponding server, before enabling the signed runtime.
