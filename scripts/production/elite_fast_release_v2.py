@@ -29,6 +29,12 @@ SIGNER = Path('/usr/local/libexec/kmj-codebridge-elite-signer/production/elite-o
 SIGNER_SHA256 = '3f86748f560427f7d6cc70cc049d1180506d79f0349c2d11e45a3e86535bbec3'
 RUNUSER = '/usr/sbin/runuser'
 SELF = ROOT / 'elite_fast_release_v2.py'
+V3_POLICY = Path('/etc/kmj-codebridge-release/artifact-v3-policy.json')
+V3_STATE = Path('/var/lib/kmj-codebridge-release/artifact-v3-state.json')
+V3_LEDGER = Path('/var/lib/kmj-codebridge-signer/.local/state/kmj-codebridge/auto-sign/release-sequence-ledger-v3.json')
+V3_TIMER = 'kmj-codebridge-artifact-release-v3.timer'
+V3_PHASES = frozenset({'idle', 'prepared', 'published', 'feed_ready', 'cutover_started', 'live', 'blocked'})
+V3_HASH = re.compile(r'^[0-9a-f]{64}$')
 SHA = re.compile(r'^[0-9a-f]{40}$')
 CONFIRM = 'OWNER_APPROVES_PINNED_FAST_RELEASE'
 GITHUB_API = 'https://api.github.com'
@@ -273,7 +279,150 @@ def run_main_platform(action: str, sha: str) -> None:
     print('FAST_RELEASE=OWNER_STEP_COMPLETE_ACTIVATION_AND_LIVE_READBACK_REQUIRED')
 
 
+def v3_authority_present() -> bool:
+    """Presence, including an invalid or dangling marker, denies legacy signing."""
+    for marker in (V3_POLICY, V3_STATE, V3_LEDGER):
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise Blocked('V3_AUTHORITY_UNCERTAIN') from None
+        return True
+    return False
+
+
+def parse_v3_record(raw: bytes) -> dict:
+    """Validate only the bounded recorded-state contract, not a live receipt."""
+    try:
+        def unique_pairs(pairs):
+            result = {}
+            for key, value in pairs:
+                require(key not in result, 'V3_RECORDED_STATE_INVALID')
+                result[key] = value
+            return result
+
+        obj = json.loads(raw, object_pairs_hook=unique_pairs)
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise Blocked('V3_RECORDED_STATE_INVALID') from None
+    require(type(obj) is dict and set(obj) == {
+        'schemaVersion', 'phase', 'release', 'lastCutoverAt',
+        'errorCode', 'policySha256', 'cutoverFence'
+    }, 'V3_RECORDED_STATE_INVALID')
+    phase = obj['phase']
+    error = obj['errorCode']
+    require(type(obj['schemaVersion']) is int and obj['schemaVersion'] == 1
+            and type(phase) is str and phase in V3_PHASES
+            and type(obj['lastCutoverAt']) is int and obj['lastCutoverAt'] >= 0
+            and (error is None or (type(error) is str
+                 and re.fullmatch(r'[A-Z][A-Z0-9_]{0,79}', error) is not None))
+            and ((phase == 'blocked') == (error is not None)),
+            'V3_RECORDED_STATE_INVALID')
+    release = obj['release']
+    if phase == 'idle':
+        require(release is None and obj['policySha256'] is None
+                and obj['cutoverFence'] is None, 'V3_RECORDED_STATE_INVALID')
+    else:
+        require(type(release) is dict and set(release) == {
+            'sequence', 'revision', 'manifestSha256', 'archiveSha256'
+        } and type(release['sequence']) is int and 1 <= release['sequence'] <= 99999
+                and type(release['revision']) is str and SHA.fullmatch(release['revision'])
+                and all(type(release[k]) is str and V3_HASH.fullmatch(release[k])
+                        for k in ('manifestSha256', 'archiveSha256'))
+                and type(obj['policySha256']) is str and V3_HASH.fullmatch(obj['policySha256']),
+                'V3_RECORDED_STATE_INVALID')
+    fence = obj['cutoverFence']
+    require((phase != 'cutover_started' or fence is not None)
+            and (fence is None or (phase in ('cutover_started', 'blocked') and type(fence) is dict)),
+            'V3_RECORDED_STATE_INVALID')
+    return {'phase': phase, 'release': release, 'errorCode': error}
+
+
+def read_v3_record() -> dict | None:
+    # Read the recorded state, not the controller or any signing key.
+    try:
+        for parent in V3_STATE.parents:
+            st = parent.lstat()
+            require(stat.S_ISDIR(st.st_mode) and st.st_uid == 0
+                    and not st.st_mode & 0o022, 'V3_RECORDED_STATE_UNTRUSTED')
+        fd = os.open(V3_STATE, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise Blocked('V3_RECORDED_STATE_UNTRUSTED') from None
+    try:
+        before = os.fstat(fd)
+        require(stat.S_ISREG(before.st_mode) and before.st_uid == 0
+                and before.st_nlink == 1 and not before.st_mode & 0o077
+                and 0 < before.st_size <= 65536, 'V3_RECORDED_STATE_UNTRUSTED')
+        data = bytearray()
+        while len(data) < before.st_size:
+            chunk = os.read(fd, before.st_size - len(data))
+            require(bool(chunk), 'V3_RECORDED_STATE_CHANGED')
+            data.extend(chunk)
+        after = os.fstat(fd)
+        require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns),
+                'V3_RECORDED_STATE_CHANGED')
+        return parse_v3_record(bytes(data))
+    finally:
+        os.close(fd)
+
+
+def v3_timer_status() -> str:
+    try:
+        result = subprocess.run(['/usr/bin/systemctl', 'is-active', V3_TIMER],
+                                capture_output=True, text=True, timeout=5, cwd='/',
+                                env={'PATH': '/usr/bin:/bin', 'LANG': 'C', 'LC_ALL': 'C'}, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return 'UNKNOWN'
+    if result.returncode == 0 and result.stdout.strip() == 'active':
+        return 'ACTIVE'
+    return 'INACTIVE_OR_UNKNOWN'
+
+
+def report_v3_record(head: str | None = None) -> tuple[dict | None, str]:
+    print('CODEBRIDGE_RELEASE_AUTHORITY=ARTIFACT_V3_ENROLLED_OR_UNCERTAIN')
+    timer = v3_timer_status()
+    print('CODEBRIDGE_V3_TIMER=' + timer)
+    record = read_v3_record()
+    print('CODEBRIDGE_V3_RECORDED_PHASE=' + (record['phase'] if record else 'UNKNOWN'))
+    if record and record['release'] is not None:
+        release = record['release']
+        print('CODEBRIDGE_V3_RECORDED_SEQUENCE=' + str(release['sequence']))
+        print('CODEBRIDGE_V3_RECORDED_REVISION=' + release['revision'])
+        if head is not None:
+            print('CODEBRIDGE_V3_RECORDED_MATCHES_MAIN=' +
+                  ('YES' if record['phase'] == 'live' and release['revision'] == head else 'NO'))
+    if record and record['errorCode'] is not None:
+        print('CODEBRIDGE_V3_RECORDED_ERROR=' + record['errorCode'])
+    print('CODEBRIDGE_V3_LIVE_ATTESTATION=NOT_PERFORMED')
+    return record, timer
+
+
+def run_codebridge_v3(action: str, sha: str | None) -> None:
+    # V3 is independently scheduled. V2 cannot pass a pinned revision into
+    # the V3 unit, so never trigger it or invoke the legacy signer here.
+    if action == 'inspect':
+        report_v3_record()
+        print('FAST_RELEASE=V3_INSPECT_READ_ONLY_NOT_LIVE_ATTESTED')
+        return
+    require(action == 'release', 'V3_LEGACY_ACTION_DISABLED')
+    head = sha_input(github_json('/repos/kmjtechno/kmj-codebridge/git/ref/heads/main').get('object', {}).get('sha'))
+    if sha is not None:
+        require(sha_input(sha) == head, 'MAIN_HEAD_CHANGED_OR_SHA_NOT_MAIN')
+    record, timer = report_v3_record(head)
+    if record and record['phase'] == 'live' and record['release']['revision'] == head:
+        print('FAST_RELEASE=V3_RECORDED_CURRENT_NOT_LIVE_ATTESTED')
+        return
+    require(timer == 'ACTIVE', 'V3_AUTOMATIC_CONTROLLER_NOT_ACTIVE')
+    raise Blocked('V3_AUTOMATIC_CONTROLLER_OWNS_RELEASE')
+
+
 def run_codebridge(action: str, sha: str | None) -> None:
+    if v3_authority_present():
+        run_codebridge_v3(action, sha)
+        return
     trusted_regular_file(SIGNER, SIGNER_SHA256)
     node = verified_node24()
     env = {'PATH': '/usr/bin:/bin', 'LANG': 'C', 'LC_ALL': 'C'}
@@ -375,6 +524,8 @@ def run_status(project: str) -> None:
         live = current_main_platform()
         print('MAIN_PLATFORM_LIVE=' + live)
         print('LIVE_MATCHES_MAIN_HEAD=' + ('YES' if live == 'platform-' + head[:12] else 'NO'))
+    elif v3_authority_present():
+        report_v3_record(head)
     else:
         live_cb = codebridge_live_from_updater()
         if live_cb is None:
