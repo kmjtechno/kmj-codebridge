@@ -7,6 +7,7 @@ const ID = /^[a-f0-9]{64}$/;
 const IMAGE = /^sha256:[a-f0-9]{64}$/;
 const DAEMON = /^[A-Za-z0-9._:-]{1,128}$/;
 const LIMIT = 2048;
+const MAX_INVENTORY_ENTRIES = 3072;
 
 function validIntent(intent) {
   return (
@@ -140,6 +141,80 @@ export class TerminalRecoveryJournal {
     privateDirectory(this.root);
     privateDirectory(this.dir);
     return path.join(this.dir, name + suffix);
+  }
+
+  // Internal startup/recovery inventory only. Use bounded directory
+  // iteration, not an unbounded readdir; never infer that an unobserved
+  // container is gone. This does not inspect Docker, adopt by name, remove
+  // a container, complete an intent, or authorize terminal execution.
+  // The single-agent lock required by this journal must still be held.
+  inventory({ maxEntries = MAX_INVENTORY_ENTRIES } = {}) {
+    if (
+      !Number.isSafeInteger(maxEntries) ||
+      maxEntries < 1 ||
+      maxEntries > MAX_INVENTORY_ENTRIES
+    )
+      throw new Error("TERMINAL_RECOVERY_INVALID_INVENTORY_LIMIT");
+    privateDirectory(this.root);
+    privateDirectory(this.dir);
+    const groups = new Map();
+    const directory = fs.opendirSync(this.dir);
+    let count = 0;
+    try {
+      for (let entry; (entry = directory.readSync()) !== null;) {
+        if (++count > maxEntries)
+          throw new Error("TERMINAL_RECOVERY_INVENTORY_LIMIT");
+        const suffix = /\.(intent|bound|complete)$/.exec(entry.name);
+        if (!entry.isFile() || !suffix)
+          throw new Error("TERMINAL_RECOVERY_UNTRUSTED_RECORD");
+        const name = entry.name.slice(0, -suffix[0].length);
+        if (!NAME.test(name)) throw new Error("TERMINAL_RECOVERY_INVALID_NAME");
+        if (!groups.has(name)) groups.set(name, new Set());
+        const group = groups.get(name);
+        if (group.has(suffix[1]))
+          throw new Error("TERMINAL_RECOVERY_INVENTORY_CHANGED");
+        group.add(suffix[1]);
+      }
+    } finally {
+      directory.closeSync();
+    }
+
+    const pending = [];
+    let completed = 0;
+    for (const name of [...groups.keys()].sort()) {
+      const group = groups.get(name);
+      if (
+        !group.has("intent") ||
+        (group.has("complete") && !group.has("bound"))
+      )
+        throw new Error("TERMINAL_RECOVERY_ORPHAN_RECORD");
+      const record = this.read(name);
+      const terminal = this.completion(name);
+      if (
+        (record.boundId !== null) !== group.has("bound") ||
+        terminal !== group.has("complete")
+      )
+        throw new Error("TERMINAL_RECOVERY_INVENTORY_CHANGED");
+      if (terminal) {
+        completed += 1;
+        continue;
+      }
+      pending.push({
+        intent: record.intent,
+        boundId: record.boundId,
+        state:
+          record.boundId === null ? "AMBIGUOUS_CREATE" : "BOUND_UNVERIFIED",
+      });
+    }
+    privateDirectory(this.root);
+    privateDirectory(this.dir);
+    return {
+      state: "READ_ONLY_INVENTORY",
+      complete: true,
+      intentCount: groups.size,
+      completed,
+      pending,
+    };
   }
 
   begin({ imageId, daemonId }) {

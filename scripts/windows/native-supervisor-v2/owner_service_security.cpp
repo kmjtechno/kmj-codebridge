@@ -1,4 +1,5 @@
 #include "owner_service_security.hpp"
+#include "native_service_status_readback.hpp"
 #include "owner_control.hpp"
 #include <sddl.h>
 #include <stdexcept>
@@ -208,10 +209,8 @@ ServiceReadback readback_supervisor_service(
     if (!service.get()) return access_error();
     const auto is_dormant = [&]() {
       SERVICE_STATUS_PROCESS state{};
-      DWORD used = 0;
-      return QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
-          reinterpret_cast<LPBYTE>(&state), sizeof(state), &used) &&
-          used == sizeof(state) && valid_dormant_service_status(state);
+      return read_native_service_status(service.get(), state) &&
+          valid_dormant_service_status(state);
     };
     // Never authorize a cleanup using demand-start configuration alone.
     // This is read-only, twice-sampled state: a separate protected SCM
