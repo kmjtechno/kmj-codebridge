@@ -97,3 +97,18 @@ or automatic retry of an uncertain production mutation is introduced.
 This PR adds only the request contract and tests. MCP tool registration,
 authenticated gateway binding, durable queue, adapter execution and real
 production verification are subsequent implementation gates.
+
+## Durable intent ledger (server-side source)
+
+The new Linux non-root server-side `UniversalReleaseIntentStore` records only
+request intents. It uses Node 24's built-in SQLite, a private fixed subdirectory
+under trusted application state, rollback-journal mode, FULL synchronous writes,
+transactional inserts and a bounded row count. No additional npm package,
+external database service or paid resource is required. Duplicate requests
+return the immutable original receipt; a changed binding conflicts. The current
+scope is revalidated on replay, and a corrupt stored row fails closed. The store
+does not implement job consumption, release execution, project deployment locks,
+root mutation, or signing. A separate reviewed gateway/authentication integration
+must supply both the trusted subject and fresh server-side source observation.
+Windows clients are not ledger hosts. Production installation and CI evidence
+remain separate acceptance gates.

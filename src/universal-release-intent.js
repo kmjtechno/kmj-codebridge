@@ -58,7 +58,8 @@ export function buildReleaseIntent(request, context, observation, now) {
       validKey(context.subjectId) &&
       Array.isArray(context.allowedProjectIds) &&
       context.allowedProjectIds.length <= projects.size &&
-      new Set(context.allowedProjectIds).size === context.allowedProjectIds.length &&
+      new Set(context.allowedProjectIds).size ===
+        context.allowedProjectIds.length &&
       context.allowedProjectIds.every((id) => projects.has(id)) &&
       context.allowedProjectIds.includes(spec.id),
     "RELEASE_INTENT_SCOPE_DENIED",
