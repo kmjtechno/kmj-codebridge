@@ -5837,8 +5837,12 @@ export function createDispatcher(
       }
       const profile = (p.commands ?? {})[a.command];
       const variant = profile?.variants?.[a.variant];
+      const codebridgeDevProfile = [
+        "codebridge_dev_deps",
+        "codebridge_dev_verify",
+      ].includes(a.command);
       if (
-        ["codebridge_dev_deps", "codebridge_dev_verify"].includes(a.command) &&
+        codebridgeDevProfile &&
         (config.id !== "kmj-codebridge-elite" || p.id !== "kmj-codebridge")
       )
         fail("CODEBRIDGE_DEV_PROFILE_NOT_ALLOWLISTED");
@@ -5914,6 +5918,22 @@ export function createDispatcher(
         return lane.path;
       };
       const cwd = pinned ? verify() : laneCwd(selectedLaneId);
+      // The rootless job environment does not inherit HOME. Use the fixed
+      // private agent-state cache, rather than a read-only service home or
+      // a caller-selected path. The exact lane SHA is already verified.
+      let commandArgs = variant.args;
+      if (codebridgeDevProfile) {
+        if (!laneStateDir || profile.command !== "npm")
+          fail("CODEBRIDGE_DEV_PROFILE_CONFIG_INVALID");
+        const npmCache = path.join(
+          laneStateDir,
+          "npm-cache",
+          createHash("sha256")
+            .update(p.id + ":" + selectedHead)
+            .digest("hex"),
+        );
+        commandArgs = ["--cache", npmCache, ...variant.args];
+      }
       const approvedPowerShell = isPinnedPowerShell
         ? approvedPowerShellInvocation({ cwd, profile, variant })
         : null;
@@ -5949,7 +5969,7 @@ export function createDispatcher(
         cwd,
         ...(pinned || isPinnedPowerShell ? { beforeStart } : {}),
         command: approvedPowerShell?.command ?? profile.command,
-        args: approvedPowerShell?.args ?? variant.args,
+        args: approvedPowerShell?.args ?? commandArgs,
         timeoutMs: variant.timeoutMs,
         ...(variant.artifacts ? { artifacts: variant.artifacts } : {}),
       });
