@@ -49,3 +49,46 @@ requires independent review, the offline dispatcher regression gate and a
 separately verified root-owned upgrade. The installer pin must match the exact
 reviewed dispatcher bytes. Do not enable the retired timer, remove V3 markers
 or bypass the signer.
+
+## Existing root installation: exact V3-aware upgrade candidate
+
+After exact-head CI and independent owner review, independently verify and
+upload the reviewed upgrade script and dispatcher bytes into a private,
+root-owned directory (mode 0700, no writable or linked ancestors) on
+KMJ-elite. Do not execute an unreviewed downloaded script. The successor
+dispatcher SHA-256 is:
+
+```text
+3cf3ee4cda97082d329026128e103de90dac84f3f469256703346e9ae9a137a5
+```
+
+The only allowed legacy predecessor SHA-256 is
+`042189331666e0a7823c58784cb1fb1d7b81a54624b8f4e59b8004e3fec475f5`.
+An unknown installed dispatcher, wrapper, permissions, symlink or missing
+V3 fence blocks the operation. This is not a general installer or recovery
+command. No network, signer, key, policy, state, pointer, timer or service
+mutation is performed.
+
+After uploading the reviewed files (example private paths below), run the
+read-only plan:
+
+```sh
+/usr/bin/python3 -I -B /root/kmj-reviewed/owner_upgrade_elite_fast_dispatcher_v3.py --reviewed-local-source /root/kmj-reviewed/elite_fast_release_v2.py
+```
+
+Only after independently checking that exact plan and quiescing any other
+owner dispatcher invocations, the owner can apply:
+
+```sh
+/usr/bin/python3 -I -B /root/kmj-reviewed/owner_upgrade_elite_fast_dispatcher_v3.py --reviewed-local-source /root/kmj-reviewed/elite_fast_release_v2.py --apply --confirm-owner-reviewed-v3-dispatcher-upgrade
+```
+
+The fixed existing wrapper is verified, original bytes are fsynced into a
+new private backup beneath the dispatcher directory, then the new file is
+atomically replaced and read back. A cooperative directory lock serializes
+this installer only; it does not stop unrelated root processes. An uncertain
+result requires owner reconciliation and never automatically restores the
+legacy dispatcher or enables legacy authority. A successful readback proves
+only the dispatcher installation, not a new release, signed activation or
+live fleet health. The V3 controller remains the sole CodeBridge release
+authority.
