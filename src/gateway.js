@@ -1406,7 +1406,7 @@ export async function startGateway(
               clearTimeout(timer);
               waiting.delete(a.id);
               if (!res.destroyed)
-              json(res, 200, next(a, data?.targetedAutopilotClaim));
+                json(res, 200, next(a, data?.targetedAutopilotClaim));
               resolve();
             };
             waiting.set(a.id, finish);
