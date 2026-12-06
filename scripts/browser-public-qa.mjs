@@ -313,7 +313,10 @@ export async function publicBrowserQa(
     target: targetName,
     origin: target.origin,
     checkedAt: new Date().toISOString(),
-    mode: mode === "semantic" ? "anonymous_read_only_semantic" : "anonymous_read_only",
+    mode:
+      mode === "semantic"
+        ? "anonymous_read_only_semantic"
+        : "anonymous_read_only",
     samples: [],
     verdict: "FAIL",
   };
