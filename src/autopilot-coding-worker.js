@@ -5,6 +5,7 @@ import path from "node:path";
 import { waitForTaskChange } from "./autopilot-continuation.js";
 import { localModelReceipt } from "./model-attribution.js";
 import { verifyRepairCandidate } from "./autopilot-repair-worker.js";
+import { nativeDevicePilotConfigApproved } from "./native-modelfabric-device-pilot-worker.js";
 
 const TASK = /^auto-code:([A-Za-z0-9_-]{1,40}):([a-f0-9]{40})$/;
 // Mission task keys are deliberately bounded to 64 characters. Only an
@@ -316,6 +317,12 @@ function verifyBaseHead(root, expectedHead) {
 // model call. Object identity alone does not detect in-place config mutations.
 export function codingRouteApproved(config) {
   if (config?.enabled !== true) return false;
+  if (
+    config.nativeDevicePilot !== undefined &&
+    (config.inferenceRoute !== "native-verified-free-cloud-only" ||
+      !nativeDevicePilotConfigApproved(config))
+  )
+    return false;
   if (config.inferenceRoute === "native-verified-free-cloud-only")
     return (
       config.nativeModelFabricApproved === true &&
@@ -323,10 +330,12 @@ export function codingRouteApproved(config) {
       config.cloudProxyApproved !== true &&
       config.localProcessingApproved !== true &&
       config.model === "modelfabric-auto" &&
-      typeof config.nativeTokenEnv === "string" &&
-      /^CODEBRIDGE_KMJ_MODELFABRIC_TOKEN(?:_[A-Z0-9_]{1,40})?$/.test(
-        config.nativeTokenEnv,
-      )
+      (config.nativeDevicePilot !== undefined
+        ? nativeDevicePilotConfigApproved(config)
+        : typeof config.nativeTokenEnv === "string" &&
+          /^CODEBRIDGE_KMJ_MODELFABRIC_TOKEN(?:_[A-Z0-9_]{1,40})?$/.test(
+            config.nativeTokenEnv,
+          ))
     );
   if (config.inferenceRoute === "verified-free-cloud-only")
     return (
@@ -357,6 +366,7 @@ function codingApprovalFingerprint(config, recipe, gate) {
     cloudProxyApproved: config?.cloudProxyApproved === true,
     nativeModelFabricApproved: config?.nativeModelFabricApproved === true,
     nativeTokenEnv: config?.nativeTokenEnv,
+    nativeDevicePilot: config?.nativeDevicePilot,
     cloudSourceTransferApproved: config?.cloudSourceTransferApproved === true,
     localProcessingApproved: config?.localProcessingApproved === true,
     maxTokens: config?.maxTokens,
@@ -530,12 +540,14 @@ export class LocalFirstCodingWorker {
           if (!this.canStart()) continue;
           const config = project.autopilotCodingWorker,
             recipes = config.recipes;
-          if (
-            !this.journal.hasReady(project.id, (task) =>
-              Boolean(parseCodingTask(task.key, recipes)),
-            )
-          )
-            continue;
+          const pilot = config.nativeDevicePilot;
+          const pilotFingerprint = JSON.stringify(pilot);
+          const eligible = (task) =>
+            Boolean(parseCodingTask(task.key, recipes)) &&
+            (pilot === undefined ||
+              (nativeDevicePilotConfigApproved(config) &&
+                task.key === "auto-code:" + pilot.recipe + ":" + pilot.head));
+          if (!this.journal.hasReady(project.id, eligible)) continue;
           const entitlement = this.licenseProvider();
           if (!hasCodingEntitlement(entitlement)) continue;
           this.runner.maxConcurrent = entitlement.limits.concurrent_jobs;
@@ -562,8 +574,9 @@ export class LocalFirstCodingWorker {
           const status = await model.status();
           if (
             status.activeRequest ||
-            !status.available ||
-            !status.models.includes(config.model)
+            (pilot !== undefined
+              ? status.exactPilotEligible !== true
+              : !status.available || !status.models.includes(config.model))
           )
             continue;
 
@@ -580,6 +593,7 @@ export class LocalFirstCodingWorker {
               project.autopilotCodingWorker === config &&
               // Do not claim work from a recipe catalog replaced while status() awaited.
               config.recipes === recipes &&
+              JSON.stringify(config.nativeDevicePilot) === pilotFingerprint &&
               config.enabled === true &&
               codingRouteApproved(config) &&
               hasCodingEntitlement(currentEntitlement);
@@ -609,8 +623,7 @@ export class LocalFirstCodingWorker {
 
           const task = this.journal.claim(project.id, {
             holder: "local-first-coding-worker",
-            eligible: (candidate) =>
-              Boolean(parseCodingTask(candidate.key, recipes)),
+            eligible,
           });
           if (!task) continue;
           const ownsLease = () => {
@@ -798,6 +811,12 @@ export class LocalFirstCodingWorker {
               maxTokens: config.maxTokens,
               timeoutSeconds: config.timeoutSeconds,
               ...(cloud ? { authorizeRequest } : {}),
+              ...(pilot === undefined
+                ? {}
+                : {
+                    expectedHead: parsed.expectedHead,
+                    recipeName: parsed.recipe,
+                  }),
             });
           } catch {
             releaseLaneIfPristine();
