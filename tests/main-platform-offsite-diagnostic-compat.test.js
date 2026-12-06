@@ -255,7 +255,11 @@ test("known non-255 unit never claims offsite backup verification", async (t) =>
   const bad = fixture(t, {
     payload: {
       ...payload,
-      diagnostic: { ...diagnostic, exec_main_status: "255", result: "exit-code" },
+      diagnostic: {
+        ...diagnostic,
+        exec_main_status: "255",
+        result: "exit-code",
+      },
     },
   });
   await assert.rejects(
