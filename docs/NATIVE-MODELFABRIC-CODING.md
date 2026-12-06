@@ -180,3 +180,28 @@ not committed, pushed or deployed. This source integration does not issue
 owner consent, enroll a live credential or activate a deployed worker.
 Independent exact-head tests, owner-approved protected configuration,
 signed runtime activation and real free-quota/lease/QA proof are required.
+
+## Preparing exact owner review bytes offline (candidate)
+
+The worker and the offline review helper share the same deterministic prompt
+builder. On ELITE Linux, the owner can use the candidate script in a trusted
+reviewed checkout with a private, mode-0700 directory outside all project
+roots. The mode-0600 review specification JSON contains only these fields:
+`root` (absolute repository path), `tenant`, `device`, `project`, `head`,
+`recipe` (the configured `approvedSourceHead`, `verifyGate`, `paths` and
+`contextPaths`), `objective` and `maxTokens`.
+
+```sh
+node scripts/native-device-pilot-review.mjs --spec /private/review/spec.json --output /private/review/body.json --confirm-offline-review
+```
+
+The exact pinned revision and selected committed file bytes are checked.
+Sensitive context, changed files, malformed identity and unsafe output
+custody are denied. The new body file is mode 0600 and is never overwritten.
+The console receipt contains only the revision, body and scope hashes and
+explicitly unapproved/not-executed status. Review the actual local body before
+authorizing these digests; do not paste the body or credentials into a chat
+or logs. The helper does not change configuration, claim a task, enroll a
+credential or send any request. On Windows the CLI is disabled until
+independent ACL custody is implemented. The shared preparation function
+remains testable across platforms.
