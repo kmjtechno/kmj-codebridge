@@ -112,3 +112,23 @@ root mutation, or signing. A separate reviewed gateway/authentication integratio
 must supply both the trusted subject and fresh server-side source observation.
 Windows clients are not ledger hosts. Production installation and CI evidence
 remain separate acceptance gates.
+
+## Default-off CodeBridge MCP ingress pilot
+
+The optional gateway `releaseIntentIngress` configuration enables a single
+`release_request` tool for an explicitly enrolled owner subject and tenant.
+The pilot supports only the existing CodeBridge and Main Platform adapters
+and their fixed Elite device/project bindings. It requires OAuth with dynamic
+user introspection, explicit per-device project grants, both read and write
+scope, the gateway's existing authorization checks, and an allowlisted fixed
+GitHub origin. The gateway obtains the exact current branch ref without its
+metadata cache and rechecks project authorization before persisting the
+immutable intent. No client supplies a repository, ref, command, device ID,
+owner identity, authorization receipt or state path. The ledger path and
+allowed targets are trusted operator configuration only.
+
+The tool is not registered in default installations. No configuration was
+enabled by this source change. A stored request is not a release authorization,
+a worker claim, a signature, or a deployment. This pilot deliberately has no
+executor or status claim for production; independent adapter enrollment,
+execution contracts and live readback remain separate gates.
