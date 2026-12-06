@@ -178,3 +178,80 @@ test("rejects duplicate ids, missing dependencies, cycles and unsafe scopes", ()
     /INVALID_HYPERSPEED_PLAN/,
   );
 });
+
+test("flexible tasks do not consume the only pool available to other tasks", () => {
+  const result = plan(
+    [
+      task("flexible", { priority: 100, dataClass: "public" }),
+      task("specialist", { kind: "review", dataClass: "public" }),
+    ],
+    [
+      pool("a-shared", {
+        kinds: ["code", "review"],
+        remainingRequests: 1,
+        requestsPerMinute: 1,
+      }),
+      pool("b-code", {
+        kinds: ["code"],
+        remainingRequests: 1,
+        requestsPerMinute: 1,
+      }),
+    ],
+    2,
+  );
+  assert.equal(result.waves.length, 1);
+  assert.equal(result.scheduledCount, 2);
+  assert.deepEqual(
+    result.waves[0].map(({ taskId, modelPool }) => [taskId, modelPool]),
+    [
+      ["flexible", "b-code"],
+      ["specialist", "a-shared"],
+    ],
+  );
+});
+
+test("equal priority favors the longest downstream chain", () => {
+  const result = plan(
+    [
+      task("independent", { estimateMinutes: 30, dataClass: "public" }),
+      task("root", { estimateMinutes: 5, dataClass: "public" }),
+      task("dependent", {
+        estimateMinutes: 40,
+        dependsOn: ["root"],
+        dataClass: "public",
+      }),
+    ],
+    [pool("free")],
+    1,
+  );
+  assert.deepEqual(
+    result.waves.flat().map((item) => item.taskId),
+    ["root", "dependent", "independent"],
+  );
+});
+
+test("pool reassignment cannot route private work to a public-only pool", () => {
+  const result = plan(
+    [
+      task("private", { priority: 100 }),
+      task("review", { kind: "review", dataClass: "public" }),
+    ],
+    [
+      pool("a-private", {
+        canProcessPrivateCode: true,
+        kinds: ["code", "review"],
+        remainingRequests: 1,
+        requestsPerMinute: 1,
+      }),
+      pool("b-public", {
+        kinds: ["code"],
+        remainingRequests: 1,
+        requestsPerMinute: 1,
+      }),
+    ],
+    2,
+  );
+  assert.equal(result.scheduledCount, 1);
+  assert.equal(result.waves[0][0].modelPool, "a-private");
+  assert.equal(result.blocked.review, "NO_ELIGIBLE_FREE_MODEL");
+});
