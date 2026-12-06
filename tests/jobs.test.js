@@ -459,3 +459,39 @@ test("Windows CPU pressure limits parallel admission without changing license", 
   assert.equal(runner.capacity(root).effectiveMaxConcurrent, 4);
   assert.equal(runner.capacity(root).configuredMaxConcurrent, 4);
 });
+
+test("adaptive capacity never exceeds licensed CPU or memory ceilings", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-jobs-ceilings-"));
+  let cpuCount = 2;
+  let freeMemoryBytes = 12 * 1024 ** 3;
+  const runner = new JobRunner(root, {
+    maxConcurrent: 16,
+    resourceProbe: () => ({
+      cpuCount,
+      loadOne: 0,
+      totalMemoryBytes: 16 * 1024 ** 3,
+      freeMemoryBytes,
+      freeDiskBytes: 50 * 1024 ** 3,
+    }),
+  });
+  t.after(async () => {
+    await runner.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  assert.equal(runner.capacity(root).configuredMaxConcurrent, 16);
+  assert.equal(runner.capacity(root).effectiveMaxConcurrent, 2);
+  cpuCount = 16;
+  freeMemoryBytes = 3 * 1024 ** 3;
+  assert.equal(runner.capacity(root).effectiveMaxConcurrent, 2);
+  for (const cpu of [1, 2, 4, 16, 32]) {
+    for (const freeGiB of [0, 0.25, 2, 4, 12, 16]) {
+      cpuCount = cpu;
+      freeMemoryBytes = freeGiB * 1024 ** 3;
+      const cap = runner.capacity(root);
+      assert.ok(cap.effectiveMaxConcurrent <= cpu);
+      assert.ok(cap.effectiveMaxConcurrent <= 16);
+      assert.ok(cap.effectiveMaxConcurrent >= 0);
+      if (cap.blocked) assert.equal(cap.effectiveMaxConcurrent, 0);
+    }
+  }
+});
