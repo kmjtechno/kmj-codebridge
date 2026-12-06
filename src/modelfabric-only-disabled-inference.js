@@ -12,6 +12,8 @@ export function createDisabledLocalModel() {
         available: false,
         models: [],
         activeRequest: false,
+        cloudFallback: false,
+        readyForOnDemandUse: false,
         paidInference: null,
         reason: "MODELFABRIC_ONLY_INFERENCE_REQUIRED",
       };
