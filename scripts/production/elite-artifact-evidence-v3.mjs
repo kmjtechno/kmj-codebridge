@@ -50,9 +50,7 @@ export async function acquireEliteArtifactEvidence({
       signal: AbortSignal.timeout(10000),
     });
     const hasNext = /rel="next"/.test(response.headers.get("link") ?? "");
-    requireEvidence(
-      response.ok && response.body && (comparePage || !hasNext),
-    );
+    requireEvidence(response.ok && response.body && (comparePage || !hasNext));
     const data = await readJsonLimited(response.body, MAX_BYTES);
     const current = now();
     requireEvidence(
@@ -101,7 +99,11 @@ export async function acquireEliteArtifactEvidence({
     // Preserve the existing age/response bounds and require every commit,
     // stable metadata on every page, and exact independent local set equality.
     const comparePath =
-      "compare/" + previousRevision + "..." + expectedSha + "?per_page=100&page=";
+      "compare/" +
+      previousRevision +
+      "..." +
+      expectedSha +
+      "?per_page=100&page=";
     const first = await get(comparePath + "1", true);
     const total = first.data?.ahead_by;
     requireEvidence(
@@ -124,12 +126,17 @@ export async function acquireEliteArtifactEvidence({
           ancestry.total_commits === total &&
           Array.isArray(ancestry.commits) &&
           ancestry.commits.length ===
-            Math.min(COMPARE_PAGE_SIZE, total - (page - 1) * COMPARE_PAGE_SIZE) &&
-          hasNext === (page < pageCount),
+            Math.min(
+              COMPARE_PAGE_SIZE,
+              total - (page - 1) * COMPARE_PAGE_SIZE,
+            ) &&
+          hasNext === page < pageCount,
       );
       for (const commit of ancestry.commits) {
         const sha = commit?.sha;
-        requireEvidence(validSha(sha) && sha !== previousRevision && !seen.has(sha));
+        requireEvidence(
+          validSha(sha) && sha !== previousRevision && !seen.has(sha),
+        );
         seen.add(sha);
         expectedCommitShas.push(sha);
       }
@@ -140,8 +147,11 @@ export async function acquireEliteArtifactEvidence({
     // An upstream Git compare is insufficient on its own: the dedicated
     // nonroot signer must independently attest its private bare Git objects.
     requireEvidence(
-      (await localAncestry({ expectedSha, previousRevision, expectedCommitShas })) ===
-        true,
+      (await localAncestry({
+        expectedSha,
+        previousRevision,
+        expectedCommitShas,
+      })) === true,
     );
     const after = await get("git/ref/heads/main");
     requireEvidence(

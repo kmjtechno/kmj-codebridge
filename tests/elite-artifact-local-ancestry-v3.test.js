@@ -141,7 +141,9 @@ test("V3 requires exact local commit identities, not just a matching count", () 
     [],
     [sha, sha],
     [sha, previous],
-    Array.from({ length: 513 }, (_, i) => (i + 1).toString(16).padStart(40, "0")),
+    Array.from({ length: 513 }, (_, i) =>
+      (i + 1).toString(16).padStart(40, "0"),
+    ),
   ]) {
     const bad = fixture({ expectedCommitShas });
     assert.throws(bad.inspect, /V3_LOCAL_GIT_ANCESTRY_UNVERIFIED/);

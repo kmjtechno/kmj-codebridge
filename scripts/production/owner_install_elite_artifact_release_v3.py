@@ -32,8 +32,8 @@ LEGACY_SERVICE = "kmj-codebridge-auto-release.service"
 CONFIRM = "OWNER_ENROLLS_AUTOMATIC_SIGNED_ARTIFACT_RELEASES"
 # Hashes are updated together with the code; runtime never accepts caller pins.
 FILES = {
-    "scripts/production/elite-artifact-evidence-v3.mjs": "16a1267723483fcd5c8cd91295e42512d83cb613bb245f8954b057af378643df",
-    "scripts/production/elite-artifact-local-ancestry-v3.mjs": "9e54f609988a6f9a28de76be2b3064798226c85a38aa9ad032a467da141f6c8c",
+    "scripts/production/elite-artifact-evidence-v3.mjs": "7536a2b66c0986d42faf5bc7bb82f12eed5fb0b6c542754be601ea6b6f44c96b",
+    "scripts/production/elite-artifact-local-ancestry-v3.mjs": "27842d7918853569c10068b20bc94bb1eeb0c32bc7d6447789fa26cc730a729e",
     "scripts/production/elite-artifact-publication-v3.mjs": "aded0134fef489e4ec3fd6f361292737c31ed29bfe3b6a80f32531d72c4049ba",
     "scripts/production/elite-artifact-spool-v3.mjs": "e312f84b842410808d36e351a07bb5e4fedb6e9b1e3fc6cec6b826accc8c8e29",
     "scripts/production/elite-auto-sign-artifact-v3.mjs": "f2ddf9c7aaa2f87e2a75a86d4c4f146b0cc006caaf26867909f1b55b7c14459f",

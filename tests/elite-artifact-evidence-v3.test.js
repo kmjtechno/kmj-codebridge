@@ -64,7 +64,11 @@ function fixture() {
     previousRevision: PREVIOUS,
     token: "fixture-token-not-real",
     now: () => NOW,
-    localAncestry: async ({ expectedSha, previousRevision, expectedCommitShas }) => {
+    localAncestry: async ({
+      expectedSha,
+      previousRevision,
+      expectedCommitShas,
+    }) => {
       assert.equal(expectedSha, SOURCE);
       assert.equal(previousRevision, PREVIOUS);
       assert.equal(expectedCommitShas.at(-1), SOURCE);

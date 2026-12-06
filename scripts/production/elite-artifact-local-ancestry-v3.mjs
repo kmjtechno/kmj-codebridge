@@ -42,7 +42,8 @@ export function attestEliteLocalGitAncestry({
     expectedCommitShas.length === 0 ||
     expectedCommitShas.length > V3_MAX_ANCESTRY_COMMITS ||
     expectedCommitShas.some(
-      (sha) => typeof sha !== "string" || !SHA.test(sha) || sha === previousRevision,
+      (sha) =>
+        typeof sha !== "string" || !SHA.test(sha) || sha === previousRevision,
     ) ||
     new Set(expectedCommitShas).size !== expectedCommitShas.length ||
     !expectedCommitShas.includes(expectedSha)
@@ -109,7 +110,11 @@ export function attestEliteLocalGitAncestry({
     // admitting an incomplete or silently truncated local history.
     const maximum = V3_MAX_ANCESTRY_COMMITS + 1;
     const commits = git(
-      ["rev-list", "--max-count=" + maximum, previousRevision + ".." + expectedSha],
+      [
+        "rev-list",
+        "--max-count=" + maximum,
+        previousRevision + ".." + expectedSha,
+      ],
       maximum * 41,
     ).split("\n");
     const actual = new Set(commits);
