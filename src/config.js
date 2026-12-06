@@ -291,6 +291,8 @@ export const agentSchema = z.object({
   laneBaseDir: z.string().min(3).max(120).optional(),
   // Owner-enrolled ELITE dev agent only. Does not increase execution slots.
   eliteDevExtraWorktrees: z.boolean().optional(),
+  // Explicit device-owner opt-in. Admission only; not a hard OS resource cap.
+  localResourceMode: z.enum(["eco", "balanced", "dedicated"]).optional(),
   // Explicit owner/operator approval. Disabled by default and SHA-pinned.
   browserAgentic: z
     .object({
