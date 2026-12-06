@@ -65,44 +65,46 @@ function fixture(t, overrides = {}) {
     if (String(url).includes("/actions/runs?"))
       return Response.json({
         total_count: overrides.runCount ?? 1,
-        workflow_runs: overrides.runPages?.[page - 1] ?? overrides.runs ?? [
-          {
-            id: 101,
-            head_sha: overrides.runSha ?? HEAD,
-            head_branch: "main",
-            name: "CodeBridge CI",
-            event: overrides.event ?? "push",
-            status: overrides.runStatus ?? "completed",
-            conclusion: overrides.runConclusion ?? "failure",
-          },
-        ],
+        workflow_runs: overrides.runPages?.[page - 1] ??
+          overrides.runs ?? [
+            {
+              id: 101,
+              head_sha: overrides.runSha ?? HEAD,
+              head_branch: "main",
+              name: "CodeBridge CI",
+              event: overrides.event ?? "push",
+              status: overrides.runStatus ?? "completed",
+              conclusion: overrides.runConclusion ?? "failure",
+            },
+          ],
       });
     if (String(url).includes("/actions/runs/101/jobs?"))
       return Response.json({
         total_count: overrides.jobCount ?? 1,
-        jobs: overrides.jobPages?.[page - 1] ?? overrides.jobs ?? [
-          {
-            id: 202,
-            head_sha: overrides.jobSha ?? HEAD,
-            name: "verify (ubuntu-24.04)",
-            status: "completed",
-            conclusion: overrides.jobConclusion ?? "failure",
-            ...(overrides.omitSteps
-              ? {}
-              : {
-                  steps:
-                    overrides.steps === undefined
-                      ? [
-                          {
-                            name: "Custom verification gate",
-                            status: "completed",
-                            conclusion: "failure",
-                          },
-                        ]
-                      : overrides.steps,
-                }),
-          },
-        ],
+        jobs: overrides.jobPages?.[page - 1] ??
+          overrides.jobs ?? [
+            {
+              id: 202,
+              head_sha: overrides.jobSha ?? HEAD,
+              name: "verify (ubuntu-24.04)",
+              status: "completed",
+              conclusion: overrides.jobConclusion ?? "failure",
+              ...(overrides.omitSteps
+                ? {}
+                : {
+                    steps:
+                      overrides.steps === undefined
+                        ? [
+                            {
+                              name: "Custom verification gate",
+                              status: "completed",
+                              conclusion: "failure",
+                            },
+                          ]
+                        : overrides.steps,
+                  }),
+            },
+          ],
       });
     throw Error("UNEXPECTED_API_REQUEST");
   };
