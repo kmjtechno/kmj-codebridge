@@ -19,6 +19,11 @@ export const ELITE_CLOUDOS_SUPERVISOR_SOCKET =
 // listen on this exact dedicated socket.
 export const ELITE_DEV_SUPERVISOR_SOCKET =
   "/run/kmj-codebridge-dev/supervisor.sock";
+// The separately enrolled Mail Engine agent must never reuse the Main
+// Platform, CloudOS or development root socket. Source allowlisting alone
+// never installs or authorizes the separately reviewed root Supervisor.
+export const ELITE_MAIL_SUPERVISOR_SOCKET =
+  "/run/kmj-codebridge-mail/supervisor.sock";
 export function isAuthorizedSupervisorSocket(
   socketPath,
   platform = process.platform,
@@ -28,7 +33,8 @@ export function isAuthorizedSupervisorSocket(
     path.posix.isAbsolute(String(socketPath)) &&
     (socketPath === SUPERVISOR_SOCKET ||
       socketPath === ELITE_CLOUDOS_SUPERVISOR_SOCKET ||
-      socketPath === ELITE_DEV_SUPERVISOR_SOCKET)
+      socketPath === ELITE_DEV_SUPERVISOR_SOCKET ||
+      socketPath === ELITE_MAIL_SUPERVISOR_SOCKET)
   );
 }
 const MAX_RESPONSE_BYTES = 65536;
