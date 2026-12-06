@@ -59,6 +59,27 @@ Qualify the installed PostgreSQL version first; benchmark and test newer
 stable major versions in a disposable cluster before choosing an upgrade.
 No main platform upgrade or shared production migration is implied.
 
+## Local SQLite journal shadow migration
+
+The offline `local-journal-shadow.js` module imports validated,
+bounded job JSON bytes into a fresh private SQLite database in a
+single transaction. It records the exact original bytes, SHA-256
+digests, scope and request-key uniqueness, then verifies the manifest
+and SQLite integrity before committing. The tests reopen the database
+and reject altered records, duplicate keys and repeated imports.
+
+The caller must provide a drained, validated journal snapshot and a
+protected database connection. This is a shadow copy, not live job
+storage: original JSON and archive records remain authoritative.
+Windows ACL qualification, complete journal/archive inventory,
+restart reconciliation and independent restore remain required.
+
+PostgreSQL claim now serializes each exact scope's capacity admission
+against a trusted configured maximum, default one. Quarantined jobs
+continue occupying a slot until independently reconciled. This does
+not replace signed account-wide entitlements or atomic cross-project
+capacity enforcement.
+
 ## Remaining release gates
 
 1. Prove concurrent claim/admission, heartbeat, late-result reconciliation,
