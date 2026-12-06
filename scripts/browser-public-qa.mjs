@@ -10,6 +10,11 @@ import {
   chromeCandidates,
   selectInstalledBinary,
 } from "../src/browser-runtime.js";
+import {
+  SEMANTIC_LAYOUT_EXPRESSION,
+  compactLayoutEvidence,
+  compactAccessibilityEvidence,
+} from "../src/browser-semantic-qa.js";
 export { chromeCandidates } from "../src/browser-runtime.js";
 
 export const TARGETS = Object.freeze({
@@ -190,7 +195,13 @@ export function createChromePrivateEnvironment(
     TMPDIR: temporary,
   };
 }
-export async function publicBrowserQa(targetName, outputDir) {
+export async function publicBrowserQa(
+  targetName,
+  outputDir,
+  { mode = "visual" } = {},
+) {
+  if (!["visual", "semantic"].includes(mode))
+    throw Error("BROWSER_ARGUMENTS_INVALID");
   const target = allowedTarget(targetName);
   if (!path.isAbsolute(outputDir) || outputDir.includes("\0"))
     throw Error("BROWSER_OUTPUT_INVALID");
@@ -298,11 +309,14 @@ export async function publicBrowserQa(targetName, outputDir) {
     });
   };
   const report = {
-    schema: "kmj-browser-v1",
+    schema: mode === "semantic" ? "kmj-browser-semantic-v1" : "kmj-browser-v1",
     target: targetName,
     origin: target.origin,
     checkedAt: new Date().toISOString(),
-    mode: "anonymous_read_only",
+    mode:
+      mode === "semantic"
+        ? "anonymous_read_only_semantic"
+        : "anonymous_read_only",
     samples: [],
     verdict: "FAIL",
   };
@@ -351,6 +365,11 @@ export async function publicBrowserQa(targetName, outputDir) {
         const started = Date.now();
         while (!state.loaded && Date.now() - started < 14000) await wait(100);
         if (!state.loaded) throw Error("BROWSER_PAGE_TIMEOUT");
+        if (mode === "semantic") {
+          const tree = await send("Page.getFrameTree", {}, sessionId);
+          if (tree.frameTree?.frame?.url !== expectedUrl)
+            throw Error("BROWSER_UNEXPECTED_NAVIGATION");
+        }
         // Native lazy loading defers offscreen images beyond Page.loadEventFired.
         // Request them in this ephemeral browser and wait briefly for load/error
         // so a healthy lazy image does not produce a false failure.
@@ -392,6 +411,53 @@ export async function publicBrowserQa(targetName, outputDir) {
           exceptions: state.exceptions,
         };
         const failures = assess(sample);
+        if (mode === "semantic") {
+          // No snapshot or measurement from an unexpected navigation.
+          if (sample.actualUrl !== expectedUrl)
+            throw Error("BROWSER_UNEXPECTED_NAVIGATION");
+          const tree = await send("Page.getFrameTree", {}, sessionId);
+          const frame = tree.frameTree?.frame;
+          if (frame?.url !== expectedUrl)
+            throw Error("BROWSER_UNEXPECTED_NAVIGATION");
+          const world = await send(
+            "Page.createIsolatedWorld",
+            { frameId: frame.id, worldName: "kmj-semantic-qa" },
+            sessionId,
+          );
+          const layout = await send(
+            "Runtime.evaluate",
+            {
+              expression: SEMANTIC_LAYOUT_EXPRESSION,
+              contextId: world.executionContextId,
+              returnByValue: true,
+            },
+            sessionId,
+          );
+          if (layout.exceptionDetails)
+            throw Error("BROWSER_MEASUREMENT_FAILED");
+          const ax = await send(
+            "Accessibility.getFullAXTree",
+            { depth: 8 },
+            sessionId,
+          );
+          const latest = await send("Page.getFrameTree", {}, sessionId);
+          if (latest.frameTree?.frame?.url !== expectedUrl)
+            throw Error("BROWSER_UNEXPECTED_NAVIGATION");
+          report.samples.push({
+            viewport: vp.name,
+            path: pagePath,
+            httpStatus: state.httpStatus,
+            overflowPx: sample.overflowPx,
+            brokenImages: sample.brokenImages,
+            exceptions: sample.exceptions,
+            failures,
+            layout: compactLayoutEvidence(layout.result?.value),
+            accessibility: compactAccessibilityEvidence(ax.nodes),
+          });
+          sessions.delete(sessionId);
+          await send("Target.closeTarget", { targetId });
+          continue;
+        }
         const snap = await send(
           "Page.captureScreenshot",
           {
@@ -430,9 +496,11 @@ export async function publicBrowserQa(targetName, outputDir) {
         sessions.delete(sessionId);
         await send("Target.closeTarget", { targetId });
       }
-    report.verdict = report.samples.every((v) => v.failures.length === 0)
-      ? "PASS"
-      : "FAIL";
+    report.verdict =
+      report.samples.length === VIEWPORTS.length * target.paths.length &&
+      report.samples.every((v) => v.failures.length === 0)
+        ? "PASS"
+        : "FAIL";
   } catch (error) {
     report.reason = /^BROWSER_[A-Z_]+$/.test(error?.message ?? "")
       ? error.message
@@ -464,19 +532,34 @@ if (
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 ) {
   try {
-    if (process.argv.length !== 4) throw Error("BROWSER_ARGUMENTS_INVALID");
-    const report = await publicBrowserQa(process.argv[2], process.argv[3]);
+    if (
+      process.argv.length !== 4 &&
+      !(process.argv.length === 5 && process.argv[4] === "semantic")
+    )
+      throw Error("BROWSER_ARGUMENTS_INVALID");
+    const mode = process.argv[4] === "semantic" ? "semantic" : "visual";
+    const report = await publicBrowserQa(process.argv[2], process.argv[3], {
+      mode,
+    });
     console.log(
       JSON.stringify({
         target: report.target,
         verdict: report.verdict,
         samples: report.samples.length,
         reason: report.reason ?? null,
-        screenshots: report.samples.map((p) => ({
-          path: p.path,
-          viewport: p.viewport,
-          sha256: p.sha256,
-        })),
+        ...(mode === "semantic"
+          ? {
+              screenshotCount: 0,
+              visualFidelityVerified: false,
+              evidence: "browser_qa_receipt",
+            }
+          : {
+              screenshots: report.samples.map((p) => ({
+                path: p.path,
+                viewport: p.viewport,
+                sha256: p.sha256,
+              })),
+            }),
       }),
     );
     if (report.verdict !== "PASS") process.exitCode = 2;

@@ -87,6 +87,21 @@ const CRITICAL_CLOSED_TOOLS = new Set([
   "release_request",
   "release_status",
 ]);
+// Each HTTP request creates a stateless MCP server. A known single call
+// needs only its own registration, not every unrelated tool handler. Keep
+// discovery, unknown requests and protocol errors on the legacy full path.
+export function gatewayRequestTools(data, byName, all) {
+  if (
+    data?.jsonrpc === "2.0" &&
+    data.method === "tools/call" &&
+    Object.hasOwn(data, "id") &&
+    typeof data.params?.name === "string" &&
+    byName.has(data.params.name)
+  )
+    return [byName.get(data.params.name)];
+  return all;
+}
+
 function toolInputContract(name, definition) {
   return CRITICAL_CLOSED_TOOLS.has(name)
     ? z.strictObject(definition.input)
@@ -408,6 +423,9 @@ export async function startGateway(
   const cachedListToolsResponse = {
     tools: precomputedTools.map((item) => item.listEntry),
   };
+  const precomputedByName = new Map(
+    precomputedTools.map((item) => [item.name, item]),
+  );
   const probeGitHub = createGitHubReadiness(
     githubDispatch
       ? () =>
@@ -1589,7 +1607,12 @@ export async function startGateway(
         // Rendering/permission-dialog appearance is controlled by the host.
         icons: clientIcons,
       });
-      for (const { name, definition: d, registerConfig } of precomputedTools)
+      const requestTools = gatewayRequestTools(
+        data,
+        precomputedByName,
+        precomputedTools,
+      );
+      for (const { name, definition: d, registerConfig } of requestTools)
         mcp.registerTool(name, registerConfig, async (args, extra) => {
           let finishReleaseActivity;
           try {

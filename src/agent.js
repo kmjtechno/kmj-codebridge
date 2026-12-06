@@ -18,8 +18,10 @@ import { startAutopilotGateWorker } from "./autopilot-gate-worker.js";
 import { startWorkspaceJobWorker } from "./workspace-job-worker.js";
 import { startIsolatedRepairWorker } from "./autopilot-repair-worker.js";
 import { startGitHubCiWatchWorker } from "./autopilot-ci-watch-worker.js";
-import { WorktreeLanes } from "./worktree-lanes.js";
-import { startLocalAutopilotDraftWorker } from "./autopilot-local-worker.js";
+import {
+  configuredWorktreeLaneLimit,
+  WorktreeLanes,
+} from "./worktree-lanes.js";
 import {
   startLocalFirstCodingWorker,
   codingRouteApproved,
@@ -217,6 +219,7 @@ export async function startAgent(
   } = {},
 ) {
   const c = enrolledAgentSchema.parse(rawConfig);
+  const worktreeLimit = configuredWorktreeLaneLimit(c);
   const dedicatedSocket = resolveEliteDevSupervisorSocket(c);
   if (dedicatedSocket !== undefined) c.supervisorSocket = dedicatedSocket;
   const mailSocket = resolveEliteMailSupervisorSocket(c);
@@ -304,6 +307,7 @@ export async function startAgent(
   try {
     runner = new JobRunner(path.join(state, "jobs"), {
       archiveMaxEntries: c.jobArchiveMaxEntries,
+      localResourceMode: c.localResourceMode,
     });
     autopilot = new AutopilotJournal(path.join(state, "autopilot"));
     audit = new AuditLedger(path.join(state, "audit"));
@@ -387,7 +391,7 @@ export async function startAgent(
     licenseProvider,
     // Reuse audited WorktreeLanes boundaries. This never executes another
     // agent's dirty checkout; enabling still requires admin-approved gates.
-    lanes: new WorktreeLanes(state, laneBase),
+    lanes: new WorktreeLanes(state, laneBase, worktreeLimit),
   });
   const repairWorker = startIsolatedRepairWorker({
     activity,
@@ -396,7 +400,7 @@ export async function startAgent(
     journal: autopilot,
     runner,
     licenseProvider,
-    lanes: new WorktreeLanes(state, laneBase),
+    lanes: new WorktreeLanes(state, laneBase, worktreeLimit),
   });
   const ciWatchWorker = startGitHubCiWatchWorker({
     activity,
@@ -404,17 +408,6 @@ export async function startAgent(
     projects: c.projects,
     journal: autopilot,
     licenseProvider,
-  });
-  const localDraftWorker = startLocalAutopilotDraftWorker({
-    activity,
-    canStart: () => activity.canStart(),
-    // Owner requires ModelFabric exclusively; legacy local draft execution is
-    // deliberately not enrolled in this signed agent runtime.
-    projects: [],
-    journal: autopilot,
-    licenseProvider,
-    localModel,
-    runner,
   });
   const nativeCodingModels = new WeakMap();
   const codingWorker = startLocalFirstCodingWorker({
@@ -462,7 +455,7 @@ export async function startAgent(
       });
       return model;
     },
-    lanes: new WorktreeLanes(state, laneBase),
+    lanes: new WorktreeLanes(state, laneBase, worktreeLimit),
   });
   // Opt-in Main Platform workspace tool queue. Uses ONLY the device's existing signed-license
   // renewal credential and that endpoint's own origin; no new listener, URL or installer.
@@ -481,7 +474,6 @@ export async function startAgent(
     workspaceJobWorker,
     repairWorker,
     ciWatchWorker,
-    localDraftWorker,
     codingWorker,
   ];
   const continuationBridge = startOptionalAutopilotContinuationBridge({
@@ -496,7 +488,9 @@ export async function startAgent(
     gate: gateWorker.enabledProjects,
     repair: repairWorker.enabledProjects,
     githubCiWatch: ciWatchWorker.enabledProjects,
-    localDraft: localDraftWorker.enabledProjects,
+    // Retired worker: keep the disabled compatibility status, not an object
+    // or lifecycle hook that can never execute in ModelFabric-only agents.
+    localDraft: [],
     coding: codingWorker.enabledProjects,
     nativeCodingReadiness: (projectId) => {
       const project = c.projects.find((item) => item.id === projectId);

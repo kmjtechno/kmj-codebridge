@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { JobRunner } from "../src/jobs.js";
 
 function fixture(t) {
@@ -149,4 +150,46 @@ test("failed durable admission does not leave a runnable or replayable job", asy
   assert.equal(admitted.state, "failed");
   assert.equal(admitted.output, "JOB_PRECONDITION_FAILED");
   assert.equal(starts, 1);
+});
+
+test("durable request index replays terminal jobs without scanning history", async (t) => {
+  const { root, runner } = fixture(t);
+  const requests = [];
+  for (let n = 0; n < 100; n++) {
+    const input = {
+      project: n % 2 === 0 ? "p1" : "p2",
+      gate: "build",
+      key: "fixture-" + Math.floor(n / 2),
+      cwd: root,
+      command: process.execPath,
+      args: ["-e", ""],
+      timeoutMs: 30000,
+    };
+    const { project, gate, key, cwd, command, args, timeoutMs } = input;
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify({ project, gate, cwd, command, args, timeoutMs }))
+      .digest("hex");
+    const id = "indexed-" + n;
+    runner.persist({ ...record(id), project, gate, key, fingerprint });
+    requests.push({ input, id });
+  }
+  const reopened = new JobRunner(root);
+  try {
+    // The operation count is deterministic, unlike timing on hosted CI.
+    // Any return to full Map.values() enumeration must fail this fixture.
+    const scan = t.mock.method(reopened.jobs, "values", () => {
+      throw Error("UNEXPECTED_HISTORY_SCAN");
+    });
+    for (const { input, id } of requests)
+      assert.equal(reopened.run(input).id, id);
+    assert.throws(
+      () => reopened.run({ ...requests[0].input, args: ["-e", "changed"] }),
+      /IDEMPOTENCY_CONFLICT/,
+    );
+    scan.mock.restore();
+    assert.equal(reopened.list("p1").total, 50);
+    assert.equal(reopened.list("p2").total, 50);
+  } finally {
+    await reopened.close();
+  }
 });

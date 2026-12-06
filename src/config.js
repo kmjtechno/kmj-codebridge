@@ -289,6 +289,10 @@ export const agentSchema = z.object({
   // Optional short absolute directory for isolated worktree lanes (Windows
   // MAX_PATH). Owner-set only; defaults to stateDir/isolated-worktrees.
   laneBaseDir: z.string().min(3).max(120).optional(),
+  // Owner-enrolled ELITE dev agent only. Does not increase execution slots.
+  eliteDevExtraWorktrees: z.boolean().optional(),
+  // Explicit device-owner opt-in. Admission only; not a hard OS resource cap.
+  localResourceMode: z.enum(["eco", "balanced", "dedicated"]).optional(),
   // Explicit owner/operator approval. Disabled by default and SHA-pinned.
   browserAgentic: z
     .object({
@@ -819,6 +823,18 @@ export const agentSchema = z.object({
 // Runtime-only refinement keeps agentSchema.shape available to existing
 // Windows Supervisor field validators and other schema consumers.
 export const enrolledAgentSchema = agentSchema.superRefine((agent, ctx) => {
+  if (
+    agent.eliteDevExtraWorktrees === true &&
+    (agent.id !== "kmj-codebridge-elite" ||
+      agent.projects.length !== 1 ||
+      agent.projects[0].id !== "kmj-codebridge" ||
+      agent.projects[0].writable !== true)
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["eliteDevExtraWorktrees"],
+      message: "Extra worktrees require the dedicated ELITE development agent",
+    });
   if (Boolean(agent.token) === Boolean(agent.gatewayTokenFile))
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

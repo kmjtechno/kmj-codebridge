@@ -6,6 +6,7 @@ import os from "node:os";
 import { fail } from "./errors.js";
 import { hash } from "./policy.js";
 import { DurableJobArchive } from "./job-archive.js";
+import { localResourceAdmission } from "./local-resource-admission.js";
 import { resolveWindowsNpm } from "./windows-command.js";
 import { performance } from "node:perf_hooks";
 import {
@@ -173,6 +174,41 @@ function durationMs(job) {
 }
 
 export class JobRunner {
+  // Derived from durable records; never a replacement for archive validation.
+  // Separate project/key maps avoid ambiguous concatenated request identities.
+  #requestJobs = new Map();
+
+  #lookupRequest(project, key) {
+    const job = this.#requestJobs.get(project)?.get(key);
+    if (
+      job &&
+      (this.jobs.get(job.id) !== job ||
+        job.project !== project ||
+        job.key !== key)
+    )
+      fail("CORRUPT_JOURNAL");
+    return job;
+  }
+
+  #rememberJob(job) {
+    this.jobs.set(job.id, job);
+    if (typeof job.key !== "string") return;
+    let requests = this.#requestJobs.get(job.project);
+    if (!requests) {
+      requests = new Map();
+      this.#requestJobs.set(job.project, requests);
+    }
+    requests.set(job.key, job);
+  }
+
+  #forgetJob(job) {
+    this.jobs.delete(job.id);
+    const requests = this.#requestJobs.get(job.project);
+    if (requests?.get(job.key) !== job) return;
+    requests.delete(job.key);
+    if (requests.size === 0) this.#requestJobs.delete(job.project);
+  }
+
   constructor(
     dir,
     {
@@ -181,6 +217,7 @@ export class JobRunner {
       recheckIntervalMs = 1000,
       journalLimit = JOURNAL_LIMIT,
       archiveMaxEntries = 100000,
+      localResourceMode,
     } = {},
   ) {
     if (
@@ -198,6 +235,12 @@ export class JobRunner {
     this.journalLimit = journalLimit;
     this.dir = dir;
     this.maxConcurrent = maxConcurrent;
+    if (
+      localResourceMode !== undefined &&
+      !["eco", "balanced", "dedicated"].includes(localResourceMode)
+    )
+      fail("LOCAL_RESOURCE_MODE_INVALID");
+    this.localResourceMode = localResourceMode;
     this.resourceProbe = resourceProbe;
     this.recheckIntervalMs = recheckIntervalMs;
     this.recheckTimer = null;
@@ -262,9 +305,7 @@ export class JobRunner {
         (j.fingerprint !== undefined &&
           (typeof j.fingerprint !== "string" || j.fingerprint.length < 1)) ||
         (typeof j.key === "string" &&
-          ([...this.jobs.values()].some(
-            (known) => known.project === j.project && known.key === j.key,
-          ) ||
+          (this.#lookupRequest(j.project, j.key) ||
             (this.archive.lookup(j.project, j.key)?.id ?? j.id) !== j.id))
       )
         fail("CORRUPT_JOURNAL");
@@ -273,7 +314,7 @@ export class JobRunner {
         j.endedAt = new Date().toISOString();
         this.persist(j);
       }
-      this.jobs.set(j.id, j);
+      this.#rememberJob(j);
     }
   }
   persist(j) {
@@ -404,7 +445,7 @@ export class JobRunner {
           fs.closeSync(dirfd);
         }
       }
-      this.jobs.delete(job.id);
+      this.#forgetJob(job);
     }
   }
 
@@ -457,16 +498,31 @@ export class JobRunner {
       : Math.max(1, Math.floor(boundedNonNegative(this.maxConcurrent, 1)));
     // A finite licensed limit is also a ceiling, not a promise that the
     // current machine can sustain that many simultaneous jobs.
-    const effectiveMaxConcurrent = blockReason
+    const baseCapacity = blockReason
       ? 0
       : constrained
         ? 1
         : Math.min(configuredMaxConcurrent, cpuCount, memorySlots);
+    const admission = this.localResourceMode
+      ? localResourceAdmission(this.localResourceMode, {
+          cpuCount,
+          loadPerCpu,
+          totalMemoryBytes,
+          freeMemoryBytes,
+          freeDiskBytes,
+          activeJobs: this.active.size,
+          licensedCapacity: baseCapacity,
+          windowsCpu: raw?.windowsCpu,
+        })
+      : null;
+    const effectiveMaxConcurrent = admission?.effectiveSlots ?? baseCapacity;
 
     return {
       blocked: blockReason !== null,
       blockReason,
-      constrained,
+      constrained:
+        constrained || (admission !== null && effectiveMaxConcurrent === 0),
+      ...(admission ? { localResourceAdmission: admission } : {}),
       configuredMaxConcurrent,
       ...(resourceOnly ? { commercialConcurrencyUnlimited: true } : {}),
       effectiveMaxConcurrent,
@@ -544,9 +600,7 @@ export class JobRunner {
             },
       ),
     );
-    const existing = [...this.jobs.values()].find(
-      (j) => j.project === project && j.key === key,
-    );
+    const existing = this.#lookupRequest(project, key);
     if (existing) {
       if (existing.fingerprint !== fingerprint) fail("IDEMPOTENCY_CONFLICT");
       return this.public(existing);
@@ -577,7 +631,7 @@ export class JobRunner {
     };
     // A rejected journal write must not leave a runnable in-memory job.
     this.persist(j);
-    this.jobs.set(j.id, j);
+    this.#rememberJob(j);
     this.pending.set(j.id, {
       cwd,
       command,
