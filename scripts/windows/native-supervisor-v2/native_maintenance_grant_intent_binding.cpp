@@ -1,5 +1,7 @@
 #include "native_maintenance_grant_intent_binding.hpp"
 #include "native_maintenance_intent_review.hpp"
+// BCrypt declarations require Windows NTSTATUS and handle types first.
+#include <windows.h>
 #include <bcrypt.h>
 #include <array>
 #include <string>
