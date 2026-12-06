@@ -254,19 +254,27 @@ const SOURCE_EXTENSIONS = new Set([
   ".c",
   ".cc",
   ".cpp",
+  ".cxx",
   ".cs",
   ".css",
+  ".cjs",
+  ".cts",
   ".go",
   ".h",
   ".hpp",
+  ".hh",
+  ".hxx",
   ".html",
   ".java",
   ".js",
   ".jsx",
   ".kt",
   ".kts",
+  ".mjs",
+  ".mts",
   ".php",
   ".py",
+  ".pyi",
   ".rb",
   ".rs",
   ".scss",
@@ -290,6 +298,15 @@ const CONFIG_BASENAMES = new Set([
   "cargo.lock",
   "pyproject.toml",
   "requirements.txt",
+  "uv.lock",
+  "poetry.lock",
+  "pdm.lock",
+  "tox.ini",
+  "cmakelists.txt",
+  "cmakepresets.json",
+  "meson.build",
+  "meson_options.txt",
+  "makefile",
   "pipfile",
   "pipfile.lock",
   "go.mod",
@@ -313,23 +330,29 @@ function classifyChangedPath(relative) {
   if (
     normalized.startsWith(".github/") ||
     normalized.startsWith(".gitlab/") ||
-    normalized.includes("/.github/")
+    normalized.includes("/.github/") ||
+    normalized.includes("/.gitlab/") ||
+    base === ".gitlab-ci.yml" ||
+    base === "jenkinsfile" ||
+    base === "azure-pipelines.yml"
   )
     return "ci";
   if (
     CONFIG_BASENAMES.has(base) ||
+    /^(?:tsconfig|jsconfig)(?:\.[^.]+)*\.json$/.test(base) ||
+    /^(?:eslint|prettier|vite|vitest|webpack|rollup|jest|next)\.config\./.test(
+      base,
+    ) ||
+    /^(?:requirements|constraints)(?:[-_.][^.]+)?\.txt$/.test(base) ||
+    ext === ".cmake" ||
+    normalized.startsWith("scripts/") ||
     normalized.startsWith("config/") ||
     normalized.includes("/config/") ||
     normalized.startsWith("migrations/") ||
     normalized.includes("/migrations/")
   )
     return "config";
-  if (
-    normalized.startsWith("docs/") ||
-    normalized.includes("/docs/") ||
-    DOC_EXTENSIONS.has(ext)
-  )
-    return "docs";
+  if (DOC_EXTENSIONS.has(ext)) return "docs";
   if (
     normalized.startsWith("test/") ||
     normalized.startsWith("tests/") ||
@@ -417,7 +440,7 @@ export function selectVerificationPlan({
     if (counts.source > 0) {
       reasonCodes.push("SOURCE_CHANGE");
       recommendedGates.push(
-        ...byRoles("lint", "type", "unit", "test", "check"),
+        ...byRoles("lint", "type", "unit", "test", "check", "security"),
       );
     }
     if (counts.tests > 0) {
