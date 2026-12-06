@@ -17,7 +17,7 @@ test("mission journal leaves old fixed temporary paths alone", (t) => {
   const old = path.join(root, "state.json.tmp");
   const decoy = path.join(root, "preserved.txt");
   fs.writeFileSync(decoy, "preserve");
-  if (!tryFileSymlink(decoy, old)) {
+  if (!tryFileSymlink(t, decoy, old)) {
     t.skip("file symlinks unavailable");
     return;
   }
@@ -51,7 +51,7 @@ test("mission journal rejects a state symlink on load and persist", (t) => {
   const file = path.join(root, "state.json");
   const decoy = path.join(root, "other-state");
   fs.writeFileSync(decoy, '{"version":2,"tasks":[],"missions":[]}');
-  if (!tryFileSymlink(decoy, file)) {
+  if (!tryFileSymlink(t, decoy, file)) {
     t.skip("file symlinks unavailable");
     return;
   }
