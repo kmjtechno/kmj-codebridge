@@ -6,7 +6,7 @@ function scenario(seed) {
   let state = seed;
   const next = (limit) => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state % limit;
+    return Math.floor((state / 2 ** 32) * limit);
   };
   const tasks = Array.from({ length: 12 }, (_, i) => ({
     id: "t" + i,
@@ -93,6 +93,9 @@ test("seeded hyperspeed plans preserve dependency, scope and quota invariants", 
       for (const item of wave) done.add(item.taskId);
     }
     assert.equal(result.scheduledCount, done.size);
+    for (const task of input.tasks) {
+      assert.equal(Object.hasOwn(result.blocked, task.id), !done.has(task.id));
+    }
     assert.equal(result.modeledOnly, true);
     assert.equal(result.quotaEntitlementsVerified, false);
   }
