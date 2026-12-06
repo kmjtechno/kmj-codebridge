@@ -1,4 +1,5 @@
 #include "native_process_identity.hpp"
+#include "native_service_status_readback.hpp"
 #include <stdexcept>
 #include <iostream>
 
@@ -11,6 +12,40 @@ void require(bool value) {
 
 int main() {
   try {
+    // A successful fixed-buffer SCM query need not set pcbBytesNeeded.
+    // Exercise the exact shared helper used by all production readbacks.
+    const auto fake_service = reinterpret_cast<SC_HANDLE>(
+        static_cast<ULONG_PTR>(1));
+    SERVICE_STATUS_PROCESS status{};
+    const auto successful = [&](SC_HANDLE service, SC_STATUS_TYPE level,
+                                LPBYTE bytes, DWORD capacity, LPDWORD needed) {
+      if (service != fake_service || level != SC_STATUS_PROCESS_INFO ||
+          !bytes || !needed || capacity != sizeof(SERVICE_STATUS_PROCESS))
+        return FALSE;
+      auto* observed = reinterpret_cast<SERVICE_STATUS_PROCESS*>(bytes);
+      observed->dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+      observed->dwCurrentState = SERVICE_RUNNING;
+      observed->dwProcessId = 4321;
+      // Do not write *needed: it has no success-result contract.
+      return TRUE;
+    };
+    require(detail::read_native_service_status_with(
+        successful, fake_service, status));
+    require(status.dwServiceType == SERVICE_WIN32_OWN_PROCESS &&
+            status.dwCurrentState == SERVICE_RUNNING &&
+            status.dwProcessId == 4321);
+    const auto failed = [&](SC_HANDLE service, SC_STATUS_TYPE level,
+                            LPBYTE bytes, DWORD capacity, LPDWORD needed) {
+      static_cast<void>(successful(service, level, bytes, capacity, needed));
+      *needed = sizeof(SERVICE_STATUS_PROCESS);
+      return FALSE;  // A written buffer cannot override failure.
+    };
+    require(!detail::read_native_service_status_with(
+        failed, fake_service, status));
+    require(status.dwCurrentState == 0 && status.dwProcessId == 0);
+    require(!detail::read_native_service_status_with(
+        successful, nullptr, status));
+    require(status.dwCurrentState == 0 && status.dwProcessId == 0);
     constexpr auto trusted =
         L"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe";
     require(valid_expected_native_image_path(trusted));
