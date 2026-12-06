@@ -17,7 +17,7 @@ never a manual elevated workaround.
   remains unresolved by Windows kernel creation-time proof. The unified native V2
   design should not depend on privileged owner-child creation.
 - Do not register, edit, start, delete, enable or replace any Windows task or
-  SCM service before a *distinct*, reviewed, exact-purpose signed admission
+  SCM service before a _distinct_, reviewed, exact-purpose signed admission
   and a separately approved owner/operator maintenance transaction.
 - Do not use legacy rollback `-Apply` on a partial enrollment: earlier evidence
   warns that it can delete the existing token/proposed config. The create-only
@@ -31,7 +31,7 @@ never a manual elevated workaround.
    independently establish that it is the physical P520.
 2. Independently compare non-secret machine identifiers and the pinned hardware
    model against an owner-approved inventory. The current source-only task
-   inspector recognizes Lenovo model `30BFS1JG13`, which is an *additional*
+   inspector recognizes Lenovo model `30BFS1JG13`, which is an _additional_
    observation, not cryptographic identity or operator consent.
 3. If identity cannot be proved, stop with `TARGET_MACHINE_UNVERIFIED`.
    Never move a maintenance grant between device identities.
@@ -90,7 +90,7 @@ running, ambiguous, partially removed or not signed remains HOLD.
 - Verify stopped/idle SCM service and zero admitted agent jobs before any
   eligible dormant replacement. `DeleteService` request is not proof of
   deletion completion.
-- Durable exact predecessor rollback exists *before* any mutation.
+- Durable exact predecessor rollback exists _before_ any mutation.
   Any ambiguous result retains the fence and requires independent readback;
   never retry blindly, skip failed tests or relax security permissions.
 - A successful disabled preparation is **not** native activation, authenticated
