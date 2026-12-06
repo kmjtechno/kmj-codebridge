@@ -92,7 +92,7 @@ function readLedgerSnapshot(file, fd) {
   }
   verifyLedgerState(file, fd, observed);
   if (read !== size) fail("AUDIT_LEDGER_INVALID");
-  return { raw: buffer.subarray(0, read).toString("utf8"), observed };
+  return { bytes: buffer.subarray(0, read), observed };
 }
 
 function validEntry(entry, project, expectedSequence, previousHash) {
@@ -186,7 +186,8 @@ export class AuditLedger {
   }
 
   #loadOpened(project, file, fd, trackReservations = false) {
-    const { raw, observed } = readLedgerSnapshot(file, fd);
+    const { bytes, observed } = readLedgerSnapshot(file, fd);
+    const raw = bytes.toString("utf8");
     if (raw !== "" && !raw.endsWith("\n")) fail("AUDIT_LEDGER_INVALID");
     const lines = raw === "" ? [] : raw.split("\n").filter(Boolean);
     let previousHash = ZERO_HASH;
@@ -234,7 +235,13 @@ export class AuditLedger {
       headHash: previousHash,
       tail,
       observed,
-      ...(attempts ? { attempts, pendingCount } : {}),
+      ...(attempts
+        ? {
+            attempts,
+            pendingCount,
+            prefixHasher: createHash("sha256").update(bytes),
+          }
+        : {}),
     };
   }
 
@@ -313,16 +320,29 @@ export class AuditLedger {
         if (nextSize + reserved > BigInt(MAX_LEDGER_BYTES))
           fail("AUDIT_LEDGER_INVALID");
       }
+      // The prefix was fully parsed and chain-validated on this descriptor.
+      // Its exact bytes plus the new, locally constructed chain entry define
+      // the only acceptable postimage. Never trust metadata or a cached head.
+      const expectedPostimage = state.prefixHasher.update(line).digest("hex");
       verifyLedgerState(file, fd, state.observed);
       fs.writeFileSync(fd, line);
       fs.fsyncSync(fd);
 
-      // Never cache an unverified postimage. If an external writer raced
-      // the append, reject an ambiguous result; do not truncate or repair
-      // somebody else's bytes. This is not an interprocess locking scheme.
-      const after = this.#loadOpened(project, file, fd);
-      if (after.count !== entry.sequence || after.headHash !== entry.hash)
+      // Read the entire postimage again. Exact-byte SHA-256 equality proves
+      // the same validated prefix and the same appended record without a
+      // second JSON parse/hash-chain walk. A concurrent rewrite or ambiguous
+      // append fails closed; never truncate or repair somebody else's bytes.
+      // This is not an interprocess locking scheme.
+      const after = readLedgerSnapshot(file, fd);
+      if (
+        after.observed.dev !== state.observed.dev ||
+        after.observed.ino !== state.observed.ino ||
+        after.observed.size !== nextSize ||
+        createHash("sha256").update(after.bytes).digest("hex") !==
+          expectedPostimage
+      )
         fail("AUDIT_LEDGER_INVALID");
+      verifyLedgerState(file, fd, after.observed);
       return entry;
     } catch (error) {
       if (error?.code === "AUDIT_LEDGER_INVALID") throw error;
