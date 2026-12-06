@@ -17,7 +17,10 @@ function receipt(time = start, changes = {}, headers = {}) {
       inference_authorized: false,
       ...changes,
     },
-    { status: 201, headers: { "Cache-Control": "no-store, private", ...headers } },
+    {
+      status: 201,
+      headers: { "Cache-Control": "no-store, private", ...headers },
+    },
   );
 }
 
@@ -45,8 +48,14 @@ test("device exchange is lazy, scoped, bounded and never inference admission", a
   assert.equal(client.status(), "NOT_PROVISIONED");
   assert.equal(calls.length, 0);
   await assert.rejects(client.withCredential(() => {}), /UNAVAILABLE/);
-  assert.equal(await client.prepare(), "CREDENTIAL_READY_NOT_INFERENCE_ADMITTED");
-  assert.equal(await client.prepare(), "CREDENTIAL_READY_NOT_INFERENCE_ADMITTED");
+  assert.equal(
+    await client.prepare(),
+    "CREDENTIAL_READY_NOT_INFERENCE_ADMITTED",
+  );
+  assert.equal(
+    await client.prepare(),
+    "CREDENTIAL_READY_NOT_INFERENCE_ADMITTED",
+  );
   assert.equal(calls.length, 1);
   assert.equal(
     await client.withCredential((value, valid) => {
@@ -60,7 +69,10 @@ test("device exchange is lazy, scoped, bounded and never inference admission", a
   time += 120_000;
   assert.equal(client.status(), "NOT_PROVISIONED");
   await assert.rejects(client.withCredential(() => {}), /UNAVAILABLE/);
-  assert.equal(await client.prepare(), "CREDENTIAL_READY_NOT_INFERENCE_ADMITTED");
+  assert.equal(
+    await client.prepare(),
+    "CREDENTIAL_READY_NOT_INFERENCE_ADMITTED",
+  );
   assert.equal(calls.length, 2);
 });
 
@@ -151,7 +163,10 @@ test("unknown outcome is not automatically replayed and overlapping use is denie
   time += 129_999;
   assert.equal(await client.prepare(), "EXCHANGE_COOLDOWN");
   time++;
-  assert.equal(await client.prepare(), "CREDENTIAL_READY_NOT_INFERENCE_ADMITTED");
+  assert.equal(
+    await client.prepare(),
+    "CREDENTIAL_READY_NOT_INFERENCE_ADMITTED",
+  );
   assert.equal(calls, 2);
 });
 
