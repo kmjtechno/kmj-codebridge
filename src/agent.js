@@ -34,6 +34,7 @@ import {
   windowsSupervisorRequest,
   ELITE_CLOUDOS_SUPERVISOR_SOCKET,
   ELITE_DEV_SUPERVISOR_SOCKET,
+  ELITE_MAIL_SUPERVISOR_SOCKET,
 } from "./supervisor-client.js";
 import { createDispatcher } from "./tools.js";
 import {
@@ -67,11 +68,19 @@ export function assertSupervisorProjectSocketScope(config) {
       "kmj-codebridge",
       "ELITE_DEV_SUPERVISOR_PROJECT_MISMATCH",
     ],
+    [
+      ELITE_MAIL_SUPERVISOR_SOCKET,
+      "kmj-mail-engine",
+      "ELITE_MAIL_SUPERVISOR_PROJECT_MISMATCH",
+    ],
   ];
   for (const [socket, project, reason] of scopes) {
     if (
       config.supervisorSocket === socket &&
-      (config.projects?.length !== 1 || config.projects[0]?.id !== project)
+      (config.projects?.length !== 1 ||
+        config.projects[0]?.id !== project ||
+        (socket === ELITE_MAIL_SUPERVISOR_SOCKET &&
+          config.id !== "kmj-mail-engine-kmj-elite"))
     )
       throw new Error(reason);
   }
@@ -131,6 +140,63 @@ export function resolveEliteDevSupervisorSocket(
   return ELITE_DEV_SUPERVISOR_SOCKET;
 }
 
+// Operator opt-in for the separately enrolled ELITE Mail Engine agent only.
+// Never select a caller-provided path or share the Main Platform root socket.
+// A trusted, root-owned owner-signed installer must provision the socket;
+// this source-only gate cannot provision or start any service.
+export function resolveEliteMailSupervisorSocket(
+  config,
+  {
+    env = process.env,
+    platform = process.platform,
+    stat = fs.lstatSync,
+    uid = process.getuid?.(),
+    gid = process.getgid?.(),
+  } = {},
+) {
+  const flag = env.KMJ_CODEBRIDGE_ELITE_MAIL_SUPERVISOR_BIND;
+  if (flag === undefined) {
+    // A copied enrollment file cannot silently opt into root RPC.
+    if (config.supervisorSocket === ELITE_MAIL_SUPERVISOR_SOCKET)
+      throw new Error("ELITE_MAIL_SUPERVISOR_BINDING_DENIED");
+    return config.supervisorSocket;
+  }
+  if (
+    flag !== "1" ||
+    platform !== "linux" ||
+    config.id !== "kmj-mail-engine-kmj-elite" ||
+    config.projects?.length !== 1 ||
+    config.projects[0]?.id !== "kmj-mail-engine" ||
+    (config.supervisorSocket &&
+      config.supervisorSocket !== ELITE_MAIL_SUPERVISOR_SOCKET) ||
+    config.supervisorPipe ||
+    config.supervisorTokenFile ||
+    !Number.isSafeInteger(uid) ||
+    uid === 0 ||
+    !Number.isSafeInteger(gid)
+  )
+    throw new Error("ELITE_MAIL_SUPERVISOR_BINDING_DENIED");
+
+  try {
+    const parent = stat("/run/kmj-codebridge-mail");
+    const socket = stat(ELITE_MAIL_SUPERVISOR_SOCKET);
+    if (
+      !parent.isDirectory() ||
+      parent.uid !== 0 ||
+      (parent.mode & 0o022) !== 0 ||
+      !socket.isSocket() ||
+      socket.uid !== uid ||
+      socket.gid !== gid ||
+      socket.nlink !== 1 ||
+      (socket.mode & 0o777) !== 0o600
+    )
+      throw new Error("INVALID_MAIL_SOCKET");
+  } catch {
+    throw new Error("ELITE_MAIL_SUPERVISOR_BINDING_UNAVAILABLE");
+  }
+  return ELITE_MAIL_SUPERVISOR_SOCKET;
+}
+
 export async function startAgent(
   rawConfig,
   {
@@ -143,6 +209,8 @@ export async function startAgent(
   const c = enrolledAgentSchema.parse(rawConfig);
   const dedicatedSocket = resolveEliteDevSupervisorSocket(c);
   if (dedicatedSocket !== undefined) c.supervisorSocket = dedicatedSocket;
+  const mailSocket = resolveEliteMailSupervisorSocket(c);
+  if (mailSocket !== undefined) c.supervisorSocket = mailSocket;
   // Validate the gateway's credential source before acquiring an agent lock,
   // starting workers, or contacting the network. No credential is logged.
   const gatewayCredential = await resolveAgentGatewayCredential(c);
