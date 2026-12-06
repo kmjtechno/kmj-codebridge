@@ -240,5 +240,8 @@ test("cross-cutting candidates require two skills and independent asserted sessi
     observations: [distinct, first, distinct],
   });
   assert.equal(replay.idempotentReplays, 1);
-  assert.deepEqual(replay.crossCuttingCandidates, result.crossCuttingCandidates);
+  assert.deepEqual(
+    replay.crossCuttingCandidates,
+    result.crossCuttingCandidates,
+  );
 });
