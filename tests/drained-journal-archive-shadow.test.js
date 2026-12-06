@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { DurableJobArchive } from "../src/job-archive.js";
 import {
@@ -200,4 +202,45 @@ test("failed shadow import is transactional and existing verified copy is not re
   } finally {
     db.close();
   }
+});
+
+test("owner-local command creates and reopens only a new private shadow", linuxOnly, (t) => {
+  const f = fixture(t);
+  f.write(job("a", "key-a"));
+  f.archive.add(job("b", "key-b"));
+  const script = fileURLToPath(
+    new URL("../scripts/drained-journal-archive-shadow.mjs", import.meta.url),
+  );
+  const output = path.join(f.base, "shadow.sqlite");
+  const run = (target) =>
+    execFileSync(
+      process.execPath,
+      [
+        script,
+        "--snapshot",
+        f.root,
+        "--output",
+        target,
+        "--confirm-private-drained-copy",
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+  const before = captureDrainedJournalArchive(f.root).receipt;
+  const raw = run(output);
+  const receipt = JSON.parse(raw);
+  assert.equal(receipt.status, "PRIVATE_COPY_SHADOW_REOPEN_VERIFIED");
+  assert.equal(receipt.manifest, before.manifest);
+  assert.equal(receipt.archiveCount, 1);
+  assert.equal(receipt.productionMutation, false);
+  assert.equal(receipt.activation, false);
+  assert.equal(raw.includes("synthetic log"), false);
+  assert.equal(fs.statSync(output).mode & 0o777, 0o600);
+  const original = fs.readFileSync(output);
+  assert.throws(() => run(output), /DRAINED_SHADOW_QUALIFICATION_DENIED/);
+  assert.deepEqual(fs.readFileSync(output), original);
+  assert.throws(
+    () => run(path.join(f.root, "shadow.sqlite")),
+    /DRAINED_SHADOW_QUALIFICATION_DENIED/,
+  );
+  assert.deepEqual(captureDrainedJournalArchive(f.root).receipt, before);
 });
