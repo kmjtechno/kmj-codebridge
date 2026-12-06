@@ -85,6 +85,36 @@ continue occupying a slot until independently reconciled. This does
 not replace signed account-wide entitlements or atomic cross-project
 capacity enforcement.
 
+### Archive-inclusive drained shadow qualification
+
+The candidate `drained-journal-archive-shadow.js` checks an independently
+job-drained, owner-private Linux copy of the complete `jobs` directory,
+including the existing authenticated `job-archive`. It preserves exact
+journal and archive bytes in one SQLite transaction, verifies request-key
+uniqueness across both stores, accounts for a matching crash overlap, and
+rejects unfinished jobs, conflicts, links, unsafe file permissions, tamper
+and unreconciled temporary entries. The archive HMAC key remains in the
+protected source/backup; it is not imported or returned. The conservative
+qualification limits are 1000 journal records, 10000 archive entries and
+64 MiB of combined bytes. Exceeding them blocks qualification rather than
+silently dropping history.
+
+From an independently reviewed checkout, the local Linux command is:
+
+```sh
+node scripts/drained-journal-archive-shadow.mjs --snapshot /private/backup/jobs --output /private/review/shadow.sqlite --confirm-private-drained-copy
+```
+
+The output directory must be private, outside the copied jobs directory;
+the database must not exist. The script imports, closes, independently
+reopens read-only, and verifies the exact source manifest again. It emits
+counts and hashes only. The owner must independently prove the source
+was drained; a stable observation cannot prove writers were stopped.
+Never use the live directory or a production database. The shadow is
+not authoritative storage, and a failed or interrupted output is not
+eligible for use. Actual archive-key-preserving backup/restore, Windows
+ACL qualification and production migration remain separate gates.
+
 ## Remaining release gates
 
 1. Prove concurrent claim/admission, heartbeat, late-result reconciliation,
