@@ -132,3 +132,13 @@ enabled by this source change. A stored request is not a release authorization,
 a worker claim, a signature, or a deployment. This pilot deliberately has no
 executor or status claim for production; independent adapter enrollment,
 execution contracts and live readback remain separate gates.
+
+## Scoped release receipt status
+
+The default-off ingress now exposes `release_status` as a read-only lookup
+of the current enrolled owner's exact request key and project. The same
+explicit project grant is required; unlike request creation, write scope
+is not needed. Missing storage is not initialized by the lookup, and a
+different owner or ungranted target cannot obtain the stored receipt.
+The result explicitly marks `liveStatus: UNVERIFIED`. It is not a runtime
+deployment status, adapter receipt, queue consumer, or proof of signing.

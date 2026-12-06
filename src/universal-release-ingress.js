@@ -14,6 +14,11 @@ const requestInput = {
   notBefore: z.number().int().positive().nullable(),
 };
 const requestSchema = z.strictObject(requestInput);
+const statusInput = {
+  projectId: target,
+  requestKey: requestInput.requestKey,
+};
+const statusSchema = z.strictObject(statusInput);
 
 // Only these known product/device bindings participate in this pilot. No
 // caller-supplied repository, device, path, command or privilege mapping.
@@ -47,6 +52,13 @@ export const releaseRequestDefinitions = Object.freeze({
     access: "write",
     input: requestInput,
   },
+  release_status: {
+    title: "Read a scoped release request receipt",
+    description:
+      "Read the owner's existing exact-source release intent receipt. No storage initialization, deployment claim, signing or live runtime verification.",
+    access: "read",
+    input: statusInput,
+  },
 });
 
 async function recordIntent(stateDir, request, context, observation, now) {
@@ -61,16 +73,23 @@ async function recordIntent(stateDir, request, context, observation, now) {
   }
 }
 
+async function lookupIntent(stateDir, requestKey, projectId, context) {
+  const { readReleaseIntent } =
+    await import("./universal-release-intent-store.js");
+  return readReleaseIntent(stateDir, requestKey, projectId, context);
+}
+
 export function createReleaseIntentIngress({
   config,
   authorize,
   observeSource,
   persist = recordIntent,
+  lookup = lookupIntent,
   now = Date.now,
 }) {
   const settings = releaseIntentIngressSchema.parse(config);
 
-  function contextFor(user, projectId) {
+  function contextFor(user, projectId, requireWrite = true) {
     const scope = scopes[projectId];
     if (
       !scope ||
@@ -80,7 +99,7 @@ export function createReleaseIntentIngress({
       !Array.isArray(user.memberships) ||
       !Array.isArray(user.grantedScopes) ||
       !user.grantedScopes.includes("codebridge:read") ||
-      !user.grantedScopes.includes("codebridge:write")
+      (requireWrite && !user.grantedScopes.includes("codebridge:write"))
     )
       fail("RELEASE_INGRESS_SCOPE_DENIED");
     const memberships = user.memberships.filter(
@@ -92,7 +111,7 @@ export function createReleaseIntentIngress({
     if (
       memberships.length !== 1 ||
       !membership.permissions?.includes("read") ||
-      !membership.permissions?.includes("write") ||
+      (requireWrite && !membership.permissions?.includes("write")) ||
       !membership.devices ||
       !Object.hasOwn(membership.devices, scope.device) ||
       !Array.isArray(membership.devices[scope.device]) ||
@@ -100,7 +119,7 @@ export function createReleaseIntentIngress({
     )
       fail("RELEASE_INGRESS_SCOPE_DENIED");
     const readable = authorize(user, scope, "read");
-    const writable = authorize(user, scope, "write");
+    const writable = requireWrite ? authorize(user, scope, "write") : readable;
     if (
       readable !== writable ||
       readable?.tenant !== settings.tenant ||
@@ -116,7 +135,7 @@ export function createReleaseIntentIngress({
     };
   }
 
-  return async function requestRelease(user, input) {
+  async function requestRelease(user, input) {
     const parsed = requestSchema.safeParse(input);
     if (!parsed.success) fail("RELEASE_INTENT_REQUEST_INVALID");
     const request = parsed.data;
@@ -137,5 +156,21 @@ export function createReleaseIntentIngress({
         fail(error.message);
       fail("RELEASE_REQUEST_STORAGE_UNVERIFIED");
     }
+  }
+
+  requestRelease.readStatus = async (user, input) => {
+    const parsed = statusSchema.safeParse(input);
+    if (!parsed.success) fail("RELEASE_INTENT_REQUEST_INVALID");
+    const { projectId, requestKey } = parsed.data;
+    const context = contextFor(user, projectId, false);
+    try {
+      return await lookup(settings.stateDir, requestKey, projectId, context);
+    } catch (error) {
+      if (error instanceof CodeBridgeError) throw error;
+      if (/^RELEASE_(?:INTENT|LEDGER)_[A-Z_]{1,64}$/.test(error?.message ?? ""))
+        fail(error.message);
+      fail("RELEASE_REQUEST_STORAGE_UNVERIFIED");
+    }
   };
+  return requestRelease;
 }

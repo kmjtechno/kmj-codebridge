@@ -4,7 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { UniversalReleaseIntentStore } from "../src/universal-release-intent-store.js";
+import {
+  UniversalReleaseIntentStore,
+  readReleaseIntent,
+} from "../src/universal-release-intent-store.js";
 
 const NOW = 1_790_000_000_000;
 const hostSupported =
@@ -162,5 +165,34 @@ test(
       /RELEASE_LEDGER_HOST_UNSUPPORTED/,
     );
     assert.deepEqual(fs.readdirSync(f.stateDir), []);
+  },
+);
+
+test(
+  "Read-only status neither initializes storage nor grants deployment",
+  { skip: !hostSupported },
+  (t) => {
+    const f = fixture(t);
+    const status = () =>
+      readReleaseIntent(
+        f.stateDir,
+        f.request.requestKey,
+        f.request.projectId,
+        f.context,
+      );
+    assert.equal(status().state, "REQUEST_NOT_FOUND");
+    assert.deepEqual(fs.readdirSync(f.stateDir), []);
+    const store = new UniversalReleaseIntentStore(f.stateDir);
+    const accepted = record(store, f);
+    store.close();
+    const receipt = status();
+    assert.equal(receipt.state, "REQUEST_RECORDED");
+    assert.equal(receipt.id, accepted.id);
+    assert.equal(receipt.liveStatus, "UNVERIFIED");
+    assert.equal(receipt.authorization, "NONE");
+    f.context.subjectId = "another-owner";
+    assert.equal(status().state, "REQUEST_NOT_FOUND");
+    f.context.allowedProjectIds = ["main-platform"];
+    assert.throws(status, /RELEASE_LEDGER_SCOPE_DENIED/);
   },
 );

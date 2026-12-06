@@ -176,3 +176,40 @@ test("Internal GitHub source witness is fixed, allowlisted and never cached", as
   );
   assert.equal(calls.length, 2);
 });
+
+test("Scoped status uses only read permission, without network or request writes", async () => {
+  const f = fixture();
+  f.user.grantedScopes = ["codebridge:read"];
+  f.user.memberships[0].permissions = ["read"];
+  f.options.lookup = async (stateDir, key, projectId, context) => {
+    assert.equal(stateDir, f.settings.stateDir);
+    assert.equal(key, "release-01");
+    assert.equal(projectId, "codebridge");
+    assert.deepEqual(context.allowedProjectIds, ["codebridge"]);
+    f.calls.push("lookup");
+    return {
+      state: "REQUEST_RECORDED",
+      authorization: "NONE",
+      liveStatus: "UNVERIFIED",
+    };
+  };
+  const ingress = createReleaseIntentIngress(f.options);
+  const status = await ingress.readStatus(f.user, {
+    projectId: "codebridge",
+    requestKey: "release-01",
+  });
+  assert.equal(status.liveStatus, "UNVERIFIED");
+  assert.deepEqual(f.calls, ["read", "lookup"]);
+  await assert.rejects(
+    ingress(f.user, f.request),
+    /RELEASE_INGRESS_SCOPE_DENIED/,
+  );
+  await assert.rejects(
+    ingress.readStatus(f.user, {
+      projectId: "main-platform",
+      requestKey: "release-01",
+    }),
+    /RELEASE_INGRESS_SCOPE_DENIED/,
+  );
+  assert.deepEqual(f.calls, ["read", "lookup"]);
+});

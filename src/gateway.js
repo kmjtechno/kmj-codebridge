@@ -85,6 +85,7 @@ const CRITICAL_CLOSED_TOOLS = new Set([
   "autopilot_wait",
   "autopilot_complete",
   "release_request",
+  "release_status",
 ]);
 function toolInputContract(name, definition) {
   return CRITICAL_CLOSED_TOOLS.has(name)
@@ -1942,8 +1943,14 @@ export async function startGateway(
                 content: [{ type: "text", text: JSON.stringify(result) }],
               };
             }
-            if (releaseIngress && name === "release_request") {
-              const result = await releaseIngress(user, args);
+            if (
+              releaseIngress &&
+              (name === "release_request" || name === "release_status")
+            ) {
+              const result =
+                name === "release_status"
+                  ? await releaseIngress.readStatus(user, args)
+                  : await releaseIngress(user, args);
               return {
                 content: [{ type: "text", text: JSON.stringify(result) }],
                 structuredContent: result,

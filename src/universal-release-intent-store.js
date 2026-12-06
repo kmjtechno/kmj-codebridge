@@ -54,7 +54,7 @@ function syncDirectory(directory) {
   }
 }
 
-function prepareDatabase(stateDir) {
+function prepareDatabase(stateDir, create = true) {
   need(
     process.platform === "linux" &&
       typeof process.getuid === "function" &&
@@ -66,24 +66,28 @@ function prepareDatabase(stateDir) {
   );
   privateDirectory(stateDir);
   const directory = path.join(stateDir, "universal-release-intents-v1");
-  try {
-    fs.mkdirSync(directory, { mode: 0o700 });
-    syncDirectory(stateDir);
-  } catch (error) {
-    if (error?.code !== "EEXIST") throw error;
+  if (create) {
+    try {
+      fs.mkdirSync(directory, { mode: 0o700 });
+      syncDirectory(stateDir);
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+    }
   }
   privateDirectory(directory);
   const file = path.join(directory, "requests.sqlite");
-  try {
-    const fd = fs.openSync(file, "wx", 0o600);
+  if (create) {
     try {
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
+      const fd = fs.openSync(file, "wx", 0o600);
+      try {
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      syncDirectory(directory);
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
     }
-    syncDirectory(directory);
-  } catch (error) {
-    if (error?.code !== "EEXIST") throw error;
   }
   privateFile(file);
   const journal = file + "-journal";
@@ -239,5 +243,59 @@ export class UniversalReleaseIntentStore {
 
   close() {
     this.#db.close();
+  }
+}
+
+// This read-only lookup cannot initialize or repair a missing ledger. The
+// current server-derived subject and project scope are required on every read.
+// A request receipt never asserts deployment, even if the caller calls it status.
+export function readReleaseIntent(stateDir, requestKey, projectId, context) {
+  need(
+    typeof requestKey === "string" &&
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(requestKey) &&
+      context &&
+      Array.isArray(context.allowedProjectIds) &&
+      context.allowedProjectIds.includes(projectId),
+    "RELEASE_LEDGER_SCOPE_DENIED",
+  );
+  const id = releaseIntentId({
+    origin: context.origin,
+    subjectId: context.subjectId,
+    requestKey,
+  });
+  const notFound = {
+    state: "REQUEST_NOT_FOUND",
+    authorization: "NONE",
+    execution: "NOT_PERFORMED",
+    liveStatus: "UNVERIFIED",
+  };
+  let file;
+  try {
+    file = prepareDatabase(stateDir, false);
+  } catch (error) {
+    if (error?.code === "ENOENT") return notFound;
+    throw error;
+  }
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF;");
+    need(
+      db.prepare("PRAGMA user_version").get().user_version === 1,
+      "RELEASE_LEDGER_SCHEMA_UNSUPPORTED",
+    );
+    const row = db.prepare("SELECT intent_json FROM intents WHERE id = ?").get(id);
+    if (!row) return notFound;
+    const intent = validateStored(row.intent_json, id, context);
+    if (intent.projectId !== projectId) return notFound;
+    return {
+      id,
+      intent,
+      state: "REQUEST_RECORDED",
+      authorization: "NONE",
+      execution: "NOT_PERFORMED",
+      liveStatus: "UNVERIFIED",
+    };
+  } finally {
+    db.close();
   }
 }
