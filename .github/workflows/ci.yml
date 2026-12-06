@@ -104,6 +104,18 @@ jobs:
           ctest --test-dir $custody -C Release --output-on-failure --timeout 25
           if ($LASTEXITCODE -ne 0) { throw 'NATIVE_CUSTODY_CTEST_FAILED' }
           Write-Output 'NATIVE_WINDOWS_PROCESS_CUSTODY_CTEST=PASS'
+      # Verify the actual compiled PE imports, not merely lexical source text.
+      # Must run before unsigned review packaging or the full Node tests.
+      # This does not claim runtime process identity or signed P520 admission.
+      - name: Reject privileged owner launch imports in built native binaries
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/windows/VERIFY-NATIVE-NO-OWNER-LAUNCH-IMPORTS.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_IMPORT_NEGATIVE_CONTROLS_FAILED' }
+          & ./scripts/windows/VERIFY-NATIVE-NO-OWNER-LAUNCH-IMPORTS.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'NATIVE_PE_OWNER_LAUNCH_IMPORTS_FAILED' }
       # Artifact is explicitly UNSIGNED and never a stable/latest input.
       # PR checkouts may contain an ephemeral GitHub merge commit rather
       # than PR head; record BOTH, with no misleading source attestation.
