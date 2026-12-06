@@ -84,6 +84,14 @@ export function assertSupervisorProjectSocketScope(config) {
     )
       throw new Error(reason);
   }
+  // This enrolled Mail device may never borrow another project's root RPC,
+  // even when a copied config references the generic Main Platform socket.
+  if (
+    config.id === "kmj-mail-engine-kmj-elite" &&
+    config.supervisorSocket &&
+    config.supervisorSocket !== ELITE_MAIL_SUPERVISOR_SOCKET
+  )
+    throw new Error("ELITE_MAIL_SUPERVISOR_PROJECT_MISMATCH");
 }
 
 // Operator-selected via a root-owned systemd drop-in. No private enrollment
