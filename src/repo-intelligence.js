@@ -7,7 +7,10 @@ const CODE_LANGUAGES = new Map([
   [".cjs", "javascript"],
   [".ts", "typescript"],
   [".tsx", "typescript"],
+  [".mts", "typescript"],
+  [".cts", "typescript"],
   [".py", "python"],
+  [".pyi", "python"],
   [".php", "php"],
   [".go", "go"],
   [".rs", "rust"],
@@ -22,6 +25,7 @@ const CODE_LANGUAGES = new Map([
   [".cxx", "cpp"],
   [".hpp", "cpp"],
   [".hh", "cpp"],
+  [".hxx", "cpp"],
   [".rb", "ruby"],
   [".swift", "swift"],
 ]);
@@ -138,7 +142,16 @@ export function relativeDependencyHints(content, language) {
 
 // Resolution is a lexical hint over the current policy-visible candidate
 // set only. No filesystem probes, package loading, or compiler execution.
-const JS_EXTENSIONS = [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"];
+const JS_EXTENSIONS = [
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+];
 
 function dependencyResolver(candidates) {
   const visible = new Set(candidates.map((file) => file.path));
@@ -305,13 +318,16 @@ export class GraphMetadataCache {
         dependencyHints: relativeDependencyHints(file.content, language),
       };
     }
-    const key = JSON.stringify([file.sha256, language, maxSymbols]);
+    const key = JSON.stringify([file.sha256, language]);
     const cached = this.#entries.get(key);
-    if (cached) {
+    if (cached && cached.maxSymbols >= maxSymbols) {
       this.#hits++;
       this.#entries.delete(key);
       this.#entries.set(key, cached);
-      return structuredClone(cached.value);
+      return structuredClone({
+        symbols: cached.value.symbols.slice(0, maxSymbols),
+        dependencyHints: cached.value.dependencyHints,
+      });
     }
     this.#misses++;
     const value = {
@@ -323,6 +339,10 @@ export class GraphMetadataCache {
     const bytes =
       Buffer.byteLength(key) + Buffer.byteLength(JSON.stringify(value));
     if (bytes <= 8192) {
+      if (cached) {
+        this.#bytes -= cached.bytes;
+        this.#entries.delete(key);
+      }
       while (
         this.#entries.size >= 1000 ||
         this.#bytes + bytes > 2 * 1024 * 1024
@@ -331,7 +351,11 @@ export class GraphMetadataCache {
         this.#bytes -= this.#entries.get(oldest).bytes;
         this.#entries.delete(oldest);
       }
-      this.#entries.set(key, { value: structuredClone(value), bytes });
+      this.#entries.set(key, {
+        value: structuredClone(value),
+        bytes,
+        maxSymbols,
+      });
       this.#bytes += bytes;
     }
     return value;
