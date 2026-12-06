@@ -296,6 +296,7 @@ export const agentSchema = z.object({
       "/run/kmj-codebridge/supervisor.sock",
       "/run/kmj-codebridge-cloudos/supervisor.sock",
       "/run/kmj-codebridge-dev/supervisor.sock",
+      "/run/kmj-codebridge-mail/supervisor.sock",
     ])
     .optional(),
   // Windows-native supervisor: fixed-prefix named pipe plus the path of the
