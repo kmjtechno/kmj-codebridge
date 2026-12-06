@@ -36,7 +36,9 @@ function fence(input) {
 export function createPostgresCoordinationStore({ scope, query, authorize }) {
   requireValue(
     scope &&
-      [scope.tenant, scope.device, scope.project].every((id) => valid(id, ID)) &&
+      [scope.tenant, scope.device, scope.project].every((id) =>
+        valid(id, ID),
+      ) &&
       typeof query === "function" &&
       typeof authorize === "function",
   );
