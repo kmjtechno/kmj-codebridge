@@ -13,9 +13,7 @@ const inside = (root, candidate) => {
   const rel = path.relative(root, candidate);
   return (
     rel === "" ||
-    (!path.isAbsolute(rel) &&
-      rel !== ".." &&
-      !rel.startsWith(".." + path.sep))
+    (!path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep))
   );
 };
 
@@ -39,9 +37,7 @@ function readSpec(filename, uid) {
   privateDirectory(path.dirname(filename), uid);
   const fd = fs.openSync(
     filename,
-    fs.constants.O_RDONLY |
-      fs.constants.O_NOFOLLOW |
-      fs.constants.O_NONBLOCK,
+    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
   );
   try {
     const stat = fs.fstatSync(fd);
@@ -57,7 +53,13 @@ function readSpec(filename, uid) {
     const bytes = Buffer.alloc(stat.size);
     let offset = 0;
     while (offset < bytes.length) {
-      const size = fs.readSync(fd, bytes, offset, bytes.length - offset, offset);
+      const size = fs.readSync(
+        fd,
+        bytes,
+        offset,
+        bytes.length - offset,
+        offset,
+      );
       if (size < 1) fail();
       offset += size;
     }
