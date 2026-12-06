@@ -7,6 +7,7 @@ import {
   compactAccessibilityEvidence,
   layoutCountDelta,
   compactSemanticReceipt,
+  compareSemanticReceipts,
 } from "../src/browser-semantic-qa.js";
 
 function sample() {
@@ -162,5 +163,60 @@ test("semantic receipt cannot represent partial coverage as a health pass", () =
   assert.throws(
     () => compactSemanticReceipt(report),
     /BROWSER_SEMANTIC_RECEIPT_INVALID/,
+  );
+});
+
+test("delta reports only affected routes and refuses invalid baseline order", () => {
+  const before = {
+    schema: "kmj-browser-semantic-v1",
+    target: "kmj_public",
+    origin: "https://kmjtechno.com",
+    mode: "anonymous_read_only_semantic",
+    verdict: "PASS",
+    checkedAt: "2026-12-06T12:00:00.000Z",
+    samples: [],
+  };
+  for (const viewport of ["desktop", "tablet", "mobile"]) {
+    for (const path of ["/", "/products", "/login"]) {
+      before.samples.push({
+        viewport,
+        path,
+        httpStatus: 200,
+        overflowPx: 0,
+        brokenImages: 0,
+        exceptions: 0,
+        failures: [],
+        layout: sample(),
+        accessibility: compactAccessibilityEvidence([]),
+      });
+    }
+  }
+  const after = structuredClone(before);
+  after.checkedAt = "2026-12-06T12:01:00.000Z";
+  assert.deepEqual(compareSemanticReceipts(before, after).changes, []);
+  after.samples[0].layout.counts.SMALL_CONTROL_TARGET++;
+  const delta = compareSemanticReceipts(before, after);
+  assert.equal(delta.comparedRoutes, 9);
+  assert.deepEqual(delta.changes, [
+    {
+      viewport: "desktop",
+      path: "/",
+      delta: { SMALL_CONTROL_TARGET: 1 },
+      failures: [],
+      httpStatus: 200,
+      limited: false,
+    },
+  ]);
+  assert.equal(delta.designBaselineVerified, false);
+  after.verdict = "FAIL";
+  after.samples.pop();
+  after.samples[1].layout.truncated = true;
+  const partial = compareSemanticReceipts(before, after);
+  assert.deepEqual(partial.missingRoutes, ["mobile:/login"]);
+  assert.equal(partial.limitedRoutes, 1);
+  assert.equal(partial.health, "FAIL");
+  assert.throws(
+    () => compareSemanticReceipts(before, before),
+    /BROWSER_SEMANTIC_BASELINE_INVALID/,
   );
 });
