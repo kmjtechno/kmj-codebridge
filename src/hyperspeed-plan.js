@@ -108,8 +108,51 @@ function overlaps(a, b) {
   return false;
 }
 
+// Memoized longest remaining dependency chain; owner priorities stay first.
+function criticalPaths(tasks) {
+  const children = new Map(tasks.map((task) => [task.id, []]));
+  for (const task of tasks)
+    for (const parent of task.dependsOn) children.get(parent).push(task);
+  const scores = new Map();
+  function score(task) {
+    if (!scores.has(task.id))
+      scores.set(
+        task.id,
+        task.estimateMinutes +
+          Math.max(0, ...children.get(task.id).map(score)),
+      );
+    return scores.get(task.id);
+  }
+  for (const task of tasks) score(task);
+  return scores;
+}
+
+// A bounded augmenting-path assignment preserves admitted tasks while moving
+// a flexible task to another eligible pool to free a scarce slot. This is
+// only a simulation: it does not reserve quota or launch a provider request.
+function matchWavePool(task, options, assignments, owners, seen = new Set()) {
+  for (const pool of options.get(task.id)) {
+    if (seen.has(pool.id)) continue;
+    seen.add(pool.id);
+    const slots = owners.get(pool.id);
+    if (slots.tasks.length < slots.limit) {
+      slots.tasks.push(task);
+      assignments.set(task.id, pool.id);
+      return true;
+    }
+    for (let i = 0; i < slots.tasks.length; i += 1) {
+      if (matchWavePool(slots.tasks[i], options, assignments, owners, seen)) {
+        slots.tasks[i] = task;
+        assignments.set(task.id, pool.id);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
-  const byId = validate(tasks, pools);
+  validate(tasks, pools);
   requireValid(capacity && typeof capacity === "object");
   const slots =
     capacity.blocked === true
@@ -121,6 +164,7 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
   const remaining = new Map(
     pools.map((pool) => [pool.id, pool.remainingRequests]),
   );
+  const critical = criticalPaths(tasks);
   const done = new Set();
   const waves = [];
   const reasons = {};
@@ -148,49 +192,66 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
       .sort(
         (a, b) =>
           b.priority - a.priority ||
+          critical.get(b.id) - critical.get(a.id) ||
           b.estimateMinutes - a.estimateMinutes ||
           a.id.localeCompare(b.id),
       );
-    const wave = [];
-    const waveUsage = new Map();
+    const admitted = [];
+    const assignments = new Map();
+    const owners = new Map(
+      pools.map((pool) => [
+        pool.id,
+        {
+          limit: Math.min(
+            slots,
+            remaining.get(pool.id),
+            pool.requestsPerMinute,
+          ),
+          tasks: [],
+        },
+      ]),
+    );
+    const options = new Map(
+      ready.map((task) => [
+        task.id,
+        pools
+          .filter(
+            (pool) =>
+              pool.enabled &&
+              pool.unitCostUsd === 0 &&
+              (pool.mode !== "local" || allowLocal) &&
+              pool.kinds.includes(task.kind) &&
+              (task.dataClass === "public" || pool.canProcessPrivateCode) &&
+              owners.get(pool.id).limit > 0,
+          )
+          .sort(
+            (a, b) =>
+              Number(b.quotaVerified) - Number(a.quotaVerified) ||
+              remaining.get(b.id) - remaining.get(a.id) ||
+              a.id.localeCompare(b.id),
+          ),
+      ]),
+    );
     for (const task of ready) {
-      if (wave.length >= slots) break;
-      if (
-        wave.some((other) => overlaps(task.paths, byId.get(other.taskId).paths))
-      )
-        continue;
-      const options = pools
-        .filter(
-          (pool) =>
-            pool.enabled &&
-            pool.unitCostUsd === 0 &&
-            (pool.mode !== "local" || allowLocal) &&
-            pool.kinds.includes(task.kind) &&
-            (task.dataClass === "public" || pool.canProcessPrivateCode) &&
-            (remaining.get(pool.id) ?? 0) > 0 &&
-            (waveUsage.get(pool.id) ?? 0) < pool.requestsPerMinute,
-        )
-        .sort(
-          (a, b) =>
-            Number(b.quotaVerified) - Number(a.quotaVerified) ||
-            remaining.get(b.id) - remaining.get(a.id) ||
-            a.id.localeCompare(b.id),
-        );
-      const selected = options[0];
-      if (!selected) {
+      if (admitted.length >= slots) break;
+      if (admitted.some((other) => overlaps(task.paths, other.paths))) continue;
+      if (!matchWavePool(task, options, assignments, owners)) {
         reasons[task.id] = "NO_ELIGIBLE_FREE_MODEL";
         continue;
       }
-      remaining.set(selected.id, remaining.get(selected.id) - 1);
-      waveUsage.set(selected.id, (waveUsage.get(selected.id) ?? 0) + 1);
-      wave.push({
-        taskId: task.id,
-        modelPool: selected.id,
-        quotaConfirmedByPlatform: false,
-        estimateMinutes: task.estimateMinutes,
-      });
+      admitted.push(task);
       delete reasons[task.id];
     }
+    const wave = admitted.map((task) => {
+      const modelPool = assignments.get(task.id);
+      remaining.set(modelPool, remaining.get(modelPool) - 1);
+      return {
+        taskId: task.id,
+        modelPool,
+        quotaConfirmedByPlatform: false,
+        estimateMinutes: task.estimateMinutes,
+      };
+    });
     if (!wave.length) break;
     waves.push(wave);
     for (const item of wave) done.add(item.taskId);
