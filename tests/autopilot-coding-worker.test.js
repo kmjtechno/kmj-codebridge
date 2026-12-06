@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { AutopilotJournal } from "../src/autopilot.js";
 import {
@@ -11,6 +12,7 @@ import {
   codingRouteApproved,
   cloudCodingContextHasCredential,
   parseCodingTask,
+  prepareNativeDevicePilotReview,
   startLocalFirstCodingWorker,
   validateCodingPatch,
 } from "../src/autopilot-coding-worker.js";
@@ -1884,6 +1886,18 @@ function exactPilotFixture(t, wrongBody = false) {
     "FILE: src/app.js\nexport const value = 1;\n",
   ].join("\n\n");
   const body = nativeDevicePilotBody(prompt, config.maxTokens);
+  const reviewSpec = {
+    root: f.root,
+    tenant: agent.tenant,
+    device: agent.id,
+    project: f.project.id,
+    head: f.head,
+    recipe: config.recipes.feature,
+    objective: "Change src/app.js value from 1 to 2 and preserve all other files",
+    maxTokens: config.maxTokens,
+  };
+  const reviewed = prepareNativeDevicePilotReview(reviewSpec);
+  assert.equal(reviewed.body, body);
   const bodySha256 = createHash("sha256")
     .update(wrongBody ? body + " " : body)
     .digest("hex");
@@ -1955,7 +1969,7 @@ function exactPilotFixture(t, wrongBody = false) {
       );
     },
   });
-  return { f, agent, config, model, calls };
+  return { f, agent, config, model, calls, reviewSpec, reviewed };
 }
 
 test("exact device pilot runs through the leased worker and preserves review-only output", async (t) => {
@@ -2034,3 +2048,57 @@ test("device pilot enrollment requires exact first-party identity and no generic
     false,
   );
 });
+
+test("offline pilot review rejects a changed committed context", (t) => {
+  const { f, reviewSpec, calls } = exactPilotFixture(t);
+  fs.writeFileSync(
+    path.join(f.root, "src", "app.js"),
+    "export const value = 999;\n",
+  );
+  assert.throws(
+    () => prepareNativeDevicePilotReview(reviewSpec),
+    /CODING_CONTEXT_COMMIT_BYTES_MISMATCH/,
+  );
+  assert.equal(calls.length, 0);
+  assert.equal(f.starts.length, 0);
+});
+
+test(
+  "offline owner review writes only a private exact body and digest-only receipt",
+  { skip: process.platform !== "linux" },
+  (t) => {
+    const { f, reviewSpec, reviewed, calls } = exactPilotFixture(t);
+    const dir = path.join(f.base, "private-review");
+    fs.mkdirSync(dir, { mode: 0o700 });
+    const spec = path.join(dir, "spec.json");
+    const body = path.join(dir, "review.json");
+    fs.writeFileSync(spec, JSON.stringify(reviewSpec), { mode: 0o600 });
+    const script = fileURLToPath(
+      new URL("../scripts/native-device-pilot-review.mjs", import.meta.url),
+    );
+    const run = (output) =>
+      execFileSync(
+        process.execPath,
+        [script, "--spec", spec, "--output", output, "--confirm-offline-review"],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+    const raw = run(body);
+    const receipt = JSON.parse(raw);
+    assert.equal(receipt.status, "OFFLINE_REVIEW_PREPARED_NOT_APPROVED");
+    assert.equal(receipt.bodySha256, reviewed.bodySha256);
+    assert.equal(receipt.scopeDigest, reviewed.scopeDigest);
+    assert.equal(receipt.approval, "NOT_GRANTED");
+    assert.equal(receipt.inference, "NOT_EXECUTED");
+    assert.equal(raw.includes("export const value"), false);
+    assert.equal(fs.readFileSync(body, "utf8"), reviewed.body);
+    assert.equal(fs.statSync(body).mode & 0o777, 0o600);
+    assert.throws(() => run(body), /OFFLINE_REVIEW_DENIED/);
+    assert.equal(fs.readFileSync(body, "utf8"), reviewed.body);
+    assert.throws(
+      () => run(path.join(f.root, "review.json")),
+      /OFFLINE_REVIEW_DENIED/,
+    );
+    assert.equal(fs.existsSync(path.join(f.root, "review.json")), false);
+    assert.equal(calls.length, 0);
+  },
+);
