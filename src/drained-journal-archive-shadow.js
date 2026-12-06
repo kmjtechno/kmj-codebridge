@@ -56,7 +56,7 @@ function names(directory, limit) {
   const result = [];
   const handle = fs.opendirSync(directory);
   try {
-    for (let entry; (entry = handle.readSync()) !== null; ) {
+    for (let entry; (entry = handle.readSync()) !== null;) {
       result.push(entry.name);
       if (result.length > limit) fail("DRAINED_SNAPSHOT_ENTRY_LIMIT");
     }
@@ -78,9 +78,7 @@ function privateBytes(filename, limit) {
   if (!safe(before)) fail("DRAINED_SNAPSHOT_FILE_UNTRUSTED");
   const fd = fs.openSync(
     filename,
-    fs.constants.O_RDONLY |
-      fs.constants.O_NOFOLLOW |
-      fs.constants.O_NONBLOCK,
+    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
   );
   try {
     const opened = fs.fstatSync(fd, { bigint: true });
@@ -134,8 +132,7 @@ function jobIdentity(record, id, kind) {
         !SHA.test(record.fingerprint))) ||
     (kind === "archive" && record.key === undefined) ||
     (record.fingerprint !== undefined &&
-      (typeof record.fingerprint !== "string" ||
-        !SHA.test(record.fingerprint)))
+      (typeof record.fingerprint !== "string" || !SHA.test(record.fingerprint)))
   )
     fail("DRAINED_SNAPSHOT_JOB_INVALID");
   return {
@@ -166,7 +163,8 @@ function inventory(root) {
     hasArchive &&
     (!archiveNames.includes(".hmac-key") ||
       archiveNames.some(
-        (name) => name !== ".hmac-key" && !/^[A-Za-z0-9-]{1,128}\.entry$/.test(name),
+        (name) =>
+          name !== ".hmac-key" && !/^[A-Za-z0-9-]{1,128}\.entry$/.test(name),
       ))
   )
     fail("DRAINED_SNAPSHOT_UNRECONCILED_ARCHIVE");
