@@ -330,3 +330,83 @@ test("oversized free-route admission fails closed even if stream cancellation ha
     clearTimeout(timer);
   }
 });
+
+test("cached free admission cannot survive invalid or regressed clocks", async () => {
+  let time = 100_000;
+  let consent = true;
+  let gets = 0;
+  let posts = 0;
+  const model = createNativeModelFabricWorkerModel({
+    token,
+    authorized: () => consent,
+    now: () => time,
+    request: async (_, options) => {
+      if (options.method === "POST") {
+        posts++;
+        throw new Error("unexpected generation");
+      }
+      gets++;
+      return Response.json({
+        object: "list",
+        modelfabric: {
+          scope: "private-source-coding",
+          policy: "strict-free-cloud",
+          native_admission: {
+            source: "kmj_native_provider_admission",
+            route_model: "modelfabric-auto",
+            route_kind: "verified-free-cloud",
+            account_no_charge_verified: true,
+            exact_route_binding_verified: true,
+            no_paid_fallback: true,
+            private_source_approved: true,
+            input_price_usd_per_token: 0,
+            output_price_usd_per_token: 0,
+            request_digest: options.headers["X-ModelFabric-Request-Digest"],
+            ticket: "t".repeat(64),
+            requests_remaining: 1,
+            issued_at_ms: time,
+            expires_at_ms: time + 20_000,
+          },
+        },
+      });
+    },
+  });
+  assert.equal((await model.status()).available, true);
+  time += 5000;
+  assert.equal(model.readiness(), "FREE_ADMISSION_CACHED");
+  time -= 1;
+  assert.equal(model.readiness(), "NOT_VERIFIED");
+  assert.equal(gets, 1);
+  assert.equal((await model.status()).available, true);
+  assert.equal(gets, 2);
+  for (const invalid of [
+    NaN,
+    Infinity,
+    -1,
+    0,
+    100.5,
+    Number.MAX_SAFE_INTEGER,
+  ]) {
+    time = invalid;
+    assert.equal(model.readiness(), "NOT_VERIFIED");
+    assert.equal((await model.status()).available, false);
+    await assert.rejects(
+      model.generate({
+        model: config.model,
+        prompt: "synthetic task",
+        authorizeRequest: () => true,
+      }),
+      /NATIVE_MODEL_FABRIC_NOT_AUTHORIZED/,
+    );
+  }
+  assert.equal(gets, 2);
+  assert.equal(posts, 0);
+  time = 110_000;
+  assert.equal((await model.status()).available, true);
+  consent = false;
+  assert.equal(model.readiness(), "NOT_AUTHORIZED");
+  consent = true;
+  assert.equal(model.readiness(), "NOT_VERIFIED");
+  assert.equal((await model.status()).available, true);
+  assert.equal(gets, 4);
+});

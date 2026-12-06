@@ -190,3 +190,42 @@ test("oversized generated content rejects promptly despite hung cancellation", a
     clearTimeout(timer);
   }
 });
+
+test("invalid or regressed generation clock cannot authorize prompt transfer", async () => {
+  let calls = 0;
+  for (const initial of [NaN, Infinity, -1, 0, 100000.5]) {
+    const client = createNativeModelFabricGeneration({
+      token,
+      authorized: () => true,
+      verifyAdmission: async (args) => proof(args),
+      request: async () => {
+        calls++;
+        return Response.json(output);
+      },
+      now: () => initial,
+    });
+    await assert.rejects(
+      client.generate(input),
+      /NATIVE_MODEL_FABRIC_NOT_AUTHORIZED/,
+    );
+  }
+  let time = 100_001;
+  const client = createNativeModelFabricGeneration({
+    token,
+    authorized: () => true,
+    verifyAdmission: async (args) => {
+      time = 100_000;
+      return proof(args);
+    },
+    request: async () => {
+      calls++;
+      return Response.json(output);
+    },
+    now: () => time,
+  });
+  await assert.rejects(
+    client.generate(input),
+    /NATIVE_MODEL_FABRIC_NOT_AUTHORIZED/,
+  );
+  assert.equal(calls, 0);
+});

@@ -319,3 +319,70 @@ test("no maintenance-intent planner performs storage or SCM mutation", () => {
   assert.equal(planned.activationAuthorized, false);
   assert.equal(planned.protectedIntentConsumed, false);
 });
+
+test("maintenance journal nonces require canonical nonzero strings", () => {
+  const record = JSON.parse(
+    planUnsignedNativeMaintenanceIntent(seed, grant).proposedAppend.toString(
+      "utf8",
+    ),
+  );
+  const pending = join(seed, Buffer.from(JSON.stringify(record) + "\n"));
+  const terminal = JSON.parse(
+    planUnsignedNativeMaintenanceTerminal(
+      pending,
+      request.grantId,
+      "restored",
+      "f".repeat(64),
+      1400,
+    ).proposedAppend.toString("utf8"),
+  );
+  const row = (value) => Buffer.from(JSON.stringify(value) + "\n");
+
+  // RegExp.test coerces arrays to strings. Canonical JSON alone cannot
+  // enforce the native protocol's string-valued identity contract.
+  for (const value of [
+    [request.enrollmentId],
+    [[request.enrollmentId]],
+    { id: request.enrollmentId },
+    123,
+    null,
+    "0".repeat(32),
+  ]) {
+    assert.throws(
+      () =>
+        inspectNativeMaintenanceIntentLedger(
+          row({ ...genesis, enrollmentId: value }),
+        ),
+      /WINDOWS_NATIVE_MAINTENANCE_INTENT_UNVERIFIED/,
+    );
+  }
+  for (const value of [
+    [request.grantId],
+    [[request.grantId]],
+    { id: request.grantId },
+    123,
+    null,
+    "0".repeat(32),
+  ]) {
+    assert.throws(
+      () =>
+        inspectNativeMaintenanceIntentLedger(
+          join(seed, row({ ...record, grantId: value })),
+        ),
+      /WINDOWS_NATIVE_MAINTENANCE_INTENT_UNVERIFIED/,
+    );
+    assert.throws(
+      () =>
+        inspectNativeMaintenanceIntentLedger(
+          join(pending, row({ ...terminal, grantId: value })),
+        ),
+      /WINDOWS_NATIVE_MAINTENANCE_INTENT_UNVERIFIED/,
+    );
+  }
+  const completed = inspectNativeMaintenanceIntentLedger(
+    join(pending, row(terminal)),
+  );
+  assert.equal(completed.pending, null);
+  assert.equal(completed.usedGrantIds.has(request.grantId), true);
+  assert.equal(completed.safeToApply, false);
+});

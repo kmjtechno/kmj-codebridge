@@ -116,6 +116,7 @@ export class HyperIndex {
           accepted.set(relative, file);
         } catch {
           skipped++;
+          truncated = true;
         }
       }
     };
@@ -162,14 +163,21 @@ export class HyperIndex {
       query.length >= 3 && /^[\x20-\x7e]+$/.test(query)
         ? this.db
             .prepare(
-              "SELECT path FROM search WHERE search MATCH ? ORDER BY path",
+              "SELECT search.path AS path, files.sha AS sha FROM search LEFT JOIN files ON files.path=search.path WHERE search MATCH ? ORDER BY search.path",
             )
             .all('"' + query.replaceAll('"', '""') + '"')
-        : this.db.prepare("SELECT path FROM files ORDER BY path").all();
+        : this.db.prepare("SELECT path,sha FROM files ORDER BY path").all();
     const matches = [];
     let truncated = coverage.truncated;
-    const readSha = this.db.prepare("SELECT sha FROM files WHERE path=?");
+    // Fetch candidate digests in one statement instead of one per file.
+    // Missing/duplicate index rows are incomplete evidence, never extra hits.
+    const seen = new Set();
     for (const row of rows) {
+      if (!row.sha || seen.has(row.path)) {
+        truncated = true;
+        continue;
+      }
+      seen.add(row.path);
       let file;
       try {
         file = this.files.read(row.path);
@@ -177,8 +185,7 @@ export class HyperIndex {
         truncated = true;
         continue;
       }
-      const cached = readSha.get(row.path);
-      if (cached?.sha !== file.sha256) {
+      if (row.sha !== file.sha256) {
         truncated = true;
         continue;
       }

@@ -81,6 +81,11 @@ function goodHash(value) {
     typeof value === "string" && HASH.test(value) && value !== "0".repeat(64)
   );
 }
+function validNonce(value) {
+  return (
+    typeof value === "string" && NONCE.test(value) && value !== "0".repeat(32)
+  );
+}
 function time(value) {
   return Number.isSafeInteger(value) && value > 0 && value <= 253402300799;
 }
@@ -109,16 +114,14 @@ function validRow(row) {
       !SCOPE.test(row.device) ||
       !SCOPE.test(row.project) ||
       !validOwnerSid(row.ownerSid) ||
-      !NONCE.test(row.enrollmentId) ||
-      row.enrollmentId === "0".repeat(32) ||
+      !validNonce(row.enrollmentId) ||
       !goodHash(row.protectedRootSha256) ||
       !time(row.createdAt)
     )
       reject();
   } else if (row.kind === "intent") {
     if (
-      !NONCE.test(row.grantId) ||
-      row.grantId === "0".repeat(32) ||
+      !validNonce(row.grantId) ||
       !goodHash(row.grantSha256) ||
       !Number.isSafeInteger(row.sequence) ||
       row.sequence < 1 ||
@@ -137,7 +140,7 @@ function validRow(row) {
       reject();
   } else if (row.kind === "terminal") {
     if (
-      !NONCE.test(row.grantId) ||
+      !validNonce(row.grantId) ||
       !["reinstalled", "restored"].includes(row.outcome) ||
       !goodHash(row.receiptSha256) ||
       !time(row.completedAt)

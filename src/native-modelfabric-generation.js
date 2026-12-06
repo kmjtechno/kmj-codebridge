@@ -12,8 +12,13 @@ function deny() {
   throw new Error("NATIVE_MODEL_FABRIC_NOT_AUTHORIZED");
 }
 
+function validClock(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
 function proofValid(proof, requestDigest, now) {
   return (
+    validClock(now) &&
     proof?.source === "trusted_native_account_and_route_verifier" &&
     proof.requestDigest === requestDigest &&
     proof.endpoint === ENDPOINT &&
@@ -31,6 +36,7 @@ function proofValid(proof, requestDigest, now) {
     proof.requestsRemaining > 0 &&
     Number.isSafeInteger(proof.observedAtEpochMs) &&
     Number.isSafeInteger(proof.expiresAtEpochMs) &&
+    proof.observedAtEpochMs > 0 &&
     proof.observedAtEpochMs <= now &&
     proof.expiresAtEpochMs > now &&
     proof.expiresAtEpochMs - proof.observedAtEpochMs <= MAX_PROOF_AGE
@@ -97,13 +103,21 @@ export function createNativeModelFabricGeneration({
         .update(body)
         .digest("hex");
       try {
+        const startedAt = now();
+        if (!validClock(startedAt)) deny();
         const proof = await verifyAdmission({
           endpoint: ENDPOINT,
           policy: POLICY,
           requestDigest,
           maxTokens,
         });
-        if (!approved() || !proofValid(proof, requestDigest, now())) deny();
+        const admittedAt = now();
+        if (
+          !approved() ||
+          admittedAt < startedAt ||
+          !proofValid(proof, requestDigest, admittedAt)
+        )
+          deny();
 
         const response = await request(ENDPOINT, {
           method: "POST",

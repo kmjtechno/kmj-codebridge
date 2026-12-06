@@ -595,7 +595,8 @@ test("progress refresh uses authorized project and rejects cross-project tool ou
     v.parentMessages[2].message.params.arguments.project,
     "project1",
   );
-  v.replyResult(4, {
+  const firstId = v.parentMessages.at(-1).message.id;
+  v.replyResult(firstId, {
     structuredContent: {
       product: "KMJ CodeBridge",
       device: "device1",
@@ -604,7 +605,9 @@ test("progress refresh uses authorized project and rejects cross-project tool ou
   });
   assert.match(v.element("progressRefreshNotice").textContent, /unavailable/);
   v.element("refreshProgress").handlers.click();
-  v.replyResult(4, {
+  const secondId = v.parentMessages.at(-1).message.id;
+  assert.notEqual(secondId, firstId);
+  v.replyResult(secondId, {
     structuredContent: {
       product: "KMJ CodeBridge",
       device: "device1",
@@ -2522,4 +2525,50 @@ test("QA rejects an unrelated command receipt even for the approved lane and HEA
   assert.equal(view.element("qaRunReceipt").textContent, "");
   assert.match(view.element("qaRunStatus").textContent, /outcome unverified/);
   assert.equal(view.element("qaRunIsolated").disabled, true);
+});
+
+test("progress refresh rejects retired replies after a same-scope snapshot", () => {
+  const v = openCard();
+  v.handshake();
+  const snapshot = (running) => ({
+    product: "KMJ CodeBridge",
+    device: "device1",
+    project: "project1",
+    evidence: { tasks: true },
+    tasks: { running, queued: 0 },
+  });
+  v.send(snapshot(1));
+  v.element("refreshProgress").handlers.click();
+  const firstId = v.parentMessages.at(-1).message.id;
+  const requestCount = v.parentMessages.length;
+  v.element("refreshProgress").handlers.click();
+  assert.equal(v.parentMessages.length, requestCount);
+  v.send(snapshot(5));
+  v.element("refreshProgress").handlers.click();
+  const secondId = v.parentMessages.at(-1).message.id;
+  assert.notEqual(firstId, secondId);
+  v.replyResult(firstId, { structuredContent: snapshot(2) });
+  assert.equal(v.element("running").textContent, "5");
+  v.replyResult(secondId, { structuredContent: snapshot(6) });
+  assert.equal(v.element("running").textContent, "6");
+  v.replyResult(firstId, { structuredContent: snapshot(3) });
+  assert.equal(v.element("running").textContent, "6");
+});
+
+test("progress refresh refuses an error result carrying plausible data", () => {
+  const v = openCard();
+  v.handshake();
+  const snapshot = (running) => ({
+    product: "KMJ CodeBridge",
+    device: "device1",
+    project: "project1",
+    evidence: { tasks: true },
+    tasks: { running, queued: 0 },
+  });
+  v.send(snapshot(1));
+  v.element("refreshProgress").handlers.click();
+  const id = v.parentMessages.at(-1).message.id;
+  v.replyResult(id, { isError: true, structuredContent: snapshot(9) });
+  assert.equal(v.element("running").textContent, "1");
+  assert.match(v.element("progressRefreshNotice").textContent, /unavailable/);
 });

@@ -153,3 +153,37 @@ test("exact-head isolated lane receipts preserve the full bounded gate", () => {
     );
   }
 });
+
+test("activity rejects noncanonical or normalized job timestamps", () => {
+  for (const endedAt of [
+    "0",
+    "2026-10-16",
+    "2026-10-16T01:59:25Z",
+    "2026-10-16T03:59:25.000+02:00",
+    "2026-09-31T01:59:25.000Z",
+  ]) {
+    const jobs = receipts();
+    jobs.value.jobs[0].endedAt = endedAt;
+    const result = buildMissionActivity({ project: "project1", jobs, now });
+    assert.equal(result.status, "UNAVAILABLE", endedAt);
+    assert.deepEqual(result.items, []);
+  }
+});
+
+test("activity never reports success without a numeric zero exit code", () => {
+  for (const exitCode of [undefined, null, 1, -1, "0"]) {
+    const jobs = receipts();
+    jobs.value.jobs[0].exitCode = exitCode;
+    const result = buildMissionActivity({ project: "project1", jobs, now });
+    assert.equal(result.status, "UNAVAILABLE");
+    assert.deepEqual(result.items, []);
+  }
+  const result = buildMissionActivity({
+    project: "project1",
+    jobs: receipts(),
+    now,
+  });
+  assert.equal(result.status, "AVAILABLE");
+  assert.equal(result.items[0].state, "succeeded");
+  assert.equal(result.items[0].exitCode, 0);
+});
