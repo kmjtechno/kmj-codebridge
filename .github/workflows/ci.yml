@@ -274,6 +274,19 @@ jobs:
           path: dist/runtime/
           if-no-files-found: error
           retention-days: 14
+      # Same-runner, exact-source synthetic baseline for the consolidated QA
+      # candidate only. All required uncached tests and package checks run first.
+      - name: Checkout pinned HyperSpeed baseline
+        if: matrix.os == 'ubuntu-24.04' && github.event_name == 'pull_request' && github.head_ref == 'release/enterprise-hyperspeed-combined-qa-20261206'
+        uses: actions/checkout@v5
+        with:
+          ref: b9719052c8e27201623540672c118111a1a03f87
+          path: .kmj-hyperspeed-baseline
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Measure paired HyperSpeed baseline and candidate
+        if: matrix.os == 'ubuntu-24.04' && github.event_name == 'pull_request' && github.head_ref == 'release/enterprise-hyperspeed-combined-qa-20261206'
+        run: node scripts/benchmark-hyperspeed.js --baseline-root .kmj-hyperspeed-baseline
       # A separate main-only handoff, AFTER every Windows verification step.
       # Review artifacts remain explicitly non-signable. An Elite operator
       # must independently verify the run, protected main and exact bytes.

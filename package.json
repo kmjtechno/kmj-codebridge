@@ -11,6 +11,7 @@
   "scripts": {
     "test": "node --test --test-concurrency=2 tests/*.test.js",
     "check": "prettier --check src scripts tests plugin package.json .github README.md SECURITY.md docs/*.md product/codebridge-product.json && node scripts/check.js",
+    "check:fast-local": "node scripts/fast-feedback.js",
     "gateway": "node src/cli.js gateway",
     "agent": "node src/cli.js agent",
     "init": "node scripts/init.js",
