@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Reviewed-source candidate for an enrolled V3 dependency migration.
 
-The default operation is read-only. The production apply entrypoint is
-deliberately not enabled here: the multi-file transaction and shared signer
-fence require independent review and host qualification before activation.
-This module prepares the exact bounded change set without accessing keys,
-changing enrollment, taking a lease, stopping services, or starting a release.
+The default operation is read-only. The transaction core stages durable
+backups, applies the manifest last, and restores only known replacement
+identities. Live apply remains unavailable until the independent review of
+the production shared-fence adapter. No key or policy access is introduced.
 """
 import hashlib
 import json
@@ -14,6 +13,7 @@ from pathlib import Path
 import socket
 import stat
 import sys
+import tempfile
 import types
 
 SOURCE = Path(__file__).resolve().parents[2]
@@ -110,6 +110,118 @@ def trusted_root_bytes(file, limit=1048576):
         return bytes(raw)
     finally:
         os.close(fd)
+
+
+# This core is exercised with disposable installations. The production
+# adapter must independently hold the existing controller flock and shared
+# signer exclusion throughout, quiesce the release timer, verify the live
+# gateway, and keep the exclusion on any uncertain failure. It may not
+# infer those conditions from a request or a successful source test.
+def replace_dependencies(helper, install, original, replacements, check):
+    """Apply fixed three-file plan, or restore exact originals on known failure.
+
+    check(expected) must verify the independent host fences, unchanged guards,
+    every named dependency and the actual runtime before each mutation.
+    Exceptions during rollback or an unknown replacement are intentionally
+    not recovered here. The enclosing host must preserve all recovery evidence.
+    """
+    names = (*CHANGES, MANIFEST)
+    need(tuple(replacements) == names and set(original) == set(names),
+         "V3_ANCESTRY_TRANSACTION_FILE_SET_INVALID")
+    old_hashes = {name: OLD_PINS[name] for name in CHANGES}
+    old_hashes[MANIFEST] = OLD_MANIFEST_SHA256
+    new_hashes = {**CHANGES, MANIFEST: NEW_MANIFEST_SHA256}
+    for name in names:
+        need(digest(original[name]["data"]) == old_hashes[name]
+             and original[name]["mode"] == 0o644
+             and digest(replacements[name]) == new_hashes[name],
+             "V3_ANCESTRY_TRANSACTION_BYTES_INVALID")
+    expected = dict(original)
+    check(expected)
+    stage = Path(tempfile.mkdtemp(prefix=".v3-ancestry-transaction-", dir=install))
+    os.chmod(stage, 0o700)
+    helper.sync_directory(install)
+    staged = {}
+    backups = {}
+    # Journal and original bytes are durable before the first replacement.
+    # The private stage is retained for audit or explicit crash reconciliation.
+    for index, name in enumerate(names):
+        backup = stage / (str(index) + ".original")
+        pending = stage / (str(index) + ".pending")
+        backups[name] = (backup, helper.exclusive(backup, original[name]["data"], 0o600))
+        candidate = helper.exclusive(pending, replacements[name], original[name]["mode"])
+        need(candidate["identity"][0] == original[name]["identity"][0],
+             "V3_ANCESTRY_TRANSACTION_FILESYSTEM_CHANGED")
+        staged[name] = (pending, candidate)
+    helper.exclusive(stage / "prepared.json", encode({
+        "schema": 1, "state": "PREPARED", "files": list(names),
+        "oldManifestSha256": OLD_MANIFEST_SHA256,
+        "newManifestSha256": NEW_MANIFEST_SHA256,
+    }), 0o600)
+    check(expected)
+    try:
+        for name in names:
+            check(expected)
+            target = install / name
+            pending, created = staged[name]
+            need(helper.snapshot(target) == expected[name]
+                 and helper.snapshot(pending) == created,
+                 "V3_ANCESTRY_TRANSACTION_TARGET_CHANGED")
+            os.replace(pending, target)
+            helper.sync_directory(target.parent)
+            helper.sync_directory(stage)
+            after = helper.snapshot(target)
+            need(helper.same_replacement(after, created),
+                 "V3_ANCESTRY_TRANSACTION_REPLACEMENT_UNVERIFIED")
+            expected[name] = after
+        check(expected)
+    except BaseException:
+        # First qualify EVERY current target and EVERY backup. A change we
+        # cannot attribute to our exact staged inode forbids any restoration.
+        current = {}
+        for name in names:
+            target = install / name
+            actual = helper.snapshot(target)
+            need(actual == original[name]
+                 or helper.same_replacement(actual, staged[name][1]),
+                 "V3_ANCESTRY_RECOVERY_TARGET_CHANGED")
+            backup, recorded = backups[name]
+            need(helper.snapshot(backup, private=True) == recorded
+                 and recorded["data"] == original[name]["data"],
+                 "V3_ANCESTRY_RECOVERY_BACKUP_CHANGED")
+            current[name] = actual
+        check(current)
+        # The old manifest is restored last as well. An interrupted prefix
+        # remains fenced and cannot become a claimed completed installation.
+        for index, name in enumerate(names):
+            if current[name] == original[name]:
+                continue
+            check(current)
+            target = install / name
+            pending = stage / (str(index) + ".rollback")
+            created = helper.exclusive(
+                pending, original[name]["data"], original[name]["mode"])
+            need(created["identity"][0] == original[name]["identity"][0]
+                 and helper.snapshot(target) == current[name],
+                 "V3_ANCESTRY_RECOVERY_TARGET_CHANGED")
+            os.replace(pending, target)
+            helper.sync_directory(target.parent)
+            helper.sync_directory(stage)
+            after = helper.snapshot(target)
+            need(helper.same_replacement(after, created),
+                 "V3_ANCESTRY_RECOVERY_REPLACEMENT_UNVERIFIED")
+            current[name] = after
+        check(current)
+        helper.exclusive(stage / "rolled-back.json", encode({
+            "schema": 1, "state": "ROLLED_BACK",
+            "manifestSha256": OLD_MANIFEST_SHA256,
+        }), 0o600)
+        return {"state": "ROLLED_BACK", "expected": current, "backup": stage}
+    helper.exclusive(stage / "committed.json", encode({
+        "schema": 1, "state": "REPLACEMENTS_VERIFIED",
+        "manifestSha256": NEW_MANIFEST_SHA256,
+    }), 0o600)
+    return {"state": "REPLACEMENTS_VERIFIED", "expected": expected, "backup": stage}
 
 
 def qualify():

@@ -29,8 +29,16 @@ replacements, update the manifest last, verify the complete resulting
 dependency map and unchanged gateway baseline, and reconcile interrupted
 transactions without clearing an unknown lease or changing the owner policy.
 Only the owner-controlled reviewed installation path may apply the migration.
-A separate testable apply implementation and its fault-injection evidence
-are still required. No remote MCP operation should install it.
+The fixed three-file replacement core is now implemented and tested in
+disposable fixtures. It creates durable original backups and a prepared
+record, updates the manifest last, verifies replacement identities, and
+restores originals on an attributable failure. An unknown inode or backup
+is never overwritten by recovery. Tests inject faults immediately after
+each rename and an independent target mutation. The production adapter
+that holds both existing fences, verifies unchanged enrollment/runtime,
+quiesces the timer and reconciles an interrupted process remains a
+separate review and implementation gate; the CLI still has no apply
+operation. No remote MCP operation should install it.
 
 The new source manifest hash is
 `edb4b62f95a699ae30764a9a9e1df77232b23243bc40953c28578efe23304e83`.
