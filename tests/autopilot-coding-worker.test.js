@@ -1893,7 +1893,8 @@ function exactPilotFixture(t, wrongBody = false) {
     project: f.project.id,
     head: f.head,
     recipe: config.recipes.feature,
-    objective: "Change src/app.js value from 1 to 2 and preserve all other files",
+    objective:
+      "Change src/app.js value from 1 to 2 and preserve all other files",
     maxTokens: config.maxTokens,
   };
   const reviewed = prepareNativeDevicePilotReview(reviewSpec);
@@ -2079,7 +2080,14 @@ test(
     const run = (output) =>
       execFileSync(
         process.execPath,
-        [script, "--spec", spec, "--output", output, "--confirm-offline-review"],
+        [
+          script,
+          "--spec",
+          spec,
+          "--output",
+          output,
+          "--confirm-offline-review",
+        ],
         { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       );
     const raw = run(body);
