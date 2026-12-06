@@ -30,6 +30,7 @@ CREATE TABLE codebridge_control.job (
     lease_id uuid,
     lease_epoch bigint NOT NULL DEFAULT 0 CHECK (lease_epoch >= 0),
     lease_expires_at timestamptz,
+    receipt_lease_id uuid,
     receipt_digest text CHECK (receipt_digest ~ '^[0-9a-f]{64}$'),
     UNIQUE (tenant_id, device_id, project_id, request_key),
     FOREIGN KEY (tenant_id, device_id, project_id)
@@ -37,6 +38,7 @@ CREATE TABLE codebridge_control.job (
     CHECK ((state IN ('leased', 'needs_reconcile')) = (lease_id IS NOT NULL)),
     CHECK ((lease_id IS NULL) = (lease_expires_at IS NULL)),
     CHECK ((state IN ('succeeded', 'failed')) = (receipt_digest IS NOT NULL)),
+    CHECK ((receipt_lease_id IS NULL) = (receipt_digest IS NULL)),
     CHECK (state <> 'queued' OR lease_epoch = 0)
 );
 
@@ -171,14 +173,22 @@ BEGIN
       THEN RAISE EXCEPTION 'INVALID_TERMINAL_RECEIPT'; END IF;
     UPDATE codebridge_control.job j
        SET state = p_state, receipt_digest = p_digest,
-           lease_id = NULL, lease_expires_at = NULL
+           receipt_lease_id = p_lease, lease_id = NULL, lease_expires_at = NULL
       WHERE j.tenant_id = p_tenant AND j.device_id = p_device
         AND j.project_id = p_project AND j.job_id = p_job
         AND j.state = 'leased' AND j.lease_id = p_lease
         AND j.lease_epoch = p_epoch AND j.lease_expires_at > clock_timestamp();
-    RETURN FOUND;
+    IF FOUND THEN RETURN true; END IF;
+    -- The exact committed receipt may be acknowledged after a lost response.
+    -- Never execute the work again, overwrite a terminal result or accept a
+    -- different lease, epoch, state or digest.
+    RETURN EXISTS (SELECT 1 FROM codebridge_control.job j
+      WHERE j.tenant_id = p_tenant AND j.device_id = p_device
+        AND j.project_id = p_project AND j.job_id = p_job
+        AND j.state = p_state AND j.receipt_lease_id = p_lease
+        AND j.lease_epoch = p_epoch AND j.receipt_digest = p_digest);
 END;
-$$;
+$;
 
 CREATE FUNCTION codebridge_control.quarantine_expired(p_limit integer)
 RETURNS integer
