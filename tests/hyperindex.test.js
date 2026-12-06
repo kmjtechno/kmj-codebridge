@@ -266,3 +266,31 @@ test("explicit index build verifies physical and logical integrity and repairs m
   assert.equal(status.state, "present_unverified");
   assert.equal(status.integrityVerified, false);
 });
+
+test("missing FTS candidates fail closed even when content rows agree", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, "a.js"), "uniqueNeedle");
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  assert.equal(index.search("uniqueNeedle").matches.length, 1);
+  assert.equal(index.rowParity(), true);
+  const db = index.db;
+  // Simulate an incomplete posting-list result without mutating SQLite's
+  // internal tables or the indexed project.
+  index.db = {
+    exec: db.exec.bind(db),
+    prepare(sql) {
+      if (sql.includes("WHERE search MATCH ?")) return { all: () => [] };
+      return db.prepare(sql);
+    },
+    close: db.close.bind(db),
+  };
+  assert.equal(index.rowParity(), true);
+  const result = index.search("uniqueNeedle");
+  assert.equal(result.matches.length, 0);
+  assert.equal(result.indexConsistencyVerified, false);
+  assert.equal(result.truncated, true);
+  const absent = index.search("notPresent");
+  assert.equal(absent.indexConsistencyVerified, true);
+  assert.equal(absent.truncated, false);
+});
