@@ -7,8 +7,10 @@ import { planHyperSpeed } from "../src/hyperspeed-plan.js";
 const files = Array.from({ length: 128 }, (_, i) => {
   const content =
     'import "./worker.js";\n' +
-    Array.from({ length: 32 }, (_, j) => "function f" + i + "_" + j + "() {}")
-      .join("\n");
+    Array.from(
+      { length: 32 },
+      (_, j) => "function f" + i + "_" + j + "() {}",
+    ).join("\n");
   return {
     content,
     sha256: createHash("sha256").update(content).digest("hex"),
@@ -60,7 +62,8 @@ function measure(fn) {
   }
   const elapsedCpu = process.cpuUsage(cpu);
   times.sort((a, b) => a - b);
-  const quantile = (q) => Number(times[Math.ceil(times.length * q) - 1].toFixed(3));
+  const quantile = (q) =>
+    Number(times[Math.ceil(times.length * q) - 1].toFixed(3));
   return {
     samples: times.length,
     p50Ms: quantile(0.5),
