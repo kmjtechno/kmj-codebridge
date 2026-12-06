@@ -188,7 +188,7 @@ BEGIN
         AND j.state = p_state AND j.receipt_lease_id = p_lease
         AND j.lease_epoch = p_epoch AND j.receipt_digest = p_digest);
 END;
-$;
+$$;
 
 CREATE FUNCTION codebridge_control.quarantine_expired(p_limit integer)
 RETURNS integer
