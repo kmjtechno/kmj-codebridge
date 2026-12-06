@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { DurableJobArchive } from "./job-archive.js";
 
 const MAX_JOBS = 1000;
@@ -220,9 +220,16 @@ function inventory(root) {
           fail("DRAINED_SNAPSHOT_ARCHIVE_INVALID");
         const { output, outputAvailable, archived, ...verified } = record;
         if (
+          Object.keys(container).length !== 2 ||
           JSON.stringify(verified) !== JSON.stringify(container.record) ||
           typeof container.mac !== "string" ||
-          !SHA.test(container.mac)
+          !SHA.test(container.mac) ||
+          !timingSafeEqual(
+            createHmac("sha256", archive.secret)
+              .update(JSON.stringify(container.record))
+              .digest(),
+            Buffer.from(container.mac, "hex"),
+          )
         )
           fail("DRAINED_SNAPSHOT_ARCHIVE_INVALID");
         add("archive", name, bytes, container.record);
