@@ -712,3 +712,51 @@ test(
     assert.equal(f.guard.refresh(), true);
   },
 );
+
+test(
+  "targeted claim is rejected before gateway forwarding on legacy agent capability",
+  linux,
+  async (t) => {
+    const f = await gatewayFixture(t);
+    const args = {
+      device: "d1",
+      project: "p1",
+      task: randomUUID(),
+    };
+    // The old installed P520 code does not advertise selected-claim support.
+    await f.agent("health");
+    const refused = await f.client.callTool({
+      name: "autopilot_claim",
+      arguments: args,
+    });
+    assert.equal(refused.isError, true);
+    assert.equal(
+      JSON.parse(refused.content[0].text).error,
+      "AGENT_TARGETED_CLAIM_CAPABILITY_UNVERIFIED",
+    );
+
+    // A new agent's health allows admission, but an old concurrent poller
+    // cannot take the targeted task even when sharing its device enrollment.
+    await f.agent("health", { targetedAutopilotClaim: 1 });
+    const pending = f.client.callTool({
+      name: "autopilot_claim",
+      arguments: args,
+    });
+    assert.equal(await f.agent("poll"), null);
+    const work = await f.agent("poll", { targetedAutopilotClaim: 1 });
+    assert.equal(work.tool, "autopilot_claim");
+    assert.equal(work.args.task, args.task);
+    await f.agent("result", {
+      id: work.id,
+      result: {
+        content: [
+          { type: "text", text: JSON.stringify({ fixture: "safe" }) },
+        ],
+      },
+    });
+    assert.equal(
+      JSON.parse((await pending).content[0].text).fixture,
+      "safe",
+    );
+  },
+);
