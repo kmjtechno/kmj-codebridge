@@ -12,6 +12,7 @@ test("Git children never inherit native ModelFabric tokens, even under alternate
     CODEBRIDGE_KMJ_MODELFABRIC_TOKEN: token,
     codebridge_kmj_modelfabric_token_p520: "other",
     ALIAS: "Bearer " + token,
+    DEVICE_ALIAS: "kmjmd_" + "b".repeat(48),
     GIT_TERMINAL_PROMPT: "1",
   };
   const env = gitChildEnvironment(source);
