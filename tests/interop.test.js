@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
-import { startGateway } from "../src/gateway.js";
+import { startGateway, gatewayRequestTools } from "../src/gateway.js";
 import { startAgent } from "../src/agent.js";
 import { VERSION } from "../src/version.js";
 import { definitions } from "../src/tools.js";
@@ -869,3 +869,27 @@ test(
     assert.equal(jobs.jobs[0].id, result.id);
   },
 );
+
+test("known single requests register only the exact tool, discovery retains the full catalog", () => {
+  const all = [{ name: "read_file" }, { name: "write_file" }];
+  const byName = new Map(all.map((item) => [item.name, item]));
+  const call = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "read_file" },
+  };
+  assert.deepEqual(gatewayRequestTools(call, byName, all), [all[0]]);
+  for (const data of [
+    { ...call, method: "tools/list" },
+    { ...call, method: "initialize" },
+    { ...call, params: { name: "unknown" } },
+    { ...call, params: { name: "__proto__" } },
+    { ...call, jsonrpc: "invalid" },
+    { jsonrpc: "2.0", method: "tools/call", params: call.params },
+    [call],
+    null,
+  ]) {
+    assert.equal(gatewayRequestTools(data, byName, all), all);
+  }
+});

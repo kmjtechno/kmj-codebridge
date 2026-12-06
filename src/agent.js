@@ -22,7 +22,6 @@ import {
   configuredWorktreeLaneLimit,
   WorktreeLanes,
 } from "./worktree-lanes.js";
-import { startLocalAutopilotDraftWorker } from "./autopilot-local-worker.js";
 import {
   startLocalFirstCodingWorker,
   codingRouteApproved,
@@ -410,17 +409,6 @@ export async function startAgent(
     journal: autopilot,
     licenseProvider,
   });
-  const localDraftWorker = startLocalAutopilotDraftWorker({
-    activity,
-    canStart: () => activity.canStart(),
-    // Owner requires ModelFabric exclusively; legacy local draft execution is
-    // deliberately not enrolled in this signed agent runtime.
-    projects: [],
-    journal: autopilot,
-    licenseProvider,
-    localModel,
-    runner,
-  });
   const nativeCodingModels = new WeakMap();
   const codingWorker = startLocalFirstCodingWorker({
     activity,
@@ -486,7 +474,6 @@ export async function startAgent(
     workspaceJobWorker,
     repairWorker,
     ciWatchWorker,
-    localDraftWorker,
     codingWorker,
   ];
   const continuationBridge = startOptionalAutopilotContinuationBridge({
@@ -501,7 +488,9 @@ export async function startAgent(
     gate: gateWorker.enabledProjects,
     repair: repairWorker.enabledProjects,
     githubCiWatch: ciWatchWorker.enabledProjects,
-    localDraft: localDraftWorker.enabledProjects,
+    // Retired worker: keep the disabled compatibility status, not an object
+    // or lifecycle hook that can never execute in ModelFabric-only agents.
+    localDraft: [],
     coding: codingWorker.enabledProjects,
     nativeCodingReadiness: (projectId) => {
       const project = c.projects.find((item) => item.id === projectId);

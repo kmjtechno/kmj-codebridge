@@ -174,6 +174,41 @@ function durationMs(job) {
 }
 
 export class JobRunner {
+  // Derived from durable records; never a replacement for archive validation.
+  // Separate project/key maps avoid ambiguous concatenated request identities.
+  #requestJobs = new Map();
+
+  #lookupRequest(project, key) {
+    const job = this.#requestJobs.get(project)?.get(key);
+    if (
+      job &&
+      (this.jobs.get(job.id) !== job ||
+        job.project !== project ||
+        job.key !== key)
+    )
+      fail("CORRUPT_JOURNAL");
+    return job;
+  }
+
+  #rememberJob(job) {
+    this.jobs.set(job.id, job);
+    if (typeof job.key !== "string") return;
+    let requests = this.#requestJobs.get(job.project);
+    if (!requests) {
+      requests = new Map();
+      this.#requestJobs.set(job.project, requests);
+    }
+    requests.set(job.key, job);
+  }
+
+  #forgetJob(job) {
+    this.jobs.delete(job.id);
+    const requests = this.#requestJobs.get(job.project);
+    if (requests?.get(job.key) !== job) return;
+    requests.delete(job.key);
+    if (requests.size === 0) this.#requestJobs.delete(job.project);
+  }
+
   constructor(
     dir,
     {
@@ -270,9 +305,7 @@ export class JobRunner {
         (j.fingerprint !== undefined &&
           (typeof j.fingerprint !== "string" || j.fingerprint.length < 1)) ||
         (typeof j.key === "string" &&
-          ([...this.jobs.values()].some(
-            (known) => known.project === j.project && known.key === j.key,
-          ) ||
+          (this.#lookupRequest(j.project, j.key) ||
             (this.archive.lookup(j.project, j.key)?.id ?? j.id) !== j.id))
       )
         fail("CORRUPT_JOURNAL");
@@ -281,7 +314,7 @@ export class JobRunner {
         j.endedAt = new Date().toISOString();
         this.persist(j);
       }
-      this.jobs.set(j.id, j);
+      this.#rememberJob(j);
     }
   }
   persist(j) {
@@ -412,7 +445,7 @@ export class JobRunner {
           fs.closeSync(dirfd);
         }
       }
-      this.jobs.delete(job.id);
+      this.#forgetJob(job);
     }
   }
 
@@ -567,9 +600,7 @@ export class JobRunner {
             },
       ),
     );
-    const existing = [...this.jobs.values()].find(
-      (j) => j.project === project && j.key === key,
-    );
+    const existing = this.#lookupRequest(project, key);
     if (existing) {
       if (existing.fingerprint !== fingerprint) fail("IDEMPOTENCY_CONFLICT");
       return this.public(existing);
@@ -600,7 +631,7 @@ export class JobRunner {
     };
     // A rejected journal write must not leave a runnable in-memory job.
     this.persist(j);
-    this.jobs.set(j.id, j);
+    this.#rememberJob(j);
     this.pending.set(j.id, {
       cwd,
       command,

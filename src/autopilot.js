@@ -135,14 +135,52 @@ export class AutopilotJournal {
     if (recovered || this.needsMigration) this.persist();
   }
 
-  load() {
-    if (!fs.existsSync(this.file))
-      return { version: 2, tasks: [], missions: [] };
-    let state;
+  #stateFile() {
     try {
-      state = JSON.parse(fs.readFileSync(this.file, "utf8"));
+      const stat = fs.lstatSync(this.file, { bigint: true });
+      if (!stat.isFile() || stat.nlink !== 1n) fail("CORRUPT_AUTOPILOT_STATE");
+      return stat;
+    } catch (error) {
+      if (error?.code === "ENOENT") return null;
+      throw error;
+    }
+  }
+
+  #sameFile(before, after) {
+    if (before === null || after === null) return before === after;
+    return (
+      before.dev === after.dev &&
+      before.ino === after.ino &&
+      before.size === after.size &&
+      before.mode === after.mode &&
+      before.nlink === after.nlink &&
+      before.mtimeNs === after.mtimeNs &&
+      before.ctimeNs === after.ctimeNs
+    );
+  }
+
+  load() {
+    const before = this.#stateFile();
+    if (before === null) return { version: 2, tasks: [], missions: [] };
+    let state;
+    let fd;
+    try {
+      fd = fs.openSync(
+        this.file,
+        fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0),
+      );
+      if (!this.#sameFile(before, fs.fstatSync(fd, { bigint: true })))
+        fail("CORRUPT_AUTOPILOT_STATE");
+      state = JSON.parse(fs.readFileSync(fd, "utf8"));
+      if (
+        !this.#sameFile(before, fs.fstatSync(fd, { bigint: true })) ||
+        !this.#sameFile(before, this.#stateFile())
+      )
+        fail("CORRUPT_AUTOPILOT_STATE");
     } catch {
       fail("CORRUPT_AUTOPILOT_STATE");
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
     }
     const validTasks =
       Array.isArray(state?.tasks) &&
@@ -207,15 +245,48 @@ export class AutopilotJournal {
   }
 
   persist() {
-    const tmp = this.file + ".tmp";
-    const fd = fs.openSync(tmp, "w", 0o600);
+    // The agent owns the state writer lock. Never use a predictable temp
+    // path or replace a linked journal; preserve the old bytes on rejection.
+    const before = this.#stateFile();
+    const tmp = path.join(this.dir, ".state." + randomUUID() + ".tmp");
+    let created = false;
     try {
-      fs.writeFileSync(fd, JSON.stringify(this.state));
-      fs.fsyncSync(fd);
+      const fd = fs.openSync(
+        tmp,
+        fs.constants.O_WRONLY |
+          fs.constants.O_CREAT |
+          fs.constants.O_EXCL |
+          (fs.constants.O_NOFOLLOW || 0),
+        0o600,
+      );
+      created = true;
+      try {
+        fs.writeFileSync(fd, JSON.stringify(this.state));
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      if (!this.#sameFile(before, this.#stateFile()))
+        fail("CORRUPT_AUTOPILOT_STATE");
+      fs.renameSync(tmp, this.file);
+      created = false;
+      if (process.platform !== "win32") {
+        const dirfd = fs.openSync(this.dir, "r");
+        try {
+          fs.fsyncSync(dirfd);
+        } finally {
+          fs.closeSync(dirfd);
+        }
+      }
     } finally {
-      fs.closeSync(fd);
+      if (created) {
+        try {
+          fs.unlinkSync(tmp);
+        } catch (error) {
+          if (error?.code !== "ENOENT") throw error;
+        }
+      }
     }
-    fs.renameSync(tmp, this.file);
     // Notify local approved workers only after durable journal commit.
     // Microtasks prevent reentrant task claims during a state transition.
     for (const listener of this.changeListeners)

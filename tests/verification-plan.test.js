@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createDispatcher, selectVerificationPlan } from "../src/tools.js";
+import { preCodingDiagnostics } from "../src/pre-coding-diagnostics.js";
+import { ProjectFiles } from "../src/policy.js";
 
 test("smart verification selects targeted gates for source changes", () => {
   const plan = selectVerificationPlan({
@@ -197,4 +199,49 @@ test("polyglot build, CI and operational changes retain full verification", () =
     assert.equal(result.mode, "full", changedPath);
     assert.deepEqual(result.recommendedGates, gates, changedPath);
   }
+});
+
+test("pre-coding diagnostics return bounded findings, never raw source", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-preflight-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, "package.json"), '{"private":');
+  fs.writeFileSync(
+    path.join(root, "app.js"),
+    ["normal", "<<<<<<< private-branch-name", "=======", ">>>>>>> other"].join(
+      "\n",
+    ),
+  );
+  fs.writeFileSync(path.join(root, ".env"), "PRIVATE_FIXTURE");
+  const result = preCodingDiagnostics(new ProjectFiles(root), [
+    "package.json",
+    "app.js",
+    ".env",
+    "../outside",
+  ]);
+  assert.equal(result.checked, 2);
+  assert.equal(result.issueCount, 3);
+  assert.equal(result.incomplete, true);
+  assert.equal(result.nextAction, "REVIEW_FINDINGS");
+  assert.deepEqual(result.observations[0].issues, [
+    { code: "STRICT_MANIFEST_JSON_INVALID" },
+  ]);
+  assert.deepEqual(result.observations[1].issues, [
+    { code: "POSSIBLE_MERGE_MARKER", line: 2 },
+    { code: "POSSIBLE_MERGE_MARKER", line: 4 },
+  ]);
+  assert.match(result.observations[1].sha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(result.observations[2], {
+    index: 2,
+    status: "NOT_INSPECTED",
+  });
+  assert.equal(result.releaseAuthorized, false);
+  assert.equal(result.syntaxVerified, false);
+  assert.equal(result.testsExecuted, false);
+  const raw = JSON.stringify(result);
+  for (const forbidden of ["PRIVATE_FIXTURE", "private-branch-name", ".env"])
+    assert.ok(!raw.includes(forbidden));
+  assert.throws(
+    () => preCodingDiagnostics(new ProjectFiles(root), Array(9).fill("app.js")),
+    /INVALID_PRECODING_PATHS/,
+  );
 });

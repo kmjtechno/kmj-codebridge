@@ -53,6 +53,7 @@ import {
   compareSemanticReceipts,
 } from "./browser-semantic-qa.js";
 import { planHyperSpeed } from "./hyperspeed-plan.js";
+import { preCodingDiagnostics } from "./pre-coding-diagnostics.js";
 import { planLargePrompt } from "./large-prompt-plan.js";
 import { buildProjectProgress } from "./project-progress.js";
 import { ChatLaneRegistry } from "./chat-lanes.js";
@@ -63,8 +64,10 @@ import {
   reviewHarnessEvidence,
 } from "./harness-learning.js";
 import { AgentCoordination } from "./agent-coordination.js";
-import { createLocalModelClient } from "./local-model.js";
-import { createConfiguredFreeLlmApiClient } from "./freellmapi-runtime.js";
+import {
+  createDisabledLocalModel,
+  createDisabledLegacyRouter,
+} from "./modelfabric-only-disabled-inference.js";
 import { localModelReceipt, unknownModelReceipt } from "./model-attribution.js";
 import {
   configuredWorktreeLaneLimit,
@@ -695,7 +698,7 @@ const scoped = { device: identifier, project: identifier };
 // Same lane id grammar as src/worktree-lanes.js.
 const laneIdentifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/);
 const supervisorService = z.enum(["agent", "gateway"]);
-const contextBudget = z.enum(["small", "medium", "deep"]);
+const contextBudget = z.enum(["micro", "small", "medium", "deep"]);
 export const FAST_READ_TOOLS = [
   "inspect_project",
   "connection_doctor",
@@ -1156,16 +1159,16 @@ export const definitions = {
     access: "write",
   },
   local_model_status: {
-    title: "Check offline AI model runtime",
+    title: "Retired local model status (compatibility)",
     description:
-      "Probe only the current device's loopback Ollama API, report bounded installed local models and readiness; never downloads models, contacts external AI providers or starts a service.",
+      "Retired. ModelFabric-only runtime returns disabled status without local inference or network access.",
     input: scoped,
     access: "read",
   },
   local_model_generate: {
-    title: "Generate with a locally installed offline model",
+    title: "Retired local generation (compatibility)",
     description:
-      "Opt-in bounded prompt to an already-running loopback Ollama model on the authorized device, with no cloud or paid fallback. The model is unloaded after generation; output is untrusted text, not executable code.",
+      "Retired. Do not use for coding; ModelFabric-only runtime rejects local generation.",
     input: {
       ...scoped,
       model: z.string().regex(/^[A-Za-z0-9._:/-]{1,96}$/),
@@ -1200,9 +1203,9 @@ export const definitions = {
     access: "execute",
   },
   freellmapi_status: {
-    title: "Inspect the FreeLLMAPI Model Fabric workflow",
+    title: "Retired external router status (compatibility)",
     description:
-      "Read-only, scoped loopback router catalog, approved profile health and smart task-route preview. Optional sanitized gateway usage counters are not billing proof; no provider keys, prompts, remote generation or service mutation.",
+      "Retired. ModelFabric-only runtime reports disabled without contacting the external router.",
     input: {
       ...scoped,
       includeUsage: z.boolean().default(false),
@@ -1210,9 +1213,9 @@ export const definitions = {
     access: "read",
   },
   freellmapi_generate: {
-    title: "Generate through the local FreeLLMAPI router",
+    title: "Retired external router generation (compatibility)",
     description:
-      "Opt-in generation only through the device FreeLLMAPI Model Fabric. Optional reviewed KMJ skillId applies bounded workflow guidance; independent zero-cost chain proof and explicit cloud consent remain mandatory. Output is untrusted.",
+      "Retired. Do not use; ModelFabric-only runtime rejects legacy generation.",
     input: {
       ...scoped,
       prompt: z.string().min(1).max(4096),
@@ -1283,8 +1286,15 @@ export const definitions = {
   verification_plan: {
     title: "Smart verification plan",
     description:
-      "Select deterministic targeted or full configured quality gates from bounded Git change classes and detected project stacks without executing repository code.",
-    input: scoped,
+      "Select deterministic targeted or full configured quality gates from bounded Git change classes and detected project stacks. Optionally inspect up to eight selected files for strict manifest errors and possible merge markers before coding. Returns digests and issue codes, no source excerpts or repository execution.",
+    input: {
+      ...scoped,
+      preflightPaths: z
+        .array(z.string().min(1).max(240))
+        .min(1)
+        .max(8)
+        .optional(),
+    },
     access: "read",
   },
   project_snapshot: {
@@ -1557,11 +1567,15 @@ export const definitions = {
   context_pack: {
     title: "Context pack",
     description:
-      "Build a deterministic delta-first coding context pack from Git changes, repository relevance and bounded file excerpts.",
+      "Build a deterministic delta-first coding context pack from Git changes, repository relevance and bounded file excerpts. Micro caps source excerpts at 4 KiB. Supply responseDigest from the last full authorized response as ifNoneMatch for an unchanged-only reply after fresh revalidation.",
     input: {
       ...scoped,
       query: z.string().max(120).default(""),
       budget: contextBudget.default("medium"),
+      ifNoneMatch: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
     },
     access: "read",
   },
@@ -2063,9 +2077,9 @@ export const definitions = {
     access: "write",
   },
   autopilot_local_draft: {
-    title: "Draft Autopilot task with local AI and checkpoint",
+    title: "Retired local AI draft (compatibility)",
     description:
-      "Generate one bounded, review-only proposal for an already claimed Autopilot task using an installed loopback local model. Persist a safe checkpoint for retries; no shell, file writes, external models, paid inference or automatic deployment.",
+      "Retired. ModelFabric-only runtime does not generate local drafts. Existing authorized draft checkpoints may still be read.",
     input: {
       ...scoped,
       task: z.string().uuid(),
@@ -2537,10 +2551,10 @@ export function createDispatcher(
   autopilot = null,
   supervisor = null,
   audit = null,
-  localModelFactory = createLocalModelClient,
+  localModelFactory = createDisabledLocalModel,
   workerRuntimeSource = null,
   toolGuardHost = null,
-  freeLlmApiFactory = createConfiguredFreeLlmApiClient,
+  freeLlmApiFactory = createDisabledLegacyRouter,
 ) {
   const projects = new Map(
     config.projects.map((p) => [
@@ -3280,6 +3294,9 @@ export function createDispatcher(
           truncated: changes.truncated,
           environment,
         }),
+        ...(a.preflightPaths
+          ? { preflight: preCodingDiagnostics(p.files, a.preflightPaths) }
+          : {}),
       };
     }
     if (name === "chat_workspace_open") {
@@ -3446,6 +3463,13 @@ export function createDispatcher(
       return p.files.repoMap(a.query, a.maxFiles, a.maxSymbolsPerFile);
     if (name === "context_pack") {
       const budgets = {
+        micro: {
+          maxBytes: 4096,
+          maxFiles: 2,
+          maxLines: 40,
+          mapFiles: 12,
+          symbols: 4,
+        },
         small: {
           maxBytes: 12288,
           maxFiles: 4,
@@ -3529,6 +3553,8 @@ export function createDispatcher(
 
       const changedFiles = [];
       const changedSet = new Set();
+      let changedFilesTruncated = false;
+      let changeReads = 0;
       if (gitAvailable) {
         for (const line of statusRaw.split("\n")) {
           if (line.length < 4) continue;
@@ -3537,6 +3563,11 @@ export function createDispatcher(
           if (rename >= 0) relative = relative.slice(rename + 4);
           relative = relative.replaceAll("\\", "/");
           if (!relative || changedSet.has(relative)) continue;
+          if (a.budget === "micro" && changeReads >= 16) {
+            changedFilesTruncated = true;
+            break;
+          }
+          changeReads++;
           try {
             p.files.read(relative);
           } catch {
@@ -3624,7 +3655,7 @@ export function createDispatcher(
         )
         .digest("hex");
 
-      return {
+      const response = {
         query: a.query,
         budget: a.budget,
         budgetBytes: budget.maxBytes,
@@ -3638,6 +3669,7 @@ export function createDispatcher(
           statusHash,
         },
         changedFiles,
+        ...(a.budget === "micro" ? { changedFilesTruncated } : {}),
         files: excerpts,
         count: excerpts.length,
         map: {
@@ -3646,6 +3678,19 @@ export function createDispatcher(
           truncated: map.truncated,
         },
       };
+      // Unlike the historical contextKey, this digest covers the entire
+      // returned payload and its authorized device/project. No stale cache.
+      const responseDigest = createHash("sha256")
+        .update(JSON.stringify([config.id, p.id, response]))
+        .digest("hex");
+      if (a.ifNoneMatch === responseDigest)
+        return {
+          unchanged: true,
+          responseDigest,
+          contextKey,
+          revalidated: true,
+        };
+      return { ...response, responseDigest };
     }
     if (name === "studio_desktop_evidence_image") {
       // Only an existing owner-private PNG created by the separately approved
