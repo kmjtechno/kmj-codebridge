@@ -57,6 +57,14 @@ export const AGENT_REQUEST_TIMEOUT_MS = 20000;
 // Exact project-binding guard shared by startup and hermetic profile tests.
 // A dedicated socket never authorizes access to a different enrolled project.
 export function assertSupervisorProjectSocketScope(config) {
+  // Enforce Mail's device boundary BEFORE other profiles. The generic Main
+  // Platform socket otherwise has no project-specific scope in this helper.
+  if (
+    config.id === "kmj-mail-engine-kmj-elite" &&
+    config.supervisorSocket &&
+    config.supervisorSocket !== ELITE_MAIL_SUPERVISOR_SOCKET
+  )
+    throw new Error("ELITE_MAIL_SUPERVISOR_PROJECT_MISMATCH");
   const scopes = [
     [
       ELITE_CLOUDOS_SUPERVISOR_SOCKET,
@@ -84,14 +92,6 @@ export function assertSupervisorProjectSocketScope(config) {
     )
       throw new Error(reason);
   }
-  // This enrolled Mail device may never borrow another project's root RPC,
-  // even when a copied config references the generic Main Platform socket.
-  if (
-    config.id === "kmj-mail-engine-kmj-elite" &&
-    config.supervisorSocket &&
-    config.supervisorSocket !== ELITE_MAIL_SUPERVISOR_SOCKET
-  )
-    throw new Error("ELITE_MAIL_SUPERVISOR_PROJECT_MISMATCH");
 }
 
 // Operator-selected via a root-owned systemd drop-in. No private enrollment
