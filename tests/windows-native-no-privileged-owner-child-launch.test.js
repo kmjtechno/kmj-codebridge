@@ -22,7 +22,11 @@ function nativeProductionSources() {
       withFileTypes: true,
     })) {
       const child = path.join(relative, entry.name);
-      assert.equal(entry.isSymbolicLink(), false, "native source alias blocked");
+      assert.equal(
+        entry.isSymbolicLink(),
+        false,
+        "native source alias blocked",
+      );
       if (entry.isDirectory()) {
         visit(child);
       } else if (
@@ -122,6 +126,9 @@ test("Windows CI checks compiled native PE imports with live negative controls",
   assert.match(script, /NATIVE_PRIVILEGED_OWNER_LAUNCH_IMPORT_FORBIDDEN/);
   assert.match(script, /NATIVE_PE_IMPORT_EVIDENCE_MISSING/);
   assert.match(script, /NATIVE_IMPORT_GATE_NEGATIVE_CONTROL_BYPASSED/);
-  assert.match(script, /Microsoft\.VisualStudio\.Component\.VC\.Tools\.x86\.x64/);
+  assert.match(
+    script,
+    /Microsoft\.VisualStudio\.Component\.VC\.Tools\.x86\.x64/,
+  );
   assert.doesNotMatch(script, /\b(?:Start|Stop|New|Remove)-Service\b/i);
 });
