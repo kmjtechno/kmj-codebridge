@@ -46,7 +46,11 @@ export function preCodingDiagnostics(files, paths) {
     if (STRICT_MANIFESTS.has(basename)) {
       try {
         const manifest = JSON.parse(file.content);
-        if (!manifest || typeof manifest !== "object" || Array.isArray(manifest))
+        if (
+          !manifest ||
+          typeof manifest !== "object" ||
+          Array.isArray(manifest)
+        )
           record({ code: "MANIFEST_OBJECT_REQUIRED" });
       } catch {
         record({ code: "STRICT_MANIFEST_JSON_INVALID" });
