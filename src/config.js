@@ -856,7 +856,8 @@ export const enrolledAgentSchema = agentSchema.superRefine((agent, ctx) => {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["projects", index, "autopilotCodingWorker", "nativeDevicePilot"],
-        message: "Device pilot must bind the exact first-party enrolled identity",
+        message:
+          "Device pilot must bind the exact first-party enrolled identity",
       });
   }
   if (
