@@ -81,9 +81,31 @@ restart reconciliation and independent restore remain required.
 
 PostgreSQL claim now serializes each exact scope's capacity admission
 against a trusted configured maximum, default one. Quarantined jobs
-continue occupying a slot until independently reconciled. This does
-not replace signed account-wide entitlements or atomic cross-project
-capacity enforcement.
+continue occupying a slot until independently reconciled. The optional disposable-only migration `002_aggregate_capacity.sql`
+adds default-disabled tenant and device admission rows and a fixed
+tenant -> device -> project lock order. Claims respect all three ceilings
+across projects and devices, counting leased and reconciliation-required
+jobs even when a scope is subsequently disabled. Missing enrollment
+blocks claims, and disabled parents block renewal. Existing exact terminal
+receipt acknowledgement remains available for already-executed work;
+it cannot admit a new lease. Existing project rows do not automatically
+receive tenant/device grants. The original enqueue operation still stores
+scoped metadata, not execution authority.
+
+The isolated test script now runs the original contract, aggregate
+negative tests, concurrent claims across projects and across devices,
+then compares jobs, scopes and both parent capacity tables after restart
+and independent archive restore. No host database is contacted.
+
+These database ceilings are not signed entitlements or runtime resource
+measurements. A trusted authenticated gateway must independently verify
+signed tenant/device/project policy, bind current authorization and
+receipt identity, and serialize privileged enrollment changes in the
+same lock order. No production migration, driver connection, worker
+routing or protected capacity change is included. A disabled or
+under-enrolled database remains unavailable for claims; do not apply
+the migration to an active store without a separate reviewed migration
+and reconciliation plan.
 
 ### Archive-inclusive drained shadow qualification
 
