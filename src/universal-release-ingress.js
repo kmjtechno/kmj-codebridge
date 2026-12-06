@@ -51,9 +51,8 @@ export const releaseRequestDefinitions = Object.freeze({
 
 async function recordIntent(stateDir, request, context, observation, now) {
   // Do not load SQLite or create a ledger on gateways without this opt-in.
-  const { UniversalReleaseIntentStore } = await import(
-    "./universal-release-intent-store.js"
-  );
+  const { UniversalReleaseIntentStore } =
+    await import("./universal-release-intent-store.js");
   const store = new UniversalReleaseIntentStore(stateDir);
   try {
     return store.record(request, context, observation, now);
@@ -134,9 +133,7 @@ export function createReleaseIntentIngress({
       );
     } catch (error) {
       if (error instanceof CodeBridgeError) throw error;
-      if (
-        /^RELEASE_(?:INTENT|LEDGER)_[A-Z_]{1,64}$/.test(error?.message ?? "")
-      )
+      if (/^RELEASE_(?:INTENT|LEDGER)_[A-Z_]{1,64}$/.test(error?.message ?? ""))
         fail(error.message);
       fail("RELEASE_REQUEST_STORAGE_UNVERIFIED");
     }

@@ -230,7 +230,8 @@ export const gatewaySchema = z
     ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Release intent ingress requires OAuth, introspection and GitHub",
+        message:
+          "Release intent ingress requires OAuth, introspection and GitHub",
       });
     }
     const names = new Set();

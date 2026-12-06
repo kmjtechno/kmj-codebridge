@@ -130,9 +130,7 @@ test("Gateway configuration leaves release ingress absent by default", () => {
         permissions: ["read", "write"],
       },
     ],
-    agents: [
-      { id: device, tenant: "tenant", tokenHash: "b".repeat(64) },
-    ],
+    agents: [{ id: device, tenant: "tenant", tokenHash: "b".repeat(64) }],
   };
   assert.equal(gatewaySchema.parse(raw).releaseIntentIngress, undefined);
   assert.equal(
