@@ -100,7 +100,10 @@ test("Native V2 does not call privileged owner-session launch APIs", () => {
 });
 
 test("Windows CI checks compiled native PE imports with live negative controls", () => {
-  const ci = fs.readFileSync(path.resolve(here, "../.github/workflows/ci.yml"), "utf8");
+  const ci = fs.readFileSync(
+    path.resolve(here, "../.github/workflows/ci.yml"),
+    "utf8",
+  );
   const script = fs.readFileSync(
     path.resolve(
       here,
@@ -108,11 +111,11 @@ test("Windows CI checks compiled native PE imports with live negative controls",
     ),
     "utf8",
   );
-  assert.match(ci, /Reject privileged owner launch imports in built native binaries/);
   assert.match(
     ci,
-    /VERIFY-NATIVE-NO-OWNER-LAUNCH-IMPORTS\.ps1 -SelfTest/,
+    /Reject privileged owner launch imports in built native binaries/,
   );
+  assert.match(ci, /VERIFY-NATIVE-NO-OWNER-LAUNCH-IMPORTS\.ps1 -SelfTest/);
   assert.match(ci, /VERIFY-NATIVE-NO-OWNER-LAUNCH-IMPORTS\.ps1\s*\n/);
   assert.match(script, /kmj-supervisor-v2\.exe/);
   assert.match(script, /kmj-supervisorctl\.exe/);
