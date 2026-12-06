@@ -79,9 +79,18 @@ BEGIN
     IF NOT codebridge_control.finish_job(
         'tenant-a', 'pc-a', 'project', job_a, lease_a, 1, 'succeeded', receipt
     ) THEN RAISE EXCEPTION 'FINISH_FAILED'; END IF;
-    IF codebridge_control.finish_job(
+    IF NOT codebridge_control.finish_job(
         'tenant-a', 'pc-a', 'project', job_a, lease_a, 1, 'succeeded', receipt
-    ) THEN RAISE EXCEPTION 'DUPLICATE_COMPLETION'; END IF;
+    ) THEN RAISE EXCEPTION 'EXACT_RECEIPT_RETRY_FAILED'; END IF;
+    IF codebridge_control.finish_job(
+        'tenant-a', 'pc-a', 'project', job_a, lease_b, 1, 'succeeded', receipt
+    ) OR codebridge_control.finish_job(
+        'tenant-a', 'pc-a', 'project', job_a, lease_a, 2, 'succeeded', receipt
+    ) OR codebridge_control.finish_job(
+        'tenant-a', 'pc-a', 'project', job_a, lease_a, 1, 'failed', receipt
+    ) OR codebridge_control.finish_job(
+        'tenant-a', 'pc-a', 'project', job_a, lease_a, 1, 'succeeded', repeat('e', 64)
+    ) THEN RAISE EXCEPTION 'CONFLICTING_RECEIPT_ACCEPTED'; END IF;
 
     SELECT * INTO STRICT claimed FROM codebridge_control.claim_job(
         'tenant-a', 'pc-a', 'project', lease_b
