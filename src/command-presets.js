@@ -40,6 +40,48 @@ const PRESETS = freeze({
       }),
     }),
   }),
+  // Explicit owner enrollment for the dedicated, non-root ELITE dev agent.
+  // The dispatcher also checks the fixed device/project and the exact lane SHA.
+  "codebridge-isolated-dev": freeze({
+    codebridge_dev_deps: freeze({
+      category: "network",
+      description:
+        "Install locked CodeBridge dependencies in a pinned development lane without lifecycle scripts.",
+      requireIsolatedLane: true,
+      command: "npm",
+      variants: freeze({
+        locked: freeze({
+          args: [
+            "ci",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+            "--prefer-offline",
+          ],
+          timeoutMs: 300000,
+        }),
+      }),
+    }),
+    codebridge_dev_verify: freeze({
+      category: "build",
+      description:
+        "Run fixed CodeBridge checks or tests in an exact-SHA isolated development lane.",
+      requireIsolatedLane: true,
+      command: "npm",
+      variants: freeze({
+        check: freeze({ args: ["run", "check"], timeoutMs: 300000 }),
+        test: freeze({ args: ["test"], timeoutMs: 300000 }),
+        fast_check: freeze({
+          args: ["run", "check:fast-local"],
+          timeoutMs: 300000,
+        }),
+        fast_test: freeze({
+          args: ["run", "test:fast-local"],
+          timeoutMs: 300000,
+        }),
+      }),
+    }),
+  }),
   // Opt-in and non-deploying. On a production host these project-defined
   // scripts must run only in an isolated SHA-pinned worktree/lane, never in
   // the live Laravel deployment checkout. A successful run is local evidence,
@@ -357,6 +399,8 @@ const PRESETS = freeze({
 // explicitly enables the Main Platform frontend CI profile.
 export function commandRequiresIsolatedLane(commandId) {
   return [
+    "codebridge_dev_deps",
+    "codebridge_dev_verify",
     "main_platform_ui_ci",
     "calibration_v4_qa",
     "calibration_studio_qt_qa",
