@@ -164,7 +164,7 @@ class DispatcherUpgradeTests(unittest.TestCase):
                 SimpleNamespace(st_mode=stat.S_IFDIR | 0o777, st_uid=0),
                 SimpleNamespace(st_mode=stat.S_IFLNK | 0o755, st_uid=0),
                 SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=1)):
-            with patch.object(Path, 'lstat', side_effect=lambda p: bad if p == file.parent else good):
+            with patch.object(Path, 'lstat', autospec=True, side_effect=lambda p: bad if p == file.parent else good):
                 with self.assertRaisesRegex(upgrade.Blocked, 'PARENT_UNTRUSTED'):
                     self.real_parents(file)
 
