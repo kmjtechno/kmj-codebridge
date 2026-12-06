@@ -62,3 +62,38 @@ digests, dashboard clicks and AI-generated requests can never supply that author
 No paid infrastructure is added by this phase. No claims of zero-cost cloud
 execution, completed CI, signed deployment, production UI, or autonomous
 execution are implied by the source implementation.
+
+## CodeBridge as a first-class release request origin
+
+Both **CodeBridge MCP and Mission Control** must be able to request releases
+for their authorized projects, including CodeBridge itself. The source
+contract in `src/universal-release-intent.js` models three fixed ingress
+origins: CodeBridge MCP, Mission Control and Main Platform Super Admin.
+The request contains only an idempotency key, fixed project ID, mode and
+optional schedule. The future authenticated gateway derives the subject and
+authorized project scope from its existing server-side authentication; it
+reads the fixed repository's exact current revision itself. Neither the
+scope, ingress identity, repository, branch, revision nor command may be
+supplied by the chat client.
+
+The contract binds every intent to the fixed adapter and immutable revision,
+with a deterministic digest and scoped request identity. Reusing the same
+identity with a changed binding must be rejected by the future persistent
+ledger. It deliberately returns `REQUEST_ONLY`, `authorization: NONE` and
+`execution: NOT_PERFORMED`. The pure function is not authentication or
+durable admission and must not be directly exposed to a caller.
+
+The subsequent reviewed gateway integration should expose a narrow release
+request and read-only release status capability, enforce existing project
+authorization and explicit owner policy, persist intent before returning an
+accepted receipt, and dispatch only to a separately enrolled fixed adapter.
+A CodeBridge self-update must be handled by the independently running Elite
+V3 controller, with durable handoff and actual new gateway identity/health
+readback; the requesting gateway must never sign, replace or restart itself.
+Requests, retries, cancellation, and rollback must respect existing release
+fences. No direct shell, arbitrary target, key access, approval override,
+or automatic retry of an uncertain production mutation is introduced.
+
+This PR adds only the request contract and tests. MCP tool registration,
+authenticated gateway binding, durable queue, adapter execution and real
+production verification are subsequent implementation gates.
