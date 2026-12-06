@@ -84,6 +84,10 @@ function TaskPolicy([object]$task, [string]$ownerSid) {
   if (-not [string]::Equals([string]$action.WorkingDirectory, $expectedWorkDir,
       [StringComparison]::OrdinalIgnoreCase)) { return 'TASK_WORKDIR_DIFFERENT' }
   if ($null -eq $task.Settings) { return 'TASK_SETTINGS_MISSING' }
+  # An S4U boot task is not an interactive, logged-on owner's task.
+  # Report it separately instead of presenting it as a disabled/running
+  # owner-session recovery candidate. This is observation only, not repair.
+  if ($logon -ceq 'S4U') { return 'TASK_S4U_REQUIRES_SEPARATE_REVIEW' }
   if ($task.Settings.Enabled -eq $false -and [string]$task.State -ceq 'Disabled') {
     return 'DISABLED_OWNER_CANDIDATE_UNATTESTED'
   }
@@ -148,7 +152,7 @@ if ($SelfTest) {
     (TaskPolicy $badTrigger $owner) -ceq 'TASK_LOGON_TRIGGER_DIFFERENT' -and
     (TaskPolicy $badOwnerTrigger $owner) -ceq 'TASK_TRIGGER_OWNER_DIFFERENT' -and
     (TaskPolicy $badS4U $owner) -ceq 'TASK_S4U_TRIGGER_DIFFERENT' -and
-    (TaskPolicy $validS4U $owner) -ceq 'DISABLED_OWNER_CANDIDATE_UNATTESTED' -and
+    (TaskPolicy $validS4U $owner) -ceq 'TASK_S4U_REQUIRES_SEPARATE_REVIEW' -and
     (TaskPolicy $wrongNamespace $owner) -ceq 'TASK_NAMESPACE_UNEXPECTED' -and
     (TaskPolicy $wrongAction $owner) -ceq 'TASK_ACTION_BINDING_DIFFERENT' -and
     (TaskPolicy $wrongExecutable $owner) -ceq 'TASK_EXECUTABLE_UNTRUSTED' -and
