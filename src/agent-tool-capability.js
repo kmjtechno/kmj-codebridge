@@ -6,11 +6,7 @@ const DIGEST = /^[a-f0-9]{64}$/;
 export const TARGETED_AUTOPILOT_CLAIM = 1;
 export const CAPABILITY_MAX_AGE_MS = 120000;
 
-export function targetedClaimEvidence(
-  advertised,
-  tokenHash,
-  now = Date.now(),
-) {
+export function targetedClaimEvidence(advertised, tokenHash, now = Date.now()) {
   if (
     advertised !== TARGETED_AUTOPILOT_CLAIM ||
     typeof tokenHash !== "string" ||
@@ -22,11 +18,7 @@ export function targetedClaimEvidence(
   return { credentialHash: tokenHash, observedAt: now };
 }
 
-export function targetedClaimReady(
-  evidence,
-  tokenHash,
-  now = Date.now(),
-) {
+export function targetedClaimReady(evidence, tokenHash, now = Date.now()) {
   return (
     evidence !== null &&
     typeof evidence === "object" &&
@@ -43,10 +35,7 @@ export function targetedClaimReady(
 
 // An old concurrent poller must not be able to collect a selected-task
 // claim merely because a newer agent with the same device id advertised it.
-export function mayDeliverToAgentPoller(
-  job,
-  advertised,
-) {
+export function mayDeliverToAgentPoller(job, advertised) {
   return (
     job?.tool !== "autopilot_claim" ||
     job.args?.task === undefined ||
