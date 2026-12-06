@@ -8,7 +8,21 @@ import { fail } from "./errors.js";
 const LANE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA = /^[a-f0-9]{40}$/;
-const MAX_LANES = 4;
+const DEFAULT_LANE_LIMIT = 4;
+const ELITE_DEV_LANE_LIMIT = 8;
+
+// Protected agent configuration only, not a tool argument or license grant.
+export function configuredWorktreeLaneLimit(config) {
+  if (config.eliteDevExtraWorktrees !== true) return DEFAULT_LANE_LIMIT;
+  if (
+    config.id !== "kmj-codebridge-elite" ||
+    config.projects?.length !== 1 ||
+    config.projects[0].id !== "kmj-codebridge" ||
+    config.projects[0].writable !== true
+  )
+    fail("ELITE_DEV_LANE_SCOPE_INVALID");
+  return ELITE_DEV_LANE_LIMIT;
+}
 // Fixed, generated out-of-source build directory used by the cmake-standard
 // command profile. It is output of an approved command, not unsaved work, so it
 // must not make a lane look dirty (otherwise a lane could never run configure
@@ -133,7 +147,10 @@ export class WorktreeLanes {
   // Studio. It is never taken from tool input, must already exist as a real
   // directory, and must be absolute and not nested in the project's own tree
   // (callers verify the latter against the project roots).
-  constructor(stateDir, laneBaseDir) {
+  constructor(stateDir, laneBaseDir, limit = DEFAULT_LANE_LIMIT) {
+    if (![DEFAULT_LANE_LIMIT, ELITE_DEV_LANE_LIMIT].includes(limit))
+      fail("WORKTREE_LIMIT_INVALID");
+    this.limit = limit;
     this.stateDir = directory(stateDir);
     if (laneBaseDir === undefined || laneBaseDir === null) {
       this.base = path.join(this.stateDir, "isolated-worktrees");
@@ -163,7 +180,7 @@ export class WorktreeLanes {
   entries(project, root) {
     const parent = this.folder(project);
     const names = fs.readdirSync(parent);
-    if (names.length > MAX_LANES) fail("WORKTREE_LIMIT_EXCEEDED");
+    if (names.length > this.limit) fail("WORKTREE_LIMIT_EXCEEDED");
     return names
       .map((name) => {
         if (!LANE.test(name)) fail("WORKTREE_PATH_UNSAFE");
@@ -188,7 +205,7 @@ export class WorktreeLanes {
   status(project, root) {
     return {
       lanes: this.entries(project, source(root)),
-      limit: MAX_LANES,
+      limit: this.limit,
       noAdditionalExecutionSlots: true,
     };
   }
@@ -202,7 +219,7 @@ export class WorktreeLanes {
     const result = (status, lanes = []) => ({
       status,
       lanes,
-      limit: MAX_LANES,
+      limit: this.limit,
       mayPrepare: false,
       cleanupPerformed: false,
       productionMutation: false,
@@ -275,7 +292,7 @@ export class WorktreeLanes {
       return result("WORKTREE_REGISTRY_UNAVAILABLE_REVIEW_REQUIRED");
     }
     const keys = [...new Set([...present.keys(), ...registered.keys()])].sort();
-    if (keys.length > MAX_LANES)
+    if (keys.length > this.limit)
       return result("LANE_LIMIT_EXCEEDED_REVIEW_REQUIRED");
     if (keys.length === 0) return result("NO_PRIVATE_LANES");
     const lanes = keys.map((key) => {
@@ -385,7 +402,7 @@ export class WorktreeLanes {
       if (reused.head !== expectedHead) fail("WORKTREE_HEAD_MISMATCH");
       return { ...reused, path: target, reused: true };
     }
-    if (rows.length >= MAX_LANES || exists(target))
+    if (rows.length >= this.limit || exists(target))
       fail("WORKTREE_LIMIT_EXCEEDED");
     // Fixed argv, no shell, no force and never touches source working files.
     git(repo, ["worktree", "add", "--detach", target, expectedHead]);
@@ -417,7 +434,7 @@ export class WorktreeLanes {
       if (reused.head !== expectedRemoteHead) fail("WORKTREE_HEAD_MISMATCH");
       return { ...reused, path: target, reused: true };
     }
-    if (rows.length >= MAX_LANES || exists(target))
+    if (rows.length >= this.limit || exists(target))
       fail("WORKTREE_LIMIT_EXCEEDED");
     git(repo, ["worktree", "add", "--detach", target, expectedRemoteHead]);
     const verified = this.entries(project, repo).find(
