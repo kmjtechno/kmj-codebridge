@@ -127,3 +127,24 @@ configuration and service credential setup via the authorized operator.
 Revoke the dedicated token through the owner panel if no longer needed.
 Do not change the shared checkout, production gateway, other project services
 or signing custody as part of coding activation.
+
+## Native device credential exchange (candidate)
+
+The internal `createNativeDeviceCredentialExchange` helper targets only
+`https://kmjtechno.com/api/modelfabric/v1/device-credential`. It accepts the
+existing protected, enrolled device credential and exact reviewed source
+scope digest, never a GitHub credential. It rejects redirected, cacheable,
+oversized, expired or differently scoped responses. The short-lived scoped
+credential remains in memory and is only usable by an explicitly authorized
+internal consumer. A lost or uncertain response waits for the potential
+server-side credential to expire; it is not blindly retried. Revocation or
+clock rollback invalidates local custody.
+
+This helper is not wired into the live worker. Its ready state explicitly
+does not attest inference admission. The existing generic bearer transport
+continues to reject the distinct device credential format. A reviewed
+device-aware dispatcher, exact source filtering, fresh strict-free-cloud
+ticket, provider quota evidence and protected configuration are separate
+activation gates. Do not send source using the exchange endpoint. Both
+ModelFabric credential formats are protected by secret scans, context
+filters, redaction and Git-child environment filtering.
