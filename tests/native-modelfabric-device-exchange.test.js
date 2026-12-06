@@ -47,7 +47,10 @@ test("device exchange is lazy, scoped, bounded and never inference admission", a
   });
   assert.equal(client.status(), "NOT_PROVISIONED");
   assert.equal(calls.length, 0);
-  await assert.rejects(client.withCredential(() => {}), /UNAVAILABLE/);
+  await assert.rejects(
+    client.withCredential(() => {}),
+    /UNAVAILABLE/,
+  );
   assert.equal(
     await client.prepare(),
     "CREDENTIAL_READY_NOT_INFERENCE_ADMITTED",
@@ -68,7 +71,10 @@ test("device exchange is lazy, scoped, bounded and never inference admission", a
   assert.equal(JSON.stringify(client).includes(token), false);
   time += 120_000;
   assert.equal(client.status(), "NOT_PROVISIONED");
-  await assert.rejects(client.withCredential(() => {}), /UNAVAILABLE/);
+  await assert.rejects(
+    client.withCredential(() => {}),
+    /UNAVAILABLE/,
+  );
   assert.equal(
     await client.prepare(),
     "CREDENTIAL_READY_NOT_INFERENCE_ADMITTED",
@@ -131,7 +137,10 @@ test("malformed, generic, overlong, expired and widened credentials fail closed"
       },
     });
     assert.equal(await client.prepare(), "EXCHANGE_COOLDOWN");
-    await assert.rejects(client.withCredential(() => {}), /UNAVAILABLE/);
+    await assert.rejects(
+      client.withCredential(() => {}),
+      /UNAVAILABLE/,
+    );
     assert.equal(await client.prepare(), "EXCHANGE_COOLDOWN");
     assert.equal(calls, 1);
   }
@@ -157,7 +166,10 @@ test("unknown outcome is not automatically replayed and overlapping use is denie
   });
   const pending = client.prepare();
   assert.equal(await client.prepare(), "BUSY");
-  await assert.rejects(client.withCredential(() => {}), /UNAVAILABLE/);
+  await assert.rejects(
+    client.withCredential(() => {}),
+    /UNAVAILABLE/,
+  );
   finish(new Response("", { status: 503 }));
   assert.equal(await pending, "EXCHANGE_COOLDOWN");
   time += 129_999;
@@ -188,7 +200,10 @@ test("clock rollback invalidates the exchange instance permanently", async () =>
   assert.equal(client.status(), "CLOCK_INVALID");
   time += 1_000_000;
   assert.equal(await client.prepare(), "CLOCK_INVALID");
-  await assert.rejects(client.withCredential(() => {}), /UNAVAILABLE/);
+  await assert.rejects(
+    client.withCredential(() => {}),
+    /UNAVAILABLE/,
+  );
   assert.equal(calls, 1);
 });
 
@@ -223,7 +238,10 @@ test("oversize response cancels without waiting for remote stream and never expo
   assert.equal(await client.prepare(), "EXCHANGE_COOLDOWN");
   assert.equal(cancelled, 1);
   assert.equal(released, 1);
-  await assert.rejects(client.withCredential(() => {}), /UNAVAILABLE/);
+  await assert.rejects(
+    client.withCredential(() => {}),
+    /UNAVAILABLE/,
+  );
 });
 
 test("a cacheable exchange response is rejected", async () => {
@@ -235,5 +253,8 @@ test("a cacheable exchange response is rejected", async () => {
     request: async () => receipt(start, {}, { "Cache-Control": "public" }),
   });
   assert.equal(await client.prepare(), "EXCHANGE_COOLDOWN");
-  await assert.rejects(client.withCredential(() => {}), /UNAVAILABLE/);
+  await assert.rejects(
+    client.withCredential(() => {}),
+    /UNAVAILABLE/,
+  );
 });
