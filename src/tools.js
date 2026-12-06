@@ -97,6 +97,15 @@ const KEY_VALUE_BINDING =
 const PRIVATE_KEY_BINDING =
   /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g;
 
+// Fixed Git origins only. Never accept a repository URL from a tool caller.
+export function reviewedPinnedMainUrl(device, project) {
+  if (project === "kmj-main-platform")
+    return "https://github.com/kmjtechno/kmj-main-platform.git";
+  if (device === "kmj-codebridge-elite" && project === "kmj-codebridge")
+    return "https://github.com/kmjtechno/kmj-codebridge.git";
+  fail("WORKTREE_FETCH_PROJECT_NOT_ALLOWLISTED");
+}
+
 export function sensitiveBindings(text) {
   const bindings = [];
   for (const match of text.matchAll(BEARER_BINDING))
@@ -1173,9 +1182,9 @@ export const definitions = {
     access: "execute",
   },
   worktree_lane_refresh_pinned_main: {
-    title: "Safely refresh KMJ Main Platform's cached origin/main",
+    title: "Safely refresh an approved KMJ cached origin/main",
     description:
-      "Fetch only the fixed reviewed public KMJ Main Platform main ref into a private temporary Git ref. Verify the caller-independently-witnessed SHA, insist on fast-forward history and atomically advance only origin/main. Never resets, cleans, checks out, or modifies the owner worktree; this does not run tests, approve a release, or bypass branch protection.",
+      "Fetch only the fixed reviewed public Main Platform or ELITE CodeBridge main ref into a private temporary Git ref. Verify the caller-independently-witnessed SHA, insist on fast-forward history and atomically advance only origin/main. Never resets, cleans, checks out, or modifies the owner worktree; this does not run tests, approve a release, or bypass branch protection.",
     input: {
       ...scoped,
       expectedRemoteHead: z.string().regex(/^[a-f0-9]{40}$/),
@@ -2906,8 +2915,7 @@ export function createDispatcher(
     }
     if (name === "worktree_lane_refresh_pinned_main") {
       if (!p.writable) fail("READ_ONLY_PROJECT");
-      if (p.id !== "kmj-main-platform")
-        fail("WORKTREE_FETCH_PROJECT_NOT_ALLOWLISTED");
+      const reviewedUrl = reviewedPinnedMainUrl(config.id, p.id);
       const capacity = runner.capacity(p.files.root);
       if (capacity.blocked || capacity.effectiveMaxConcurrent < 1)
         fail("WORKTREE_CAPACITY_BLOCKED");
@@ -2918,7 +2926,7 @@ export function createDispatcher(
           p.id,
           p.files.root,
           a.expectedRemoteHead,
-          "https://github.com/kmjtechno/kmj-main-platform.git",
+          reviewedUrl,
         ),
       };
     }
@@ -5829,6 +5837,11 @@ export function createDispatcher(
       }
       const profile = (p.commands ?? {})[a.command];
       const variant = profile?.variants?.[a.variant];
+      if (
+        ["codebridge_dev_deps", "codebridge_dev_verify"].includes(a.command) &&
+        (config.id !== "kmj-codebridge-elite" || p.id !== "kmj-codebridge")
+      )
+        fail("CODEBRIDGE_DEV_PROFILE_NOT_ALLOWLISTED");
       if (!profile || !variant) fail("COMMAND_NOT_ALLOWED");
       // Legacy Studio profiles have fixed shared checkout/build paths in argv.
       // Changing cwd alone cannot isolate them. Never issue a false lane receipt.
