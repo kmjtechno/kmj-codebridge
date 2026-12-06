@@ -21,6 +21,9 @@ const PHASE = new Set(["attempt", "result"]);
 const OUTCOME = new Set(["pending", "succeeded", "failed"]);
 const MAX_LEDGER_BYTES = 64 * 1024 * 1024;
 const MAX_TAIL = 100;
+// The schema bounds every result field, including worst-case JSON escaping.
+// Reserve a conservative upper bound, not an estimate of average line size.
+const MAX_RESULT_BYTES = 4096;
 
 function digest(payload) {
   return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
@@ -89,7 +92,7 @@ function readLedgerSnapshot(file, fd) {
   }
   verifyLedgerState(file, fd, observed);
   if (read !== size) fail("AUDIT_LEDGER_INVALID");
-  return { raw: buffer.subarray(0, read).toString("utf8"), observed };
+  return { bytes: buffer.subarray(0, read), observed };
 }
 
 function validEntry(entry, project, expectedSequence, previousHash) {
@@ -125,6 +128,23 @@ function validEntry(entry, project, expectedSequence, previousHash) {
     typeof hash === "string" &&
     /^[a-f0-9]{64}$/.test(hash) &&
     digest(payload) === hash
+  );
+}
+
+function pendingAttempt(entry) {
+  return entry.phase === "attempt" && entry.outcome === "pending";
+}
+
+function matchesPendingResult(entry, attempts) {
+  if (entry.phase !== "result" || entry.outcome === "pending") return false;
+  const attempt = attempts.get(entry.correlationId);
+  return (
+    attempt !== undefined &&
+    attempt !== null &&
+    attempt.device === entry.device &&
+    attempt.tool === entry.tool &&
+    attempt.access === entry.access &&
+    attempt.risk === entry.risk
   );
 }
 
@@ -165,13 +185,16 @@ export class AuditLedger {
     }
   }
 
-  #loadOpened(project, file, fd) {
-    const { raw, observed } = readLedgerSnapshot(file, fd);
+  #loadOpened(project, file, fd, trackReservations = false) {
+    const { bytes, observed } = readLedgerSnapshot(file, fd);
+    const raw = bytes.toString("utf8");
     if (raw !== "" && !raw.endsWith("\n")) fail("AUDIT_LEDGER_INVALID");
     const lines = raw === "" ? [] : raw.split("\n").filter(Boolean);
     let previousHash = ZERO_HASH;
     let sequence = 0;
     const tail = [];
+    const attempts = trackReservations ? new Map() : null;
+    let pendingCount = 0;
 
     for (const line of lines) {
       let entry;
@@ -184,6 +207,24 @@ export class AuditLedger {
       if (!validEntry(entry, project, sequence, previousHash))
         fail("AUDIT_LEDGER_INVALID");
       previousHash = entry.hash;
+      if (attempts && pendingAttempt(entry)) {
+        pendingCount += 1;
+        // Retain closed IDs and refuse to reclaim ambiguous legacy IDs.
+        attempts.set(
+          entry.id,
+          attempts.has(entry.id)
+            ? null
+            : {
+                device: entry.device,
+                tool: entry.tool,
+                access: entry.access,
+                risk: entry.risk,
+              },
+        );
+      } else if (attempts && matchesPendingResult(entry, attempts)) {
+        pendingCount -= 1;
+        attempts.set(entry.correlationId, null);
+      }
       tail.push(entry);
       if (tail.length > MAX_TAIL) tail.shift();
     }
@@ -194,6 +235,13 @@ export class AuditLedger {
       headHash: previousHash,
       tail,
       observed,
+      ...(attempts
+        ? {
+            attempts,
+            pendingCount,
+            prefixHasher: createHash("sha256").update(bytes),
+          }
+        : {}),
     };
   }
 
@@ -250,26 +298,51 @@ export class AuditLedger {
       // Verify the entire chain on the actual open descriptor. The agent
       // normally owns the single writer lock; this check also catches a
       // changed preimage without reusing a previous append's metadata.
-      const state = this.#loadOpened(project, file, fd);
+      const state = this.#loadOpened(project, file, fd, true);
       payload.sequence = state.count + 1;
       payload.previousHash = state.headHash;
       const entry = { ...payload, hash: digest(payload) };
       const line = JSON.stringify(entry) + "\n";
-      if (
-        state.observed.size + BigInt(Buffer.byteLength(line)) >
-        BigInt(MAX_LEDGER_BYTES)
-      )
-        fail("AUDIT_LEDGER_INVALID");
+      const lineBytes = Buffer.byteLength(line);
+      const nextSize = state.observed.size + BigInt(lineBytes);
+      if (nextSize > BigInt(MAX_LEDGER_BYTES)) fail("AUDIT_LEDGER_INVALID");
+      const opens = pendingAttempt(entry);
+      const closes = matchesPendingResult(entry, state.attempts);
+      if (opens && state.attempts.has(entry.id)) fail("AUDIT_LEDGER_INVALID");
+      if (closes) {
+        // A legacy ledger may already have insufficient headroom. Permit
+        // a matching bounded result to reduce that debt, not a new attempt.
+        if (lineBytes > MAX_RESULT_BYTES) fail("AUDIT_LEDGER_INVALID");
+      } else {
+        const reserved =
+          BigInt(state.pendingCount + (opens ? 1 : 0)) *
+          BigInt(MAX_RESULT_BYTES);
+        if (nextSize + reserved > BigInt(MAX_LEDGER_BYTES))
+          fail("AUDIT_LEDGER_INVALID");
+      }
+      // The prefix was fully parsed and chain-validated on this descriptor.
+      // Its exact bytes plus the new, locally constructed chain entry define
+      // the only acceptable postimage. Never trust metadata or a cached head.
+      const expectedPostimage = state.prefixHasher.update(line).digest("hex");
       verifyLedgerState(file, fd, state.observed);
       fs.writeFileSync(fd, line);
       fs.fsyncSync(fd);
 
-      // Never cache an unverified postimage. If an external writer raced
-      // the append, reject an ambiguous result; do not truncate or repair
-      // somebody else's bytes. This is not an interprocess locking scheme.
-      const after = this.#loadOpened(project, file, fd);
-      if (after.count !== entry.sequence || after.headHash !== entry.hash)
+      // Read the entire postimage again. Exact-byte SHA-256 equality proves
+      // the same validated prefix and the same appended record without a
+      // second JSON parse/hash-chain walk. A concurrent rewrite or ambiguous
+      // append fails closed; never truncate or repair somebody else's bytes.
+      // This is not an interprocess locking scheme.
+      const after = readLedgerSnapshot(file, fd);
+      if (
+        after.observed.dev !== state.observed.dev ||
+        after.observed.ino !== state.observed.ino ||
+        after.observed.size !== nextSize ||
+        createHash("sha256").update(after.bytes).digest("hex") !==
+          expectedPostimage
+      )
         fail("AUDIT_LEDGER_INVALID");
+      verifyLedgerState(file, fd, after.observed);
       return entry;
     } catch (error) {
       if (error?.code === "AUDIT_LEDGER_INVALID") throw error;
