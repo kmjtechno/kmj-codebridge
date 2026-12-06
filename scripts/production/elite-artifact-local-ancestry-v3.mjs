@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process";
 
 const SHA = /^[a-f0-9]{40}$/;
 export const V3_FIXED_GIT_DIR = "/var/lib/kmj-codebridge-v3-source";
+// Fixed resource ceiling, not a caller-selectable policy override.
+export const V3_MAX_ANCESTRY_COMMITS = 512;
 const GIT = "/usr/bin/git";
 const ENV = Object.freeze({
   PATH: "/usr/bin:/bin",
@@ -22,6 +24,7 @@ const denied = () => {
 export function attestEliteLocalGitAncestry({
   expectedSha,
   previousRevision,
+  expectedCommitShas,
   run = execFileSync,
   lstat = fs.lstatSync,
   realpath = fs.realpathSync,
@@ -34,7 +37,16 @@ export function attestEliteLocalGitAncestry({
     uid <= 0 ||
     !SHA.test(expectedSha ?? "") ||
     !SHA.test(previousRevision ?? "") ||
-    expectedSha === previousRevision
+    expectedSha === previousRevision ||
+    !Array.isArray(expectedCommitShas) ||
+    expectedCommitShas.length === 0 ||
+    expectedCommitShas.length > V3_MAX_ANCESTRY_COMMITS ||
+    expectedCommitShas.some(
+      (sha) =>
+        typeof sha !== "string" || !SHA.test(sha) || sha === previousRevision,
+    ) ||
+    new Set(expectedCommitShas).size !== expectedCommitShas.length ||
+    !expectedCommitShas.includes(expectedSha)
   )
     denied();
   try {
@@ -55,7 +67,7 @@ export function attestEliteLocalGitAncestry({
         denied();
     }
     if (realpath(V3_FIXED_GIT_DIR) !== V3_FIXED_GIT_DIR) denied();
-    const git = (args) => {
+    const git = (args, limit = 256) => {
       const output = run(
         GIT,
         [
@@ -71,13 +83,13 @@ export function attestEliteLocalGitAncestry({
           cwd: "/",
           encoding: "utf8",
           timeout: 4000,
-          maxBuffer: 4096,
+          maxBuffer: Math.max(4096, limit + 1),
           windowsHide: true,
           env: ENV,
           stdio: ["ignore", "pipe", "ignore"],
         },
       );
-      if (typeof output !== "string" || output.length > 256) denied();
+      if (typeof output !== "string" || output.length > limit) denied();
       return output.trim();
     };
     if (git(["rev-parse", "--is-bare-repository"]) !== "true") denied();
@@ -94,12 +106,25 @@ export function attestEliteLocalGitAncestry({
       git(["merge-base", "--is-ancestor", previousRevision, expectedSha]) !== ""
     )
       denied();
-    const count = git([
-      "rev-list",
-      "--count",
-      previousRevision + ".." + expectedSha,
-    ]);
-    if (!/^[1-9][0-9]{0,2}$/.test(count) || Number(count) > 100) denied();
+    // Request one more than the fixed limit to detect overflow, without
+    // admitting an incomplete or silently truncated local history.
+    const maximum = V3_MAX_ANCESTRY_COMMITS + 1;
+    const commits = git(
+      [
+        "rev-list",
+        "--max-count=" + maximum,
+        previousRevision + ".." + expectedSha,
+      ],
+      maximum * 41,
+    ).split("\n");
+    const actual = new Set(commits);
+    if (
+      commits.length !== expectedCommitShas.length ||
+      actual.size !== commits.length ||
+      commits.some((sha) => !SHA.test(sha)) ||
+      expectedCommitShas.some((sha) => !actual.has(sha))
+    )
+      denied();
     if (head() !== expectedSha) denied();
     return true;
   } catch {
