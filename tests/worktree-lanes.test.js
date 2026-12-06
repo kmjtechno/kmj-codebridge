@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { WorktreeLanes } from "../src/worktree-lanes.js";
-import { definitions } from "../src/tools.js";
+import { definitions, reviewedPinnedMainUrl } from "../src/tools.js";
 
 function git(root, ...args) {
   return execFileSync("git", args, {
@@ -761,4 +761,25 @@ test("pinned main fetch is separately opted in and rejects untrusted configured 
     ).success,
     false,
   );
+});
+
+test("pinned refresh grants only the fixed CodeBridge ELITE device and project", () => {
+  assert.equal(
+    reviewedPinnedMainUrl("kmj-codebridge-elite", "kmj-codebridge"),
+    "https://github.com/kmjtechno/kmj-codebridge.git",
+  );
+  assert.equal(
+    reviewedPinnedMainUrl("kmj-elite-main-platform", "kmj-main-platform"),
+    "https://github.com/kmjtechno/kmj-main-platform.git",
+  );
+  for (const [device, project] of [
+    ["another-device", "kmj-codebridge"],
+    ["kmj-codebridge-elite", "kmj-mail-engine"],
+    ["kmj-codebridge-elite", "https://github.com/example/repo"],
+  ]) {
+    assert.throws(
+      () => reviewedPinnedMainUrl(device, project),
+      /WORKTREE_FETCH_PROJECT_NOT_ALLOWLISTED/,
+    );
+  }
 });
