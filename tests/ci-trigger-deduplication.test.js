@@ -15,7 +15,7 @@ const ci = fs.readFileSync(
 test("full CI is triggered by every pull request and by main pushes only", () => {
   assert.match(
     ci,
-    /^on:\s*\n  push:\s*\n    branches: \[main\]\s*\n  pull_request:\s*(?:\n|$)/m,
+    /^on:\n(?:  #[^\n]*\n)*  push:\n    branches: \[main\]\n  pull_request:\s*(?:\n|$)/m,
   );
   assert.doesNotMatch(ci, /^\s*paths-ignore:/m);
   assert.match(ci, /^\s*concurrency:\s*$/m);
