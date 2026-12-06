@@ -495,7 +495,7 @@ export async function startAgent(
     connected = true;
     connectionRecorder.record("CONNECTED");
   };
-  const post = async (endpoint, data) => {
+  const post = async (endpoint, data, timeoutMs = AGENT_REQUEST_TIMEOUT_MS) => {
     const response = await fetch(new URL(endpoint, c.gateway), {
       method: "POST",
       headers: {
@@ -505,7 +505,7 @@ export async function startAgent(
       body: JSON.stringify(data),
       signal: AbortSignal.any([
         controller.signal,
-        AbortSignal.timeout(AGENT_REQUEST_TIMEOUT_MS),
+        AbortSignal.timeout(timeoutMs),
       ]),
       redirect: "error",
     });
@@ -600,13 +600,32 @@ export async function startAgent(
                 ],
               };
             }
-            await post("/agent/result", {
+            const delivery = {
               id: work.id,
               result,
               ...(receiptMessage && !result.isError
                 ? { receiptSignature: receiptSigner(receiptMessage) }
                 : {}),
-            });
+            };
+            try {
+              await post("/agent/result", delivery);
+            } catch (error) {
+              // Retry only the identical already-executed unmetered result
+              // once on a transient transport failure. Never dispatch
+              // again, retry an authorization denial, or settle a meter twice.
+              if (
+                work.metering !== undefined ||
+                controller.signal.aborted ||
+                !(
+                  error instanceof TypeError ||
+                  error?.name === "TimeoutError" ||
+                  error?.code === "GATEWAY_UNAVAILABLE"
+                )
+              )
+                throw error;
+              await delay(200, undefined, { signal: controller.signal });
+              await post("/agent/result", delivery, 5000);
+            }
           });
         }
       } catch (error) {
