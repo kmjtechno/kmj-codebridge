@@ -13,7 +13,8 @@ function record(id, key, state = "succeeded", project = "project-a") {
   return {
     name: id + ".json",
     bytes: Buffer.from(
-      JSON.stringify({ id, project, key, fingerprint: "fixture", state }) + "\n",
+      JSON.stringify({ id, project, key, fingerprint: "fixture", state }) +
+        "\n",
     ),
   };
 }
@@ -37,7 +38,10 @@ test("shadow import survives reopen and preserves exact original bytes", (t) => 
     assert.deepEqual(verifyLocalJournalSnapshot(db, records), receipt);
     assert.throws(() => importLocalJournalSnapshot(db, records));
     assert.deepEqual(verifyLocalJournalSnapshot(db, records), receipt);
-    const altered = [record("job-1", "request-1", "failed"), ...records.slice(1)];
+    const altered = [
+      record("job-1", "request-1", "failed"),
+      ...records.slice(1),
+    ];
     assert.throws(
       () => verifyLocalJournalSnapshot(db, altered),
       /SNAPSHOT_MANIFEST_MISMATCH/,
