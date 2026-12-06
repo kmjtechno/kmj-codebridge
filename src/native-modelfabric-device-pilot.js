@@ -32,9 +32,14 @@ export function nativeDevicePilotScope({
   )
     return null;
   return sha256(
-    ["kmj-native-device-pilot-v1", tenant, device, project, head, bodySha256].join(
-      "\n",
-    ),
+    [
+      "kmj-native-device-pilot-v1",
+      tenant,
+      device,
+      project,
+      head,
+      bodySha256,
+    ].join("\n"),
   );
 }
 
