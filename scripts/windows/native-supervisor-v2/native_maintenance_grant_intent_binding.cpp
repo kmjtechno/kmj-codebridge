@@ -1,5 +1,14 @@
 #include "native_maintenance_grant_intent_binding.hpp"
 #include "native_maintenance_intent_review.hpp"
+// CNG declares Windows SDK types (ULONG, NTSTATUS, etc.) in bcrypt.h.
+// Import their definitions first on all supported Windows SDKs.
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <bcrypt.h>
 #include <array>
 #include <string>
