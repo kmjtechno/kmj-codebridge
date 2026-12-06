@@ -23,6 +23,46 @@ never a manual elevated workaround.
   warns that it can delete the existing token/proposed config. The create-only
   installer `-Apply` cannot safely repair an existing partial installation.
 
+## Permanent architecture for legacy PR #1499
+
+The old owner-child-token branch remains a DRAFT historical regression record,
+not a source of a signable process-launch implementation. The observed Windows
+child token is a distinct kernel object from the prepared launch token.
+Adjusting the prepared token's ACL, pausing the child, or sampling its descriptor
+after creation does not establish a race-free security boundary.
+
+For the replacement architecture, privileged Native Supervisor V2 remains a
+fixed-purpose Session-0 control plane. It **must not create or inject an owner
+session process**. The separate, already enrolled agent starts under its own
+ordinary owner logon context, from an independently verified, limited
+interactive-logon task or a separately reviewed least-privileged identity.
+No SYSTEM task, elevated owner child, credential reuse or generic command
+execution replaces that boundary.
+
+The safe source candidate keeps the legacy owner-child-launch folder out of
+the shipping native CMake targets. A recursive source regression scans
+nested C/C++ production modules; the Windows hosted CI additionally runs a
+negative-controlled Microsoft dumpbin import inspection on both final
+native executables, before packaging. It fails when direct imported owner
+process-launch, token-launch or remote-thread creation APIs are detected.
+This is an actual compiled-output admission gate, not a substitute for the
+previously failing kernel fixture. Symbol-free dynamic resolution, ordinal
+imports, third-party binaries and runtime behavior still require a qualified
+independent Windows binary/architecture review.
+
+For user-visible functionality, the separate nonprivileged enrolled agent and
+signed Supervisor must eventually exchange authenticated, scope-bound status
+and maintenance receipts without introducing a privileged owner child.
+The operating-system task identity, original signed artifact, process SID/PID,
+creation-time handle custody, protected task/SCM ACL, fixed approval scope,
+one-use maintenance authority, reboot/reconnect and rollback all remain
+independent acceptance requirements. Preserve the existing P520 enrollment.
+
+**No completion assertion:** A PASS from the source and linked-import gates
+means a class of unsafe API dependencies is blocked. It does not clear
+the physical P520 native Supervisor, signed updater, process identity or
+rollback HOLD and does not close issue #1498 or #1512.
+
 ## Stage 0 — independently identify the **physical** target (READ ONLY)
 
 1. Owner/operator maps the actual Lenovo P520 and physical machine identity to
