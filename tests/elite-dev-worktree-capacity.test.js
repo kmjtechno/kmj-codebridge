@@ -29,7 +29,10 @@ const owner = {
 };
 
 test("extra lane capacity is owner opt-in and restricted to one ELITE dev project", () => {
-  assert.equal(configuredWorktreeLaneLimit(enrolledAgentSchema.parse(owner)), 4);
+  assert.equal(
+    configuredWorktreeLaneLimit(enrolledAgentSchema.parse(owner)),
+    4,
+  );
   const optedIn = { ...owner, eliteDevExtraWorktrees: true };
   assert.equal(
     configuredWorktreeLaneLimit(enrolledAgentSchema.parse(optedIn)),
