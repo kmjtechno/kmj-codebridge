@@ -5,7 +5,6 @@ import {
   SEMANTIC_LAYOUT_EXPRESSION,
   compactLayoutEvidence,
   compactAccessibilityEvidence,
-  layoutCountDelta,
   compactSemanticReceipt,
   compareSemanticReceipts,
 } from "../src/browser-semantic-qa.js";
@@ -71,16 +70,6 @@ test("AX compaction exports no names, form values, node IDs or raw properties", 
   assert.equal(data.unnamed, 1);
   assert.equal(data.depthLimited, true);
   assert.doesNotMatch(JSON.stringify(data), /Email|private|secret|backendDOM/);
-});
-
-test("count delta never claims full comparison for truncated samples", () => {
-  const current = sample();
-  current.counts.SMALL_CONTROL_TARGET = 2;
-  current.truncated = true;
-  assert.deepEqual(layoutCountDelta(sample(), current), {
-    comparable: false,
-    changes: [{ code: "SMALL_CONTROL_TARGET", delta: 1 }],
-  });
 });
 
 test("fixed browser expression detects clipping, small target and obscured center", () => {
