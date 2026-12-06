@@ -95,6 +95,27 @@ function readLedgerSnapshot(file, fd) {
   return { bytes: buffer.subarray(0, read), observed };
 }
 
+// Post-write verification needs the exact byte digest, not another full
+// ledger buffer. Keep the same descriptor/path identity and EOF checks.
+function hashLedgerSnapshot(file, fd) {
+  const observed = secureLedgerStats(fs.fstatSync(fd, { bigint: true }));
+  verifyLedgerState(file, fd, observed);
+  const size = Number(observed.size);
+  const buffer = Buffer.alloc(Math.min(64 * 1024, size + 1));
+  const hasher = createHash("sha256");
+  let read = 0;
+  while (read <= size) {
+    const length = Math.min(buffer.length, size + 1 - read);
+    const n = fs.readSync(fd, buffer, 0, length, read);
+    if (n === 0) break;
+    hasher.update(buffer.subarray(0, n));
+    read += n;
+  }
+  verifyLedgerState(file, fd, observed);
+  if (read !== size) fail("AUDIT_LEDGER_INVALID");
+  return { digest: hasher.digest("hex"), observed };
+}
+
 function validEntry(entry, project, expectedSequence, previousHash) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
   const { hash, ...payload } = entry;
@@ -333,13 +354,12 @@ export class AuditLedger {
       // second JSON parse/hash-chain walk. A concurrent rewrite or ambiguous
       // append fails closed; never truncate or repair somebody else's bytes.
       // This is not an interprocess locking scheme.
-      const after = readLedgerSnapshot(file, fd);
+      const after = hashLedgerSnapshot(file, fd);
       if (
         after.observed.dev !== state.observed.dev ||
         after.observed.ino !== state.observed.ino ||
         after.observed.size !== nextSize ||
-        createHash("sha256").update(after.bytes).digest("hex") !==
-          expectedPostimage
+        after.digest !== expectedPostimage
       )
         fail("AUDIT_LEDGER_INVALID");
       verifyLedgerState(file, fd, after.observed);
