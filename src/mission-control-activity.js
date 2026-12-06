@@ -18,8 +18,12 @@ const MAX_ITEMS = 6;
 function boundedTime(value) {
   if (typeof value !== "string" || value.length > 40) return null;
   const stamp = Date.parse(value);
-  return Number.isFinite(stamp) && stamp >= 0
-    ? new Date(stamp).toISOString()
+  // The job journal emits canonical UTC timestamps via toISOString().
+  // Date.parse also accepts ambiguous local dates and normalizes invalid dates.
+  return Number.isFinite(stamp) &&
+    stamp >= 0 &&
+    new Date(stamp).toISOString() === value
+    ? value
     : null;
 }
 
@@ -64,7 +68,8 @@ export function buildMissionActivity({ project, jobs, now = Date.now() }) {
       typeof job.gate !== "string" ||
       job.gate.length > 128 ||
       !GATE.test(job.gate) ||
-      !STATES.has(job.state)
+      !STATES.has(job.state) ||
+      (job.state === "succeeded" && job.exitCode !== 0)
     )
       return unavailable;
     const at =
