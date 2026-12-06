@@ -96,7 +96,9 @@ export function verifyLocalJournalSnapshot(db, records) {
     throw Error("SNAPSHOT_SQLITE_INTEGRITY");
   const meta = db.prepare("SELECT count, digest FROM snapshot_meta").all();
   const rows = db
-    .prepare("SELECT id, project, request_key, state, bytes, sha FROM snapshot_jobs")
+    .prepare(
+      "SELECT id, project, request_key, state, bytes, sha FROM snapshot_jobs",
+    )
     .all();
   const byId = new Map(expected.map((row) => [row.id, row]));
   if (
