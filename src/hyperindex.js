@@ -166,7 +166,7 @@ export class HyperIndex {
   // An FTS candidate can silently omit a valid file if its content row is
   // missing. Check the bounded cache's logical file/content parity, including
   // duplicate and orphan rows, before treating a search as complete.
-  rowParity() {
+  rowParity({ query, candidates } = {}) {
     const fileRows = this.db
       .prepare("SELECT path,content FROM files LIMIT 2001")
       .all();
@@ -178,6 +178,12 @@ export class HyperIndex {
       searchRows.length !== fileRows.length
     )
       return false;
+    // Matching content rows do not prove that the FTS posting list includes
+    // every exact substring hit. Check the query's candidate coverage as part
+    // of the existing bounded parity scan, without another database walk.
+    const candidatePaths = candidates
+      ? new Set(candidates.map((row) => row.path))
+      : null;
     let bytes = 0;
     const expected = new Map();
     for (const row of fileRows) {
@@ -189,6 +195,12 @@ export class HyperIndex {
         return false;
       bytes += Buffer.byteLength(row.content, "utf8");
       if (bytes > MAX_INDEX_TEXT_BYTES) return false;
+      if (
+        candidatePaths &&
+        row.content.includes(query) &&
+        !candidatePaths.has(row.path)
+      )
+        return false;
       expected.set(row.path, row.content);
     }
     for (const row of searchRows) {
@@ -249,7 +261,7 @@ export class HyperIndex {
             .all('"' + query.replaceAll('"', '""') + '"')
         : this.db.prepare("SELECT path,sha FROM files ORDER BY path").all();
     const matches = [];
-    const indexConsistencyVerified = this.rowParity();
+    const indexConsistencyVerified = this.rowParity({ query, candidates: rows });
     let truncated = coverage.truncated || !indexConsistencyVerified;
     // Fetch candidate digests in one statement instead of one per file.
     // Missing/duplicate index rows are incomplete evidence, never extra hits.
