@@ -308,6 +308,7 @@ export async function startAgent(
   try {
     runner = new JobRunner(path.join(state, "jobs"), {
       archiveMaxEntries: c.jobArchiveMaxEntries,
+      localResourceMode: c.localResourceMode,
     });
     autopilot = new AutopilotJournal(path.join(state, "autopilot"));
     audit = new AuditLedger(path.join(state, "audit"));
