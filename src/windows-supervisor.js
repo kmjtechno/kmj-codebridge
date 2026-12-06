@@ -897,6 +897,7 @@ export async function startWindowsSupervisor({
   if (typeof handler !== "function" || !pipePath)
     fail("SUPERVISOR_LISTENER_REQUIRED");
   let active = 0;
+  const runningHandlers = new Set();
   const server = net.createServer((socket) => {
     if (active >= MAX_CONNECTIONS) {
       socket.destroy();
@@ -906,6 +907,12 @@ export async function startWindowsSupervisor({
     const nonce = randomBytes(16).toString("hex");
     let received = Buffer.alloc(0);
     let handled = false;
+    // Inactivity alone can be reset forever by unauthenticated partial frames.
+    // Keep the existing idle limit and bound total authentication time too.
+    const authenticationDeadline = setTimeout(
+      () => socket.destroy(),
+      Math.max(500, idleMs),
+    );
     socket.setTimeout(Math.max(500, idleMs), () => socket.destroy());
     socket.write(JSON.stringify({ nonce }) + "\n");
     socket.on("data", async (chunk) => {
@@ -972,6 +979,7 @@ export async function startWindowsSupervisor({
           !timingSafeEqual(expected, given)
         )
           fail("SUPERVISOR_UNAUTHENTICATED");
+        clearTimeout(authenticationDeadline);
         // Old clients may still use the old protocol during migration.
         // New clients require mutual authentication with no downgrade.
         if (v2)
@@ -979,7 +987,19 @@ export async function startWindowsSupervisor({
             clientNonce: envelope.clientNonce,
             requestMac: envelope.mac,
           };
-        const { response, afterSend } = await handler(envelope.request);
+        let finish;
+        const completion = new Promise((resolve) => {
+          finish = resolve;
+        });
+        runningHandlers.add(completion);
+        let result;
+        try {
+          result = await handler(envelope.request);
+        } finally {
+          runningHandlers.delete(completion);
+          finish();
+        }
+        const { response, afterSend } = result;
         socket.end(encodeResponse({ ok: true, result: response }), () => {
           if (afterSend)
             setTimeout(
@@ -996,6 +1016,7 @@ export async function startWindowsSupervisor({
       }
     });
     socket.once("close", () => {
+      clearTimeout(authenticationDeadline);
       active = Math.max(0, active - 1);
     });
     socket.once("error", () => {});
@@ -1007,5 +1028,12 @@ export async function startWindowsSupervisor({
       resolve();
     });
   });
-  return { close: () => new Promise((resolve) => server.close(resolve)) };
+  return {
+    close: async () => {
+      await new Promise((resolve) => server.close(resolve));
+      // Socket closure does not mean an already admitted operation has ended.
+      // No new connections can be admitted after server.close completes.
+      await Promise.all([...runningHandlers]);
+    },
+  };
 }

@@ -711,3 +711,31 @@ engineering_audit_2026_12_05:
     - 'Continue full coverage and issue triage; measure performance after correctness.'
     - 'Validate signed releases and real P520/Elite acceptance; no deployment from roadmap alone.'
   release_rule: 'Source audit, test, hosted CI, review, signed publication, installed runtime, live job and production evidence are distinct. Every finding has its own acceptance test. Do not declare the exhaustive audit finished until coverage ledger is complete. Owner-only credentials, source-transfer authorization, service mutation and production signing remain separately gated.'
+
+  wave_1_2026_12_05:
+    status: source_and_focused_tests_only
+    baseline: '5a42df73b03aabac32dc943053d8e36af7dd1ea2'
+    coverage_ledger: 'docs/audit/2026-12-05/file-coverage.tsv'
+    open_records: 'docs/audit/2026-12-05/open-records.tsv'
+    evidence_notes: 'docs/audit/2026-12-05/README.md'
+    tracked_blobs: 1752
+    focused_inspection: 28
+    metadata_only: 1
+    pending_review: 1723
+    open_records_title_triaged: 151
+    new_findings:
+      - id: CB-A13
+        priority: P1
+        state: source_fix_focused_tests_pass_ci_pending
+        title: 'Unbounded OAuth introspection cache'
+        evidence: 'src/user-access.js unbounded successful token cache; 6964cf1a implements 256-entry LRU and expiry without extending original TTL; exact-blob local Node 22 tests 5/5 PASS.'
+        acceptance: 'Full CI, independent review and runtime memory/revocation regression; no increased authorization lifetime.'
+      - id: CB-A14
+        priority: P0
+        state: cooperative_guard_candidate_linux_tests_pass_ci_pending
+        title: 'Stale agent lock recovery can remove a replacement owner'
+        evidence: 'Exact baseline agent-lock.js 08a402b9; isolated synthetic interleaving reproduced replacement owner removal before reacquisition. No live exploitation or host mutation.'
+        implementation: 'Exclusive mutation directory serializes cooperating new-runtime acquire, stale recovery and release; ambiguous legacy PID remains blocked; guard left by crash is retained for operator reconciliation. Eight isolated Linux Node 22 tests PASS; exact blobs d217acbf and 73711f20.'
+        acceptance: 'Hosted Windows/Linux CI, drained signed migration with no mixed-version writers, and real startup/restart/rollback acceptance. Orphan guard must fail closed; no automatic stale-guard removal. External state mutation not covered.'
+    advisory_gap: 'Connected GitHub security-alert endpoints not accessible. Lockfile integrity/license metadata is not vulnerability clearance.'
+    mission: '34e9a2d4-c606-43bf-8e45-4a2aa44944ae'

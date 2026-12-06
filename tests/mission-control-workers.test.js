@@ -94,3 +94,32 @@ test("missing, malformed and contradictory native status cannot claim readiness"
     );
   }
 });
+
+test("Mission Control forwards only authenticated bounded dedicated metrics", () => {
+  const report = fixture();
+  const metrics = {
+    scope: "DEDICATED_AGENT_PROCESS",
+    uptimeSeconds: 10,
+    cpuUserMs: 120,
+    cpuSystemMs: 20,
+    rssBytes: 80,
+    heapUsedBytes: 40,
+    heapTotalBytes: 60,
+  };
+  report.value.processMetrics = { ...metrics, privatePath: "PRIVATE" };
+  assert.deepEqual(
+    buildMissionWorkers({ ...scope, report }).processMetrics,
+    metrics,
+  );
+  report.value.processMetrics.cpuUserMs = -1;
+  assert.equal(
+    buildMissionWorkers({ ...scope, report }).processMetrics,
+    undefined,
+  );
+  report.value.processMetrics = metrics;
+  report.value.device = "other";
+  assert.equal(
+    buildMissionWorkers({ ...scope, report }).processMetrics,
+    undefined,
+  );
+});

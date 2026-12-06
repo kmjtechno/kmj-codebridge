@@ -19,16 +19,23 @@ export const ELITE_CLOUDOS_SUPERVISOR_SOCKET =
 // listen on this exact dedicated socket.
 export const ELITE_DEV_SUPERVISOR_SOCKET =
   "/run/kmj-codebridge-dev/supervisor.sock";
+// The separately enrolled Mail Engine agent must never reuse the Main
+// Platform, CloudOS or development root socket. Source allowlisting alone
+// never installs or authorizes the separately reviewed root Supervisor.
+export const ELITE_MAIL_SUPERVISOR_SOCKET =
+  "/run/kmj-codebridge-mail/supervisor.sock";
 export function isAuthorizedSupervisorSocket(
   socketPath,
   platform = process.platform,
 ) {
   return (
     platform !== "win32" &&
+    (socketPath !== ELITE_MAIL_SUPERVISOR_SOCKET || platform === "linux") &&
     path.posix.isAbsolute(String(socketPath)) &&
     (socketPath === SUPERVISOR_SOCKET ||
       socketPath === ELITE_CLOUDOS_SUPERVISOR_SOCKET ||
-      socketPath === ELITE_DEV_SUPERVISOR_SOCKET)
+      socketPath === ELITE_DEV_SUPERVISOR_SOCKET ||
+      socketPath === ELITE_MAIL_SUPERVISOR_SOCKET)
   );
 }
 const MAX_RESPONSE_BYTES = 65536;
@@ -228,6 +235,15 @@ export async function challengeResponseRequest({
     });
     socket.on("error", () =>
       done(reject, new CodeBridgeError("SUPERVISOR_UNAVAILABLE")),
+    );
+    // EOF cannot complete a missing/truncated authenticated frame. Settle now
+    // rather than misreporting a closed peer as a later timeout. done() keeps
+    // successful authenticated replies and earlier failures single-settlement.
+    socket.on("end", () =>
+      done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE")),
+    );
+    socket.on("close", () =>
+      done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE")),
     );
   });
 }

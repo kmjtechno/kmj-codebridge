@@ -90,6 +90,60 @@ function Read-BoundedLine($Reader) {
   throw 'PIPE_RESPONSE_OVERSIZED'
 }
 
+function ConvertTo-PipeJsonString([string]$Value) {
+  # Windows PowerShell's ConvertTo-Json HTML-escapes apostrophes and angle
+  # brackets; JSON.stringify does not. Encode protocol strings byte-for-byte,
+  # including controls and unpaired UTF-16 surrogates, without HTML rewriting.
+  $json = [Text.StringBuilder]::new()
+  [void]$json.Append('"')
+  for ($index = 0; $index -lt $Value.Length; $index++) {
+    $code = [int][char]$Value[$index]
+    $escape = switch ($code) {
+      34 { '\"' }
+      92 { '\\' }
+      8 { '\b' }
+      9 { '\t' }
+      10 { '\n' }
+      12 { '\f' }
+      13 { '\r' }
+      default { $null }
+    }
+    if ($null -ne $escape) { [void]$json.Append($escape) }
+    elseif ($code -lt 32) { [void]$json.Append(('\u{0:x4}' -f $code)) }
+    elseif ([char]::IsHighSurrogate($Value[$index]) -and
+      $index + 1 -lt $Value.Length -and [char]::IsLowSurrogate($Value[$index + 1])) {
+      [void]$json.Append($Value[$index]); $index++
+      [void]$json.Append($Value[$index])
+    } elseif ([char]::IsSurrogate($Value[$index])) {
+      [void]$json.Append(('\u{0:x4}' -f $code))
+    } else { [void]$json.Append($Value[$index]) }
+  }
+  [void]$json.Append('"')
+  return $json.ToString()
+}
+
+function Get-PipeMac($Hmac, [object[]]$Fields) {
+  # Same canonical arrays as src/windows-pipe-auth.js. Requests here are fixed
+  # read-only ASCII objects, never caller-selected operations or arguments.
+  $encoded = @(
+    foreach ($field in $Fields) {
+      if ($field -is [string]) { ConvertTo-PipeJsonString $field }
+      else { ConvertTo-Json -InputObject $field -Compress -Depth 8 }
+    }
+  )
+  $json = '[' + ($encoded -join ',') + ']'
+  return [BitConverter]::ToString($Hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($json))).Replace('-', '').ToLowerInvariant()
+}
+
+function Test-PipeMac([string]$Expected, $Actual) {
+  if ($Actual -isnot [string] -or $Actual -cnotmatch '^[a-f0-9]{64}$') { return $false }
+  $difference = 0
+  for ($index = 0; $index -lt 64; $index++) {
+    $difference = $difference -bor ([int][char]$Expected[$index] -bxor [int][char]$Actual[$index])
+  }
+  return $difference -eq 0
+}
+
 function Invoke-Probe([string]$Token, [bool]$Authenticated, [string]$Request, [string]$Executable, [string]$Arguments, [string]$PrincipalSid) {
   $pipe = $null
   $reader = $null
@@ -99,21 +153,38 @@ function Invoke-Probe([string]$Token, [bool]$Authenticated, [string]$Request, [s
     $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $pipeName, [IO.Pipes.PipeDirection]::InOut)
     $pipe.Connect(4000)
     $before = Get-ExpectedPipeServer $pipe $Executable $Arguments $PrincipalSid
-    $utf8 = [Text.UTF8Encoding]::new($false)
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $reader = [IO.StreamReader]::new($pipe, $utf8)
     $writer = [IO.StreamWriter]::new($pipe, $utf8)
     $writer.NewLine = [string][char]10
     $writer.AutoFlush = $true
     $challenge = Read-BoundedLine $reader | ConvertFrom-Json
     Need ([string]$challenge.nonce -cmatch '^[0-9a-f]{32}$') 'PIPE_NONCE_INVALID'
+    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+      $nonceBytes = [byte[]]::new(16)
+      $random.GetBytes($nonceBytes)
+      $clientNonce = [BitConverter]::ToString($nonceBytes).Replace('-', '').ToLowerInvariant()
+    } finally { $random.Dispose() }
+    $requestObject = ConvertFrom-Json -InputObject $Request
     $mac = '0' * 64
     if ($Authenticated) {
       $hmac = [Security.Cryptography.HMACSHA256]::new()
       $hmac.Key = $utf8.GetBytes($Token)
-      $mac = [BitConverter]::ToString($hmac.ComputeHash($utf8.GetBytes($challenge.nonce + [char]10 + $Request))).Replace('-', '').ToLowerInvariant()
+      $mac = Get-PipeMac $hmac @('kmj-pipe-request-v2', $challenge.nonce, $clientNonce, $requestObject)
     }
-    $writer.WriteLine('{"request":' + $Request + ',"mac":"' + $mac + '"}')
+    $writer.WriteLine((ConvertTo-Json -InputObject @{ request = $requestObject; clientNonce = $clientNonce; mac = $mac } -Compress -Depth 8))
     $response = Read-BoundedLine $reader | ConvertFrom-Json
+    if ($Authenticated) {
+      # Never downgrade to an unsigned legacy success. Authenticate the exact
+      # payload before parsing or trusting status/hardware fields.
+      $fields = @($response.PSObject.Properties.Name)
+      Need ($fields.Count -eq 2 -and $fields -contains 'payload' -and $fields -contains 'mac') 'PIPE_RESPONSE_UNAUTHENTICATED'
+      Need ($response.payload -is [string]) 'PIPE_RESPONSE_UNAUTHENTICATED'
+      $expected = Get-PipeMac $hmac @('kmj-pipe-response-v2', $challenge.nonce, $clientNonce, $mac, $response.payload)
+      Need (Test-PipeMac $expected $response.mac) 'PIPE_RESPONSE_UNAUTHENTICATED'
+      $response = ConvertFrom-Json -InputObject $response.payload
+    }
     $after = Get-ExpectedPipeServer $pipe $Executable $Arguments $PrincipalSid
     Need ($before -ceq $after) 'PIPE_SERVER_PROCESS_CHANGED'
     return @{ response = $response; identity = $before }

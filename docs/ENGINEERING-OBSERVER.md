@@ -54,6 +54,28 @@ Each event has exactly these seven fields:
   autonomous workers, change P720 Windows agents, migrate PostgreSQL,
   write any file, send data to an API, or activate any skill.
 
+## Structured skill design and cross-skill review candidates
+
+Reconciles the review-only proposal scope of PR #624 with the current
+CodeBridge observer. The existing authorized MCP `skill_recommendations`
+response with explicit `observations` includes:
+
+- `newSkillCandidates`: two independently identified sessions with
+  caller-asserted evidence of the **actual skill gap** are required for
+  `NEW_SKILL_DESIGN_REVIEW`. Non-gap CI/correction signals cannot promote an
+  unverified gap merely because their cause code matches.
+- `crossCuttingCandidates`: at least two existing skills and two distinct
+  sessions with caller-asserted evidence are required for
+  `CROSS_SKILL_REVIEW`. A matching cause code does not establish root cause.
+
+Both lists are bounded, deterministically sorted, project-scoped, and
+`PROPOSED_NOT_INSTALLED`. They contain no raw prompts or generated
+executable rules. Caller-supplied evidence is never external attestation.
+Durable storage, actual independent review, signed install and measured
+effectiveness remain separate future gates. No network, AI, paid or local
+inference is performed here; no UI, new connector or automatic skill
+installation is introduced.
+
 ## Reliable integration path
 
 1. Preserve CodeBridge authoritative task/CI/agent evidence and current

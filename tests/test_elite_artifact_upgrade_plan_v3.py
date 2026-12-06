@@ -145,15 +145,34 @@ class HostPlanFilesystemTests(unittest.TestCase):
         (self.run / "lock").chmod(0o1777)
         self.target = self.install / "scripts/production/owner_elite_artifact_release_v3.py"
         installer = load("v3_upgrade_fixture_installer", "owner_install_elite_artifact_release_v3.py")
+        # This is the historical controller-only migration, not the current
+        # enrollment. The V3 ancestry dependencies changed in a later PR.
+        # Preserve the exact previously reviewed dependency map and bytes.
+        historical = {
+            "scripts/production/elite-artifact-evidence-v3.mjs": (
+                "v3-historical-evidence.mjs.txt",
+                "a1184b3787766d8da262ec977cc12f81184a82eb46e0b24265a2a7b66be15905"),
+            "scripts/production/elite-artifact-local-ancestry-v3.mjs": (
+                "v3-historical-local-ancestry.mjs.txt",
+                "7fd0c550790e3aebd48e7bb2adeb71995db7c1ecc16ec12c4ad54e0267ba4a67"),
+        }
+        pins = {name: installer.FILES[name] for name in a.SOURCE_FILES}
         for name in a.SOURCE_FILES:
             file = self.install / name
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes((ROOT / name).read_bytes())
+            if name in historical:
+                fixture, expected = historical[name]
+                raw = (ROOT / "tests/fixtures" / fixture).read_bytes()
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), expected)
+                pins[name] = expected
+            else:
+                raw = (ROOT / name).read_bytes()
+            file.write_bytes(raw)
             file.chmod(0o644)
         self.target.write_bytes(authentic_predecessor())
         self.target.chmod(0o644)
         self.manifest = self.install / "installed-sources.json"
-        self.manifest.write_bytes(encode({name: installer.FILES[name] for name in a.SOURCE_FILES}))
+        self.manifest.write_bytes(encode(pins))
         self.manifest.chmod(0o644)
         self.assertEqual(hashlib.sha256(self.manifest.read_bytes()).hexdigest(),
                          "c557cf94a2aa22818a38d13224da58fea977ece234db83a36c5f2ae5287b0e19")
@@ -259,6 +278,15 @@ class HostPlanFilesystemTests(unittest.TestCase):
                 self.assertEqual(self.commands, [])
             finally:
                 file.write_bytes(original)
+
+    def test_later_enrollment_dependency_map_is_not_accepted_by_historical_upgrade(self):
+        installer = load("v3_later_fixture_installer", "owner_install_elite_artifact_release_v3.py")
+        current = encode({name: installer.FILES[name] for name in a.SOURCE_FILES})
+        self.assertNotEqual(current, self.manifest.read_bytes())
+        self.manifest.write_bytes(current)
+        with self.assertRaisesRegex(u.Blocked, "DEPENDENCY_MAP_CHANGED"):
+            self.host.plan()
+        self.assertEqual(self.commands, [])
 
     def test_existing_owner_pause_drain_or_gateway_lock_is_preserved(self):
         for file in (self.disabled, self.legacy_disabled, self.drain, self.gateway_lock):

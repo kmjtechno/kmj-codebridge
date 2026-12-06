@@ -604,3 +604,159 @@ for (const scenario of [
     },
   );
 }
+
+test("CI allows proven superseded cancellation on exact head", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const endpoint = pathOf(url);
+    calls.push({ endpoint, method: options.method });
+    if (endpoint.endsWith("/pulls/36"))
+      return resp({ state: "open", draft: false, head: { sha: SHA } });
+    if (endpoint.endsWith("/check-runs"))
+      return resp({
+        total_count: 1,
+        check_runs: [
+          {
+            id: 201,
+            head_sha: SHA,
+            name: "verify (windows-latest)",
+            status: "completed",
+            conclusion: "success",
+          },
+        ],
+      });
+    if (endpoint.endsWith("/actions/runs"))
+      return resp({
+        total_count: 2,
+        workflow_runs: [
+          {
+            id: 302,
+            workflow_id: 81,
+            name: "CodeBridge CI",
+            event: "pull_request",
+            created_at: "2026-12-05T16:40:00Z",
+            head_sha: SHA,
+            status: "completed",
+            conclusion: "success",
+          },
+          {
+            id: 301,
+            workflow_id: 81,
+            name: "CodeBridge CI",
+            event: "push",
+            created_at: "2026-12-05T16:35:00Z",
+            head_sha: SHA,
+            status: "completed",
+            conclusion: "cancelled",
+          },
+        ],
+      });
+    if (endpoint.endsWith("/pulls/36/merge"))
+      return resp({ merged: true, sha: "c".repeat(40) });
+    throw Error("Unexpected endpoint " + endpoint);
+  });
+  const dispatch = bridge(t);
+  const evidence = await dispatch("github_pull_request_ci", {
+    repository,
+    number: 36,
+  });
+  assert.equal(evidence.verdict, "green");
+  assert.equal(evidence.verifiedComplete, true);
+  assert.equal(evidence.workflows.length, 2, "preserve the cancelled evidence");
+  assert.equal(evidence.workflows[1].supersededCancelled, true);
+  // CI visibility is not merge authorization: the protected write gate
+  // still requires every historical workflow to be fully successful.
+  await assert.rejects(
+    dispatch("github_merge_pull_request", {
+      repository,
+      number: 36,
+      expectedHeadSha: SHA,
+      method: "squash",
+    }),
+    /GITHUB_CHECKS_NOT_GREEN/,
+  );
+  assert.equal(calls.filter((call) => call.method === "PUT").length, 0);
+});
+
+test("CI rejects ambiguous cancelled workflow supersession", async (t) => {
+  let active;
+  let puts = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const endpoint = pathOf(url);
+    if (options.method === "PUT") {
+      puts++;
+      throw Error("UNAUTHORIZED_MERGE_ATTEMPT");
+    }
+    if (endpoint.endsWith("/pulls/37"))
+      return resp({ state: "open", draft: false, head: { sha: SHA } });
+    if (endpoint.endsWith("/check-runs"))
+      return resp({
+        total_count: 1,
+        check_runs: [
+          {
+            id: 101,
+            head_sha: SHA,
+            name: "Windows",
+            status: "completed",
+            conclusion: "success",
+          },
+        ],
+      });
+    if (endpoint.endsWith("/actions/runs"))
+      return resp({ total_count: 2, workflow_runs: active });
+    throw Error("Unexpected GitHub endpoint " + endpoint);
+  });
+  const good = {
+    id: 302,
+    workflow_id: 81,
+    name: "CodeBridge CI",
+    head_sha: SHA,
+    event: "pull_request",
+    created_at: "2026-12-05T16:40:00Z",
+    status: "completed",
+    conclusion: "success",
+  };
+  const old = {
+    ...good,
+    id: 301,
+    event: "push",
+    created_at: "2026-12-05T16:35:00Z",
+    conclusion: "cancelled",
+  };
+  const variants = [
+    ["different workflow", { workflow_id: 82 }, {}, "failed"],
+    ["missing cancellation time", {}, { created_at: null }, "failed"],
+    ["time earlier", { created_at: "2026-12-05T16:30:00Z" }, {}, "failed"],
+    ["later run id is not greater", { id: 300 }, {}, "failed"],
+    ["old dispatch", {}, { event: "workflow_dispatch" }, "failed"],
+    ["new dispatch", { event: "workflow_dispatch" }, {}, "failed"],
+    ["real failure not forgiven", {}, { conclusion: "failure" }, "failed"],
+    ["newer run queued", { status: "queued", conclusion: null }, {}, "pending"],
+    ["stale cancelled head", {}, { head_sha: "b".repeat(40) }, "unverified"],
+    ["duplicate run identity", { id: 301 }, {}, "unverified"],
+  ];
+  const dispatch = bridge(t);
+  for (const [label, newer, older, verdict] of variants) {
+    active = [
+      { ...good, ...newer },
+      { ...old, ...older },
+    ];
+    const result = await dispatch("github_pull_request_ci", {
+      repository,
+      number: 37,
+    });
+    assert.equal(result.verdict, verdict, label);
+    assert.equal(result.verifiedComplete, false, label);
+    await assert.rejects(
+      dispatch("github_merge_pull_request", {
+        repository,
+        number: 37,
+        expectedHeadSha: SHA,
+        method: "squash",
+      }),
+      /GITHUB_CHECKS_NOT_GREEN/,
+      label,
+    );
+  }
+  assert.equal(puts, 0, "ambiguous evidence can never attempt a merge");
+});

@@ -9,6 +9,7 @@ const SHA = /^[a-f0-9]{40}$/;
 const API = "https://api.github.com";
 const MAX_RUNS = 10;
 const MAX_JOBS = 50;
+const MAX_CI_PAGES = 4;
 const execGit = promisify(execFile);
 
 // Fixed git argv and local repository only. No fetch, reset, checkout or
@@ -42,9 +43,9 @@ function matchesFailedRun(data, config, identity) {
   if (
     !data ||
     !Array.isArray(data.workflow_runs) ||
-    !Number.isInteger(data.total_count) ||
+    !Number.isSafeInteger(data.total_count) ||
     data.total_count < 0 ||
-    data.total_count > MAX_RUNS ||
+    data.total_count > MAX_RUNS * MAX_CI_PAGES ||
     data.workflow_runs.length !== data.total_count ||
     data.workflow_runs.some(
       (run) => !Number.isSafeInteger(run?.id) || run.id < 1,
@@ -76,9 +77,9 @@ function matchesFailedJob(data, name, head) {
   if (
     !data ||
     !Array.isArray(data.jobs) ||
-    !Number.isInteger(data.total_count) ||
+    !Number.isSafeInteger(data.total_count) ||
     data.total_count < 0 ||
-    data.total_count > MAX_JOBS ||
+    data.total_count > MAX_JOBS * MAX_CI_PAGES ||
     data.jobs.length !== data.total_count ||
     data.jobs.some((job) => !Number.isSafeInteger(job?.id) || job.id < 1) ||
     new Set(data.jobs.map((job) => job.id)).size !== data.total_count
@@ -166,6 +167,43 @@ export class GitHubCiWatchWorker {
     return readJsonLimited(response.body, 512 * 1024);
   }
 
+  // Collect only complete bounded snapshots; partial pages cannot prove
+  // absence of a newer run or a duplicate exact-head job. Keep all existing
+  // job/run identity checks and re-admit before every additional request.
+  async completeCollection(url, token, key, pageSize) {
+    const items = [];
+    const seen = new Set();
+    let total;
+    for (let page = 1; page <= MAX_CI_PAGES; page++) {
+      if (!this.admitted()) return null;
+      const data = await this.get(
+        page === 1 ? url : url + "&page=" + page,
+        token,
+      );
+      if (!this.admitted()) return null;
+      if (
+        !data ||
+        !Array.isArray(data[key]) ||
+        !Number.isSafeInteger(data.total_count) ||
+        data.total_count < 0 ||
+        data.total_count > pageSize * MAX_CI_PAGES ||
+        (total !== undefined && total !== data.total_count)
+      )
+        return null;
+      total = data.total_count;
+      if (data[key].length !== Math.min(pageSize, total - items.length))
+        return null;
+      for (const item of data[key]) {
+        if (!Number.isSafeInteger(item?.id) || item.id < 1 || seen.has(item.id))
+          return null;
+        seen.add(item.id);
+        items.push(item);
+      }
+      if (items.length === total) return { total_count: total, [key]: items };
+    }
+    return null;
+  }
+
   async tick() {
     if (this.busy || this.signal?.aborted || !this.canStart()) return;
     this.busy = true;
@@ -174,26 +212,27 @@ export class GitHubCiWatchWorker {
         if (this.signal?.aborted || !this.canStart()) break;
         const config = project.autopilotCiWatch;
         const observedNow = this.now();
-        if (!Number.isFinite(observedNow)) continue;
+        if (!Number.isSafeInteger(observedNow) || observedNow < 0) continue;
+        const interval = config.intervalSeconds * 1000;
+        if (
+          !Number.isSafeInteger(interval) ||
+          interval < 1000 ||
+          !Number.isSafeInteger(observedNow + interval)
+        )
+          continue;
         const previousNow = this.lastObservedTime.get(project.id);
         this.lastObservedTime.set(project.id, observedNow);
         if (previousNow !== undefined && observedNow < previousNow) {
           // A host wall-clock rollback must not freeze polling until the old
           // future deadline, or cause an immediate retry burst. Rebase the
           // cooldown and require one full interval before contacting GitHub.
-          this.nextCheck.set(
-            project.id,
-            observedNow + config.intervalSeconds * 1000,
-          );
+          this.nextCheck.set(project.id, observedNow + interval);
           continue;
         }
         if (observedNow < (this.nextCheck.get(project.id) ?? 0)) continue;
         // Throttle BEFORE any network attempt, including 401, 429 or 5xx.
         // Never rotate keys, retry in a hot loop or call paid inference.
-        this.nextCheck.set(
-          project.id,
-          observedNow + config.intervalSeconds * 1000,
-        );
+        this.nextCheck.set(project.id, observedNow + interval);
         try {
           if (!this.admitted()) continue;
           const recipes = project.autopilotRepairWorker.recipes;
@@ -213,16 +252,20 @@ export class GitHubCiWatchWorker {
             head_sha: actual.head,
             per_page: String(MAX_RUNS),
           });
-          const runs = await this.get(
+          const runs = await this.completeCollection(
             `${prefix}/actions/runs?${params}`,
             token,
+            "workflow_runs",
+            MAX_RUNS,
           );
           if (!this.admitted()) continue;
           const run = matchesFailedRun(runs, config, actual);
           if (!run) continue;
-          const jobs = await this.get(
+          const jobs = await this.completeCollection(
             `${prefix}/actions/runs/${run.id}/jobs?per_page=${MAX_JOBS}`,
             token,
+            "jobs",
+            MAX_JOBS,
           );
           const failedJob = matchesFailedJob(jobs, config.job, actual.head);
           if (!failedJob) continue;

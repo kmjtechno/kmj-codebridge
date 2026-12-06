@@ -455,11 +455,13 @@ export class JobRunner {
     const configuredMaxConcurrent = resourceOnly
       ? Math.max(1, Math.min(cpuCount, memorySlots))
       : Math.max(1, Math.floor(boundedNonNegative(this.maxConcurrent, 1)));
+    // A finite licensed limit is also a ceiling, not a promise that the
+    // current machine can sustain that many simultaneous jobs.
     const effectiveMaxConcurrent = blockReason
       ? 0
       : constrained
         ? 1
-        : configuredMaxConcurrent;
+        : Math.min(configuredMaxConcurrent, cpuCount, memorySlots);
 
     return {
       blocked: blockReason !== null,

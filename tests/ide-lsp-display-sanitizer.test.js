@@ -182,3 +182,44 @@ test("unsupported methods and remote/noncanonical document URIs fail closed", ()
     );
   }
 });
+
+test("full diagnostics expose only bounded same-document display fields", () => {
+  assert.deepEqual(
+    inspect("textDocument/diagnostic", {
+      kind: "full",
+      resultId: "private",
+      relatedDocuments: { [other]: { kind: "full", items: [] } },
+      items: [
+        {
+          range: span,
+          message: "Missing semicolon",
+          severity: 2,
+          codeDescription: { href: "https://example.com" },
+          relatedInformation: [{ location: { uri: other, range: span } }],
+          data: "private",
+        },
+      ],
+    }),
+    { items: [{ range: span, message: "Missing semicolon", severity: 2 }] },
+  );
+  assert.deepEqual(
+    inspect("textDocument/diagnostic", { kind: "full", items: [] }),
+    { items: [] },
+  );
+});
+
+test("diagnostics reject incremental, oversized and malformed reports", () => {
+  for (const result of [
+    { kind: "unchanged", resultId: "cached" },
+    { kind: "full", items: Array(65).fill({ range: span, message: "x" }) },
+    { kind: "full", items: [{ range: span, message: "x", severity: 5 }] },
+    { kind: "full", items: [{ range: span, message: "x".repeat(2049) }] },
+    { kind: "full", items: [{ range: span, message: "bad\u001b" }] },
+    { kind: "full", items: [{ range: {}, message: "x" }] },
+  ]) {
+    assert.throws(
+      () => inspect("textDocument/diagnostic", result),
+      /LSP_DIAGNOSTICS_INVALID|LSP_DISPLAY_TEXT_INVALID|LSP_DISPLAY_RANGE_INVALID/,
+    );
+  }
+});

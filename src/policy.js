@@ -1200,6 +1200,7 @@ export class ProjectFiles {
     let visited = 0;
     let scannedBytes = 0;
     let truncated = false;
+    let incomplete = false;
 
     const walk = (dir, depth) => {
       if (depth > 12 || truncated) {
@@ -1212,6 +1213,7 @@ export class ProjectFiles {
           withFileTypes: true,
         });
       } catch {
+        incomplete = true;
         return;
       }
       for (const item of entries) {
@@ -1244,7 +1246,12 @@ export class ProjectFiles {
           // Graph metadata is content-addressed; never skip this hash.
           file = this.read(rel);
         } catch {
+          incomplete = true;
           continue;
+        }
+        if (scannedBytes + file.bytes > 16 * 1024 * 1024) {
+          truncated = true;
+          return;
         }
         scannedBytes += file.bytes;
 
@@ -1285,6 +1292,7 @@ export class ProjectFiles {
     );
     const selected = selectGraphFiles(candidates, q, maxFiles);
     const dependencyGraph = buildRelativeDependencyGraph(selected, candidates);
+    if (incomplete || truncated) dependencyGraph.truncated = true;
     return {
       query,
       files: selected.map(({ score, dependencyHints, ...file }) => file),
@@ -1293,7 +1301,7 @@ export class ProjectFiles {
       candidateFiles: candidates.length,
       visitedEntries: visited,
       scannedBytes,
-      truncated: truncated || candidates.length > selected.length,
+      truncated: incomplete || truncated || candidates.length > selected.length,
     };
   }
 

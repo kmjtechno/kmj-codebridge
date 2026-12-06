@@ -173,3 +173,62 @@ test("pending request cap rejects excess work and close settles all requests", a
   await Promise.all(pending);
   assert.equal(connection.status().pending, 0);
 });
+
+test("debugger cleanup failure remains closed without leaking host errors", async () => {
+  const connection = createDapConnection({
+    timeoutMs: 100,
+    write: () => {},
+    closeTransport() {
+      throw Error("private host cleanup failure");
+    },
+  });
+  await assert.rejects(
+    connection.request("threads"),
+    /^Error: DAP_REQUEST_TIMEOUT$/,
+  );
+  assert.deepEqual(connection.status(), {
+    closed: true,
+    pending: 0,
+    eventOverflow: false,
+    transportCloseFailed: true,
+  });
+  await assert.rejects(connection.request("threads"), /DAP_CONNECTION_CLOSED/);
+  connection.close();
+});
+
+test("continued thread metadata is numeric only and excludes adapter contents", () => {
+  const connection = createDapConnection({
+    write: () => {},
+    closeTransport: () => {},
+  });
+  connection.receive(
+    frame({
+      type: "event",
+      event: "continued",
+      body: { threadId: 7, description: "private-debuggee-data" },
+    }),
+  );
+  connection.receive(
+    frame({
+      type: "event",
+      event: "continued",
+      body: { threadId: "private" },
+    }),
+  );
+  connection.receive(
+    frame({
+      type: "event",
+      event: "output",
+      body: { threadId: 8, output: "private" },
+    }),
+  );
+  assert.deepEqual(connection.drainEvents(), {
+    events: [
+      { event: "continued", threadId: 7 },
+      { event: "continued" },
+      { event: "output" },
+    ],
+    eventOverflow: false,
+  });
+  connection.close();
+});

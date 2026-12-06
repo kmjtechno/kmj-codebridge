@@ -2,7 +2,8 @@
 // The gateway authenticates user/device/project before forwarding list_project_jobs.
 // We never expose job output, arguments, environment, arbitrary metadata or secrets.
 const JOB_ID = /^[A-Za-z0-9-]{1,128}$/;
-const GATE = /^[A-Za-z0-9_.:-]{1,100}$/;
+const GATE =
+  /^[A-Za-z0-9_.:-]{1,100}(?:@[A-Za-z0-9][A-Za-z0-9_-]{0,47})?(?:#[a-f0-9]{40})?$/;
 const STATES = new Set([
   "queued",
   "running",
@@ -17,8 +18,12 @@ const MAX_ITEMS = 6;
 function boundedTime(value) {
   if (typeof value !== "string" || value.length > 40) return null;
   const stamp = Date.parse(value);
-  return Number.isFinite(stamp) && stamp >= 0
-    ? new Date(stamp).toISOString()
+  // The job journal emits canonical UTC timestamps via toISOString().
+  // Date.parse also accepts ambiguous local dates and normalizes invalid dates.
+  return Number.isFinite(stamp) &&
+    stamp >= 0 &&
+    new Date(stamp).toISOString() === value
+    ? value
     : null;
 }
 
@@ -61,8 +66,10 @@ export function buildMissionActivity({ project, jobs, now = Date.now() }) {
       !JOB_ID.test(job.id) ||
       seen.has(job.id) ||
       typeof job.gate !== "string" ||
+      job.gate.length > 128 ||
       !GATE.test(job.gate) ||
-      !STATES.has(job.state)
+      !STATES.has(job.state) ||
+      (job.state === "succeeded" && job.exitCode !== 0)
     )
       return unavailable;
     const at =

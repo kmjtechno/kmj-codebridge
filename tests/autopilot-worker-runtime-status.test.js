@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { createDispatcher, definitions } from "../src/tools.js";
 import { AutopilotJournal } from "../src/autopilot.js";
 
-function fixture(t, workerSource, codingConfigured = false) {
+function fixture(t, workerSource, codingConfigured = false, shared = false) {
   const base = fs.mkdtempSync(
     path.join(os.tmpdir(), "codebridge-worker-status-"),
   );
@@ -43,6 +43,17 @@ function fixture(t, workerSource, codingConfigured = false) {
       },
     ],
   };
+  if (shared) {
+    const secondRoot = path.join(base, "second");
+    fs.mkdirSync(secondRoot);
+    config.projects.push({
+      id: "project2",
+      root: secondRoot,
+      writable: true,
+      commands: {},
+      gates: {},
+    });
+  }
   const runner = {
     dir: path.join(base, "jobs"),
     maxConcurrent: 1,
@@ -260,4 +271,34 @@ test("native readiness exposes only bounded project-scoped evidence", async (t) 
   );
   assert.doesNotMatch(JSON.stringify(second), /private-secret-invalid-state/);
   assert.equal(probes, 2);
+});
+
+test("dedicated agent exposes measured process counters only under read scope", async (t) => {
+  const f = fixture(t, () => ({ agentRunning: true }));
+  const result = await f.dispatch(
+    "autopilot_worker_runtime_status",
+    { device: "device1", project: "project1" },
+    ["read"],
+  );
+  assert.equal(result.processMetrics.scope, "DEDICATED_AGENT_PROCESS");
+  assert.ok(result.processMetrics.rssBytes > 0);
+  assert.ok(result.processMetrics.cpuUserMs >= 0);
+  assert.ok(result.processMetrics.heapTotalBytes > 0);
+  assert.equal(Object.hasOwn(result.processMetrics, "pid"), false);
+});
+
+test("shared or unavailable agents never reveal whole-process metrics", async (t) => {
+  for (const [source, shared] of [
+    [() => ({ agentRunning: true }), true],
+    [() => ({ agentRunning: false }), false],
+    [null, false],
+  ]) {
+    const f = fixture(t, source, false, shared);
+    const result = await f.dispatch(
+      "autopilot_worker_runtime_status",
+      { device: "device1", project: "project1" },
+      ["read"],
+    );
+    assert.equal(result.processMetrics, undefined);
+  }
 });

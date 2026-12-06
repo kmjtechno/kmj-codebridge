@@ -24,16 +24,19 @@ import {
   startLocalFirstCodingWorker,
   codingRouteApproved,
 } from "./autopilot-coding-worker.js";
-import { createVerifiedFreeCloudCodingModel } from "./cloud-coding-model.js";
 import { createNativeModelFabricWorkerModel } from "./native-modelfabric-worker-model.js";
-import { createConfiguredFreeLlmApiClient } from "./freellmapi-runtime.js";
-import { createLocalModelClient } from "./local-model.js";
+import { modelFabricOnlyCodingProjects } from "./native-modelfabric-runtime-policy.js";
+import {
+  createDisabledLocalModel,
+  createDisabledLegacyRouter,
+} from "./modelfabric-only-disabled-inference.js";
 import { AuditLedger } from "./audit.js";
 import {
   supervisorRequest,
   windowsSupervisorRequest,
   ELITE_CLOUDOS_SUPERVISOR_SOCKET,
   ELITE_DEV_SUPERVISOR_SOCKET,
+  ELITE_MAIL_SUPERVISOR_SOCKET,
 } from "./supervisor-client.js";
 import { createDispatcher } from "./tools.js";
 import {
@@ -56,6 +59,14 @@ export const AGENT_REQUEST_TIMEOUT_MS = 20000;
 // Exact project-binding guard shared by startup and hermetic profile tests.
 // A dedicated socket never authorizes access to a different enrolled project.
 export function assertSupervisorProjectSocketScope(config) {
+  // Enforce Mail's device boundary BEFORE other profiles. The generic Main
+  // Platform socket otherwise has no project-specific scope in this helper.
+  if (
+    config.id === "kmj-mail-engine-kmj-elite" &&
+    config.supervisorSocket &&
+    config.supervisorSocket !== ELITE_MAIL_SUPERVISOR_SOCKET
+  )
+    throw new Error("ELITE_MAIL_SUPERVISOR_PROJECT_MISMATCH");
   const scopes = [
     [
       ELITE_CLOUDOS_SUPERVISOR_SOCKET,
@@ -67,11 +78,19 @@ export function assertSupervisorProjectSocketScope(config) {
       "kmj-codebridge",
       "ELITE_DEV_SUPERVISOR_PROJECT_MISMATCH",
     ],
+    [
+      ELITE_MAIL_SUPERVISOR_SOCKET,
+      "kmj-mail-engine",
+      "ELITE_MAIL_SUPERVISOR_PROJECT_MISMATCH",
+    ],
   ];
   for (const [socket, project, reason] of scopes) {
     if (
       config.supervisorSocket === socket &&
-      (config.projects?.length !== 1 || config.projects[0]?.id !== project)
+      (config.projects?.length !== 1 ||
+        config.projects[0]?.id !== project ||
+        (socket === ELITE_MAIL_SUPERVISOR_SOCKET &&
+          config.id !== "kmj-mail-engine-kmj-elite"))
     )
       throw new Error(reason);
   }
@@ -131,6 +150,63 @@ export function resolveEliteDevSupervisorSocket(
   return ELITE_DEV_SUPERVISOR_SOCKET;
 }
 
+// Operator opt-in for the separately enrolled ELITE Mail Engine agent only.
+// Never select a caller-provided path or share the Main Platform root socket.
+// A trusted, root-owned owner-signed installer must provision the socket;
+// this source-only gate cannot provision or start any service.
+export function resolveEliteMailSupervisorSocket(
+  config,
+  {
+    env = process.env,
+    platform = process.platform,
+    stat = fs.lstatSync,
+    uid = process.getuid?.(),
+    gid = process.getgid?.(),
+  } = {},
+) {
+  const flag = env.KMJ_CODEBRIDGE_ELITE_MAIL_SUPERVISOR_BIND;
+  if (flag === undefined) {
+    // A copied enrollment file cannot silently opt into root RPC.
+    if (config.supervisorSocket === ELITE_MAIL_SUPERVISOR_SOCKET)
+      throw new Error("ELITE_MAIL_SUPERVISOR_BINDING_DENIED");
+    return config.supervisorSocket;
+  }
+  if (
+    flag !== "1" ||
+    platform !== "linux" ||
+    config.id !== "kmj-mail-engine-kmj-elite" ||
+    config.projects?.length !== 1 ||
+    config.projects[0]?.id !== "kmj-mail-engine" ||
+    (config.supervisorSocket &&
+      config.supervisorSocket !== ELITE_MAIL_SUPERVISOR_SOCKET) ||
+    config.supervisorPipe ||
+    config.supervisorTokenFile ||
+    !Number.isSafeInteger(uid) ||
+    uid === 0 ||
+    !Number.isSafeInteger(gid)
+  )
+    throw new Error("ELITE_MAIL_SUPERVISOR_BINDING_DENIED");
+
+  try {
+    const parent = stat("/run/kmj-codebridge-mail");
+    const socket = stat(ELITE_MAIL_SUPERVISOR_SOCKET);
+    if (
+      !parent.isDirectory() ||
+      parent.uid !== 0 ||
+      (parent.mode & 0o022) !== 0 ||
+      !socket.isSocket() ||
+      socket.uid !== uid ||
+      socket.gid !== gid ||
+      socket.nlink !== 1 ||
+      (socket.mode & 0o777) !== 0o600
+    )
+      throw new Error("INVALID_MAIL_SOCKET");
+  } catch {
+    throw new Error("ELITE_MAIL_SUPERVISOR_BINDING_UNAVAILABLE");
+  }
+  return ELITE_MAIL_SUPERVISOR_SOCKET;
+}
+
 export async function startAgent(
   rawConfig,
   {
@@ -143,6 +219,8 @@ export async function startAgent(
   const c = enrolledAgentSchema.parse(rawConfig);
   const dedicatedSocket = resolveEliteDevSupervisorSocket(c);
   if (dedicatedSocket !== undefined) c.supervisorSocket = dedicatedSocket;
+  const mailSocket = resolveEliteMailSupervisorSocket(c);
+  if (mailSocket !== undefined) c.supervisorSocket = mailSocket;
   // Validate the gateway's credential source before acquiring an agent lock,
   // starting workers, or contacting the network. No credential is logged.
   const gatewayCredential = await resolveAgentGatewayCredential(c);
@@ -272,8 +350,9 @@ export async function startAgent(
             ),
         }
       : null;
-  let localModelClient;
-  const localModel = () => (localModelClient ??= createLocalModelClient());
+  // Owner requires ModelFabric for every AI workflow. No loopback Ollama
+  // client or legacy provider router may be constructed in the live agent.
+  const localModel = createDisabledLocalModel;
   let workerHandles = null;
   let workers = [];
   const activity = createUpdateGuard({
@@ -297,6 +376,7 @@ export async function startAgent(
     localModel,
     () => workerHandles,
     toolGuardHost,
+    createDisabledLegacyRouter,
   );
   const gateWorker = startAutopilotGateWorker({
     activity,
@@ -328,7 +408,9 @@ export async function startAgent(
   const localDraftWorker = startLocalAutopilotDraftWorker({
     activity,
     canStart: () => activity.canStart(),
-    projects: c.projects,
+    // Owner requires ModelFabric exclusively; legacy local draft execution is
+    // deliberately not enrolled in this signed agent runtime.
+    projects: [],
     journal: autopilot,
     licenseProvider,
     localModel,
@@ -338,52 +420,47 @@ export async function startAgent(
   const codingWorker = startLocalFirstCodingWorker({
     activity,
     canStart: () => activity.canStart(),
-    projects: c.projects,
+    // Never enroll local/FreeLLMAPI worker configs in the actual agent.
+    projects: modelFabricOnlyCodingProjects(c.projects),
     journal: autopilot,
     runner,
     licenseProvider,
     localModel,
     cloudModel: (project) => {
       const approvedConfig = project.autopilotCodingWorker;
-      if (
-        approvedConfig?.inferenceRoute === "native-verified-free-cloud-only"
-      ) {
-        const tokenEnv = approvedConfig.nativeTokenEnv;
-        const token = process.env[tokenEnv];
-        const cached = nativeCodingModels.get(project);
-        if (cached?.config === approvedConfig && cached.token === token)
-          return cached.model;
-        const model = createNativeModelFabricWorkerModel({
-          token,
-          authorized: () =>
-            project.writable === true &&
-            project.autopilotCodingWorker === approvedConfig &&
-            approvedConfig.inferenceRoute ===
-              "native-verified-free-cloud-only" &&
-            approvedConfig.nativeTokenEnv === tokenEnv &&
-            process.env[tokenEnv] === token &&
-            codingRouteApproved(approvedConfig),
-        });
-        nativeCodingModels.set(project, {
-          config: approvedConfig,
-          token,
-          model,
-        });
-        return model;
+      if (!modelFabricOnlyCodingProjects([project]).length) {
+        return {
+          status: async () => ({
+            available: false,
+            activeRequest: false,
+            models: [],
+          }),
+          generate: async () => {
+            throw new Error("MODELFABRIC_ONLY_CODING_POLICY_REQUIRED");
+          },
+        };
       }
-      return createVerifiedFreeCloudCodingModel({
-        // Use the SAME owner-controlled zero-cost verifier wiring as the
-        // read-only FreeLLMAPI tools. The plain client rejects all routes
-        // even when independently attested device proofs are installed.
-        // This remains fail-closed if the device's owner-controlled key,
-        // pinned route manifest, snapshot or verified free quota is absent.
-        createClient: createConfiguredFreeLlmApiClient,
+      const tokenEnv = approvedConfig.nativeTokenEnv;
+      const token = process.env[tokenEnv];
+      const cached = nativeCodingModels.get(project);
+      if (cached?.config === approvedConfig && cached.token === token)
+        return cached.model;
+      const model = createNativeModelFabricWorkerModel({
+        token,
         authorized: () =>
           project.writable === true &&
           project.autopilotCodingWorker === approvedConfig &&
-          approvedConfig?.inferenceRoute === "verified-free-cloud-only" &&
+          approvedConfig.inferenceRoute === "native-verified-free-cloud-only" &&
+          approvedConfig.nativeTokenEnv === tokenEnv &&
+          process.env[tokenEnv] === token &&
           codingRouteApproved(approvedConfig),
       });
+      nativeCodingModels.set(project, {
+        config: approvedConfig,
+        token,
+        model,
+      });
+      return model;
     },
     lanes: new WorktreeLanes(state, laneBase),
   });
@@ -495,7 +572,7 @@ export async function startAgent(
     connected = true;
     connectionRecorder.record("CONNECTED");
   };
-  const post = async (endpoint, data) => {
+  const post = async (endpoint, data, timeoutMs = AGENT_REQUEST_TIMEOUT_MS) => {
     const response = await fetch(new URL(endpoint, c.gateway), {
       method: "POST",
       headers: {
@@ -505,7 +582,7 @@ export async function startAgent(
       body: JSON.stringify(data),
       signal: AbortSignal.any([
         controller.signal,
-        AbortSignal.timeout(AGENT_REQUEST_TIMEOUT_MS),
+        AbortSignal.timeout(timeoutMs),
       ]),
       redirect: "error",
     });
@@ -571,10 +648,16 @@ export async function startAgent(
       try {
         await renew();
         if (needsHealthProbe) {
-          await post("/agent/health", { nativeContextResume: 1 });
+          await post("/agent/health", {
+            nativeContextResume: 1,
+            targetedAutopilotClaim: 1,
+          });
           needsHealthProbe = false;
         }
-        const work = await post("/agent/poll", { nativeContextResume: 1 });
+        const work = await post("/agent/poll", {
+          nativeContextResume: 1,
+          targetedAutopilotClaim: 1,
+        });
         failures = 0;
         if (work) {
           await activity.track(async () => {
@@ -600,13 +683,32 @@ export async function startAgent(
                 ],
               };
             }
-            await post("/agent/result", {
+            const delivery = {
               id: work.id,
               result,
               ...(receiptMessage && !result.isError
                 ? { receiptSignature: receiptSigner(receiptMessage) }
                 : {}),
-            });
+            };
+            try {
+              await post("/agent/result", delivery);
+            } catch (error) {
+              // Retry only the identical already-executed unmetered result
+              // once on a transient transport failure. Never dispatch
+              // again, retry an authorization denial, or settle a meter twice.
+              if (
+                work.metering !== undefined ||
+                controller.signal.aborted ||
+                !(
+                  error instanceof TypeError ||
+                  error?.name === "TimeoutError" ||
+                  error?.code === "GATEWAY_UNAVAILABLE"
+                )
+              )
+                throw error;
+              await delay(200, undefined, { signal: controller.signal });
+              await post("/agent/result", delivery, 5000);
+            }
           });
         }
       } catch (error) {
