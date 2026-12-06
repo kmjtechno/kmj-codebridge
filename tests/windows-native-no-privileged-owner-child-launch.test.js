@@ -14,14 +14,21 @@ const forbiddenLaunch =
   /\b(?:CreateProcess(?:AsUser[AW]?|WithToken[AW]?|WithLogon[AW]?|[AW])?|WTSQueryUserToken|ShellExecute(?:Ex)?[AW]?|WinExec|NtCreateUserProcess|ZwCreateUserProcess)\b/;
 
 function nativeProductionSources() {
-  return fs
-    .readdirSync(native)
-    .filter(
-      (name) =>
+  // Scan BOTH compiled native targets, not merely the top-level Supervisor.
+  // The separate process-custody library must not become an owner-launch
+  // escape hatch. Fixtures are excluded, never production modules.
+  const sources = [];
+  for (const relative of ["", "process-custody"]) {
+    for (const name of fs.readdirSync(path.join(native, relative))) {
+      if (
         /\.(?:c|cpp|h|hpp)$/.test(name) &&
-        !/_test\.(?:c|cpp|h|hpp)$/.test(name),
-    )
-    .sort();
+        !/_test\.(?:c|cpp|h|hpp)$/.test(name)
+      ) {
+        sources.push(path.join(relative, name));
+      }
+    }
+  }
+  return sources.sort();
 }
 
 test("Native V2 excludes blocked child launch from production", () => {
@@ -38,6 +45,12 @@ test("Native V2 excludes blocked child launch from production", () => {
     /owner[-_]launch[-_]custody|owner_launch_security/i,
   );
   assert.ok(nativeProductionSources().length >= 16);
+  assert.ok(
+    nativeProductionSources().includes(
+      path.join("process-custody", "process_custody.cpp"),
+    ),
+    "process-custody implementation must be covered by the no-launch scan",
+  );
 });
 
 test("Native V2 does not call privileged owner-session launch APIs", () => {
