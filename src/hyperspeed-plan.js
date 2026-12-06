@@ -118,8 +118,7 @@ function criticalPaths(tasks) {
     if (!scores.has(task.id))
       scores.set(
         task.id,
-        task.estimateMinutes +
-          Math.max(0, ...children.get(task.id).map(score)),
+        task.estimateMinutes + Math.max(0, ...children.get(task.id).map(score)),
       );
     return scores.get(task.id);
   }
