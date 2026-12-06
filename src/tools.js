@@ -3916,6 +3916,9 @@ export function createDispatcher(
               "BUSY",
               "FREE_ADMISSION_CACHED",
               "NOT_VERIFIED",
+              "PILOT_ELIGIBLE_NOT_ADMITTED",
+              "PILOT_EXCHANGE_COOLDOWN",
+              "PILOT_ATTEMPT_CONSUMED",
             ].includes(state)
           )
             nativeReadiness = state;
