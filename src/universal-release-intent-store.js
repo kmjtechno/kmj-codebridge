@@ -283,7 +283,9 @@ export function readReleaseIntent(stateDir, requestKey, projectId, context) {
       db.prepare("PRAGMA user_version").get().user_version === 1,
       "RELEASE_LEDGER_SCHEMA_UNSUPPORTED",
     );
-    const row = db.prepare("SELECT intent_json FROM intents WHERE id = ?").get(id);
+    const row = db
+      .prepare("SELECT intent_json FROM intents WHERE id = ?")
+      .get(id);
     if (!row) return notFound;
     const intent = validateStored(row.intent_json, id, context);
     if (intent.projectId !== projectId) return notFound;
