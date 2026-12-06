@@ -263,3 +263,70 @@ export function compactSemanticReceipt(data) {
     samples,
   };
 }
+
+// Compare two private receipts from the same authorized project/device.
+// The caller explicitly chooses the earlier job; this is not design approval.
+export function compareSemanticReceipts(previous, current) {
+  const before = compactSemanticReceipt(previous);
+  const after = compactSemanticReceipt(current);
+  if (
+    before.verdict !== "SEMANTIC_HEALTH_PASS" ||
+    Date.parse(before.sampledAt) >= Date.parse(after.sampledAt)
+  )
+    throw Error("BROWSER_SEMANTIC_BASELINE_INVALID");
+  const byRoute = new Map(
+    before.samples.map((s) => [s.viewport + ":" + s.path, s]),
+  );
+  const changes = [];
+  const missing = new Set(byRoute.keys());
+  let limitedRoutes = 0;
+  for (const sample of after.samples) {
+    const key = sample.viewport + ":" + sample.path;
+    const prior = byRoute.get(key);
+    if (!prior) throw Error("BROWSER_SEMANTIC_BASELINE_INVALID");
+    missing.delete(key);
+    const limited =
+      sample.layout.truncated ||
+      prior.layout.truncated ||
+      sample.accessibility.truncated ||
+      prior.accessibility.truncated;
+    if (limited) limitedRoutes++;
+    const delta = {};
+    const record = (name, a, b) => {
+      if (a !== b) delta[name] = b - a;
+    };
+    for (const code of codes)
+      record(code, prior.layout.counts[code], sample.layout.counts[code]);
+    record("overflowPx", prior.overflowPx, sample.overflowPx);
+    record("brokenImages", prior.brokenImages, sample.brokenImages);
+    record("exceptions", prior.exceptions, sample.exceptions);
+    record("controls", prior.layout.controls, sample.layout.controls);
+    record("unnamed", prior.accessibility.unnamed, sample.accessibility.unnamed);
+    const healthChanged =
+      prior.httpStatus !== sample.httpStatus ||
+      prior.failures.join(",") !== sample.failures.join(",");
+    if (Object.keys(delta).length || healthChanged || limited)
+      changes.push({
+        viewport: sample.viewport,
+        path: sample.path,
+        delta,
+        failures: sample.failures,
+        httpStatus: sample.httpStatus,
+        limited,
+      });
+  }
+  return {
+    baselineAt: before.sampledAt,
+    sampledAt: after.sampledAt,
+    baselineKind: "prior_observed_health_receipt",
+    comparedRoutes: after.samples.length,
+    missingRoutes: [...missing],
+    limitedRoutes,
+    changes,
+    health: after.verdict,
+    screenshotCount: 0,
+    visualFidelityVerified: false,
+    designBaselineVerified: false,
+    completeCoverageVerified: false,
+  };
+}
