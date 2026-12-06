@@ -10,6 +10,7 @@ import {
 import { VERSION } from "./version.js";
 import { readCiLogDiagnostics } from "./ci-log-stream.js";
 import { readLogTail } from "./ci-log-tail.js";
+import { UNIVERSAL_RELEASE_PROJECTS } from "./universal-release-plan.js";
 
 // GitHub REST list payloads embed full repository/user objects. Thirty pull
 // requests or fifty workflow runs routinely exceed 256 KiB of raw JSON even
@@ -888,7 +889,7 @@ export function createGitHubBridge(config) {
       : safe;
   };
 
-  return async function dispatch(name, input) {
+  const dispatch = async function dispatch(name, input) {
     const definition = githubDefinitions[name];
     if (!definition) fail("UNKNOWN_TOOL");
     const a = z.object(definition.input).strict().parse(input);
@@ -1755,4 +1756,36 @@ export function createGitHubBridge(config) {
 
     fail("UNKNOWN_TOOL");
   };
+
+  // Internal only. No generic GitHub ref/URL or extra public GitHub tool.
+  // This always uses a fresh fixed-origin read through the existing allowlist.
+  dispatch.observeReleaseSource = async (projectId) => {
+    const spec = UNIVERSAL_RELEASE_PROJECTS.find((p) => p.id === projectId);
+    if (
+      !spec?.adapter ||
+      new URL(config.apiBase).href !== "https://api.github.com/"
+    )
+      fail("RELEASE_INTENT_SOURCE_UNAVAILABLE");
+    const observedAt = Date.now();
+    const ref = await request(
+      "GET",
+      spec.repository,
+      "git/ref/heads/" + safePath(spec.branch),
+    );
+    if (
+      ref?.ref !== "refs/heads/" + spec.branch ||
+      ref.object?.type !== "commit" ||
+      typeof ref.object.sha !== "string" ||
+      !/^[a-f0-9]{40}$/.test(ref.object.sha) ||
+      paginatedReads.has(ref)
+    )
+      fail("RELEASE_INTENT_SOURCE_UNVERIFIED");
+    return {
+      repository: spec.repository,
+      branch: spec.branch,
+      revision: ref.object.sha,
+      observedAt,
+    };
+  };
+  return dispatch;
 }

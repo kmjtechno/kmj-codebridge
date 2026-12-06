@@ -65,6 +65,10 @@ import { buildDevelopmentFlow } from "./development-flow.js";
 import { createGatewayReleaseDrain } from "./gateway-release-drain.js";
 import { createResultAcknowledgements } from "./result-acknowledgements.js";
 import {
+  createReleaseIntentIngress,
+  releaseRequestDefinitions,
+} from "./universal-release-ingress.js";
+import {
   mayDeliverToAgentPoller,
   targetedClaimEvidence,
   targetedClaimReady,
@@ -80,6 +84,8 @@ const CRITICAL_CLOSED_TOOLS = new Set([
   "autopilot_checkpoint",
   "autopilot_wait",
   "autopilot_complete",
+  "release_request",
+  "release_status",
 ]);
 function toolInputContract(name, definition) {
   return CRITICAL_CLOSED_TOOLS.has(name)
@@ -331,6 +337,13 @@ export async function startGateway(
     : null;
   const githubDispatch = createGitHubBridge(config.github);
   const ciDispatch = createCiFailureReader(config.github?.circleci);
+  const releaseIngress = config.releaseIntentIngress
+    ? createReleaseIntentIngress({
+        config: config.releaseIntentIngress,
+        authorize,
+        observeSource: githubDispatch.observeReleaseSource,
+      })
+    : null;
   const enabledGitHubDefinitions = config.github?.publicReadOnly
     ? Object.fromEntries(
         Object.entries(githubDefinitions).filter(
@@ -342,6 +355,7 @@ export async function startGateway(
     ...definitions,
     ...(githubDispatch ? enabledGitHubDefinitions : {}),
     ...(ciDispatch ? ciFailureDefinitions : {}),
+    ...(releaseIngress ? releaseRequestDefinitions : {}),
   };
   const precomputedTools = Object.entries(allDefinitions).map(([name, d]) => {
     const contract = toolInputContract(name, d);
@@ -1927,6 +1941,19 @@ export async function startGateway(
               );
               return {
                 content: [{ type: "text", text: JSON.stringify(result) }],
+              };
+            }
+            if (
+              releaseIngress &&
+              (name === "release_request" || name === "release_status")
+            ) {
+              const result =
+                name === "release_status"
+                  ? await releaseIngress.readStatus(user, args)
+                  : await releaseIngress(user, args);
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
               };
             }
             if (ciDispatch && name === "ci_status_failure_log") {
