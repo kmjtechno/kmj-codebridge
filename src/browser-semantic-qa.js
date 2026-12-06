@@ -130,22 +130,6 @@ export function compactAccessibilityEvidence(nodes) {
   };
 }
 
-// The compared snapshots must be from the same exact authorized route and
-// viewport. No persistence or actionable element IDs are returned.
-export function layoutCountDelta(previous, current) {
-  const before = compactLayoutEvidence(previous);
-  const after = compactLayoutEvidence(current);
-  const changes = [];
-  for (const code of codes) {
-    const delta = after.counts[code] - before.counts[code];
-    if (delta !== 0) changes.push({ code, delta });
-  }
-  return {
-    changes,
-    comparable: !before.truncated && !after.truncated,
-  };
-}
-
 const paths = new Set(["/", "/products", "/login"]);
 const views = new Set(["desktop", "tablet", "mobile"]);
 const healthFailures = new Set([
