@@ -749,14 +749,9 @@ test(
     await f.agent("result", {
       id: work.id,
       result: {
-        content: [
-          { type: "text", text: JSON.stringify({ fixture: "safe" }) },
-        ],
+        content: [{ type: "text", text: JSON.stringify({ fixture: "safe" }) }],
       },
     });
-    assert.equal(
-      JSON.parse((await pending).content[0].text).fixture,
-      "safe",
-    );
+    assert.equal(JSON.parse((await pending).content[0].text).fixture, "safe");
   },
 );
