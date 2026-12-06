@@ -95,3 +95,48 @@ test("revoked consent after discovery discards the result", async () => {
   });
   assert.equal((await client.status()).plannedFreeRoutes, 0);
 });
+
+test("oversized discovery rejects even when remote cancellation hangs", async () => {
+  let cancels = 0;
+  let releases = 0;
+  const client = createNativeModelFabricPreflight({
+    token,
+    authorized: () => true,
+    request: async () => ({
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: async () => ({
+            done: false,
+            value: new Uint8Array(64 * 1024 + 1),
+          }),
+          cancel: () => {
+            cancels++;
+            return new Promise(() => {});
+          },
+          releaseLock: () => {
+            releases++;
+          },
+        }),
+      },
+    }),
+  });
+  let timer;
+  try {
+    const result = await Promise.race([
+      client.status(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("NATIVE_DISCOVERY_CANCEL_HUNG")),
+          2_000,
+        );
+      }),
+    ]);
+    assert.equal(result.plannedFreeRoutes, 0);
+    assert.equal(result.generationAuthorized, false);
+    assert.equal(cancels, 1);
+    assert.equal(releases, 1);
+  } finally {
+    clearTimeout(timer);
+  }
+});
