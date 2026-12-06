@@ -191,3 +191,39 @@ test("Mail Supervisor denies untrusted parent/socket and never falls back", () =
       /ELITE_MAIL_SUPERVISOR_BINDING_UNAVAILABLE/,
     );
 });
+
+test("Mail agent cannot borrow other project supervisors", () => {
+  for (const other of [
+    SUPERVISOR_SOCKET,
+    ELITE_CLOUDOS_SUPERVISOR_SOCKET,
+    ELITE_DEV_SUPERVISOR_SOCKET,
+  ]) {
+    assert.throws(
+      () =>
+        assertSupervisorProjectSocketScope({
+          ...enrolled(),
+          supervisorSocket: other,
+        }),
+      /ELITE_MAIL_SUPERVISOR_PROJECT_MISMATCH/,
+    );
+  }
+  assert.throws(
+    () =>
+      resolveEliteMailSupervisorSocket(
+        { ...enrolled(), supervisorSocket: ELITE_MAIL_SUPERVISOR_SOCKET },
+        options({ env: {} }),
+      ),
+    /ELITE_MAIL_SUPERVISOR_BINDING_DENIED/,
+  );
+});
+
+test("Mail Supervisor cannot bind on non-Linux Unix platforms", () => {
+  assert.equal(
+    isAuthorizedSupervisorSocket(ELITE_MAIL_SUPERVISOR_SOCKET, "darwin"),
+    false,
+  );
+  assert.equal(
+    isAuthorizedSupervisorSocket(ELITE_MAIL_SUPERVISOR_SOCKET, "freebsd"),
+    false,
+  );
+});
