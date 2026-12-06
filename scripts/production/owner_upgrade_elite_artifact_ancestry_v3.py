@@ -3,13 +3,15 @@
 
 The default operation is read-only. The transaction core stages durable
 backups, applies the manifest last, and restores only known replacement
-identities. Live apply remains unavailable until the independent review of
-the production shared-fence adapter. No key or policy access is introduced.
+identities. The owner-host fence adapter is a candidate for independent
+review. The CLI deliberately does not enable live apply or expose a new
+privileged operation. No signing keys, policy edits or release dispatch.
 """
 import hashlib
 import json
 import os
 from pathlib import Path
+import time
 import socket
 import stat
 import sys
@@ -222,6 +224,166 @@ def replace_dependencies(helper, install, original, replacements, check):
         "manifestSha256": NEW_MANIFEST_SHA256,
     }), 0o600)
     return {"state": "REPLACEMENTS_VERIFIED", "expected": expected, "backup": stage}
+
+
+# Fixed owner-host fence adapter. No client or request may construct it.
+# Reuse the historical installer's exclusive root-owned marker protocol:
+# existing signer or recovery locks are never reclaimed by this migration.
+SIGNER_HOME = Path("/var/lib/kmj-codebridge-signer")
+SIGNER_DIR = SIGNER_HOME / ".local/state/kmj-codebridge/auto-sign"
+SIGNER_LOCK = SIGNER_DIR / "single-flight.lock"
+SIGNER_RECOVERY = SIGNER_DIR / "single-flight-recovery.lock"
+FENCE_MARKER = b"V3_OWNER_ANCESTRY_MIGRATION\\n".replace(b"\\n", b"\n")
+
+
+class OwnerSignerExclusion:
+    def __init__(self, helper):
+        self.helper = helper
+        self.record = None
+        self.directories = None
+
+    def directory_identity(self):
+        import pwd
+        signer = pwd.getpwnam("kmjsigner")
+        need(signer.pw_uid > 0 and signer.pw_dir == str(SIGNER_HOME),
+             "V3_ANCESTRY_SIGNER_IDENTITY_UNVERIFIED")
+        result = []
+        for directory in reversed(SIGNER_DIR.parents):
+            info = os.lstat(directory)
+            root = directory in (Path("/"), Path("/var"), Path("/var/lib"))
+            uid = 0 if root else signer.pw_uid
+            need(stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
+                 and info.st_uid == uid and not info.st_mode & (0o022 if root else 0o077)
+                 and Path(os.path.realpath(directory)) == directory,
+                 "V3_ANCESTRY_SIGNER_DIRECTORY_UNTRUSTED")
+            result.append((info.st_dev, info.st_ino, info.st_uid, info.st_mode))
+        info = os.lstat(SIGNER_DIR)
+        need(stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
+             and info.st_uid == signer.pw_uid and not info.st_mode & 0o077
+             and Path(os.path.realpath(SIGNER_DIR)) == SIGNER_DIR,
+             "V3_ANCESTRY_SIGNER_DIRECTORY_UNTRUSTED")
+        result.append((info.st_dev, info.st_ino, info.st_uid, info.st_mode))
+        return tuple(result)
+
+    def acquire(self):
+        need(self.record is None, "V3_ANCESTRY_SIGNER_FENCE_STATE_INVALID")
+        self.directories = self.directory_identity()
+        need(not os.path.lexists(SIGNER_LOCK) and not os.path.lexists(SIGNER_RECOVERY),
+             "V3_ANCESTRY_SIGNER_FENCE_PRESENT")
+        self.record = self.helper.exclusive(SIGNER_LOCK, FENCE_MARKER, 0o600)
+        self.verify()
+
+    def verify(self):
+        need(self.record is not None and self.directory_identity() == self.directories
+             and not os.path.lexists(SIGNER_RECOVERY)
+             and self.helper.snapshot(SIGNER_LOCK, private=True, limit=128) == self.record,
+             "V3_ANCESTRY_SIGNER_FENCE_CHANGED")
+
+    def release(self):
+        # Only a transaction that proved a complete old/new map and restored
+        # timer may reach this method. Unknown markers are never removed.
+        self.verify()
+        os.unlink(SIGNER_LOCK)
+        self.helper.sync_directory(SIGNER_DIR)
+        self.record = None
+
+
+def verify_host_transition(helper, host, baseline, expected, paused):
+    """Observe the original host guards, substituting only exact staged files."""
+    guards = dict(baseline["guards"])
+    need(set(expected) == set((*CHANGES, MANIFEST)),
+         "V3_ANCESTRY_TRANSITION_FILE_SET_INVALID")
+    for name, record in expected.items():
+        guards[INSTALL / name] = record
+    for file, record in guards.items():
+        helper.strict_parents(file)
+        private = record["mode"] == 0o600
+        observed = helper.snapshot(file, private=private, empty=file == host.lock)
+        need(observed == record, "V3_ANCESTRY_HOST_GUARD_CHANGED")
+    helper.strict_parents(host.target)
+    need(helper.snapshot(host.target) == baseline["target"],
+         "V3_ANCESTRY_CONTROLLER_CHANGED")
+
+    controller = helper.loaded_module(baseline["target"]["data"], host.target,
+                                     "v3_ancestry_pinned_controller")
+    state = helper.validate_enrollment((controller, controller),
+                                       guards[helper.POLICY]["data"],
+                                       guards[helper.STATE]["data"],
+                                       int(time.time() * 1000))
+    need(state == baseline["state"] and state["phase"] in ("idle", "live"),
+         "V3_ANCESTRY_PENDING_TRANSACTION")
+    for file in (controller.DISABLED, controller.LEGACY_DISABLED,
+                 controller.DRAIN_DIR, controller.GATEWAY_LOCK):
+        need(not os.path.lexists(file), "V3_ANCESTRY_RELEASE_FENCE_PRESENT")
+    controller.gateway_lock_parents(controller.GATEWAY_LOCK)
+
+    service, timer = host.unit(helper.SERVICE), host.unit(helper.TIMER)
+    helper.validate_units(service, timer)
+    service_identity = lambda value: {k: v for k, v in value.items()
+                                      if k not in ("ActiveState", "SubState")}
+    expected_timer = dict(baseline["timer"])
+    if paused:
+        expected_timer.update(ActiveState="inactive", SubState="dead")
+    need(service_identity(service) == service_identity(baseline["service"])
+         and timer == expected_timer, "V3_ANCESTRY_SYSTEMD_GUARD_CHANGED")
+    name = "scripts/production/owner_elite_release.py"
+    release = helper.loaded_module(guards[INSTALL / name]["data"], INSTALL / name,
+                                   "v3_ancestry_pinned_runtime_reference")
+    live = release.verified_live_release()
+    need((live["sequence"], live["revision"], live["pid"], str(live["runtime_dir"]))
+         == baseline["gateway"], "V3_ANCESTRY_LIVE_BASELINE_CHANGED")
+    need(not os.path.lexists(controller.DRAIN_DIR)
+         and not os.path.lexists(controller.GATEWAY_LOCK),
+         "V3_ANCESTRY_RELEASE_FENCE_PRESENT")
+
+
+def verify_complete_result(result):
+    names = (*CHANGES, MANIFEST)
+    need(result["state"] in ("REPLACEMENTS_VERIFIED", "ROLLED_BACK")
+         and set(result["expected"]) == set(names), "V3_ANCESTRY_RESULT_UNKNOWN")
+    pins = ({**CHANGES, MANIFEST: NEW_MANIFEST_SHA256}
+            if result["state"] == "REPLACEMENTS_VERIFIED"
+            else {**{name: OLD_PINS[name] for name in CHANGES},
+                  MANIFEST: OLD_MANIFEST_SHA256})
+    need(all(digest(result["expected"][name]["data"]) == pins[name]
+             for name in names), "V3_ANCESTRY_RESULT_MAP_UNVERIFIED")
+
+
+def run_fenced_migration(helper, host, baseline, plan, exclusion, verify,
+                         transaction=replace_dependencies):
+    """Production orchestration candidate, not registered as an executable tool.
+
+    An exception after acquiring the shared exclusion retains it. A stopped
+    timer is not blindly restarted. Both are released only after a complete
+    verified old/new dependency map and original host guards are established.
+    A hard crash requires explicit reviewed reconciliation of its exact stage;
+    there is deliberately no generic force-unlock or partial-install resume.
+    """
+    need(plan["state"] == "EXACT_PREDECESSOR", "V3_ANCESTRY_PREDECESSOR_REQUIRED")
+    original = {name: baseline["guards"][INSTALL / name]
+                for name in (*CHANGES, MANIFEST)}
+    with helper.existing_lock(host.lock) as held:
+        host.verify(baseline, baseline["target"], paused=False)
+        exclusion.acquire()
+
+        def check(expected, paused=True):
+            held()
+            exclusion.verify()
+            verify(helper, host, baseline, expected, paused)
+            held()
+            exclusion.verify()
+
+        check(original, paused=False)
+        if baseline["timerActive"]:
+            host.stop_timer()
+        check(original)
+        result = transaction(helper, INSTALL, original, plan["replacements"], check)
+        verify_complete_result(result)
+        check(result["expected"])
+        host.restore_timer(baseline)
+        check(result["expected"], paused=False)
+        exclusion.release()
+        return result
 
 
 def qualify():

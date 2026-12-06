@@ -1,4 +1,5 @@
 """Exact installed/candidate change-set regressions; no host operations."""
+import contextlib
 import importlib.util
 import os
 from pathlib import Path
@@ -184,6 +185,118 @@ class ReplacementTests(unittest.TestCase):
             self.apply()
         self.assertEqual(set(self.install.iterdir()), before)
         self.assert_original_bytes()
+
+
+
+class OrchestrationTests(unittest.TestCase):
+    def setUp(self):
+        import types
+        self.calls = []
+        self.old = {
+            "scripts/production/elite-artifact-evidence-v3.mjs": {
+                "data": (ROOT / "tests/fixtures/v3-historical-evidence.mjs.txt").read_bytes()},
+            "scripts/production/elite-artifact-local-ancestry-v3.mjs": {
+                "data": (ROOT / "tests/fixtures/v3-historical-local-ancestry.mjs.txt").read_bytes()},
+            p.MANIFEST: {"data": p.encode(p.OLD_PINS)},
+        }
+        self.new = {name: (ROOT / name).read_bytes() for name in p.CHANGES}
+        self.new[p.MANIFEST] = p.encode(p.NEW_PINS)
+        self.baseline = {"guards": {p.INSTALL / name: value for name, value in self.old.items()},
+                         "target": {}, "timerActive": True}
+        self.plan = {"state": "EXACT_PREDECESSOR", "replacements": self.new}
+        self.active = True
+        self.fenced = False
+        self.locked = False
+
+        @contextlib.contextmanager
+        def lock(_):
+            self.calls.append("root-lock")
+            self.locked = True
+            try:
+                yield lambda: self.assertTrue(self.locked)
+            finally:
+                self.locked = False
+                self.calls.append("root-unlock")
+
+        def initial(baseline, target, paused):
+            self.assertIs(baseline, self.baseline)
+            self.assertFalse(paused)
+            self.assertTrue(self.locked)
+            self.calls.append("initial")
+
+        def acquire():
+            self.assertTrue(self.locked)
+            self.assertFalse(self.fenced)
+            self.fenced = True
+            self.calls.append("signer-fence")
+
+        def stop():
+            self.assertTrue(self.fenced)
+            self.active = False
+            self.calls.append("timer-stop")
+
+        def restore(baseline):
+            self.assertTrue(self.locked and self.fenced)
+            self.active = baseline["timerActive"]
+            self.calls.append("timer-restore")
+
+        def release():
+            self.assertTrue(self.active and self.locked and self.fenced)
+            self.fenced = False
+            self.calls.append("signer-release")
+
+        self.helper = types.SimpleNamespace(existing_lock=lock)
+        self.host = types.SimpleNamespace(lock="fixture", verify=initial,
+                                          stop_timer=stop, restore_timer=restore)
+        self.exclusion = types.SimpleNamespace(
+            acquire=acquire, release=release,
+            verify=lambda: self.assertTrue(self.fenced))
+
+    def verify(self, helper, host, baseline, expected, paused):
+        self.assertTrue(self.locked and self.fenced)
+        self.assertEqual(self.active, not paused)
+        self.assertEqual(set(expected), set(self.old))
+
+    def run_transaction(self, transaction):
+        return p.run_fenced_migration(self.helper, self.host, self.baseline,
+                                      self.plan, self.exclusion, self.verify,
+                                      transaction)
+
+    def test_verified_install_and_verified_rollback_restore_only_original_timer(self):
+        for state in ("REPLACEMENTS_VERIFIED", "ROLLED_BACK"):
+            with self.subTest(state=state):
+                self.calls.clear()
+                def transaction(helper, install, original, replacements, check):
+                    self.assertFalse(self.active)
+                    check(original)
+                    values = ({name: {"data": raw} for name, raw in self.new.items()}
+                              if state == "REPLACEMENTS_VERIFIED" else self.old)
+                    check(values)
+                    return {"state": state, "expected": values}
+                self.assertEqual(self.run_transaction(transaction)["state"], state)
+                self.assertEqual(self.calls, ["root-lock", "initial", "signer-fence",
+                                              "timer-stop", "timer-restore",
+                                              "signer-release", "root-unlock"])
+                self.assertFalse(self.fenced)
+
+    def test_uncertain_transaction_or_invalid_result_retains_signer_fence(self):
+        def uncertain(*_):
+            raise OSError("uncertain replacement")
+        with self.assertRaises(OSError):
+            self.run_transaction(uncertain)
+        self.assertTrue(self.fenced)
+        self.assertFalse(self.active)
+        self.assertNotIn("signer-release", self.calls)
+        self.assertNotIn("timer-restore", self.calls)
+
+    def test_inconsistent_success_receipt_never_restarts_timer(self):
+        def invalid(*_):
+            return {"state": "REPLACEMENTS_VERIFIED", "expected": self.old}
+        with self.assertRaisesRegex(p.Blocked, "RESULT_MAP_UNVERIFIED"):
+            self.run_transaction(invalid)
+        self.assertTrue(self.fenced)
+        self.assertFalse(self.active)
+        self.assertNotIn("signer-release", self.calls)
 
 
 

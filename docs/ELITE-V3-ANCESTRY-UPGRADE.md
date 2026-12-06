@@ -34,11 +34,16 @@ disposable fixtures. It creates durable original backups and a prepared
 record, updates the manifest last, verifies replacement identities, and
 restores originals on an attributable failure. An unknown inode or backup
 is never overwritten by recovery. Tests inject faults immediately after
-each rename and an independent target mutation. The production adapter
-that holds both existing fences, verifies unchanged enrollment/runtime,
-quiesces the timer and reconciles an interrupted process remains a
-separate review and implementation gate; the CLI still has no apply
-operation. No remote MCP operation should install it.
+each rename and an independent target mutation. The candidate orchestration adapter now holds the existing root
+controller lock and the shared exclusive signer marker, verifies unchanged
+host guards and runtime around every mutation, stops only the release
+timer, and restores the original timer only after a complete verified
+old/new map. The same signer lock is retained if a transaction or receipt
+is uncertain. Tests exercise the orchestration order and fail-closed
+outcomes. The production CLI still has no apply operation: independent
+review, full host adapter qualification, and durable crash reconciliation
+must establish the final executable migration before installation. No
+remote MCP operation should install it.
 
 The new source manifest hash is
 `edb4b62f95a699ae30764a9a9e1df77232b23243bc40953c28578efe23304e83`.
