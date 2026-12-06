@@ -63,13 +63,13 @@ second=$!
 wait "$first"
 wait "$second"
 run_sql <<'SQL'
-DO $
+DO $$
 BEGIN
   IF (SELECT count(*) FROM codebridge_control.job WHERE state='leased') <> 1
      OR (SELECT count(*) FROM codebridge_control.job WHERE state='queued') <> 1
   THEN RAISE EXCEPTION 'CONCURRENT_SCOPE_CAPACITY_FAILED'; END IF;
 END;
-$;
+$$;
 SQL
 echo "POSTGRES_CONCURRENT_SCOPE_CAPACITY=PASS"
 
