@@ -1024,7 +1024,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  }
  var aiMessagePending=false;
  var handoffPending=false;
- var refreshPending=false;
+ var refreshPending=null,refreshSerial=0;
  var queuePending=false;
  var queueSerial=0;
  // Preserve the idempotency key across ambiguous host replies to avoid duplicate tasks.
@@ -1083,9 +1083,10 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
       typeof project!=="string"||!/^[A-Za-z0-9_-]{1,64}$/.test(project)){
      text("progressRefreshNotice","No authorized device/project snapshot.");return;
    }
-   refreshPending=true;
+   var id="progress-refresh-"+(++refreshSerial);
+   refreshPending={id:id,device:device,project:project};
    text("progressRefreshNotice","Checking fresh server-authorized progress...");
-   window.parent.postMessage({jsonrpc:"2.0",id:4,method:"tools/call",params:{
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
      name:"render_codebridge_status",
      arguments:{device:device,project:project,includeWorkspace:false}
    }},"*");
@@ -1701,6 +1702,12 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  function render(input){
    var data=input&&input.structuredContent&&input.structuredContent.product==="KMJ CodeBridge"?input.structuredContent:input;
    if(!data||data.product!=="KMJ CodeBridge")return;
+   // Any accepted snapshot supersedes a previously requested refresh, even
+   // for the same scope. Retired response IDs are never reused.
+   if(refreshPending){
+     refreshPending=null;
+     text("progressRefreshNotice","Newer snapshot received; previous refresh retired.");
+   }
    latest=data;
    document.getElementById("signalPill").classList.add("has-data");
    text("signalText","SNAPSHOT RECEIVED");
@@ -1879,11 +1886,13 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
        action+" was denied or failed at host. No device or service change is verified.");
      return;
    }
-   if(message.id===4&&refreshPending){
-     refreshPending=false;
+   if(refreshPending&&message.id===refreshPending.id){
+     var request=refreshPending;refreshPending=null;
      var scope=message.result&&message.result.structuredContent;
-     if(!message.error&&scope&&latest&&scope.product==="KMJ CodeBridge"&&
-        scope.device===latest.device&&scope.project===latest.project){
+     if(!message.error&&message.result&&!message.result.isError&&
+        scope&&latest&&scope.product==="KMJ CodeBridge"&&
+        latest.device===request.device&&latest.project===request.project&&
+        scope.device===request.device&&scope.project===request.project){
        render(scope);
        text("progressRefreshNotice","New authenticated snapshot received; not a continuous stream.");
      }else text("progressRefreshNotice","Fresh progress unavailable or host denied the request.");
