@@ -23,7 +23,10 @@ test("local device modes never exceed signed or resource capacity", () => {
     ["balanced", 8],
     ["dedicated", 10],
   ]) {
-    assert.equal(localResourceAdmission(mode, healthy).effectiveSlots, expected);
+    assert.equal(
+      localResourceAdmission(mode, healthy).effectiveSlots,
+      expected,
+    );
     assert.equal(
       localResourceAdmission(mode, { ...healthy, licensedCapacity: 1 })
         .effectiveSlots,
@@ -47,10 +50,7 @@ test("new work waits when local memory, disk, CPU or measurement is unavailable"
     [{ freeDiskBytes: 512 * 1024 ** 2 }, "DISK_RESERVE"],
     [{ loadPerCpu: 0.9 }, "CPU_PRESSURE"],
     [{ windowsCpu: { state: "WARMUP" } }, "CPU_SAMPLE_PENDING"],
-    [
-      { windowsCpu: { state: "MEASURED", busyRatio: 0.9 } },
-      "CPU_PRESSURE",
-    ],
+    [{ windowsCpu: { state: "MEASURED", busyRatio: 0.9 } }, "CPU_PRESSURE"],
     [{ freeMemoryBytes: NaN }, "RESOURCE_SAMPLE_INVALID"],
   ]) {
     const result = localResourceAdmission("balanced", {
