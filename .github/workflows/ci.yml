@@ -246,6 +246,17 @@ jobs:
         run: |
           npm run format
           git --no-pager diff
+      # Catch a leaked agent shutdown/drain handle as a bounded, named failure
+      # before running the all-files matrix. This is additive to the full suite
+      # and cannot turn a timed-out or failed test into a PASS.
+      - name: Verify isolated agent shutdown and drain regression
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=5s 45s \
+            node --test --test-reporter=spec \
+              tests/agent-update-maintenance.test.js
       # Both reporters consume one test run: keep normal logs and emit bounded
       # REST-readable failure annotations without repeating the whole suite.
       # The original failing exit status remains the required job gate.
