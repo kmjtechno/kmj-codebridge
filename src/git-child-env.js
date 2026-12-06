@@ -6,9 +6,7 @@ export function gitChildEnvironment(source = process.env) {
     Object.entries(source).filter(
       ([key, value]) =>
         !/^CODEBRIDGE_KMJ_MODELFABRIC_TOKEN/i.test(key) &&
-        !(
-          typeof value === "string" && /kmjm[fd]_[A-Za-z0-9]{48,}/.test(value)
-        ),
+        !(typeof value === "string" && /kmjm[fd]_[A-Za-z0-9]{48,}/.test(value)),
     ),
   );
   return {
