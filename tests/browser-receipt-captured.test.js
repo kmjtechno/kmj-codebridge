@@ -200,7 +200,9 @@ test("semantic captured-client receipts and explicit baseline are project scoped
     {
       id: "d1",
       stateDir,
-      projects: [{ id: project, root, writable: true, gates: {}, commands: {} }],
+      projects: [
+        { id: project, root, writable: true, gates: {}, commands: {} },
+      ],
     },
     runner,
     () => ({
@@ -221,7 +223,9 @@ test("semantic captured-client receipts and explicit baseline are project scoped
   assert.ok(delta.changes.every((change) => change.viewport === "mobile"));
   assert.equal(delta.designBaselineVerified, false);
   await assert.rejects(
-    dispatch("browser_qa_receipt", { ...args, baselineJob: "foreign" }, ["read"]),
+    dispatch("browser_qa_receipt", { ...args, baselineJob: "foreign" }, [
+      "read",
+    ]),
     /BROWSER_SEMANTIC_BASELINE_INVALID/,
   );
 });
