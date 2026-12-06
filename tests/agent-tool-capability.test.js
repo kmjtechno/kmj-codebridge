@@ -38,7 +38,10 @@ test("legacy/malformed poll capability cannot authorize targeted claim", () => {
       null,
     );
   const evidence = targetedClaimEvidence(1, HASH, NOW);
-  assert.equal(targetedClaimReady({ ...evidence, observedAt: 0 }, HASH, NOW), false);
+  assert.equal(
+    targetedClaimReady({ ...evidence, observedAt: 0 }, HASH, NOW),
+    false,
+  );
   assert.equal(targetedClaimReady({}, HASH, NOW), false);
 });
 
