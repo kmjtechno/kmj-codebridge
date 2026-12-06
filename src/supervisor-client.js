@@ -30,6 +30,7 @@ export function isAuthorizedSupervisorSocket(
 ) {
   return (
     platform !== "win32" &&
+    (socketPath !== ELITE_MAIL_SUPERVISOR_SOCKET || platform === "linux") &&
     path.posix.isAbsolute(String(socketPath)) &&
     (socketPath === SUPERVISOR_SOCKET ||
       socketPath === ELITE_CLOUDOS_SUPERVISOR_SOCKET ||
