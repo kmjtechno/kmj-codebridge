@@ -7,27 +7,34 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const native = path.resolve(here, "../scripts/windows/native-supervisor-v2");
 const cmake = fs.readFileSync(path.join(native, "CMakeLists.txt"), "utf8");
-// Only lexical source defense-in-depth: even address-of function pointers
-// and GetProcAddress string names are blocked. Independent Win32 review
-// must still inspect generated/linked modules and actual runtime behavior.
+// Recursive lexical source defense-in-depth plus a separate required linked
+// PE import CI check. Both remain insufficient to attest runtime identity or
+// dynamically resolved indirect Windows APIs without qualified Win32 review.
 const forbiddenLaunch =
-  /\b(?:CreateProcess(?:AsUser[AW]?|WithToken[AW]?|WithLogon[AW]?|[AW])?|WTSQueryUserToken|ShellExecute(?:Ex)?[AW]?|WinExec|NtCreateUserProcess|ZwCreateUserProcess)\b/;
+  /\b(?:CreateProcess(?:AsUser[AW]?|WithToken[AW]?|WithLogon[AW]?|[AW])?|WTSQueryUserToken|ShellExecute(?:Ex)?[AW]?|WinExec|NtCreateUserProcess|ZwCreateUserProcess|RtlCreateUserProcess|CreateRemoteThread(?:Ex)?|NtCreateThreadEx)\b/;
 
 function nativeProductionSources() {
-  // Scan BOTH compiled native targets, not merely the top-level Supervisor.
-  // The separate process-custody library must not become an owner-launch
-  // escape hatch. Fixtures are excluded, never production modules.
+  // A new nested native target or vendored C/C++ source must not escape this
+  // guard because it was placed outside the original shallow directory scan.
   const sources = [];
-  for (const relative of ["", "process-custody"]) {
-    for (const name of fs.readdirSync(path.join(native, relative))) {
-      if (
-        /\.(?:c|cpp|h|hpp)$/.test(name) &&
-        !/_test\.(?:c|cpp|h|hpp)$/.test(name)
+  const visit = (relative) => {
+    for (const entry of fs.readdirSync(path.join(native, relative), {
+      withFileTypes: true,
+    })) {
+      const child = path.join(relative, entry.name);
+      assert.equal(entry.isSymbolicLink(), false, "native source alias blocked");
+      if (entry.isDirectory()) {
+        visit(child);
+      } else if (
+        entry.isFile() &&
+        /\.(?:c|cpp|h|hpp)$/.test(entry.name) &&
+        !/_test\.(?:c|cpp|h|hpp)$/.test(entry.name)
       ) {
-        sources.push(path.join(relative, name));
+        sources.push(child);
       }
     }
-  }
+  };
+  visit("");
   return sources.sort();
 }
 
@@ -51,6 +58,10 @@ test("Native V2 excludes blocked child launch from production", () => {
     ),
     "process-custody implementation must be covered by the no-launch scan",
   );
+  assert.ok(
+    nativeProductionSources().includes(path.join("third_party", "tweetnacl.c")),
+    "nested native dependency must not escape the no-launch scan",
+  );
 });
 
 test("Native V2 does not call privileged owner-session launch APIs", () => {
@@ -71,6 +82,10 @@ test("Native V2 does not call privileged owner-session launch APIs", () => {
     "WinExec(command, flags)",
     "NtCreateUserProcess(process, thread)",
     "ZwCreateUserProcess(process, thread)",
+    "RtlCreateUserProcess(params)",
+    "CreateRemoteThread(proc, attr)",
+    "CreateRemoteThreadEx(proc, attr)",
+    "NtCreateThreadEx(proc, params)",
   ]) {
     assert.match(entrypoint, forbiddenLaunch);
   }
@@ -82,4 +97,28 @@ test("Native V2 does not call privileged owner-session launch APIs", () => {
     forbiddenLaunch,
   );
   assert.match("decltype(&WTSQueryUserToken)", forbiddenLaunch);
+});
+
+test("Windows CI checks compiled native PE imports with live negative controls", () => {
+  const ci = fs.readFileSync(path.resolve(here, "../.github/workflows/ci.yml"), "utf8");
+  const script = fs.readFileSync(
+    path.resolve(
+      here,
+      "../scripts/windows/VERIFY-NATIVE-NO-OWNER-LAUNCH-IMPORTS.ps1",
+    ),
+    "utf8",
+  );
+  assert.match(ci, /Reject privileged owner launch imports in built native binaries/);
+  assert.match(
+    ci,
+    /VERIFY-NATIVE-NO-OWNER-LAUNCH-IMPORTS\.ps1 -SelfTest/,
+  );
+  assert.match(ci, /VERIFY-NATIVE-NO-OWNER-LAUNCH-IMPORTS\.ps1\s*\n/);
+  assert.match(script, /kmj-supervisor-v2\.exe/);
+  assert.match(script, /kmj-supervisorctl\.exe/);
+  assert.match(script, /NATIVE_PRIVILEGED_OWNER_LAUNCH_IMPORT_FORBIDDEN/);
+  assert.match(script, /NATIVE_PE_IMPORT_EVIDENCE_MISSING/);
+  assert.match(script, /NATIVE_IMPORT_GATE_NEGATIVE_CONTROL_BYPASSED/);
+  assert.match(script, /Microsoft\.VisualStudio\.Component\.VC\.Tools\.x86\.x64/);
+  assert.doesNotMatch(script, /\b(?:Start|Stop|New|Remove)-Service\b/i);
 });
