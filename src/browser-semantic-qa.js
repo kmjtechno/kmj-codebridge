@@ -301,7 +301,11 @@ export function compareSemanticReceipts(previous, current) {
     record("brokenImages", prior.brokenImages, sample.brokenImages);
     record("exceptions", prior.exceptions, sample.exceptions);
     record("controls", prior.layout.controls, sample.layout.controls);
-    record("unnamed", prior.accessibility.unnamed, sample.accessibility.unnamed);
+    record(
+      "unnamed",
+      prior.accessibility.unnamed,
+      sample.accessibility.unnamed,
+    );
     const healthChanged =
       prior.httpStatus !== sample.httpStatus ||
       prior.failures.join(",") !== sample.failures.join(",");
