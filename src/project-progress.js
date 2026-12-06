@@ -82,7 +82,9 @@ export function buildProjectProgress({ sessions, autopilotState } = {}) {
   const total = taskSummary?.total ?? 0;
   const terminal = tasks ? tasks.succeeded + tasks.failed + tasks.cancelled : 0;
   const jobs = jobSummary?.counts ?? null;
-  const jobFailures = jobs ? jobs.failed + jobs.timed_out + jobs.interrupted : 0;
+  const jobFailures = jobs
+    ? jobs.failed + jobs.timed_out + jobs.interrupted
+    : 0;
   const receipts = recentJobs(sessions?.jobs);
   const archived = sessions?.archivedJobs ?? 0;
   const archivedCount =

@@ -228,7 +228,10 @@ test("malformed job summaries and receipts are never presented as complete evide
   });
   assert.equal(out.jobs.evidenceAvailable, false);
   assert.equal(out.jobs.archivedCount, null);
-  assert.deepEqual(out.jobs.recent.map((job) => job.id), ["good"]);
+  assert.deepEqual(
+    out.jobs.recent.map((job) => job.id),
+    ["good"],
+  );
   assert.ok(out.attention.includes("JOB_RECEIPTS_INCOMPLETE"));
   assert.ok(out.attention.includes("ARCHIVED_JOB_COUNT_INVALID"));
   const malformed = buildProjectProgress({
