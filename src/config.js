@@ -3,6 +3,10 @@ import { validApprovedScriptPath } from "./windows-powershell-profile.js";
 import { COMMAND_PRESET_IDS, expandCommandPresets } from "./command-presets.js";
 import { modelRegistrySchema } from "./model-registry-schema.js";
 import { releaseIntentIngressSchema } from "./universal-release-ingress.js";
+import {
+  nativeDevicePilotConfigApproved,
+  nativeDevicePilotEnrollmentMatches,
+} from "./native-modelfabric-device-pilot-worker.js";
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const permission = z.enum(["read", "write", "execute"]);
@@ -385,6 +389,15 @@ export const agentSchema = z.object({
                   /^CODEBRIDGE_KMJ_MODELFABRIC_TOKEN(?:_[A-Z0-9_]{1,40})?$/,
                 )
                 .optional(),
+              nativeDevicePilot: z
+                .object({
+                  recipe: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+                  head: z.string().regex(/^[a-f0-9]{40}$/),
+                  bodySha256: digest,
+                  scopeDigest: digest,
+                })
+                .strict()
+                .optional(),
               cloudSourceTransferApproved: z.boolean().default(false),
               model: z.string().regex(/^[A-Za-z0-9._:/-]{1,96}$/),
               maxTokens: z.number().int().min(64).max(4096).default(384),
@@ -450,6 +463,17 @@ export const agentSchema = z.object({
             .strict()
             .superRefine((worker, ctx) => {
               if (
+                worker.nativeDevicePilot !== undefined &&
+                (worker.inferenceRoute !== "native-verified-free-cloud-only" ||
+                  !nativeDevicePilotConfigApproved(worker))
+              )
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["nativeDevicePilot"],
+                  message:
+                    "Device pilot requires exactly one pinned recipe, exact body and scope, and no generic token fallback",
+                });
+              if (
                 worker.inferenceRoute !== "native-verified-free-cloud-only" &&
                 worker.maxTokens > 512
               ) {
@@ -469,13 +493,14 @@ export const agentSchema = z.object({
                     !worker.nativeModelFabricApproved ||
                     !worker.cloudSourceTransferApproved ||
                     worker.model !== "modelfabric-auto" ||
-                    !worker.nativeTokenEnv
+                    (!worker.nativeTokenEnv &&
+                      !nativeDevicePilotConfigApproved(worker))
                   ) {
                     ctx.addIssue({
                       code: z.ZodIssueCode.custom,
                       path: ["inferenceRoute"],
                       message:
-                        "Native coding requires explicit native and source-transfer grants, a scoped token environment name, and no legacy/local fallback",
+                        "Native coding requires explicit native and source-transfer grants, one approved credential route, and no legacy/local fallback",
                     });
                   }
                 } else if (
@@ -823,6 +848,17 @@ export const agentSchema = z.object({
 // Runtime-only refinement keeps agentSchema.shape available to existing
 // Windows Supervisor field validators and other schema consumers.
 export const enrolledAgentSchema = agentSchema.superRefine((agent, ctx) => {
+  for (const [index, project] of agent.projects.entries()) {
+    if (
+      project.autopilotCodingWorker?.nativeDevicePilot !== undefined &&
+      !nativeDevicePilotEnrollmentMatches(agent, project)
+    )
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["projects", index, "autopilotCodingWorker", "nativeDevicePilot"],
+        message: "Device pilot must bind the exact first-party enrolled identity",
+      });
+  }
   if (
     agent.eliteDevExtraWorktrees === true &&
     (agent.id !== "kmj-codebridge-elite" ||
