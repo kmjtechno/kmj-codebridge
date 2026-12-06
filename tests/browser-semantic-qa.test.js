@@ -6,6 +6,7 @@ import {
   compactLayoutEvidence,
   compactAccessibilityEvidence,
   layoutCountDelta,
+  compactSemanticReceipt,
 } from "../src/browser-semantic-qa.js";
 
 function sample() {
@@ -115,4 +116,47 @@ test("fixed browser expression detects clipping, small target and obscured cente
   assert.equal(report.counts.CLIPPED_CONTROL_CONTENT, 1);
   assert.equal(report.counts.SMALL_CONTROL_TARGET, 1);
   assert.equal(report.counts.CONTROL_CENTER_OBSCURED, 1);
+});
+
+test("semantic receipt cannot represent partial coverage as a health pass", () => {
+  const report = {
+    schema: "kmj-browser-semantic-v1",
+    target: "kmj_public",
+    origin: "https://kmjtechno.com",
+    mode: "anonymous_read_only_semantic",
+    verdict: "PASS",
+    checkedAt: "2026-12-06T12:00:00.000Z",
+    samples: [],
+  };
+  assert.throws(
+    () => compactSemanticReceipt(report),
+    /BROWSER_SEMANTIC_RECEIPT_INVALID/,
+  );
+  for (const viewport of ["desktop", "tablet", "mobile"]) {
+    for (const path of ["/", "/products", "/login"]) {
+      report.samples.push({
+        viewport,
+        path,
+        httpStatus: 200,
+        overflowPx: 0,
+        brokenImages: 0,
+        exceptions: 0,
+        failures: [],
+        layout: sample(),
+        accessibility: compactAccessibilityEvidence([]),
+      });
+    }
+  }
+  const proof = compactSemanticReceipt(report);
+  assert.equal(proof.verdict, "SEMANTIC_HEALTH_PASS");
+  assert.equal(proof.screenshotCount, 0);
+  assert.equal(proof.visualFidelityVerified, false);
+  assert.equal(proof.designBaselineVerified, false);
+  assert.equal(proof.completeCoverageVerified, false);
+  assert.equal(proof.samples[0].reviewSuggested, true);
+  report.samples[0].path = "/private";
+  assert.throws(
+    () => compactSemanticReceipt(report),
+    /BROWSER_SEMANTIC_RECEIPT_INVALID/,
+  );
 });
