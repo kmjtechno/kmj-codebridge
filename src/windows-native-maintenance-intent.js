@@ -83,9 +83,7 @@ function goodHash(value) {
 }
 function validNonce(value) {
   return (
-    typeof value === "string" &&
-    NONCE.test(value) &&
-    value !== "0".repeat(32)
+    typeof value === "string" && NONCE.test(value) && value !== "0".repeat(32)
   );
 }
 function time(value) {
