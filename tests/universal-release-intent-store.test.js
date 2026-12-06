@@ -229,7 +229,11 @@ test(
     try {
       record(store, f);
       const db = new DatabaseSync(
-        path.join(f.stateDir, "universal-release-intents-v1", "requests.sqlite"),
+        path.join(
+          f.stateDir,
+          "universal-release-intents-v1",
+          "requests.sqlite",
+        ),
       );
       try {
         db.exec(
@@ -248,7 +252,10 @@ test(
           ),
         /RELEASE_LEDGER_SCHEMA_UNSUPPORTED/,
       );
-      assert.throws(() => record(store, f), /RELEASE_LEDGER_SCHEMA_UNSUPPORTED/);
+      assert.throws(
+        () => record(store, f),
+        /RELEASE_LEDGER_SCHEMA_UNSUPPORTED/,
+      );
       assert.throws(
         () => new UniversalReleaseIntentStore(f.stateDir),
         /RELEASE_LEDGER_SCHEMA_UNSUPPORTED/,

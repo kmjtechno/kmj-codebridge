@@ -121,7 +121,9 @@ function encode(intent) {
 
 function verifyLedgerSchema(db) {
   const rows = db
-    .prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name LIMIT 3")
+    .prepare(
+      "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name LIMIT 3",
+    )
     .all();
   need(
     rows.length === 2 &&
@@ -201,9 +203,7 @@ export class UniversalReleaseIntentStore {
             db.prepare("SELECT count(*) AS n FROM sqlite_schema").get().n === 0,
             "RELEASE_LEDGER_SCHEMA_UNSUPPORTED",
           );
-          db.exec(
-            INTENT_TABLE_SQL + "; PRAGMA user_version = 1;",
-          );
+          db.exec(INTENT_TABLE_SQL + "; PRAGMA user_version = 1;");
         } else {
           need(version === 1, "RELEASE_LEDGER_SCHEMA_UNSUPPORTED");
         }
