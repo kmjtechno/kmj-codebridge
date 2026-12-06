@@ -696,7 +696,7 @@ const scoped = { device: identifier, project: identifier };
 // Same lane id grammar as src/worktree-lanes.js.
 const laneIdentifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/);
 const supervisorService = z.enum(["agent", "gateway"]);
-const contextBudget = z.enum(["small", "medium", "deep"]);
+const contextBudget = z.enum(["micro", "small", "medium", "deep"]);
 export const FAST_READ_TOOLS = [
   "inspect_project",
   "connection_doctor",
@@ -1561,11 +1561,12 @@ export const definitions = {
   context_pack: {
     title: "Context pack",
     description:
-      "Build a deterministic delta-first coding context pack from Git changes, repository relevance and bounded file excerpts.",
+      "Build a deterministic delta-first coding context pack from Git changes, repository relevance and bounded file excerpts. Micro caps source excerpts at 4 KiB. Supply responseDigest from the last full authorized response as ifNoneMatch for an unchanged-only reply after fresh revalidation.",
     input: {
       ...scoped,
       query: z.string().max(120).default(""),
       budget: contextBudget.default("medium"),
+      ifNoneMatch: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     },
     access: "read",
   },
@@ -3453,6 +3454,13 @@ export function createDispatcher(
       return p.files.repoMap(a.query, a.maxFiles, a.maxSymbolsPerFile);
     if (name === "context_pack") {
       const budgets = {
+        micro: {
+          maxBytes: 4096,
+          maxFiles: 2,
+          maxLines: 40,
+          mapFiles: 12,
+          symbols: 4,
+        },
         small: {
           maxBytes: 12288,
           maxFiles: 4,
@@ -3536,6 +3544,8 @@ export function createDispatcher(
 
       const changedFiles = [];
       const changedSet = new Set();
+      let changedFilesTruncated = false;
+      let changeReads = 0;
       if (gitAvailable) {
         for (const line of statusRaw.split("\n")) {
           if (line.length < 4) continue;
@@ -3544,6 +3554,11 @@ export function createDispatcher(
           if (rename >= 0) relative = relative.slice(rename + 4);
           relative = relative.replaceAll("\\", "/");
           if (!relative || changedSet.has(relative)) continue;
+          if (a.budget === "micro" && changeReads >= 16) {
+            changedFilesTruncated = true;
+            break;
+          }
+          changeReads++;
           try {
             p.files.read(relative);
           } catch {
@@ -3631,7 +3646,7 @@ export function createDispatcher(
         )
         .digest("hex");
 
-      return {
+      const response = {
         query: a.query,
         budget: a.budget,
         budgetBytes: budget.maxBytes,
@@ -3645,6 +3660,7 @@ export function createDispatcher(
           statusHash,
         },
         changedFiles,
+        ...(a.budget === "micro" ? { changedFilesTruncated } : {}),
         files: excerpts,
         count: excerpts.length,
         map: {
@@ -3653,6 +3669,19 @@ export function createDispatcher(
           truncated: map.truncated,
         },
       };
+      // Unlike the historical contextKey, this digest covers the entire
+      // returned payload and its authorized device/project. No stale cache.
+      const responseDigest = createHash("sha256")
+        .update(JSON.stringify([config.id, p.id, response]))
+        .digest("hex");
+      if (a.ifNoneMatch === responseDigest)
+        return {
+          unchanged: true,
+          responseDigest,
+          contextKey,
+          revalidated: true,
+        };
+      return { ...response, responseDigest };
     }
     if (name === "studio_desktop_evidence_image") {
       // Only an existing owner-private PNG created by the separately approved
