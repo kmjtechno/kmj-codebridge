@@ -64,6 +64,11 @@ import { buildContextResume, unchangedResume } from "./context-resume.js";
 import { buildDevelopmentFlow } from "./development-flow.js";
 import { createGatewayReleaseDrain } from "./gateway-release-drain.js";
 import { createResultAcknowledgements } from "./result-acknowledgements.js";
+import {
+  mayDeliverToAgentPoller,
+  targetedClaimEvidence,
+  targetedClaimReady,
+} from "./agent-tool-capability.js";
 const GIT_SHA = /^[0-9a-f]{7,40}$/;
 // The critical workflow and lease tools reject extra top-level arguments
 // at runtime, exactly as both public MCP catalogs advertise.
@@ -405,6 +410,7 @@ export async function startGateway(
     lastSeen = new Map(),
     agentHealth = new Map(),
     nativeResumeAgents = new Map(),
+    targetedClaimAgents = new Map(),
     rate = new Map();
   const resultAcknowledgements = createResultAcknowledgements();
   const releaseDrain = releaseDrainFactory({
@@ -611,12 +617,13 @@ export async function startGateway(
       fail("ACCESS_DENIED");
     return a;
   }
-  function next(agent) {
+  function next(agent, targetedClaimSignal = null) {
     for (const job of pending.values())
       if (
         job.agent === agent.id &&
         job.tenant === agent.tenant &&
-        !job.delivered
+        !job.delivered &&
+        mayDeliverToAgentPoller(job, targetedClaimSignal)
       ) {
         job.delivered = true;
         job.credentialHash = agent.tokenHash;
@@ -632,6 +639,15 @@ export async function startGateway(
   }
   async function forward(user, name, args) {
     const a = authorize(user, args, definitions[name].access);
+    // Prevent a modern MCP client from sending selected-task claims to an
+    // old installed agent whose tool schema cannot honor the task UUID.
+    // Even if a new agent shares the device id, next() checks the poller.
+    if (
+      name === "autopilot_claim" &&
+      args.task !== undefined &&
+      !targetedClaimReady(targetedClaimAgents.get(a.id), a.tokenHash)
+    )
+      fail("AGENT_TARGETED_CLAIM_CAPABILITY_UNVERIFIED");
     if (
       pending.size >= 256 ||
       [...pending.values()].filter((p) => p.agent === a.id).length >= 16
@@ -1344,6 +1360,13 @@ export async function startGateway(
           lastSeen.set(a.id, now);
           const previous = agentHealth.get(a.id);
           agentHealth.set(a.id, recordSessionStart(previous, now));
+          const targeted = targetedClaimEvidence(
+            data?.targetedAutopilotClaim,
+            a.tokenHash,
+            now,
+          );
+          if (targeted) targetedClaimAgents.set(a.id, targeted);
+          else targetedClaimAgents.delete(a.id);
           if (data?.nativeContextResume === 1)
             nativeResumeAgents.set(a.id, a.tokenHash);
           else nativeResumeAgents.delete(a.id);
@@ -1355,13 +1378,21 @@ export async function startGateway(
             json(res, 409, { error: "POLL_ALREADY_OPEN" });
             return;
           }
-          lastSeen.set(a.id, Date.now());
+          const now = Date.now();
+          lastSeen.set(a.id, now);
+          const targeted = targetedClaimEvidence(
+            data?.targetedAutopilotClaim,
+            a.tokenHash,
+            now,
+          );
+          if (targeted) targetedClaimAgents.set(a.id, targeted);
+          else targetedClaimAgents.delete(a.id);
           // Repeat on polls so a restarted gateway negotiates without
           // requiring the device to reconnect or re-enroll.
           if (data?.nativeContextResume === 1)
             nativeResumeAgents.set(a.id, a.tokenHash);
           else nativeResumeAgents.delete(a.id);
-          const immediate = next(a);
+          const immediate = next(a, data?.targetedAutopilotClaim);
           if (immediate) {
             json(res, 200, immediate);
             return;
@@ -1374,7 +1405,8 @@ export async function startGateway(
               settled = true;
               clearTimeout(timer);
               waiting.delete(a.id);
-              if (!res.destroyed) json(res, 200, next(a));
+              if (!res.destroyed)
+              json(res, 200, next(a, data?.targetedAutopilotClaim));
               resolve();
             };
             waiting.set(a.id, finish);
