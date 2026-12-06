@@ -6157,8 +6157,7 @@ export function createDispatcher(
         } catch {
           fail("BROWSER_QA_RECEIPT_INVALID");
         }
-        if (a.baselineJob === a.job)
-          fail("BROWSER_SEMANTIC_BASELINE_INVALID");
+        if (a.baselineJob === a.job) fail("BROWSER_SEMANTIC_BASELINE_INVALID");
         const baseline = runner.get(a.baselineJob, p.id);
         const internal =
           runner.jobs.get(a.baselineJob) ?? runner.archive.get(a.baselineJob);
