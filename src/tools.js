@@ -48,6 +48,7 @@ import { evaluateEngineeringObservations } from "./engineering-observer.js";
 import { planSmartModelRoute } from "./smart-model-router.js";
 import { buildRoutingInventory } from "./model-inventory.js";
 import { BrowserGrantRegistry } from "./browser-grants.js";
+import { compactSemanticReceipt } from "./browser-semantic-qa.js";
 import { planHyperSpeed } from "./hyperspeed-plan.js";
 import { planLargePrompt } from "./large-prompt-plan.js";
 import { buildProjectProgress } from "./project-progress.js";
@@ -1494,7 +1495,7 @@ export const definitions = {
   browser_qa_receipt: {
     title: "Browser QA evidence receipt",
     description:
-      "Read a finished private browser QA receipt from a known job. Returns fixed public routes, viewport result codes and SHA-256 screenshot hashes, not image contents, browser cookies or credentials.",
+      "Read a finished private browser QA receipt from a known job: fixed public routes, viewport result codes and screenshot hashes or bounded semantic diagnostics. No image bytes, page text, browser cookies or credentials.",
     input: { ...scoped, job: identifier },
     access: "read",
   },
@@ -6102,7 +6103,12 @@ export function createDispatcher(
     if (name === "browser_qa_receipt") {
       if (p.id !== "kmj-main-platform") fail("BROWSER_QA_PROJECT_NOT_ALLOWED");
       const job = runner.get(a.job, p.id);
-      if (!job || job.gate !== "browser-qa:kmj-public")
+      if (
+        !job ||
+        !["browser-qa:kmj-public", "browser-semantic:kmj-public"].includes(
+          job.gate,
+        )
+      )
         fail("BROWSER_QA_JOB_NOT_FOUND");
       if (!["succeeded", "failed"].includes(job.state))
         return { job: a.job, state: job.state, ready: false };
@@ -6112,20 +6118,39 @@ export function createDispatcher(
       const receiptKey = createHash("sha256")
         .update(p.id + ":" + internalJob.key)
         .digest("hex");
+      const semantic = job.gate === "browser-semantic:kmj-public";
       const reportPath = path.join(
         laneStateDir,
-        "browser-qa",
+        semantic ? "browser-semantic" : "browser-qa",
         receiptKey,
         "receipt.json",
       );
       let data;
       try {
         const stat = fs.lstatSync(reportPath);
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 32768)
+        if (
+          !stat.isFile() ||
+          stat.isSymbolicLink() ||
+          stat.nlink !== 1 ||
+          stat.size > 32768
+        )
           fail("BROWSER_QA_RECEIPT_INVALID");
         data = JSON.parse(fs.readFileSync(reportPath, "utf8"));
       } catch {
         fail("BROWSER_QA_RECEIPT_NOT_AVAILABLE");
+      }
+      if (semantic) {
+        try {
+          const proof = compactSemanticReceipt(data);
+          if (
+            (job.state === "succeeded") !==
+            (proof.verdict === "SEMANTIC_HEALTH_PASS")
+          )
+            fail("BROWSER_QA_RECEIPT_INVALID");
+          return { job: a.job, state: job.state, ...proof };
+        } catch {
+          fail("BROWSER_QA_RECEIPT_INVALID");
+        }
       }
       if (
         data.schema !== "kmj-browser-v1" ||
