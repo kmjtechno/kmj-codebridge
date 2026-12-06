@@ -5223,7 +5223,14 @@ export function createDispatcher(
         const exit255Observed =
           diagnostic.exec_main_status === "255" &&
           diagnostic.result === "exit-code";
-        if (
+        if (diagnostic.failure_class === "NOT_EXIT_255") {
+          const non255Observed =
+            diagnostic.exec_main_status !== "unknown" &&
+            diagnostic.exec_main_status !== "255" &&
+            diagnostic.journal_scope === "UNAVAILABLE";
+          if (!non255Observed)
+            fail("MAIN_PLATFORM_OFFSITE_DIAGNOSTIC_UNVERIFIED");
+        } else if (
           diagnostic.failure_class !== "UNKNOWN_EXIT_255_NEEDS_LOG" &&
           (!exit255Observed || diagnostic.journal_scope !== "EXACT_INVOCATION")
         )
