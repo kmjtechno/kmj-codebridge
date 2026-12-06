@@ -46,8 +46,14 @@ enum class NativeServiceStartExpectation {
   provisioned_dormant,
 };
 enum class ServiceReadback {
-  verified, unavailable, access_denied, config_mismatch, acl_mismatch
+  verified, unavailable, access_denied, config_mismatch, acl_mismatch,
+  state_mismatch
 };
+// Only a stopped, non-running fixed service is a dormant maintenance
+// candidate. A correct demand-start config is NOT proof of STOPPED state.
+// This pure predicate does not provide race-free custody or deletion consent.
+bool valid_dormant_service_status(
+    const SERVICE_STATUS_PROCESS& status) noexcept;
 bool valid_supervisor_service_config(const QUERY_SERVICE_CONFIGW& config,
                                      std::wstring_view expected_image,
                                      std::wstring_view expected_account,

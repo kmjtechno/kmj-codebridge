@@ -46,6 +46,14 @@ test("native worker consumes fresh request-bound ticket without legacy calls", a
             policy: "strict-free-cloud",
             native_admission: {
               source: "kmj_native_provider_admission",
+              route_model: "modelfabric-auto",
+              route_kind: "verified-free-cloud",
+              account_no_charge_verified: true,
+              exact_route_binding_verified: true,
+              no_paid_fallback: true,
+              private_source_approved: true,
+              input_price_usd_per_token: 0,
+              output_price_usd_per_token: 0,
               request_digest: options.headers["X-ModelFabric-Request-Digest"],
               ticket: "t".repeat(64),
               requests_remaining: 5,
@@ -179,6 +187,14 @@ test("native admission refreshes at proof expiry rather than waiting for a stale
           policy: "strict-free-cloud",
           native_admission: {
             source: "kmj_native_provider_admission",
+            route_model: "modelfabric-auto",
+            route_kind: "verified-free-cloud",
+            account_no_charge_verified: true,
+            exact_route_binding_verified: true,
+            no_paid_fallback: true,
+            private_source_approved: true,
+            input_price_usd_per_token: 0,
+            output_price_usd_per_token: 0,
             request_digest: options.headers["X-ModelFabric-Request-Digest"],
             ticket: "t".repeat(64),
             requests_remaining: 1,
@@ -197,4 +213,200 @@ test("native admission refreshes at proof expiry rather than waiting for a stale
   assert.equal(model.readiness(), "NOT_VERIFIED");
   assert.equal((await model.status()).available, true);
   assert.equal(calls, 2);
+});
+
+test("native worker refuses zero-cost ticket claims without account pricing proof", async () => {
+  const valid = {
+    source: "kmj_native_provider_admission",
+    route_model: "modelfabric-auto",
+    route_kind: "verified-free-cloud",
+    account_no_charge_verified: true,
+    exact_route_binding_verified: true,
+    no_paid_fallback: true,
+    private_source_approved: true,
+    input_price_usd_per_token: 0,
+    output_price_usd_per_token: 0,
+    ticket: "t".repeat(64),
+    requests_remaining: 3,
+    issued_at_ms: now(),
+    expires_at_ms: now() + 20_000,
+  };
+  for (const mutation of [
+    { account_no_charge_verified: undefined },
+    { account_no_charge_verified: false },
+    { exact_route_binding_verified: false },
+    { no_paid_fallback: false },
+    { private_source_approved: false },
+    { input_price_usd_per_token: 0.000001 },
+    { output_price_usd_per_token: "0" },
+    { route_kind: "unverified-free-cloud" },
+    { route_model: "charged-model" },
+  ]) {
+    const called = [];
+    const model = createNativeModelFabricWorkerModel({
+      token,
+      authorized: () => true,
+      now,
+      request: async (_, options) => {
+        called.push(options.method);
+        return Response.json({
+          object: "list",
+          modelfabric: {
+            scope: "private-source-coding",
+            policy: "strict-free-cloud",
+            native_admission: {
+              ...valid,
+              ...mutation,
+              request_digest: options.headers["X-ModelFabric-Request-Digest"],
+            },
+          },
+        });
+      },
+    });
+    assert.equal((await model.status()).available, false);
+    assert.equal(model.readiness(), "NOT_VERIFIED");
+    await assert.rejects(
+      model.generate({
+        model: config.model,
+        prompt: "synthetic task",
+        authorizeRequest: () => true,
+      }),
+      /NATIVE_MODEL_FABRIC_NOT_AUTHORIZED/,
+    );
+    assert.deepEqual(called, ["GET", "GET"]);
+  }
+});
+
+// Never let a remote stream's unresolved cancellation retain the worker's
+// busy flag after a locally verified response-size limit has been reached.
+test("oversized free-route admission fails closed even if stream cancellation hangs", async () => {
+  let cancels = 0;
+  let releases = 0;
+  let posts = 0;
+  const model = createNativeModelFabricWorkerModel({
+    token,
+    authorized: () => true,
+    now,
+    request: async (_, options) => {
+      if (options.method === "POST") posts++;
+      return {
+        ok: true,
+        body: {
+          getReader: () => ({
+            read: async () => ({
+              done: false,
+              value: new Uint8Array(64 * 1024 + 1),
+            }),
+            cancel: () => {
+              cancels++;
+              return new Promise(() => {});
+            },
+            releaseLock: () => {
+              releases++;
+            },
+          }),
+        },
+      };
+    },
+  });
+  let timer;
+  try {
+    const result = await Promise.race([
+      model.status(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("NATIVE_ADMISSION_CANCEL_HUNG")),
+          2_000,
+        );
+      }),
+    ]);
+    assert.equal(result.available, false);
+    assert.equal(result.activeRequest, false);
+    assert.equal(model.readiness(), "NOT_VERIFIED");
+    assert.equal(posts, 0);
+    assert.equal(cancels, 1);
+    assert.equal(releases, 1);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+test("cached free admission cannot survive invalid or regressed clocks", async () => {
+  let time = 100_000;
+  let consent = true;
+  let gets = 0;
+  let posts = 0;
+  const model = createNativeModelFabricWorkerModel({
+    token,
+    authorized: () => consent,
+    now: () => time,
+    request: async (_, options) => {
+      if (options.method === "POST") {
+        posts++;
+        throw new Error("unexpected generation");
+      }
+      gets++;
+      return Response.json({
+        object: "list",
+        modelfabric: {
+          scope: "private-source-coding",
+          policy: "strict-free-cloud",
+          native_admission: {
+            source: "kmj_native_provider_admission",
+            route_model: "modelfabric-auto",
+            route_kind: "verified-free-cloud",
+            account_no_charge_verified: true,
+            exact_route_binding_verified: true,
+            no_paid_fallback: true,
+            private_source_approved: true,
+            input_price_usd_per_token: 0,
+            output_price_usd_per_token: 0,
+            request_digest: options.headers["X-ModelFabric-Request-Digest"],
+            ticket: "t".repeat(64),
+            requests_remaining: 1,
+            issued_at_ms: time,
+            expires_at_ms: time + 20_000,
+          },
+        },
+      });
+    },
+  });
+  assert.equal((await model.status()).available, true);
+  time += 5000;
+  assert.equal(model.readiness(), "FREE_ADMISSION_CACHED");
+  time -= 1;
+  assert.equal(model.readiness(), "NOT_VERIFIED");
+  assert.equal(gets, 1);
+  assert.equal((await model.status()).available, true);
+  assert.equal(gets, 2);
+  for (const invalid of [
+    NaN,
+    Infinity,
+    -1,
+    0,
+    100.5,
+    Number.MAX_SAFE_INTEGER,
+  ]) {
+    time = invalid;
+    assert.equal(model.readiness(), "NOT_VERIFIED");
+    assert.equal((await model.status()).available, false);
+    await assert.rejects(
+      model.generate({
+        model: config.model,
+        prompt: "synthetic task",
+        authorizeRequest: () => true,
+      }),
+      /NATIVE_MODEL_FABRIC_NOT_AUTHORIZED/,
+    );
+  }
+  assert.equal(gets, 2);
+  assert.equal(posts, 0);
+  time = 110_000;
+  assert.equal((await model.status()).available, true);
+  consent = false;
+  assert.equal(model.readiness(), "NOT_AUTHORIZED");
+  consent = true;
+  assert.equal(model.readiness(), "NOT_VERIFIED");
+  assert.equal((await model.status()).available, true);
+  assert.equal(gets, 4);
 });

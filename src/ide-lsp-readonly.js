@@ -11,7 +11,10 @@ const POSITION_METHODS = new Set([
   "textDocument/hover",
   "textDocument/completion",
 ]);
-const SYMBOL_METHOD = "textDocument/documentSymbol";
+const DOCUMENT_METHODS = new Set([
+  "textDocument/documentSymbol",
+  "textDocument/diagnostic",
+]);
 const MAX_POSITION = 2147483647;
 
 function coordinate(value) {
@@ -50,7 +53,7 @@ function documentIdentity(document) {
 // Version is a local fence; LSP read-only requests do not carry it on wire.
 export function buildLspReadOnlyRequest({ id, method, document, position }) {
   if (!Number.isSafeInteger(id) || id < 1) throw Error("LSP_ID_INVALID");
-  if (!POSITION_METHODS.has(method) && method !== SYMBOL_METHOD)
+  if (!POSITION_METHODS.has(method) && !DOCUMENT_METHODS.has(method))
     throw Error("LSP_METHOD_DENIED");
   const identity = documentIdentity(document);
   const params = { textDocument: { uri: identity.uri } };

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { validApprovedScriptPath } from "./windows-powershell-profile.js";
 import { COMMAND_PRESET_IDS, expandCommandPresets } from "./command-presets.js";
 import { modelRegistrySchema } from "./model-registry-schema.js";
+import { releaseIntentIngressSchema } from "./universal-release-ingress.js";
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const permission = z.enum(["read", "write", "execute"]);
@@ -102,6 +103,8 @@ export const gatewaySchema = z
       })
       .strict()
       .optional(),
+    // Explicit owner enrollment; absent by default. Records requests only.
+    releaseIntentIngress: releaseIntentIngressSchema.optional(),
     // Dedicated same-host dashboard reader; never an MCP or agent token.
     dashboardPresence: z
       .object({
@@ -218,6 +221,19 @@ export const gatewaySchema = z
         message: "Dashboard presence credential must be independent",
       });
     }
+    if (
+      config.releaseIntentIngress &&
+      (!config.oauth ||
+        (!config.userIntrospection && config.users.length !== 0) ||
+        !config.github ||
+        new URL(config.github.apiBase).href !== "https://api.github.com/")
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "Release intent ingress requires OAuth, introspection and GitHub",
+      });
+    }
     const names = new Set();
     const subjects = new Set();
     for (const user of config.users) {
@@ -296,6 +312,7 @@ export const agentSchema = z.object({
       "/run/kmj-codebridge/supervisor.sock",
       "/run/kmj-codebridge-cloudos/supervisor.sock",
       "/run/kmj-codebridge-dev/supervisor.sock",
+      "/run/kmj-codebridge-mail/supervisor.sock",
     ])
     .optional(),
   // Windows-native supervisor: fixed-prefix named pipe plus the path of the

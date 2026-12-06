@@ -154,3 +154,47 @@ test("verification plan reads bounded Git change classes without exposing paths"
   assert.deepEqual(result.frameworks, ["react"]);
   assert.equal(JSON.stringify(result).includes("src/app.js"), false);
 });
+
+test("polyglot executable changes receive early configured source checks", () => {
+  const plan = selectVerificationPlan({
+    changedPaths: [
+      "src/agent.mjs",
+      "src/worker.cjs",
+      "src/model.mts",
+      "src/types.cts",
+      "native/reader.cxx",
+      "native/reader.hxx",
+      "python/stubs.pyi",
+      "docs/examples/executable.js",
+    ],
+    gates: ["build", "lint", "unit", "security_scan"],
+  });
+  assert.equal(plan.mode, "targeted");
+  assert.equal(plan.changeClasses.source, 8);
+  assert.deepEqual(plan.recommendedGates, ["lint", "security_scan", "unit"]);
+  assert.equal(plan.requireFullBeforeRelease, true);
+});
+
+test("polyglot build, CI and operational changes retain full verification", () => {
+  const gates = ["build", "lint", "security_scan", "unit"];
+  for (const changedPath of [
+    "uv.lock",
+    "poetry.lock",
+    "native/CMakeLists.txt",
+    "native/CMakePresets.json",
+    "native/build.cmake",
+    "packages/client/vite.config.mjs",
+    "tsconfig.build.json",
+    "requirements-dev.txt",
+    ".gitlab-ci.yml",
+    "scripts/release.mjs",
+    "docs/build-metadata.json",
+  ]) {
+    const result = selectVerificationPlan({
+      changedPaths: [changedPath],
+      gates,
+    });
+    assert.equal(result.mode, "full", changedPath);
+    assert.deepEqual(result.recommendedGates, gates, changedPath);
+  }
+});

@@ -1,3 +1,5 @@
+import { normalizeAgentProcessMetrics } from "./agent-process-metrics.js";
+
 // Worker-loop handles are not evidence of running jobs, inference or uptime.
 const KINDS = ["gate", "repair", "githubCiWatch", "localDraft", "coding"];
 const NATIVE_READINESS = new Set([
@@ -57,9 +59,11 @@ export function buildMissionWorkers({ device, project, report }) {
       ...(kind === "coding" ? nativeModelObservation(worker) : {}),
     });
   }
+  const processMetrics = normalizeAgentProcessMetrics(value.processMetrics);
   return {
     source: "AUTHORIZED_AGENT_WORKER_HANDLES",
     status: "AVAILABLE",
     items,
+    ...(processMetrics ? { processMetrics } : {}),
   };
 }

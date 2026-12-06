@@ -10,6 +10,7 @@ import {
 import { VERSION } from "./version.js";
 import { readCiLogDiagnostics } from "./ci-log-stream.js";
 import { readLogTail } from "./ci-log-tail.js";
+import { UNIVERSAL_RELEASE_PROJECTS } from "./universal-release-plan.js";
 
 // GitHub REST list payloads embed full repository/user objects. Thirty pull
 // requests or fifty workflow runs routinely exceed 256 KiB of raw JSON even
@@ -337,6 +338,62 @@ function bounded(value, max = 65536) {
       bytes.length > max ? bytes.subarray(0, end).toString("utf8") : redacted,
     truncated: bytes.length > max,
   };
+}
+
+// GitHub Actions can cancel an older same-SHA push run when the same
+// workflow's PR run supersedes it. Ignore ONLY that older cancellation when
+// authenticated GitHub metadata proves a strictly newer completed success
+// for the exact same workflow ID/HEAD. Never forgive failed, pending, stale,
+// unrelated, duplicate or metadata-ambiguous runs.
+function githubUtcRunTime(raw) {
+  if (
+    typeof raw !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(raw)
+  )
+    return null;
+  const value = Date.parse(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+function supersededCancelledWorkflowIds(runs, head) {
+  const ignored = new Set();
+  if (
+    !Array.isArray(runs) ||
+    new Set(runs.map((run) => run?.id)).size !== runs.length
+  )
+    return ignored;
+
+  for (const old of runs) {
+    if (
+      old?.head_sha !== head ||
+      old.status !== "completed" ||
+      old.conclusion !== "cancelled" ||
+      !["push", "pull_request"].includes(old.event) ||
+      !Number.isSafeInteger(old.id) ||
+      old.id < 1 ||
+      !Number.isSafeInteger(old.workflow_id) ||
+      old.workflow_id < 1
+    )
+      continue;
+    const before = githubUtcRunTime(old.created_at);
+    if (before === null) continue;
+    const superseded = runs.some((newer) => {
+      if (
+        newer?.head_sha !== head ||
+        newer.workflow_id !== old.workflow_id ||
+        newer.status !== "completed" ||
+        newer.conclusion !== "success" ||
+        newer.event !== "pull_request" ||
+        !Number.isSafeInteger(newer.id) ||
+        newer.id <= old.id
+      )
+        return false;
+      const after = githubUtcRunTime(newer.created_at);
+      return after !== null && after > before;
+    });
+    if (superseded) ignored.add(old.id);
+  }
+  return ignored;
 }
 
 export function createGitHubBridge(config) {
@@ -832,7 +889,7 @@ export function createGitHubBridge(config) {
       : safe;
   };
 
-  return async function dispatch(name, input) {
+  const dispatch = async function dispatch(name, input) {
     const definition = githubDefinitions[name];
     if (!definition) fail("UNKNOWN_TOOL");
     const a = z.object(definition.input).strict().parse(input);
@@ -1014,11 +1071,22 @@ export function createGitHubBridge(config) {
         workflowResult.total_count > 0 &&
         workflowResult.total_count <= 100 &&
         runs.length === workflowResult.total_count &&
-        runs.every((run) => run.head_sha === head);
-      const pending = [...checks, ...runs].some(
-        (entry) => entry.status !== "completed",
-      );
-      const failed = [...checks, ...runs].some(
+        runs.every(
+          (run) =>
+            run?.head_sha === head &&
+            Number.isSafeInteger(run.id) &&
+            run.id > 0,
+        ) &&
+        new Set(runs.map((run) => run.id)).size === runs.length;
+      const superseded = workflowsComplete
+        ? supersededCancelledWorkflowIds(runs, head)
+        : new Set();
+      const current = [
+        ...checks,
+        ...runs.filter((run) => !superseded.has(run.id)),
+      ];
+      const pending = current.some((entry) => entry.status !== "completed");
+      const failed = current.some(
         (entry) =>
           entry.status === "completed" && entry.conclusion !== "success",
       );
@@ -1070,6 +1138,7 @@ export function createGitHubBridge(config) {
           status: run.status,
           conclusion: run.conclusion,
           head_sha: run.head_sha,
+          supersededCancelled: superseded.has(run.id),
         })),
         limits: {
           checkTotal: checkResult.total_count ?? null,
@@ -1687,4 +1756,36 @@ export function createGitHubBridge(config) {
 
     fail("UNKNOWN_TOOL");
   };
+
+  // Internal only. No generic GitHub ref/URL or extra public GitHub tool.
+  // This always uses a fresh fixed-origin read through the existing allowlist.
+  dispatch.observeReleaseSource = async (projectId) => {
+    const spec = UNIVERSAL_RELEASE_PROJECTS.find((p) => p.id === projectId);
+    if (
+      !spec?.adapter ||
+      new URL(config.apiBase).href !== "https://api.github.com/"
+    )
+      fail("RELEASE_INTENT_SOURCE_UNAVAILABLE");
+    const observedAt = Date.now();
+    const ref = await request(
+      "GET",
+      spec.repository,
+      "git/ref/heads/" + safePath(spec.branch),
+    );
+    if (
+      ref?.ref !== "refs/heads/" + spec.branch ||
+      ref.object?.type !== "commit" ||
+      typeof ref.object.sha !== "string" ||
+      !/^[a-f0-9]{40}$/.test(ref.object.sha) ||
+      paginatedReads.has(ref)
+    )
+      fail("RELEASE_INTENT_SOURCE_UNVERIFIED");
+    return {
+      repository: spec.repository,
+      branch: spec.branch,
+      revision: ref.object.sha,
+      observedAt,
+    };
+  };
+  return dispatch;
 }

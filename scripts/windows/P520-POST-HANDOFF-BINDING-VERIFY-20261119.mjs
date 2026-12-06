@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { pathToFileURL } from "node:url";
+import { isMainModule } from "../../src/is-main-module.js";
 import {
   PIPE,
   TOKEN,
@@ -116,10 +116,7 @@ export async function inspectPostBinding({
   return configResult;
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
-) {
+if (isMainModule(import.meta.url)) {
   try {
     if (process.argv.length !== 3 || process.argv[2] !== "--inspect")
       block("POST_BINDING_READ_ONLY_MODE");

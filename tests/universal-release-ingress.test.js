@@ -1,0 +1,215 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createReleaseIntentIngress } from "../src/universal-release-ingress.js";
+import { createGitHubBridge } from "../src/github.js";
+import { buildReleaseIntent } from "../src/universal-release-intent.js";
+import { gatewaySchema } from "../src/config.js";
+
+const NOW = 1_790_000_000_000;
+const REV = "a".repeat(40);
+const device = "kmj-codebridge-elite";
+const project = "kmj-codebridge";
+
+function fixture() {
+  const settings = {
+    tenant: "owner-tenant-fixture",
+    ownerSubject: "owner-fixture",
+    stateDir: "/fixture/private-state",
+    allowedTargets: ["codebridge"],
+  };
+  const agent = { tenant: settings.tenant, id: device };
+  const user = {
+    dynamic: true,
+    subject: settings.ownerSubject,
+    grantedScopes: ["codebridge:read", "codebridge:write"],
+    memberships: [
+      {
+        tenant: settings.tenant,
+        permissions: ["read", "write"],
+        devices: { [device]: [project] },
+      },
+    ],
+  };
+  const request = {
+    requestKey: "release-01",
+    projectId: "codebridge",
+    mode: "one-click",
+    notBefore: null,
+  };
+  const calls = [];
+  const options = {
+    config: settings,
+    authorize: (_user, scope, permission) => {
+      assert.equal(_user, user);
+      assert.deepEqual(scope, { device, project });
+      calls.push(permission);
+      return agent;
+    },
+    observeSource: async (target) => {
+      assert.equal(target, "codebridge");
+      calls.push("observe");
+      return {
+        repository: "kmjtechno/kmj-codebridge",
+        branch: "main",
+        revision: REV,
+        observedAt: NOW,
+      };
+    },
+    persist: async (stateDir, request, context, observation, now) => {
+      assert.equal(stateDir, settings.stateDir);
+      calls.push("persist");
+      return buildReleaseIntent(request, context, observation, now);
+    },
+    now: () => NOW,
+  };
+  return { settings, agent, user, request, calls, options };
+}
+
+test("Owner ingress binds server-side exact source and repeats project authorization", async () => {
+  const f = fixture();
+  const intent = await createReleaseIntentIngress(f.options)(f.user, f.request);
+  assert.equal(intent.origin, "codebridge-mcp");
+  assert.equal(intent.revision, REV);
+  assert.equal(intent.authorization, "NONE");
+  assert.equal(intent.execution, "NOT_PERFORMED");
+  assert.deepEqual(f.calls, [
+    "read",
+    "write",
+    "observe",
+    "read",
+    "write",
+    "persist",
+  ]);
+});
+
+test("Missing explicit owner, tenant, token scope or project grant denies before network and storage", async () => {
+  for (const mutate of [
+    (f) => (f.user.dynamic = false),
+    (f) => (f.user.subject = "other-owner"),
+    (f) => (f.user.grantedScopes = ["codebridge:write"]),
+    (f) => (f.user.memberships[0].tenant = "other-tenant"),
+    (f) => delete f.user.memberships[0].devices,
+    (f) => (f.user.memberships[0].permissions = ["read"]),
+    (f) => (f.user.memberships[0].devices[device] = ["other-project"]),
+    (f) => (f.request.projectId = "main-platform"),
+    (f) => (f.request.revision = REV),
+    (f) => (f.request.context = f.user),
+  ]) {
+    const f = fixture();
+    mutate(f);
+    await assert.rejects(
+      createReleaseIntentIngress(f.options)(f.user, f.request),
+      /RELEASE_(INGRESS_SCOPE_DENIED|INTENT_REQUEST_INVALID)/,
+    );
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test("Revoked project grant during source observation prevents request persistence", async () => {
+  const f = fixture();
+  const observe = f.options.observeSource;
+  f.options.observeSource = async (project) => {
+    const value = await observe(project);
+    f.user.memberships[0].devices[device] = [];
+    return value;
+  };
+  await assert.rejects(
+    createReleaseIntentIngress(f.options)(f.user, f.request),
+    /RELEASE_INGRESS_SCOPE_DENIED/,
+  );
+  assert.deepEqual(f.calls, ["read", "write", "observe"]);
+});
+
+test("Gateway configuration leaves release ingress absent by default", () => {
+  const raw = {
+    users: [
+      {
+        id: "owner-fixture",
+        tenant: "tenant",
+        tokenHash: "a".repeat(64),
+        permissions: ["read", "write"],
+      },
+    ],
+    agents: [{ id: device, tenant: "tenant", tokenHash: "b".repeat(64) }],
+  };
+  assert.equal(gatewaySchema.parse(raw).releaseIntentIngress, undefined);
+  assert.equal(
+    gatewaySchema.safeParse({
+      ...raw,
+      releaseIntentIngress: fixture().settings,
+    }).success,
+    false,
+  );
+});
+
+test("Internal GitHub source witness is fixed, allowlisted and never cached", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push(String(url));
+    assert.equal(init.method, "GET");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.headers.authorization, undefined);
+    return Response.json({
+      ref: "refs/heads/main",
+      object: { type: "commit", sha: REV },
+    });
+  });
+  const bridge = createGitHubBridge({
+    apiBase: "https://api.github.com/",
+    publicReadOnly: true,
+    repositories: ["kmjtechno/kmj-codebridge"],
+    cacheSeconds: 300,
+  });
+  assert.equal((await bridge.observeReleaseSource("codebridge")).revision, REV);
+  assert.equal((await bridge.observeReleaseSource("codebridge")).revision, REV);
+  assert.deepEqual(calls, [
+    "https://api.github.com/repos/kmjtechno/kmj-codebridge/git/ref/heads/main",
+    "https://api.github.com/repos/kmjtechno/kmj-codebridge/git/ref/heads/main",
+  ]);
+  await assert.rejects(
+    bridge.observeReleaseSource("main-platform"),
+    /GITHUB_REPOSITORY_DENIED/,
+  );
+  await assert.rejects(
+    bridge.observeReleaseSource("mail-engine"),
+    /RELEASE_INTENT_SOURCE_UNAVAILABLE/,
+  );
+  assert.equal(calls.length, 2);
+});
+
+test("Scoped status uses only read permission, without network or request writes", async () => {
+  const f = fixture();
+  f.user.grantedScopes = ["codebridge:read"];
+  f.user.memberships[0].permissions = ["read"];
+  f.options.lookup = async (stateDir, key, projectId, context) => {
+    assert.equal(stateDir, f.settings.stateDir);
+    assert.equal(key, "release-01");
+    assert.equal(projectId, "codebridge");
+    assert.deepEqual(context.allowedProjectIds, ["codebridge"]);
+    f.calls.push("lookup");
+    return {
+      state: "REQUEST_RECORDED",
+      authorization: "NONE",
+      liveStatus: "UNVERIFIED",
+    };
+  };
+  const ingress = createReleaseIntentIngress(f.options);
+  const status = await ingress.readStatus(f.user, {
+    projectId: "codebridge",
+    requestKey: "release-01",
+  });
+  assert.equal(status.liveStatus, "UNVERIFIED");
+  assert.deepEqual(f.calls, ["read", "lookup"]);
+  await assert.rejects(
+    ingress(f.user, f.request),
+    /RELEASE_INGRESS_SCOPE_DENIED/,
+  );
+  await assert.rejects(
+    ingress.readStatus(f.user, {
+      projectId: "main-platform",
+      requestKey: "release-01",
+    }),
+    /RELEASE_INGRESS_SCOPE_DENIED/,
+  );
+  assert.deepEqual(f.calls, ["read", "lookup"]);
+});

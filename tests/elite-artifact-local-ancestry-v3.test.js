@@ -7,6 +7,7 @@ import {
 
 const sha = "a".repeat(40);
 const previous = "b".repeat(40);
+const commitShas = [sha, "d".repeat(40), "e".repeat(40)];
 
 function fixture(overrides = {}) {
   const calls = [];
@@ -17,11 +18,13 @@ function fixture(overrides = {}) {
     ["cat-file -t " + previous]: "commit\n",
     ["merge-base " + previous + " " + sha]: previous + "\n",
     ["merge-base --is-ancestor " + previous + " " + sha]: "",
-    ["rev-list --count " + previous + ".." + sha]: "3\n",
+    ["rev-list --max-count=513 " + previous + ".." + sha]:
+      commitShas.join("\n") + "\n",
   };
   const adapters = {
     expectedSha: sha,
     previousRevision: previous,
+    expectedCommitShas: commitShas,
     uid: 1000,
     platform: "linux",
     lstat(p) {
@@ -76,7 +79,7 @@ test("V3 denies source drift, invalid git graph, nonbare and deep ancestry", () 
     ["rev-parse --verify refs/heads/main^{commit}", "c".repeat(40) + "\n"],
     ["cat-file -t " + sha, "tag\n"],
     ["merge-base " + previous + " " + sha, "c".repeat(40) + "\n"],
-    ["rev-list --count " + previous + ".." + sha, "101\n"],
+    ["rev-list --max-count=513 " + previous + ".." + sha, sha + "\n"],
   ]) {
     const f = fixture();
     f.responses[command] = response;
@@ -127,4 +130,23 @@ test("V3 refuses a local Git failure without leaking process output", () => {
     assert.equal(err.message, "V3_LOCAL_GIT_ANCESTRY_UNVERIFIED");
     return true;
   });
+});
+
+test("V3 requires exact local commit identities, not just a matching count", () => {
+  const command = "rev-list --max-count=513 " + previous + ".." + sha;
+  const f = fixture();
+  f.responses[command] = [sha, commitShas[1], "f".repeat(40)].join("\n") + "\n";
+  assert.throws(f.inspect, /V3_LOCAL_GIT_ANCESTRY_UNVERIFIED/);
+  for (const expectedCommitShas of [
+    [],
+    [sha, sha],
+    [sha, previous],
+    Array.from({ length: 513 }, (_, i) =>
+      (i + 1).toString(16).padStart(40, "0"),
+    ),
+  ]) {
+    const bad = fixture({ expectedCommitShas });
+    assert.throws(bad.inspect, /V3_LOCAL_GIT_ANCESTRY_UNVERIFIED/);
+    assert.equal(bad.calls.length, 0);
+  }
 });

@@ -169,6 +169,7 @@ test("activation requires drain, durable reservation and exact health", async ()
     "activatePreparedCandidate",
     "readHealth",
     "recordOutcome",
+    "readHealth",
     "resumeJobs",
     "readHealth",
   ]);
@@ -426,10 +427,10 @@ test("health must still be fresh after draining and before reservation", async (
 
 test("candidate health must attest the exact signed artifact before success", async () => {
   let active = baseline;
-  let reads = 0;
   const { adapter, calls } = fixture({
     readHealth: async () => {
-      const phase = ++reads;
+      const closed =
+        calls.includes("drainJobs") && !calls.includes("resumeJobs");
       return {
         ...active,
         device: baseline.device,
@@ -440,8 +441,8 @@ test("candidate health must attest the exact signed artifact before success", as
         freshObservationVerified: true,
         signedArtifactIdentityVerified: true,
         archiveSha256: "e".repeat(64),
-        admissionClosed: phase >= 2 && phase <= 5,
-        admissionOpen: phase === 1 || phase >= 6,
+        admissionClosed: closed,
+        admissionOpen: !closed,
         activeJobs: 0,
         queuedJobs: 0,
       };
@@ -457,6 +458,8 @@ test("candidate health must attest the exact signed artifact before success", as
   assert.equal(result.state, "ROLLED_BACK");
   assert.equal(result.highestAcceptedSequence, plan.sequence);
   assert.equal(calls.includes("restoreKnownGood"), true);
+  assert.equal(calls.includes("resumeJobs"), true);
+  assert.deepEqual(calls.slice(-3), ["readHealth", "resumeJobs", "readHealth"]);
 });
 
 test("stale rollback health preserves pending reservation and closed gate", async () => {
@@ -725,12 +728,12 @@ test("post-resume observation must attest the actual running release", async () 
         processIdentityVerified: true,
         catalogVerified: true,
         freshObservationVerified: true,
-        admissionClosed: phase >= 2 && phase <= 3,
-        admissionOpen: phase === 1 || phase >= 4,
+        admissionClosed: phase >= 2 && phase <= 4,
+        admissionOpen: phase === 1 || phase >= 5,
         activeJobs: 0,
         queuedJobs: 0,
         signedArtifactIdentityVerified: true,
-        ...(phase === 4 ? { revision: baseline.revision } : {}),
+        ...(phase === 5 ? { revision: baseline.revision } : {}),
       };
     },
   });
@@ -755,12 +758,12 @@ test("post-resume artifact mismatch cannot be reported as activated", async () =
         processIdentityVerified: true,
         catalogVerified: true,
         freshObservationVerified: true,
-        admissionClosed: phase >= 2 && phase <= 3,
-        admissionOpen: phase === 1 || phase >= 4,
+        admissionClosed: phase >= 2 && phase <= 4,
+        admissionOpen: phase === 1 || phase >= 5,
         activeJobs: 0,
         queuedJobs: 0,
         signedArtifactIdentityVerified: true,
-        archiveSha256: phase === 4 ? "e".repeat(64) : plan.archiveSha256,
+        archiveSha256: phase === 5 ? "e".repeat(64) : plan.archiveSha256,
       };
     },
   });
@@ -1025,7 +1028,7 @@ test("resume acknowledgement with simultaneous open and closed admission is reje
     runWindowsUpdateTransaction(adapter),
     /WINDOWS_UPDATE_JOB_RESUME_UNVERIFIED/,
   );
-  assert.equal(calls.filter((name) => name === "readHealth").length, 3);
+  assert.equal(calls.filter((name) => name === "readHealth").length, 4);
 });
 
 test("initial unknown or contradictory admission prevents any staging", async () => {

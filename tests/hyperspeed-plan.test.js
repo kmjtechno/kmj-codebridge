@@ -178,3 +178,150 @@ test("rejects duplicate ids, missing dependencies, cycles and unsafe scopes", ()
     /INVALID_HYPERSPEED_PLAN/,
   );
 });
+
+test("flexible tasks do not consume the only pool available to other tasks", () => {
+  const result = plan(
+    [
+      task("flexible", { priority: 100, dataClass: "public" }),
+      task("specialist", { kind: "review", dataClass: "public" }),
+    ],
+    [
+      pool("a-shared", {
+        kinds: ["code", "review"],
+        remainingRequests: 1,
+        requestsPerMinute: 1,
+      }),
+      pool("b-code", {
+        kinds: ["code"],
+        remainingRequests: 1,
+        requestsPerMinute: 1,
+      }),
+    ],
+    2,
+  );
+  assert.equal(result.waves.length, 1);
+  assert.equal(result.scheduledCount, 2);
+  assert.deepEqual(
+    result.waves[0].map(({ taskId, modelPool }) => [taskId, modelPool]),
+    [
+      ["flexible", "b-code"],
+      ["specialist", "a-shared"],
+    ],
+  );
+});
+
+test("equal priority favors the longest downstream chain", () => {
+  const result = plan(
+    [
+      task("independent", { estimateMinutes: 30, dataClass: "public" }),
+      task("root", { estimateMinutes: 5, dataClass: "public" }),
+      task("dependent", {
+        estimateMinutes: 40,
+        dependsOn: ["root"],
+        dataClass: "public",
+      }),
+    ],
+    [pool("free")],
+    1,
+  );
+  assert.deepEqual(
+    result.waves.flat().map((item) => item.taskId),
+    ["root", "dependent", "independent"],
+  );
+});
+
+test("pool reassignment cannot route private work to a public-only pool", () => {
+  const result = plan(
+    [
+      task("private", { priority: 100 }),
+      task("review", { kind: "review", dataClass: "public" }),
+    ],
+    [
+      pool("a-private", {
+        canProcessPrivateCode: true,
+        kinds: ["code", "review"],
+        remainingRequests: 1,
+        requestsPerMinute: 1,
+      }),
+      pool("b-public", {
+        kinds: ["code"],
+        remainingRequests: 1,
+        requestsPerMinute: 1,
+      }),
+    ],
+    2,
+  );
+  assert.equal(result.scheduledCount, 1);
+  assert.equal(result.waves[0][0].modelPool, "a-private");
+  assert.equal(result.blocked.review, "NO_ELIGIBLE_FREE_MODEL");
+});
+
+test("rejects coerced identifiers, costs, capacity and data classifications", () => {
+  for (const id of [12, true, ["a"], null, undefined]) {
+    assert.throws(() => plan([task(id)], []), /INVALID_HYPERSPEED_PLAN/);
+    assert.throws(
+      () => plan([task("a")], [pool(id)]),
+      /INVALID_HYPERSPEED_PLAN/,
+    );
+  }
+  for (const slots of ["4", Infinity, NaN, -1, 1.5, null, undefined]) {
+    assert.throws(
+      () =>
+        plan([task("a")], [], slots, {
+          capacity: { blocked: false, effectiveMaxConcurrent: slots },
+        }),
+      /INVALID_HYPERSPEED_PLAN/,
+    );
+  }
+  for (const unitCostUsd of ["0", null, Infinity, NaN, -1]) {
+    assert.throws(
+      () => plan([task("a")], [pool("p", { enabled: false, unitCostUsd })]),
+      /INVALID_HYPERSPEED_PLAN/,
+    );
+  }
+  assert.throws(
+    () => plan([task("a", { dataClass: "unknown" })], []),
+    /INVALID_HYPERSPEED_PLAN/,
+  );
+  assert.throws(
+    () => plan([task("a")], [], 1, { allowLocal: "false" }),
+    /INVALID_HYPERSPEED_PLAN/,
+  );
+});
+
+test("case-insensitive aliases cannot run together", () => {
+  const result = plan(
+    [
+      task("a", { paths: ["Src/Module"], dataClass: "public" }),
+      task("b", { paths: ["src/module/index.js"], dataClass: "public" }),
+    ],
+    [pool("free")],
+  );
+  assert.deepEqual(
+    result.waves.map((wave) => wave.length),
+    [1, 1],
+  );
+  assert.throws(
+    () => plan([task("a", { paths: ["src/file."] })], []),
+    /INVALID_HYPERSPEED_PLAN/,
+  );
+});
+
+test("every blocked task has its own reason even for inherited object names", () => {
+  const result = plan(
+    [
+      task("root"),
+      task("constructor", { dependsOn: ["root"] }),
+      task("toString", { dependsOn: ["root"] }),
+    ],
+    [],
+  );
+  assert.equal(result.scheduledCount, 0);
+  for (const name of ["constructor", "toString"]) {
+    assert.ok(Object.hasOwn(result.blocked, name));
+    assert.equal(result.blocked[name], "DEPENDENCY_WAIT");
+  }
+  const blocked = plan([task("a")], [], 0);
+  assert.equal(blocked.scheduledCount, 0);
+  assert.equal(blocked.logicalAgentCount, 1);
+});
