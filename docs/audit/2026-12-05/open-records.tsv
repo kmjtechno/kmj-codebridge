@@ -1,0 +1,152 @@
+number	type	state	updated_at	candidate_roadmap_scope	title	triage_status
+1516	PR	open	2026-12-05T10:47:01Z	CB-A02	fix(transport): bounded late-result and lost-acknowledgement recovery	TITLE_TRIAGE_ONLY
+1514	PR	open	2026-12-05T10:49:24Z	CB-A05	feat(coding): admit a revision-pinned native ModelFabric pilot	TITLE_TRIAGE_ONLY
+1512	ISSUE	open	2026-12-05T07:41:59Z	CB-A07	P0 P520: preserve working agent; safe Supervisor-only reenrollment with signed release proof	TITLE_TRIAGE_ONLY
+1509	PR	open	2026-12-05T05:54:43Z	CB-A07/A10	fix(windows): fail closed on partial legacy Supervisor dry-run enrollment	TITLE_TRIAGE_ONLY
+1508	PR	open	2026-12-05T05:30:22Z	CB-A07/A10	test(windows): fix release-script AST fixture interpreter selection	TITLE_TRIAGE_ONLY
+1507	PR	open	2026-12-05T05:25:44Z	CB-A07/A10	test(windows): use native Python for owner-script syntax fixtures	TITLE_TRIAGE_ONLY
+1506	PR	open	2026-12-05T05:22:57Z	CB-A07/A10	test(windows): invoke native Python for follow-stable release fixtures	TITLE_TRIAGE_ONLY
+1505	PR	open	2026-12-05T10:15:20Z	CB-A07/A10	fix(windows): restore trustworthy P520 recovery diagnostics across worktree aliases	TITLE_TRIAGE_ONLY
+1504	PR	open	2026-12-05T03:54:54Z	CB-A08/A11	fix(coordination): serialize mailbox writer capacity admission	TITLE_TRIAGE_ONLY
+1503	PR	open	2026-12-05T03:54:20Z	CB-A12	feat(coordination): read exact archived notes through existing mailbox tool	TITLE_TRIAGE_ONLY
+1499	PR	open	2026-12-05T04:19:53Z	CB-A07/A10	DO NOT MERGE - Windows child-token ACL security regression (CI failing; review required)	TITLE_TRIAGE_ONLY
+1498	ISSUE	open	2026-12-05T05:30:23Z	CB-A07	Windows native owner launch: child token object ACL differs from protected launch token (fail closed)	TITLE_TRIAGE_ONLY
+1462	PR	open	2026-12-02T14:14:04Z	CB-A07/A10	feat(native): plan exact canonical signed-pair journal reservation	TITLE_TRIAGE_ONLY
+1461	PR	open	2026-12-02T14:10:31Z	CB-A07/A10	fix(native): verify protected pending-stage handle and canonical signature encoding	TITLE_TRIAGE_ONLY
+1446	PR	open	2026-12-02T09:56:19Z	CB-A07/A10	feat(windows): acquire native exclusive update lock and test crash contention	TITLE_TRIAGE_ONLY
+1444	PR	open	2026-12-02T09:50:17Z	CB-A07/A10	feat(windows): fixed native-only exclusive kernel lease and contention test	TITLE_TRIAGE_ONLY
+1443	PR	open	2026-12-02T09:31:09Z	CB-A07/A10	feat(windows): verify existing native transaction-lock directory custody without mutation	TITLE_TRIAGE_ONLY
+1442	PR	open	2026-12-02T09:25:54Z	CB-A07/A10	fix(windows): validate ACL SID lengths before reading bounded ACE memory	TITLE_TRIAGE_ONLY
+1441	PR	open	2026-12-02T09:25:29Z	CB-A07/A10	feat(windows): bind owner-signed native pair to protected journal pending release identity	TITLE_TRIAGE_ONLY
+1433	PR	open	2026-12-02T05:56:31Z	CB-A07/A10	feat(windows): read-only SCM PID and executable path correlation for native V2	TITLE_TRIAGE_ONLY
+1429	PR	open	2026-12-02T06:10:41Z	CB-A07/A10	release(windows): unified P520+Elite signed Supervisor/runtime acceptance	TITLE_TRIAGE_ONLY
+1410	PR	open	2026-12-01T08:26:49Z	CB-A07/A10	docs(ops): manual signed Supervisor and runtime update contract	TITLE_TRIAGE_ONLY
+1400	ISSUE	open	2026-12-01T10:13:54Z	CB-A11	Owner roadmap: chat-controlled development and computer-use capabilities in CodeBridge	TITLE_TRIAGE_ONLY
+1378	ISSUE	open	2026-11-30T11:32:15Z	CB-A07/A10	P0: P520 Calibration Studio isolated Qt QA cannot detect MSVC compiler	TITLE_TRIAGE_ONLY
+1337	PR	open	2026-11-29T15:09:17Z	CB-A11	P0: fixed Elite public receipt refresh without manual root terminal	TITLE_TRIAGE_ONLY
+1335	ISSUE	open	2026-11-29T16:07:52Z	CB-A07/A10	P0 handoff: fleet development readiness and Windows updater after sequence 52	TITLE_TRIAGE_ONLY
+1279	ISSUE	open	2026-11-28T11:58:12Z	CB-A07/A10	P0 Windows fleet: permanent owner-signed auto-update, no manual PowerShell	TITLE_TRIAGE_ONLY
+1171	ISSUE	open	2026-11-24T10:06:11Z	CB-A11	P0: hosted OmniDesk opt-in fails Render startup; fail-closed rollback verified	TITLE_TRIAGE_ONLY
+1164	PR	open	2026-11-23T14:44:44Z	CB-A11	feat(gateway): owner-scoped OmniDesk GitHub allowlist opt-in on Render	TITLE_TRIAGE_ONLY
+1158	ISSUE	open	2026-11-23T11:41:19Z	CB-A05	P0/P1 FreeLLMAPI Model Fabric complete workflow: dashboard, verified accounts, safe routing and multimodal gates	TITLE_TRIAGE_ONLY
+1155	ISSUE	open	2026-11-23T10:38:54Z	CB-A11	P1 cleanup: remove obsolete CodeBridge feature surfaces after usage and compatibility proof	TITLE_TRIAGE_ONLY
+1149	PR	open	2026-11-24T09:50:54Z	CB-A10	security: fail-closed cloud coding activation evidence preflight	TITLE_TRIAGE_ONLY
+1143	ISSUE	open	2026-11-26T09:22:46Z	CB-A07/A10	P0 Release Center V2: one-click Stage & QA → owner-signed Release → Elite LIVE	TITLE_TRIAGE_ONLY
+1140	ISSUE	open	2026-11-22T13:36:46Z	CB-A07/A10	P0: expose pinned read-only Elite PHP-FPM/activation diagnostics directly via CodeBridge Supervisor	TITLE_TRIAGE_ONLY
+1130	ISSUE	open	2026-12-05T05:48:43Z	CB-A07/A10	P0 One-click readiness: Elite CodeBridge Supervisor bootstrap + verified P520 runtime + domain dashboard	TITLE_TRIAGE_ONLY
+1129	PR	open	2026-11-23T15:16:38Z	CB-A07/A10	fix(cloudos): owner-signed seq33 Google agent upgrade with rollback gates	TITLE_TRIAGE_ONLY
+1100	PR	open	2026-11-20T04:55:52Z	CB-A11	fix: fail closed on hostile cloud discovery getters	TITLE_TRIAGE_ONLY
+1099	PR	open	2026-11-19T23:17:05Z	CB-A08/A11	test: fail closed on cloud postflight consent revocation	TITLE_TRIAGE_ONLY
+1098	PR	open	2026-11-19T20:18:18Z	CB-A12	fix: reject trailing newline in cloud chain admission	TITLE_TRIAGE_ONLY
+1097	PR	open	2026-11-19T19:08:39Z	CB-A08/A11	test: fail-closed cloud consent and invalid-chain boundaries	TITLE_TRIAGE_ONLY
+1096	PR	open	2026-11-19T17:44:05Z	CB-A08/A11	test(cloud): enforce bounded and deduplicated zero-cost chain verification	TITLE_TRIAGE_ONLY
+1094	PR	open	2026-11-19T16:29:38Z	CB-A11	fix: fail closed on hostile cloud generation receipt getters	TITLE_TRIAGE_ONLY
+1081	PR	open	2026-11-19T11:49:51Z	CB-A07/A10	ops(p520): exact CE6→candidate V2 encrypted inbox and immutable image inventory	TITLE_TRIAGE_ONLY
+1079	PR	open	2026-11-19T11:35:11Z	CB-A08/A11	test(cloud): regression for hostile discovery getters and proxy chains	TITLE_TRIAGE_ONLY
+1076	PR	open	2026-11-19T12:59:12Z	CB-A11	fix(cloud): fail closed on malformed discovery accessors	TITLE_TRIAGE_ONLY
+1065	PR	open	2026-11-19T05:33:19Z	CB-A11	fix: fail closed on cloud discovery and owner-consent exceptions	TITLE_TRIAGE_ONLY
+1063	PR	open	2026-11-19T05:08:04Z	CB-A08/A11	fix(cloud): bound and type-check zero-cost catalog attestation probes	TITLE_TRIAGE_ONLY
+1062	PR	open	2026-11-18T22:47:37Z	CB-A10	security(cloud): reject non-string catalog chains before regex	TITLE_TRIAGE_ONLY
+1061	PR	open	2026-11-18T19:52:30Z	CB-A11	fix(cloud): fail closed on empty or nontext coding responses	TITLE_TRIAGE_ONLY
+1059	PR	open	2026-11-18T14:10:52Z	CB-A11	fix(cloud): bound zero-cost verifier fanout and deduplicate routes	TITLE_TRIAGE_ONLY
+1057	ISSUE	open	2026-11-19T06:42:55Z	CB-A07/A10	P0 security: remediate transitive Hono advisories + Claude review of signed release train	TITLE_TRIAGE_ONLY
+1056	PR	open	2026-11-18T11:53:29Z	CB-A08/A11	test(cloud): fail closed on mismatched attestation and revoked consent	TITLE_TRIAGE_ONLY
+1053	PR	open	2026-11-18T08:52:39Z	CB-A07/A10	feat(P520): reviewable guarded one-click Supervisor activation with HMAC+rollback	TITLE_TRIAGE_ONLY
+1052	PR	open	2026-11-18T08:36:34Z	CB-A07/A10	feat(supervisor): fixed read-only status for installed KMJ V3 dual-local timer	TITLE_TRIAGE_ONLY
+1048	PR	open	2026-11-18T09:33:30Z	CB-A08/A11	test(ci-watch): enforce bounded cooldown for 403 and 5xx	TITLE_TRIAGE_ONLY
+1047	PR	open	2026-11-18T03:10:59Z	CB-A08/A11	fix(ci-watch): fail closed on unsafe clock and deadline overflow	TITLE_TRIAGE_ONLY
+1046	PR	open	2026-11-17T21:17:33Z	CB-A08/A11	fix(ci-watch): do not reject bounded jobs page for large total_count	TITLE_TRIAGE_ONLY
+1045	PR	open	2026-11-17T17:34:59Z	CB-A08/A11	fix(ci-watch): do not suppress exact-head failures in repos with >10 runs	TITLE_TRIAGE_ONLY
+1044	PR	open	2026-11-17T16:35:16Z	CB-A05	fix(freellmapi): fail closed on invalid snapshot clocks and duplicate members	TITLE_TRIAGE_ONLY
+1043	PR	open	2026-11-17T15:43:48Z	CB-A11	fix: deny ambiguous OpenRouter zero-cost catalogs	TITLE_TRIAGE_ONLY
+1042	PR	open	2026-11-17T14:53:01Z	CB-A05	fix: reject unsafe routed FreeLLMAPI deadlines before discovery	TITLE_TRIAGE_ONLY
+1041	PR	open	2026-11-17T14:01:40Z	CB-A11	fix: fail closed on routed clock rollback before cloud fallback	TITLE_TRIAGE_ONLY
+1038	PR	open	2026-11-17T13:24:10Z	CB-A05	fix(freellmapi): fail closed on ambiguous multi-choice completions	TITLE_TRIAGE_ONLY
+1035	PR	open	2026-11-17T12:57:50Z	CB-A07/A10	test(P520): read-only disabled Supervisor witness after schema and ACL PASS	TITLE_TRIAGE_ONLY
+1032	PR	open	2026-11-17T12:18:41Z	CB-A05	fix(security): fail closed on duplicate FreeLLMAPI catalog IDs	TITLE_TRIAGE_ONLY
+1027	PR	open	2026-11-17T11:01:56Z	CB-A05	fix(freellmapi): fail closed on invalid or rolled-back billing admission clock	TITLE_TRIAGE_ONLY
+1026	PR	open	2026-11-17T10:19:11Z	CB-A08/A11	fix(security): reject billing attestation clock rollback before cloud POST	TITLE_TRIAGE_ONLY
+1016	PR	open	2026-11-17T08:38:14Z	CB-A08/A11	test(security): adversarial zero-cost admission fail-closed matrix	TITLE_TRIAGE_ONLY
+1011	PR	open	2026-11-17T07:50:53Z	CB-A07/A10	P0: expose SHA-pinned offsite exit3 diagnosis through guarded CodeBridge Supervisor	TITLE_TRIAGE_ONLY
+1005	PR	open	2026-11-17T06:32:01Z	CB-A05	test(freellmapi): regression coverage for discovered-only routing	TITLE_TRIAGE_ONLY
+1003	PR	open	2026-11-17T06:20:50Z	CB-A05	fix: fail closed on malformed FreeLLMAPI completion responses	TITLE_TRIAGE_ONLY
+1001	PR	open	2026-11-17T05:18:37Z	CB-A05	fix(freellmapi): fail closed on malformed model discovery catalog	TITLE_TRIAGE_ONLY
+1000	PR	open	2026-11-17T01:28:02Z	CB-A05	fix: fail closed on FreeLLMAPI routed clock rollback	TITLE_TRIAGE_ONLY
+978	ISSUE	open	2026-11-16T08:36:48Z	CB-A07/A10	P0 CloudOS: signed dedicated CodeBridge agent lacks fixed HTTPS audit (COMMAND_NOT_ALLOWED)	TITLE_TRIAGE_ONLY
+967	ISSUE	open	2026-11-27T09:16:59Z	CB-A10	P0: activate verified free-cloud-only autonomous coding with authenticated billing and isolated lane	TITLE_TRIAGE_ONLY
+966	ISSUE	open	2026-11-24T06:22:36Z	CB-A07/A10	P0 P520 isolated worktree cleanup fails WORKTREE_GIT_FAILED; preserve three dirty lanes	TITLE_TRIAGE_ONLY
+945	PR	open	2026-11-15T09:34:31Z	CB-A07/A10	feat(seq27): read-only Supervisor parity doctor and 9 negative tests	TITLE_TRIAGE_ONLY
+940	ISSUE	open	2026-11-15T15:16:16Z	CB-A07/A10	P0 release blocker: seq26 signed origin manifest/sig HTTP 404; publish trusted successor for merged CodeBridge MCP tools	TITLE_TRIAGE_ONLY
+937	PR	open	2026-11-15T09:48:08Z	CB-A07/A10	fix(P0 #917): cryptographically verify signed release catalog before VPS smoke	TITLE_TRIAGE_ONLY
+917	ISSUE	open	2026-11-15T07:56:46Z	CB-A07/A10	P0 release gate: latest-signed-release resolver does not verify manifest signatures	TITLE_TRIAGE_ONLY
+899	PR	open	2026-11-13T07:54:30Z	CB-A07/A10	fix: signed23 promotion preflight rejects valid archive size	TITLE_TRIAGE_ONLY
+844	PR	open	2026-11-06T07:27:39Z	CB-A11	Fail closed on ambiguous preserved-storage journal receipts	TITLE_TRIAGE_ONLY
+842	PR	open	2026-11-06T04:06:33Z	CB-A08/A11	Controller: exempt only a journal-attested preserved storage directory from the clean scan	TITLE_TRIAGE_ONLY
+837	ISSUE	open	2026-11-15T09:07:01Z	CB-A07/A10	P0: KMJ-elite staging Supervisor runtime stale vs policy despite exact installed runner/unit	TITLE_TRIAGE_ONLY
+765	PR	open	2026-11-02T12:01:57Z	CB-A09/A11	ops: bounded N2 audit and guarded isolated tenant network staging	TITLE_TRIAGE_ONLY
+734	PR	open	2026-11-17T12:40:00Z	CB-A07/A10	feat(p520): opt-in guarded llama.cpp local model support	TITLE_TRIAGE_ONLY
+723	ISSUE	open	2026-11-19T09:19:06Z	CB-A07/A10	P0: Repair native CodeBridge GitHub 401/403 write authorization with secret-safe live credential proof	TITLE_TRIAGE_ONLY
+720	PR	open	2026-10-31T04:56:54Z	CB-A07/A10	fix(p520): scoped existing-only CodeBridge agent recovery	TITLE_TRIAGE_ONLY
+706	ISSUE	open	2026-10-30T12:29:41Z	CB-A11	Research spike: Harness² evidence-based agent learning without unsafe runtime	TITLE_TRIAGE_ONLY
+701	ISSUE	open	2026-11-16T10:25:05Z	CB-A08/A11	P0 Claude: repair unsafe non-root dev worker systemd attestation and start gate (no generic root)	TITLE_TRIAGE_ONLY
+700	ISSUE	open	2026-11-17T07:45:56Z	CB-A07/A10	P0: owner-attested fixed offsite backup diagnostic via CodeBridge Supervisor	TITLE_TRIAGE_ONLY
+680	ISSUE	open	2026-10-29T08:53:19Z	CB-A12	P0: CodeBridge project coordination mailbox reaches 256 messages and blocks new handoffs	TITLE_TRIAGE_ONLY
+673	ISSUE	open	2026-11-11T09:37:29Z	CB-A07/A10	P0 Release train: prove signed VPS runtime, isolated coder and MCP acceptance before LIVE	TITLE_TRIAGE_ONLY
+656	ISSUE	open	2026-10-28T10:20:48Z	CB-A07/A10	P0: owner-installed, SHA-attested Main Platform staging runner + signed runtime rollout	TITLE_TRIAGE_ONLY
+653	ISSUE	open	2026-10-30T11:03:21Z	CB-A11	P0: explain intermittent /products image QA failure without weakening broken-image gate	TITLE_TRIAGE_ONLY
+652	ISSUE	open	2026-11-04T11:07:28Z	CB-A11	P0: KMJ-elite non-root development probe installed but one-shot execution fails	TITLE_TRIAGE_ONLY
+651	ISSUE	open	2026-11-28T03:13:33Z	CB-A07/A10	P0: Enable fail-closed autonomous Main Platform staging deploy via fixed Supervisor gate	TITLE_TRIAGE_ONLY
+649	PR	open	2026-10-28T19:52:14Z	CB-A11	P0: owner-only hash-pinned inactive non-root development probe installer	TITLE_TRIAGE_ONLY
+645	PR	open	2026-10-27T13:31:48Z	CB-A11	docs(CodeBridge): approved direct jobs, owner-only sanitized receipts and cross-chat continuity	TITLE_TRIAGE_ONLY
+634	ISSUE	open	2026-10-26T14:22:56Z	CB-A07/A10	Deferred: activate optional llamafile/whisperfile only after P520 live pairing and resource QA	TITLE_TRIAGE_ONLY
+624	PR	open	2026-10-26T11:37:17Z	CB-A11	feat(observer): Task Observer v3.8-inspired safe skill learning candidates	TITLE_TRIAGE_ONLY
+622	PR	open	2026-10-26T11:29:12Z	CB-A08/A11	ci(qa): capture public Render MCP schema reference without credentials	TITLE_TRIAGE_ONLY
+605	PR	open	2026-10-24T08:59:00Z	CB-A11	fix(Home Office P0): skip obsolete runtime and side-install pinned clean CodeBridge	TITLE_TRIAGE_ONLY
+603	PR	open	2026-10-24T08:45:38Z	CB-A11	fix(IDE): true single-file Home Office connect, reuse existing runtime first	TITLE_TRIAGE_ONLY
+602	PR	open	2026-10-24T08:22:06Z	CB-A11	fix(IDE P0): SHA256-verified downloaded bootstrap trust without policy bypass	TITLE_TRIAGE_ONLY
+586	PR	open	2026-10-21T08:23:34Z	CB-A11	feat(marketing): zero-cost SEO, GEO, content and conversion skill packs	TITLE_TRIAGE_ONLY
+575	ISSUE	open	2026-10-21T01:14:16Z	CB-A10	P0: secure local Playwright Work sessions for any authorized CodeBridge project	TITLE_TRIAGE_ONLY
+569	PR	open	2026-10-19T10:05:42Z	CB-A11	feat(moli): add approval-gated Brevo browser Work preflight	TITLE_TRIAGE_ONLY
+545	ISSUE	open	2026-10-18T18:21:27Z	CB-A07/A10	P0: authorize native GitHub bridge for kmj-cloudos release workflow	TITLE_TRIAGE_ONLY
+519	ISSUE	open	2026-10-18T13:28:23Z	CB-A07/A10	P0: activate merged Moli fast browser lane on KMJ-elite with signed rollback and live evidence	TITLE_TRIAGE_ONLY
+502	ISSUE	open	2026-10-17T02:59:10Z	CB-A08/A11	P1: universal MCP 2026 transport compatibility and verified low-token workflow benchmark	TITLE_TRIAGE_ONLY
+500	ISSUE	open	2026-10-17T02:28:34Z	CB-A09/A11	P1: activate large_prompt_plan on pinned runtimes and benchmark true HyperSpeed latency	TITLE_TRIAGE_ONLY
+498	ISSUE	open	2026-10-17T01:48:44Z	CB-A08/A11	P1: durable Engineering Observer review with PostgreSQL isolation and staged skill candidates	TITLE_TRIAGE_ONLY
+427	ISSUE	open	2026-10-26T12:22:48Z	CB-A12	P0: customer MCP still serves stale tool catalog (101 vs Render 115); coordination tools not verified	TITLE_TRIAGE_ONLY
+419	PR	open	2026-10-15T18:47:08Z	CB-A11	fix(P0): evidence-based Claude favicon and locked-icon preflight	TITLE_TRIAGE_ONLY
+418	ISSUE	open	2026-10-14T15:43:39Z	CB-A10	P0: Claude Desktop plugin shows disconnected Connect control and Laravel-style OAuth/connector icon	TITLE_TRIAGE_ONLY
+413	ISSUE	open	2026-10-17T01:10:29Z	CB-A11	P0: verify ChatGPT CodeBridge Apps SDK activity icon against owner-transparent KMJ logo	TITLE_TRIAGE_ONLY
+406	ISSUE	open	2026-10-14T12:12:56Z	CB-A05	P0: Use Main Platform encrypted OpenRouter free models in CodeBridge authorized cloud-draft worker	TITLE_TRIAGE_ONLY
+403	ISSUE	open	2026-10-18T20:40:58Z	CB-A10	P0: authorize Main Platform private GitHub bridge and scoped mail QA command profiles	TITLE_TRIAGE_ONLY
+393	ISSUE	open	2026-11-24T09:50:12Z	CB-A11	P0: Reusable blocker auto-remediation + hosted MCP capture parity / true local worker	TITLE_TRIAGE_ONLY
+374	ISSUE	open	2026-10-13T23:17:33Z	CB-A08/A11	P1: safe CI failure → isolated fix → exact-head verification loop (zero-spend)	TITLE_TRIAGE_ONLY
+372	ISSUE	open	2026-10-13T20:47:07Z	CB-A07/A10	Cross-product adoption: KMJ Fast Live Visibility on every build, device and deployment	TITLE_TRIAGE_ONLY
+370	PR	open	2026-10-13T19:59:32Z	CB-A07/A10	feat(supervisor): clean SHA-pinned one-click root runtime upgrade with rollback	TITLE_TRIAGE_ONLY
+369	ISSUE	open	2026-10-17T10:26:10Z	CB-A12	P0 — published CodeBridge MCP autopilot tools omit required leaseToken; claimed tasks cannot finish	TITLE_TRIAGE_ONLY
+363	PR	open	2026-10-13T18:58:31Z	CB-A07/A10	fix(vps): pinned Node 24 repair before protected supervisor bootstrap	TITLE_TRIAGE_ONLY
+360	PR	open	2026-10-13T18:18:47Z	CB-A07/A10	feat(supervisor): safe MCP bootstrap preflight and fixed operator-approved socket recovery	TITLE_TRIAGE_ONLY
+357	ISSUE	open	2026-10-13T16:56:20Z	CB-A09/A11	Zero-cost low-dependency HyperSpeed roadmap — immediate gates first	TITLE_TRIAGE_ONLY
+295	ISSUE	open	2026-10-18T18:00:51Z	CB-A05	P0 — publish callable Local Ollama MCP tools, verify dual Quadro P4000 GPU, enable free-first AI	TITLE_TRIAGE_ONLY
+292	ISSUE	open	2026-10-12T19:42:58Z	CB-A07/A10	[Claude engineering] Universal Local AI Development Engine — M0 contracts + M1 secure Windows runner	TITLE_TRIAGE_ONLY
+274	ISSUE	open	2026-10-26T12:22:51Z	CB-A11	P1: Render CodeBridge gateway live but hosted GitHub bridge githubReady=false	TITLE_TRIAGE_ONLY
+268	ISSUE	open	2026-10-18T17:56:05Z	CB-A11	Roadmap: one-click local-first onboarding, verified live presence and low-load scale	TITLE_TRIAGE_ONLY
+213	ISSUE	open	2026-10-12T15:56:30Z	CB-A05	P0 HyperSpeed: quota-aware free multi-agent planning, safe routing and throughput benchmark	TITLE_TRIAGE_ONLY
+208	ISSUE	open	2026-10-08T07:36:42Z	CB-A07/A10	P0: Zero-GitHub-spend native CodeBridge private-repo CI with verified merge gates	TITLE_TRIAGE_ONLY
+187	ISSUE	open	2026-10-07T22:52:33Z	CB-A07/A10	Enable signed owner-plan entitlement on enrolled CodeBridge agents	TITLE_TRIAGE_ONLY
+186	ISSUE	open	2026-10-08T04:39:10Z	CB-A11	feat(jobs): safe journal compaction with durable idempotency tombstones for 24/7 operation	TITLE_TRIAGE_ONLY
+184	ISSUE	open	2026-10-13T11:21:47Z	CB-A08/A11	fix: reconcile live ChatGPT CodeBridge app listing with canonical branding	TITLE_TRIAGE_ONLY
+86	ISSUE	open	2026-10-04T18:51:48Z	CB-A07/A10	Fast release train: canonical product manifest + generated client/plan metadata + parallel execution waves	TITLE_TRIAGE_ONLY
+85	ISSUE	open	2026-10-14T01:46:55Z	CB-A11	Launch growth engine: free promotion, marketplace distribution, conversion funnel and founding-developer program	TITLE_TRIAGE_ONLY
+84	ISSUE	open	2026-10-04T18:42:17Z	CB-A08/A11	Repo intelligence adapters: Tree-sitter + LSP/SCIP-style symbols + graph ranking without mandatory AI	TITLE_TRIAGE_ONLY
+83	ISSUE	open	2026-10-04T18:42:15Z	CB-A08/A11	Skill packs + behavioral evals: systematic engineering workflows that trigger automatically	TITLE_TRIAGE_ONLY
+82	ISSUE	open	2026-10-04T18:40:50Z	CB-A11	README/visual adoption system: explain CodeBridge in 10 seconds and prove the engineering claims	TITLE_TRIAGE_ONLY
+81	ISSUE	open	2026-10-18T10:21:54Z	CB-A11	Policy-governed terminal execution: replace Desktop Commander for coding without exposing an unsafe generic shell	TITLE_TRIAGE_ONLY
+80	ISSUE	open	2026-10-04T18:40:46Z	CB-A08/A11	Mission Compiler: one-prompt autonomous completion with evidence, self-review, and bounded owner gates	TITLE_TRIAGE_ONLY
+79	ISSUE	open	2026-10-04T18:27:12Z	CB-A10	Enterprise-grade security, isolation, diagnostics, and trust evidence	TITLE_TRIAGE_ONLY
+78	ISSUE	open	2026-10-04T18:41:24Z	CB-A05	Free-first hosted economics and sustainable CodeBridge revenue model	TITLE_TRIAGE_ONLY
+77	ISSUE	open	2026-10-04T18:27:08Z	CB-A09/A11	World-class benchmark suite: coding speed, token economy, correctness, and server cost	TITLE_TRIAGE_ONLY
+76	ISSUE	open	2026-10-17T04:04:24Z	CB-A07/A10	Signed self-update, release channels, and publish-everywhere distribution	TITLE_TRIAGE_ONLY
+75	ISSUE	open	2026-10-04T18:27:04Z	CB-A11	Universal zero-config clients and pair-once account-wide device discovery	TITLE_TRIAGE_ONLY
+74	ISSUE	open	2026-10-04T18:27:03Z	CB-A11	Ultra-low-load gateway: shared presence, routing, backpressure, and near-zero idle cost	TITLE_TRIAGE_ONLY
+73	ISSUE	open	2026-10-04T18:27:01Z	CB-A08/A11	Credit-efficient coding intelligence: repo brain, context packs, delta-first reasoning	TITLE_TRIAGE_ONLY
+71	ISSUE	open	2026-10-04T23:00:45Z	CB-A11	Universal zero-config onboarding, account-wide device discovery, marketplace distribution, and auto-update	TITLE_TRIAGE_ONLY
