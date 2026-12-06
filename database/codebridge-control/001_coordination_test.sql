@@ -14,6 +14,7 @@ DECLARE
     job_b uuid := '00000000-0000-4000-8000-000000000002';
     lease_a uuid := '00000000-0000-4000-8000-000000000003';
     lease_b uuid := '00000000-0000-4000-8000-000000000004';
+    job_c uuid := '00000000-0000-4000-8000-000000000005';
     fingerprint text := repeat('a', 64);
     source_sha text := repeat('b', 40);
     receipt text := repeat('c', 64);
@@ -58,9 +59,13 @@ BEGIN
     );
     IF claimed.job_id IS DISTINCT FROM job_a OR claimed.lease_epoch <> 1
         THEN RAISE EXCEPTION 'CLAIM_FAILED'; END IF;
+    PERFORM codebridge_control.enqueue_job(
+        job_c, 'tenant-a', 'pc-a', 'project',
+        'request-2', fingerprint, source_sha, 50::smallint
+    );
     IF EXISTS (SELECT 1 FROM codebridge_control.claim_job(
         'tenant-a', 'pc-a', 'project', lease_b
-    )) THEN RAISE EXCEPTION 'DOUBLE_CLAIM'; END IF;
+    )) THEN RAISE EXCEPTION 'SCOPE_CAPACITY_EXCEEDED'; END IF;
 
     IF codebridge_control.finish_job(
         'tenant-b', 'pc-b', 'project', job_a, lease_a, 1, 'succeeded', receipt
@@ -77,6 +82,15 @@ BEGIN
     IF codebridge_control.finish_job(
         'tenant-a', 'pc-a', 'project', job_a, lease_a, 1, 'succeeded', receipt
     ) THEN RAISE EXCEPTION 'DUPLICATE_COMPLETION'; END IF;
+
+    SELECT * INTO STRICT claimed FROM codebridge_control.claim_job(
+        'tenant-a', 'pc-a', 'project', lease_b
+    );
+    IF claimed.job_id IS DISTINCT FROM job_c
+        THEN RAISE EXCEPTION 'CAPACITY_NOT_RELEASED'; END IF;
+    IF NOT codebridge_control.finish_job(
+        'tenant-a', 'pc-a', 'project', job_c, lease_b, 1, 'succeeded', receipt
+    ) THEN RAISE EXCEPTION 'SECOND_FINISH_FAILED'; END IF;
 
     PERFORM codebridge_control.enqueue_job(
         job_b, 'tenant-b', 'pc-b', 'project',
