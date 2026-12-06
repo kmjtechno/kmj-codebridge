@@ -8,7 +8,10 @@ const ci = readFileSync(
 );
 
 test("automatic CodeBridge CI runs on push and pull request", () => {
-  assert.match(\n    ci,\n    /^on:\n(?:  #[^\n]*\n)*  push:\n    branches: \[main\]\n  pull_request:\n/m,\n  );
+  assert.match(
+    ci,
+    /^on:\n(?:  #[^\n]*\n)*  push:\n    branches: \[main\]\n  pull_request:\n/m,
+  );
   assert.match(ci, /^  verify:\n/m);
   assert.match(ci, /os: \[ubuntu-24\.04, windows-latest\]/);
 });
