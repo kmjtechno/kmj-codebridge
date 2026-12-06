@@ -115,8 +115,7 @@ function encode(intent) {
 
 function validateStored(raw, id, context) {
   need(
-    typeof raw === "string" &&
-      Buffer.byteLength(raw, "utf8") <= MAX_JSON_BYTES,
+    typeof raw === "string" && Buffer.byteLength(raw, "utf8") <= MAX_JSON_BYTES,
     "RELEASE_LEDGER_ROW_INVALID",
   );
   let intent;

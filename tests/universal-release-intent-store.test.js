@@ -140,7 +140,10 @@ test(
     fs.chmodSync(f.stateDir, 0o700);
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "release-outside-"));
     t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
-    fs.symlinkSync(outside, path.join(f.stateDir, "universal-release-intents-v1"));
+    fs.symlinkSync(
+      outside,
+      path.join(f.stateDir, "universal-release-intents-v1"),
+    );
     assert.throws(
       () => new UniversalReleaseIntentStore(f.stateDir),
       /RELEASE_LEDGER_DIRECTORY_UNSAFE/,
