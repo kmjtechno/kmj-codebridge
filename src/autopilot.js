@@ -138,8 +138,7 @@ export class AutopilotJournal {
   #stateFile() {
     try {
       const stat = fs.lstatSync(this.file, { bigint: true });
-      if (!stat.isFile() || stat.nlink !== 1n)
-        fail("CORRUPT_AUTOPILOT_STATE");
+      if (!stat.isFile() || stat.nlink !== 1n) fail("CORRUPT_AUTOPILOT_STATE");
       return stat;
     } catch (error) {
       if (error?.code === "ENOENT") return null;
