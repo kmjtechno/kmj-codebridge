@@ -64,8 +64,10 @@ import {
   reviewHarnessEvidence,
 } from "./harness-learning.js";
 import { AgentCoordination } from "./agent-coordination.js";
-import { createLocalModelClient } from "./local-model.js";
-import { createConfiguredFreeLlmApiClient } from "./freellmapi-runtime.js";
+import {
+  createDisabledLocalModel,
+  createDisabledLegacyRouter,
+} from "./modelfabric-only-disabled-inference.js";
 import { localModelReceipt, unknownModelReceipt } from "./model-attribution.js";
 import {
   configuredWorktreeLaneLimit,
@@ -1157,16 +1159,16 @@ export const definitions = {
     access: "write",
   },
   local_model_status: {
-    title: "Check offline AI model runtime",
+    title: "Retired local model status (compatibility)",
     description:
-      "Probe only the current device's loopback Ollama API, report bounded installed local models and readiness; never downloads models, contacts external AI providers or starts a service.",
+      "Retired. ModelFabric-only runtime returns disabled status without local inference or network access.",
     input: scoped,
     access: "read",
   },
   local_model_generate: {
-    title: "Generate with a locally installed offline model",
+    title: "Retired local generation (compatibility)",
     description:
-      "Opt-in bounded prompt to an already-running loopback Ollama model on the authorized device, with no cloud or paid fallback. The model is unloaded after generation; output is untrusted text, not executable code.",
+      "Retired. Do not use for coding; ModelFabric-only runtime rejects local generation.",
     input: {
       ...scoped,
       model: z.string().regex(/^[A-Za-z0-9._:/-]{1,96}$/),
@@ -1201,9 +1203,9 @@ export const definitions = {
     access: "execute",
   },
   freellmapi_status: {
-    title: "Inspect the FreeLLMAPI Model Fabric workflow",
+    title: "Retired external router status (compatibility)",
     description:
-      "Read-only, scoped loopback router catalog, approved profile health and smart task-route preview. Optional sanitized gateway usage counters are not billing proof; no provider keys, prompts, remote generation or service mutation.",
+      "Retired. ModelFabric-only runtime reports disabled without contacting the external router.",
     input: {
       ...scoped,
       includeUsage: z.boolean().default(false),
@@ -1211,9 +1213,9 @@ export const definitions = {
     access: "read",
   },
   freellmapi_generate: {
-    title: "Generate through the local FreeLLMAPI router",
+    title: "Retired external router generation (compatibility)",
     description:
-      "Opt-in generation only through the device FreeLLMAPI Model Fabric. Optional reviewed KMJ skillId applies bounded workflow guidance; independent zero-cost chain proof and explicit cloud consent remain mandatory. Output is untrusted.",
+      "Retired. Do not use; ModelFabric-only runtime rejects legacy generation.",
     input: {
       ...scoped,
       prompt: z.string().min(1).max(4096),
@@ -2075,9 +2077,9 @@ export const definitions = {
     access: "write",
   },
   autopilot_local_draft: {
-    title: "Draft Autopilot task with local AI and checkpoint",
+    title: "Retired local AI draft (compatibility)",
     description:
-      "Generate one bounded, review-only proposal for an already claimed Autopilot task using an installed loopback local model. Persist a safe checkpoint for retries; no shell, file writes, external models, paid inference or automatic deployment.",
+      "Retired. ModelFabric-only runtime does not generate local drafts. Existing authorized draft checkpoints may still be read.",
     input: {
       ...scoped,
       task: z.string().uuid(),
@@ -2549,10 +2551,10 @@ export function createDispatcher(
   autopilot = null,
   supervisor = null,
   audit = null,
-  localModelFactory = createLocalModelClient,
+  localModelFactory = createDisabledLocalModel,
   workerRuntimeSource = null,
   toolGuardHost = null,
-  freeLlmApiFactory = createConfiguredFreeLlmApiClient,
+  freeLlmApiFactory = createDisabledLegacyRouter,
 ) {
   const projects = new Map(
     config.projects.map((p) => [
