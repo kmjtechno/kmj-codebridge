@@ -163,7 +163,20 @@ the durable one-attempt consent fence. A lost result must be reconciled
 without retrying the source request. Output is untrusted and billing
 verification is not claimed.
 
-This helper does not prove local source provenance by itself, issue owner
-consent, enroll a live credential, configure an agent or start autonomous
-coding. Use a reviewed exact-head lease and safe-gate integration, qualified
-with the corresponding server, before enabling the signed runtime.
+The candidate worker adapter connects this helper to the existing detached
+worktree, committed-context, lease, patch-validation and independent safe-gate
+path. The optional `nativeDevicePilot` worker configuration contains one
+`recipe`, its exact approved `head`, `bodySha256` and `scopeDigest`. It is
+mutually exclusive with the generic `nativeTokenEnv` route. The existing
+enrolled gateway credential is reused only with the exact first-party HTTPS
+gateway origin and matching tenant/device/project digest. An owner must review
+the actual deterministic prompt bytes before configuring the digest. Only the
+exact `auto-code:<recipe>:<head>` task is eligible. Local eligibility is
+reported separately from verified provider admission; status is network-free.
+
+The worker keeps the existing durable pre-generation checkpoint and the
+server's one-attempt consent fence. An accepted patch remains review-only,
+not committed, pushed or deployed. This source integration does not issue
+owner consent, enroll a live credential or activate a deployed worker.
+Independent exact-head tests, owner-approved protected configuration,
+signed runtime activation and real free-quota/lease/QA proof are required.
