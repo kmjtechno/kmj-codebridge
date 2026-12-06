@@ -137,6 +137,27 @@ not authoritative storage, and a failed or interrupted output is not
 eligible for use. Actual archive-key-preserving backup/restore, Windows
 ACL qualification and production migration remain separate gates.
 
+## Consolidated source review and activation boundary
+
+The final main-target release PR must include the entire native-device
+worker, archive shadow, V3-aware owner upgrade and aggregate-capacity
+diff. Earlier stacked PRs retain provenance; never merge their overlapping
+changes separately after the consolidated candidate is accepted.
+
+Validate the final head against the exact current main base and run all
+applicable full-diff CI workflows, including the release security and
+command-profile safety gates. A successful stacked comparison or a
+review of a smaller diff is not a substitute for independent review of
+the final main-target candidate. If either head or base changes, reassess
+the current diff and required checks before merging.
+
+Source acceptance does not authorize root dispatcher replacement,
+production SQL migration, native model dispatch, license changes, or
+activation. Each operation retains its own protected owner approval,
+exact input custody, independent readback and rollback requirements.
+Keep the current signed release authoritative until the new one is
+independently qualified and activated by the existing V3 controller.
+
 ## Remaining release gates
 
 1. Prove concurrent claim/admission, heartbeat, late-result reconciliation,
