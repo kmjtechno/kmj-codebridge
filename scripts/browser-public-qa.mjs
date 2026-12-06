@@ -365,6 +365,11 @@ export async function publicBrowserQa(
         const started = Date.now();
         while (!state.loaded && Date.now() - started < 14000) await wait(100);
         if (!state.loaded) throw Error("BROWSER_PAGE_TIMEOUT");
+        if (mode === "semantic") {
+          const tree = await send("Page.getFrameTree", {}, sessionId);
+          if (tree.frameTree?.frame?.url !== expectedUrl)
+            throw Error("BROWSER_UNEXPECTED_NAVIGATION");
+        }
         // Native lazy loading defers offscreen images beyond Page.loadEventFired.
         // Request them in this ephemeral browser and wait briefly for load/error
         // so a healthy lazy image does not produce a false failure.
@@ -546,14 +551,7 @@ if (
           ? {
               screenshotCount: 0,
               visualFidelityVerified: false,
-              diagnostics: report.samples.map((p) => ({
-                path: p.path,
-                viewport: p.viewport,
-                failures: p.failures,
-                layout: p.layout.counts,
-                unnamed: p.accessibility.unnamed,
-                truncated: p.layout.truncated || p.accessibility.truncated,
-              })),
+              evidence: "browser_qa_receipt",
             }
           : {
               screenshots: report.samples.map((p) => ({
