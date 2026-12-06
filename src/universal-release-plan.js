@@ -14,15 +14,30 @@ function project(id, repository, adapter, branch = "main", componentOf = null) {
 // or current host readiness. All other targets require separate enrollment.
 export const UNIVERSAL_RELEASE_PROJECTS = Object.freeze([
   project("codebridge", "kmjtechno/kmj-codebridge", "codebridge-artifact-v3"),
-  project("main-platform", "kmjtechno/kmj-main-platform", "main-platform-staged"),
-  project("modelfabric", "kmjtechno/kmj-main-platform", null, "main", "main-platform"),
+  project(
+    "main-platform",
+    "kmjtechno/kmj-main-platform",
+    "main-platform-staged",
+  ),
+  project(
+    "modelfabric",
+    "kmjtechno/kmj-main-platform",
+    null,
+    "main",
+    "main-platform",
+  ),
   project("mail-engine", "kmjtechno/kmj-mail-engine", null),
   project("cloudos", "kmjtechno/kmj-cloudos", null),
   project("calibration-studio", "kmjtechno/KMJ-Calibration-Studio", null),
   project("calibration-pro", "kmjtechno/kmj-calibration-pro", null),
   project("omnidesk", "kmjtechno/kmj-omnidesk", null),
   project("cinecore", "kmjtechno/kmj-cinecore", null),
-  project("cloud-ide", "kmjtechno/kmj-autonomous-cloud-ide", null, "kmj/product-main"),
+  project(
+    "cloud-ide",
+    "kmjtechno/kmj-autonomous-cloud-ide",
+    null,
+    "kmj/product-main",
+  ),
   project("agent", "kmjtechno/kmj-agent", null),
   project("forge", "kmjtechno/kmj-forge", null),
   project("motiondirector", "kmjtechno/kmj-motiondirector", null),
@@ -101,7 +116,13 @@ function validateObservation(record, now) {
   const reports = new Map();
   for (const report of record.reports) {
     need(
-      exact(report, ["gate", "revision", "status", "observedAt", "receiptDigest"]) &&
+      exact(report, [
+        "gate",
+        "revision",
+        "status",
+        "observedAt",
+        "receiptDigest",
+      ]) &&
         RELEASE_REPORT_GATES.includes(report.gate) &&
         !reports.has(report.gate) &&
         report.revision === record.revision &&
@@ -198,8 +219,8 @@ export function planUniversalRelease(request, now = Date.now()) {
   need(
     request.mode === "scheduled"
       ? time(request.notBefore) &&
-        request.notBefore >= now &&
-        request.notBefore - now <= MAX_SCHEDULE_MS
+          request.notBefore >= now &&
+          request.notBefore - now <= MAX_SCHEDULE_MS
       : request.notBefore === null,
     "RELEASE_SCHEDULE_INVALID",
   );
@@ -210,12 +231,12 @@ export function planUniversalRelease(request, now = Date.now()) {
     records.set(record.projectId, { record, reports });
   }
   const selected = new Set(request.projectIds);
-  const projects = UNIVERSAL_RELEASE_PROJECTS.filter((p) => selected.has(p.id)).map(
-    (spec) => {
-      const found = records.get(spec.id);
-      return describe(spec, found?.record, found?.reports, now);
-    },
-  );
+  const projects = UNIVERSAL_RELEASE_PROJECTS.filter((p) =>
+    selected.has(p.id),
+  ).map((spec) => {
+    const found = records.get(spec.id);
+    return describe(spec, found?.record, found?.reports, now);
+  });
   return {
     schemaVersion: 1,
     mode: request.mode,

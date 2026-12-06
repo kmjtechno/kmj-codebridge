@@ -137,9 +137,16 @@ test("Release reports reject arbitrary project, repository, ref, command and evi
 });
 
 test("Automatic and scheduled modes remain planning-only with bounded times", () => {
-  const automatic = planUniversalRelease({ ...request(), mode: "automatic" }, NOW);
+  const automatic = planUniversalRelease(
+    { ...request(), mode: "automatic" },
+    NOW,
+  );
   assert.equal(automatic.execution, "NOT_PERFORMED");
-  const scheduled = { ...request(), mode: "scheduled", notBefore: NOW + 60_000 };
+  const scheduled = {
+    ...request(),
+    mode: "scheduled",
+    notBefore: NOW + 60_000,
+  };
   assert.equal(planUniversalRelease(scheduled, NOW).authorization, "NONE");
   for (const notBefore of [null, NOW - 1, NOW + 31 * 86_400_000])
     assert.throws(
