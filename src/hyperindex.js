@@ -261,7 +261,10 @@ export class HyperIndex {
             .all('"' + query.replaceAll('"', '""') + '"')
         : this.db.prepare("SELECT path,sha FROM files ORDER BY path").all();
     const matches = [];
-    const indexConsistencyVerified = this.rowParity({ query, candidates: rows });
+    const indexConsistencyVerified = this.rowParity({
+      query,
+      candidates: rows,
+    });
     let truncated = coverage.truncated || !indexConsistencyVerified;
     // Fetch candidate digests in one statement instead of one per file.
     // Missing/duplicate index rows are incomplete evidence, never extra hits.
