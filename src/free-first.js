@@ -93,6 +93,11 @@ function cronFinding(file, lineNo, cron, text) {
   };
 }
 
+function isPushOrPr(event) {
+  const name = event.trim().replace(/^(['"])(.*)\1$/, "$2");
+  return name === "push" || name === "pull_request";
+}
+
 function auditGitHubWorkflow(file, content, findings, counters) {
   const lines = content.split(/\r?\n/);
   let inJobs = false;
@@ -116,25 +121,24 @@ function auditGitHubWorkflow(file, content, findings, counters) {
     if (!line.trim() || /^\s*#/.test(line)) return;
     if (/^\S/.test(line)) {
       inTriggers = /^(?:on|"on"|'on'):\s*$/.test(line);
-      inWorkflowConcurrency = /^(?:concurrency|"concurrency"|'concurrency'):\s*$/.test(line);
+      inWorkflowConcurrency =
+        /^(?:concurrency|"concurrency"|'concurrency'):\s*$/.test(line);
       const trigger = /^(?:on|"on"|'on'):\s*(.+?)\s*$/.exec(line)?.[1];
       if (trigger) {
         const events =
           trigger.startsWith("[") && trigger.endsWith("]")
             ? trigger.slice(1, -1).split(",")
             : [trigger];
-        hasTriggerPushOrPr ||= events.some((event) =>
-          /^(?:push|pull_request|"push"|"pull_request"|'push'|'pull_request')$/.test(event.trim()),
-        );
+        hasTriggerPushOrPr ||= events.some(isPushOrPr);
       }
       if (/^(?:concurrency|"concurrency"|'concurrency'):/.test(line))
         concurrencyLine = lineNo;
     }
-    if (
-      inTriggers &&
-      /^ {2}(?:(?:push|pull_request|"push"|"pull_request"|'push'|'pull_request')\s*:|-(?:\s+)(?:push|pull_request|"push"|"pull_request"|'push'|'pull_request')\s*$)/.test(line)
-    )
-      hasTriggerPushOrPr = true;
+    if (inTriggers) {
+      const event = /^ {2}(?:(\S+?)\s*:|-\s+(.+?)\s*$)/.exec(line);
+      if (event && isPushOrPr(event[1] ?? event[2]))
+        hasTriggerPushOrPr = true;
+    }
     if (
       inWorkflowConcurrency &&
       /^ {2}cancel-in-progress:\s*true\s*$/i.test(line)
