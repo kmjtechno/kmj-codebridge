@@ -51,6 +51,7 @@ import { fail, publicError } from "./errors.js";
 import { acquireAgentLock, releaseAgentLock } from "./agent-lock.js";
 import { singleFlightClose } from "./single-flight-close.js";
 import {
+  AgentConnectionMarker,
   AgentConnectionRecorder,
   gatewayFailureCode,
 } from "./agent-connection-status.js";
@@ -550,7 +551,6 @@ export async function startAgent(
       return !stopped;
     },
   };
-  const connectionState = path.join(state, "connection.json");
   const cachedRuntimeIdentity = (() => {
     const identity = { version: VERSION, release: null };
     try {
@@ -579,22 +579,10 @@ export async function startAgent(
     } catch {}
     return identity;
   })();
-  let connected = false;
+  const connectionMarker = new AgentConnectionMarker(state);
   const connectionRecorder = new AgentConnectionRecorder(state);
   const markConnected = () => {
-    if (connected) return;
-    const now = Date.now();
-    const tmp = connectionState + ".tmp";
-    fs.writeFileSync(
-      tmp,
-      JSON.stringify({
-        connectedAt: new Date(now).toISOString(),
-        ...cachedRuntimeIdentity,
-      }),
-      { mode: 0o600 },
-    );
-    fs.renameSync(tmp, connectionState);
-    connected = true;
+    connectionMarker.record(cachedRuntimeIdentity);
     connectionRecorder.record("CONNECTED");
   };
   const post = async (endpoint, data, timeoutMs = AGENT_REQUEST_TIMEOUT_MS) => {
@@ -739,7 +727,7 @@ export async function startAgent(
       } catch (error) {
         if (stopped) break;
         connectionRecorder.record(error?.code);
-        connected = false;
+        connectionMarker.disconnected();
         needsHealthProbe = true;
         failures = Math.min(failures + 1, 6);
         try {

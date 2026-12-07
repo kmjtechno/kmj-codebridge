@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  AgentConnectionMarker,
   AgentConnectionRecorder,
   gatewayFailureCode,
 } from "../src/agent-connection-status.js";
@@ -69,4 +70,40 @@ test("recorder write failures never interrupt an agent", (t) => {
   const missing = path.join(dir, "nonexistent");
   const recorder = new AgentConnectionRecorder(missing);
   assert.doesNotThrow(() => recorder.record("NETWORK_ERROR"));
+});
+
+test("failed local connection marker stays unverified and retries without rewriting healthy state", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cb-marker-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "connection.json");
+  fs.mkdirSync(file);
+  let now = Date.parse("2026-12-07T11:00:00.000Z");
+  const marker = new AgentConnectionMarker(dir, { now: () => now });
+  const identity = { version: "0.3.2", release: null };
+
+  assert.equal(marker.record(identity), false);
+  assert.equal(fs.statSync(file).isDirectory(), true);
+  assert.deepEqual(fs.readdirSync(dir), ["connection.json"]);
+  fs.rmdirSync(file);
+  now += 1000;
+  assert.equal(marker.record(identity), false);
+  assert.equal(fs.existsSync(file), false);
+
+  now += 4000;
+  assert.equal(marker.record(identity), true);
+  const receipt = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.deepEqual(receipt, {
+    connectedAt: new Date(now).toISOString(),
+    ...identity,
+  });
+  now += 1000;
+  assert.equal(marker.record(identity), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), receipt);
+
+  marker.disconnected();
+  assert.equal(marker.record(identity), true);
+  assert.equal(
+    JSON.parse(fs.readFileSync(file, "utf8")).connectedAt,
+    new Date(now).toISOString(),
+  );
 });
