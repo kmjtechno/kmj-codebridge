@@ -5228,8 +5228,12 @@ export function createDispatcher(
           diagnostic.result === "exit-code";
         if (diagnostic.failure_class === "NOT_EXIT_255") {
           const non255Observed =
-            diagnostic.exec_main_status !== "unknown" &&
-            diagnostic.exec_main_status !== "255" &&
+            /^[0-9]{1,3}$/.test(diagnostic.exec_main_status) &&
+            Number(diagnostic.exec_main_status) <= 254 &&
+            diagnostic.load_state === "loaded" &&
+            ["inactive/dead", "failed/failed"].includes(
+              diagnostic.active_state,
+            ) &&
             diagnostic.journal_scope === "UNAVAILABLE";
           if (!non255Observed)
             fail("MAIN_PLATFORM_OFFSITE_DIAGNOSTIC_UNVERIFIED");

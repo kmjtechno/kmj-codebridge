@@ -233,6 +233,8 @@ test("known non-255 unit never claims offsite backup verification", async (t) =>
     journal_scope: "UNAVAILABLE",
     exec_main_status: "0",
     result: "success",
+    load_state: "loaded",
+    active_state: "inactive/dead",
   };
   const payload = {
     mode: "READ_ONLY_FIXED_DIAGNOSTIC",
@@ -252,6 +254,16 @@ test("known non-255 unit never claims offsite backup verification", async (t) =>
   assert.equal(got.candidateEncryptedOffsiteVerified, false);
   assert.equal(got.independentRestoreVerified, false);
   assert.equal(got.productionApprovalChanged, false);
+  const badState = fixture(t, {
+    payload: {
+      ...payload,
+      diagnostic: { ...diagnostic, active_state: "active/running" },
+    },
+  });
+  await assert.rejects(
+    badState.dispatch("run_project_command", badState.input(), ["execute"]),
+    /MAIN_PLATFORM_OFFSITE_DIAGNOSTIC_UNVERIFIED/,
+  );
   const bad = fixture(t, {
     payload: {
       ...payload,

@@ -8,7 +8,7 @@ import { fail } from "./errors.js";
 export const OFFSITE_DIAGNOSTIC_PATH =
   "/usr/local/libexec/kmj-main-platform-diagnose-offsite-backup-unit-20261029.sh";
 export const OFFSITE_DIAGNOSTIC_SHA256 =
-  "fa1c311ce42318a88906be235cabae94e93b26beb85cd81867ed2aafaa4608aa";
+  "77e69914a532ef81edfe8c0b9b61d95cf54c3e3734f65c53ce4fbc26d0700959";
 export const OFFSITE_DIAGNOSTIC_UNIT = "kmj-elite-offsite-backup.service";
 export const OFFSITE_DIAGNOSTIC_CONFIRMATION =
   "RUN_FIXED_READONLY_OFFSITE_DIAGNOSTIC";
@@ -116,9 +116,14 @@ export function parseOffsiteDiagnostic(output) {
   // Non-255 classification is metadata only, never remote backup evidence.
   const exit255 = got.exec_main_status === "255" && got.result === "exit-code";
   if (got.failure_class === "NOT_EXIT_255") {
+    // The attested script also checks the real monotonic exit timestamp.
+    // Output omits that sensitive host state, so admission still requires
+    // the exact hash-pinned root script and this terminal-state envelope.
     const non255Observed =
       /^[0-9]{1,3}$/.test(got.exec_main_status) &&
-      got.exec_main_status !== "255" &&
+      Number(got.exec_main_status) <= 254 &&
+      got.load_state === "loaded" &&
+      ["inactive/dead", "failed/failed"].includes(got.active_state) &&
       ["success", "exit-code", "signal", "timeout"].includes(got.result);
     if (
       !non255Observed ||

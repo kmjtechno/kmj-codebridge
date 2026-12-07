@@ -159,6 +159,10 @@ test("non-255 successful root unit is categorical only, not an exit-255 failure"
     { exec_main_status: "unknown", result: "success" },
     { exec_main_status: "0", journal_scope: "EXACT_INVOCATION" },
     { exec_main_status: "0", journal_lines_scanned: "1" },
+    { load_state: "not-found" },
+    { active_state: "active/running" },
+    { active_state: "activating/start" },
+    { exec_main_status: "999" },
   ])
     assert.throws(
       () =>
