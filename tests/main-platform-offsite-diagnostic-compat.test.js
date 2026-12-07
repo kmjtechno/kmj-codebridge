@@ -227,6 +227,47 @@ test("supervisor unverified metadata and arbitrary classes fail closed", async (
   }
 });
 
+test("known non-255 unit never claims offsite backup verification", async (t) => {
+  const diagnostic = {
+    failure_class: "NOT_EXIT_255",
+    journal_scope: "UNAVAILABLE",
+    exec_main_status: "0",
+    result: "success",
+  };
+  const payload = {
+    mode: "READ_ONLY_FIXED_DIAGNOSTIC",
+    scope: PROJECT,
+    unit: "kmj-elite-offsite-backup.service",
+    diagnostic,
+    mutations: "NONE",
+    rawJournalExposed: false,
+    recentBackupVerified: false,
+    restoreVerified: false,
+    productionReleaseApprovedByThisCheck: false,
+  };
+  const f = fixture(t, { payload });
+  const got = await f.dispatch("run_project_command", f.input(), ["execute"]);
+  assert.equal(got.failureClass, "NOT_EXIT_255");
+  assert.equal(got.exit255Observed, false);
+  assert.equal(got.candidateEncryptedOffsiteVerified, false);
+  assert.equal(got.independentRestoreVerified, false);
+  assert.equal(got.productionApprovalChanged, false);
+  const bad = fixture(t, {
+    payload: {
+      ...payload,
+      diagnostic: {
+        ...diagnostic,
+        exec_main_status: "255",
+        result: "exit-code",
+      },
+    },
+  });
+  await assert.rejects(
+    bad.dispatch("run_project_command", bad.input(), ["execute"]),
+    /MAIN_PLATFORM_OFFSITE_DIAGNOSTIC_UNVERIFIED/,
+  );
+});
+
 test("unknown failure is never credited as remote backup, restore or release", async (t) => {
   const f = fixture(t, {
     payload: {

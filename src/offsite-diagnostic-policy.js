@@ -8,7 +8,7 @@ import { fail } from "./errors.js";
 export const OFFSITE_DIAGNOSTIC_PATH =
   "/usr/local/libexec/kmj-main-platform-diagnose-offsite-backup-unit-20261029.sh";
 export const OFFSITE_DIAGNOSTIC_SHA256 =
-  "3ac8127f8e66ac4579330ae7671c2a2b31f68f6865c2a7c67e376adb475f6e32";
+  "fa1c311ce42318a88906be235cabae94e93b26beb85cd81867ed2aafaa4608aa";
 export const OFFSITE_DIAGNOSTIC_UNIT = "kmj-elite-offsite-backup.service";
 export const OFFSITE_DIAGNOSTIC_CONFIRMATION =
   "RUN_FIXED_READONLY_OFFSITE_DIAGNOSTIC";
@@ -20,6 +20,7 @@ const NUMBER = /^[0-9]{0,15}$/;
 
 export const FAILURE_CLASSES = Object.freeze([
   "UNKNOWN_EXIT_255_NEEDS_LOG",
+  "NOT_EXIT_255",
   "SSH_AUTH_KEY_REJECTED",
   "SSH_HOSTKEY",
   "NETWORK_OR_REMOTE_DOWN",
@@ -112,12 +113,22 @@ export function parseOffsiteDiagnostic(output) {
   }
   if (Object.keys(got).length !== Object.keys(FIELDS).length)
     fail("SUPERVISOR_OFFSITE_DIAGNOSTIC_UNSAFE_OUTPUT");
-  // A classified cause must come from the exact failed invocation of an exit-255 failure.
-  if (
+  // Non-255 classification is metadata only, never remote backup evidence.
+  const exit255 = got.exec_main_status === "255" && got.result === "exit-code";
+  if (got.failure_class === "NOT_EXIT_255") {
+    const non255Observed =
+      /^[0-9]{1,3}$/.test(got.exec_main_status) &&
+      got.exec_main_status !== "255" &&
+      ["success", "exit-code", "signal", "timeout"].includes(got.result);
+    if (
+      !non255Observed ||
+      got.journal_scope !== "UNAVAILABLE" ||
+      got.journal_lines_scanned !== "0"
+    )
+      fail("SUPERVISOR_OFFSITE_DIAGNOSTIC_INCONSISTENT");
+  } else if (
     got.failure_class !== "UNKNOWN_EXIT_255_NEEDS_LOG" &&
-    (got.journal_scope !== "EXACT_INVOCATION" ||
-      got.exec_main_status !== "255" ||
-      got.result !== "exit-code")
+    (!exit255 || got.journal_scope !== "EXACT_INVOCATION")
   )
     fail("SUPERVISOR_OFFSITE_DIAGNOSTIC_INCONSISTENT");
   return Object.fromEntries(REPORTED.map((key) => [key, got[key]]));
