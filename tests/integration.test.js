@@ -20,12 +20,18 @@ async function setup(
     includeMainPlatformCi = false,
     includeArtifactCommand = false,
     includeUnassignedAgent = false,
+    blockConnectionMarker = false,
   } = {},
 ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cb-e2e-"));
   const root = path.join(dir, "project");
   fs.mkdirSync(root);
   fs.writeFileSync(path.join(root, "hello.txt"), "hello");
+  if (blockConnectionMarker) {
+    const state = path.join(dir, "state");
+    fs.mkdirSync(state, { mode: 0o700 });
+    fs.mkdirSync(path.join(state, "connection.json"), { mode: 0o700 });
+  }
   const gw = await startGateway({
     host: "127.0.0.1",
     port: 0,
@@ -514,6 +520,25 @@ test("agent persists authenticated gateway connectivity heartbeat", async (t) =>
   assert.ok(Number.isFinite(Date.parse(saved.connectedAt)));
   if (process.platform !== "win32")
     assert.equal(fs.statSync(state).mode & 0o077, 0);
+});
+
+test("unavailable local marker does not discard authenticated gateway work", async (t) => {
+  const { client, dir } = await setup(t, { blockConnectionMarker: true });
+  const result = await client.callTool({
+    name: "read_file",
+    arguments: { device: "d1", project: "p1", path: "hello.txt" },
+  });
+  assert.equal(content(result).content, "hello");
+  const state = path.join(dir, "state");
+  assert.equal(
+    fs.statSync(path.join(state, "connection.json")).isDirectory(),
+    true,
+  );
+  const status = JSON.parse(
+    fs.readFileSync(path.join(state, "connection-status.json"), "utf8"),
+  );
+  assert.equal(status.status, "connected");
+  assert.equal(status.errorCode, null);
 });
 
 test("healthy agent does not rewrite connection state without a reconnect", async (t) => {
