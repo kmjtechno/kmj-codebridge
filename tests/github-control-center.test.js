@@ -169,22 +169,40 @@ test("CI reports skipped checks without declaring a test failure, green or merge
       return resp({
         total_count: 2,
         check_runs: [
-          { id: 101, head_sha: SHA, name: "required-test",
+          {
+            id: 101,
+            head_sha: SHA,
+            name: "required-test",
             status: outcome === "pending" ? "queued" : "completed",
-            conclusion: outcome === "pending" ? null : "success" },
-          { id: 102, head_sha: SHA, name: "branch-only-optional",
+            conclusion: outcome === "pending" ? null : "success",
+          },
+          {
+            id: 102,
+            head_sha: SHA,
+            name: "branch-only-optional",
             status: "completed",
-            conclusion: outcome === "failed" ? "failure" : "skipped" },
+            conclusion: outcome === "failed" ? "failure" : "skipped",
+          },
         ],
       });
     if (p.endsWith("/actions/runs"))
       return resp({
         total_count: 2,
         workflow_runs: [
-          { id: 201, head_sha: SHA, name: "CI",
-            status: "completed", conclusion: "success" },
-          { id: 202, head_sha: SHA, name: "Draft-only resolver",
-            status: "completed", conclusion: "skipped" },
+          {
+            id: 201,
+            head_sha: SHA,
+            name: "CI",
+            status: "completed",
+            conclusion: "success",
+          },
+          {
+            id: 202,
+            head_sha: SHA,
+            name: "Draft-only resolver",
+            status: "completed",
+            conclusion: "skipped",
+          },
         ],
       });
     throw Error("Unexpected endpoint " + p);
@@ -197,19 +215,25 @@ test("CI reports skipped checks without declaring a test failure, green or merge
   ]) {
     outcome = value;
     const ci = await dispatch("github_pull_request_ci", {
-      repository, number: 38,
+      repository,
+      number: 38,
     });
     assert.equal(ci.verdict, verdict);
     assert.equal(ci.evidenceComplete, true);
     assert.equal(ci.verifiedComplete, false);
     assert.equal(ci.skippedCount, skippedCount);
     assert.equal(ci.skippedIsUnverified, true);
-    assert.equal(ci.checks[1].conclusion,
-      value === "failed" ? "failure" : "skipped");
+    assert.equal(
+      ci.checks[1].conclusion,
+      value === "failed" ? "failure" : "skipped",
+    );
     assert.equal(ci.workflows[1].conclusion, "skipped");
     await assert.rejects(
       dispatch("github_merge_pull_request", {
-        repository, number: 38, expectedHeadSha: SHA, method: "squash",
+        repository,
+        number: 38,
+        expectedHeadSha: SHA,
+        method: "squash",
       }),
       /GITHUB_CHECKS_NOT_GREEN/,
     );
