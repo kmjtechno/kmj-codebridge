@@ -18,7 +18,7 @@ spec.loader.exec_module(m)
 
 class LockSafetyTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='cb-v3-orphan-', dir='/root')
+        self.temp = tempfile.TemporaryDirectory(prefix='cb-v3-orphan-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.root.chmod(0o700)
@@ -29,6 +29,25 @@ class LockSafetyTests(unittest.TestCase):
         self.owner_patch = patch.object(m, 'OWNER_LOCK', self.lock)
         self.owner_patch.start()
         self.addCleanup(self.owner_patch.stop)
+        # Hosted Linux CI is non-root. Model only this disposable fixture's
+        # file owner as root; never weaken the production ownership verifier.
+        if os.geteuid() != 0:
+            native_fstat, native_lstat = os.fstat, os.lstat
+
+            def role(st):
+                if st.st_uid == os.geteuid():
+                    return types.SimpleNamespace(**{key: getattr(st, key) for key in m.FIELDS} |
+                                                 {'st_uid': 0})
+                return st
+
+            def fixture_lstat(path, *args, **kwargs):
+                item = native_lstat(path, *args, **kwargs)
+                return role(item) if str(path).startswith(str(self.root)) else item
+
+            owner = patch.object(m.os, 'fstat', side_effect=lambda fd: role(native_fstat(fd)))
+            lookup = patch.object(m.os, 'lstat', side_effect=fixture_lstat)
+            owner.start(); lookup.start()
+            self.addCleanup(owner.stop); self.addCleanup(lookup.stop)
 
     def test_dead_owner_proven_but_live_pid_is_rejected(self):
         row = m.gateway_lock_snapshot(self.ctrl)
@@ -74,7 +93,7 @@ class LockSafetyTests(unittest.TestCase):
     def test_verified_orphan_is_archived_as_same_inode_after_durable_receipt(self):
         receipt_dir = self.root / 'receipts'
         receipt_dir.mkdir(mode=0o700)
-        with patch.object(m, 'RECEIPT_DIR', receipt_dir):
+        with patch.object(m, 'RECEIPT_DIR', receipt_dir), patch.object(m, 'root_parents', lambda _: None):
             original = m.gateway_lock_snapshot(self.ctrl)
             old_inode = original['stat'].st_ino
             receipt, archived = m.archive_exact_lock(self.ctrl, original,
