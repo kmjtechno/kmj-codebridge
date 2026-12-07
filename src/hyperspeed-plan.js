@@ -200,23 +200,24 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
       note: "No agent executed; signed entitlement and resource-pressure gates remain authoritative.",
     };
   }
+  // Ranking is independent of wave state. Filter the pre-ranked list instead
+  // of sorting the same ready tasks again for every limited-capacity wave.
+  const ranked = [...tasks].sort(
+    (a, b) =>
+      b.priority - a.priority ||
+      critical.get(b.id) - critical.get(a.id) ||
+      b.estimateMinutes - a.estimateMinutes ||
+      a.id.localeCompare(b.id),
+  );
   for (
     let turn = 0;
     turn < tasks.length && done.size < tasks.length;
     turn += 1
   ) {
-    const ready = tasks
-      .filter(
-        (task) =>
-          !done.has(task.id) && task.dependsOn.every((id) => done.has(id)),
-      )
-      .sort(
-        (a, b) =>
-          b.priority - a.priority ||
-          critical.get(b.id) - critical.get(a.id) ||
-          b.estimateMinutes - a.estimateMinutes ||
-          a.id.localeCompare(b.id),
-      );
+    const ready = ranked.filter(
+      (task) =>
+        !done.has(task.id) && task.dependsOn.every((id) => done.has(id)),
+    );
     const admitted = [];
     const assignments = new Map();
     const owners = new Map(
@@ -232,8 +233,14 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
         },
       ]),
     );
-    const options = new Map(
-      ready.map((task) => [
+    // Compute options only for candidates actually considered in this wave.
+    // Previously admitted tasks retain their options for augmenting-path
+    // reassignment. Remaining quota changes only after the wave is complete.
+    const options = new Map();
+    for (const task of ready) {
+      if (admitted.length >= slots) break;
+      if (admitted.some((other) => overlaps(task.paths, other.paths))) continue;
+      options.set(
         task.id,
         pools
           .filter(
@@ -251,11 +258,7 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
               remaining.get(b.id) - remaining.get(a.id) ||
               a.id.localeCompare(b.id),
           ),
-      ]),
-    );
-    for (const task of ready) {
-      if (admitted.length >= slots) break;
-      if (admitted.some((other) => overlaps(task.paths, other.paths))) continue;
+      );
       if (!matchWavePool(task, options, assignments, owners)) {
         reasons[task.id] = "NO_ELIGIBLE_FREE_MODEL";
         continue;
