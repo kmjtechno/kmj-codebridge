@@ -6,6 +6,8 @@ param(
   # Optional: the local Git project to connect. Skips the folder picker
   # (also set by dragging a folder onto CONNECT-ANY-DEVICE.cmd).
   [string]$ProjectRoot,
+  # Explicit connector preference: reuse its exact standard enrollment, not a guessed folder.
+  [ValidatePattern('^[a-z0-9][a-z0-9_-]{0,47}$')][string]$PreferEnrolledProjectId,
   [switch]$AtLogon,
   [switch]$DisableAutoStart,
   [switch]$SelfTest
@@ -252,6 +254,33 @@ function ProjectIdForRoot([string]$Root) {
   if ($folderName -cmatch '^[a-z0-9_-]{1,48}$') { return $folderName }
   throw 'DEVICE_PROJECT_ID_UNSUPPORTED'
 }
+function AssertPinnedProjectRoot([string]$Root,[string]$ProjectId) {
+  KnownGitRoot $Root
+  $origin = [string]((& git.exe -C $Root remote get-url origin 2>$null) | Select-Object -First 1)
+  if ($LASTEXITCODE -ne 0 -or $origin.Trim() -cnotin @(
+      "https://github.com/kmjtechno/$ProjectId",
+      "https://github.com/kmjtechno/$ProjectId.git",
+      "git@github.com:kmjtechno/$ProjectId.git")) {
+    throw 'DEVICE_PINNED_PROJECT_ORIGIN_MISMATCH'
+  }
+}
+function PinnedEnrollmentPath([string]$ProjectId,[string]$Base) {
+  $prefix = 'kmj-' + $ProjectId
+  $maxPrefix = 63 - $hostSlug.Length
+  if ($maxPrefix -lt 6) { throw 'DEVICE_HOSTNAME_TOO_LONG' }
+  if ($prefix.Length -gt $maxPrefix) { $prefix = $prefix.Substring(0,$maxPrefix) }
+  return Join-Path (Join-Path $Base ($prefix + '-' + $hostSlug)) 'agent.json'
+}
+function AssertPinnedEnrollment($Cfg,[string]$ProjectId,[string]$Value,[string]$Base) {
+  $expected = PinnedEnrollmentPath $ProjectId $Base
+  $expectedId = [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($expected))
+  $projects = @($Cfg.projects)
+  if ($Value -ine $expected -or [string]$Cfg.id -cne $expectedId -or
+      $projects.Count -ne 1 -or [string]$projects[0].id -cne $ProjectId) {
+    throw 'DEVICE_PINNED_ENROLLMENT_SCOPE_MISMATCH'
+  }
+  AssertPinnedProjectRoot ([string]$projects[0].root) $ProjectId
+}
 function FirstPair {
   # Manual owner action only; NEVER called by Windows Startup.
   $projectRoot = SelectProject
@@ -344,29 +373,44 @@ function LockOwner([string]$State) {
   if ([int]$obj.pid -le 0) { throw 'DEVICE_AGENT_LOCK_INVALID' }
   return [int]$obj.pid
 }
+function FreshConnectionTime([string]$Value,[datetime]$After,[datetime]$Now) {
+  $when = [DateTimeOffset]::MinValue
+  $style = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+  if (![DateTimeOffset]::TryParseExact($Value,"yyyy-MM-ddTHH:mm:ss.fff'Z'",
+      [Globalization.CultureInfo]::InvariantCulture,$style,[ref]$when)) { return $false }
+  return $when.UtcDateTime -ge $After.AddSeconds(-2) -and $when.UtcDateTime -le $Now.AddSeconds(10)
+}
 function Heartbeat([string]$State,[datetime]$After) {
   $file = Join-Path $State 'connection.json'
   if (!(Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
   Ordinary $file $false
-  $record = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -ErrorAction Stop
-  $when = [datetime]::Parse([string]$record.connectedAt).ToUniversalTime()
-  return $when -ge $After.AddSeconds(-2) -and $when -le [datetime]::UtcNow.AddSeconds(10)
+  try {
+    if ((Get-Item -LiteralPath $file).Length -gt 65536) { return $false }
+    $record = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -ErrorAction Stop
+    return FreshConnectionTime ([string]$record.connectedAt) $After ([datetime]::UtcNow)
+  } catch {
+    # A missing, malformed or transient local receipt is not gateway readiness.
+    return $false
+  }
+}
+function AssertOwnedAgent($Process,$Owner) {
+  $identity=Invoke-CimMethod -InputObject $Process -MethodName GetOwnerSid -ErrorAction Stop
+  if ($identity.ReturnValue -ne 0 -or $identity.Sid -cne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+    throw 'DEVICE_AGENT_OWNER_MISMATCH'
+  }
+  if ($null -eq $Owner -or $Owner -ne [int]$Process.ProcessId) {
+    throw 'DEVICE_LOCK_PROCESS_MISMATCH'
+  }
 }
 function RunApprovedAgent([string]$Value,$Cfg,[string]$Node) {
   $existing = @(UniqueProcesses $Value)
   if ($existing.Count -gt 1) { throw 'DEVICE_DUPLICATE_APPROVED_AGENTS' }
   $owner = LockOwner ([string]$Cfg.stateDir)
   if ($existing.Count -eq 1) {
-    $identity=Invoke-CimMethod -InputObject $existing[0] -MethodName GetOwnerSid -ErrorAction Stop
-    if ($identity.ReturnValue -ne 0 -or $identity.Sid -cne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
-      throw 'DEVICE_AGENT_OWNER_MISMATCH'
-    }
-    if ($null -eq $owner -or $owner -ne [int]$existing[0].ProcessId) {
-      throw 'DEVICE_LOCK_PROCESS_MISMATCH'
-    }
+    AssertOwnedAgent $existing[0] $owner
     # Existing PID and lock are not proof of a fresh authenticated heartbeat.
-    Write-Output 'KMJ_UNIVERSAL_AGENT=ALREADY_RUNNING_VERIFY_DASHBOARD'
-    return
+    Write-Host 'KMJ_UNIVERSAL_AGENT=ALREADY_RUNNING_VERIFY_DASHBOARD'
+    return 'existing'
   }
   if ($null -ne $owner -and (Get-Process -Id $owner -ErrorAction SilentlyContinue)) {
     throw 'DEVICE_LIVE_LOCK_OWNER_BLOCKS_START'
@@ -387,11 +431,21 @@ function RunApprovedAgent([string]$Value,$Cfg,[string]$Node) {
       throw 'DEVICE_AGENT_START_RACE_BLOCKED'
     }
     if (Heartbeat ([string]$Cfg.stateDir) $after) {
-      Write-Output 'KMJ_UNIVERSAL_AGENT=LOCAL_FRESH_AUTHENTICATED_HEARTBEAT'
-      return
+      AssertOwnedAgent $peers[0] (LockOwner ([string]$Cfg.stateDir))
+      Write-Host 'KMJ_UNIVERSAL_AGENT=LOCAL_FRESH_AUTHENTICATED_HEARTBEAT'
+      return 'fresh'
     }
   }
-  throw 'DEVICE_FRESH_HEARTBEAT_UNVERIFIED'
+  # A live, owned, locked process can connect after the observation window.
+  # Do not kill or retry it, assert gateway readiness, or register a new shortcut.
+  $child.Refresh()
+  $peers = @(UniqueProcesses $Value)
+  if ($child.HasExited -or $peers.Count -ne 1 -or [int]$peers[0].ProcessId -ne $child.Id) {
+    throw 'DEVICE_FRESH_HEARTBEAT_UNVERIFIED'
+  }
+  AssertOwnedAgent $peers[0] (LockOwner ([string]$Cfg.stateDir))
+  Write-Host 'KMJ_UNIVERSAL_AGENT=RUNNING_HEARTBEAT_PENDING_VERIFY_DASHBOARD'
+  return 'pending'
 }
 function ShortcutArgs([string]$Script,[string]$Config) {
   foreach ($p in @($Script,$Config)) {
@@ -515,6 +569,38 @@ try {
       $duplicate=$false
       try{$null=ConnectionChoices @($candidate,$candidate) $true}catch{$duplicate=$_.Exception.Message -ceq 'DEVICE_DUPLICATE_ENROLLMENTS_REVIEW'}
       if(!$duplicate){throw 'DEVICE_TEST_DUPLICATE_ENROLLMENT'}
+      # Exact pinned enrollment accepts a moved but approved Git root; never another repo.
+      & git.exe -C $friendly remote set-url origin 'https://github.com/kmjtechno/kmj-omnidesk.git'
+      if ($LASTEXITCODE -ne 0) { throw 'DEVICE_TEST_PINNED_REMOTE_FAILED' }
+      $pinned = PinnedEnrollmentPath 'kmj-omnidesk' $dir
+      $pinnedCfg = [pscustomobject]@{
+        id=[IO.Path]::GetFileName([IO.Path]::GetDirectoryName($pinned))
+        projects=@([pscustomobject]@{id='kmj-omnidesk';root=$friendly})
+      }
+      AssertPinnedEnrollment $pinnedCfg 'kmj-omnidesk' $pinned $dir
+      $pinnedCfg.projects[0].id='wrong-project'
+      $rejected=$false
+      try { AssertPinnedEnrollment $pinnedCfg 'kmj-omnidesk' $pinned $dir }
+      catch { $rejected=$_.Exception.Message -ceq 'DEVICE_PINNED_ENROLLMENT_SCOPE_MISMATCH' }
+      if (!$rejected) { throw 'DEVICE_TEST_PINNED_SCOPE_ACCEPTED' }
+      $pinnedCfg.projects[0].id='kmj-omnidesk'
+      & git.exe -C $friendly remote set-url origin 'https://github.com/other/kmj-omnidesk.git'
+      if ($LASTEXITCODE -ne 0) { throw 'DEVICE_TEST_PINNED_REMOTE_FAILED' }
+      $rejected=$false
+      try { AssertPinnedEnrollment $pinnedCfg 'kmj-omnidesk' $pinned $dir }
+      catch { $rejected=$_.Exception.Message -ceq 'DEVICE_PINNED_PROJECT_ORIGIN_MISMATCH' }
+      if (!$rejected) { throw 'DEVICE_TEST_PINNED_FOREIGN_REPO_ACCEPTED' }
+      $now=[datetime]::UtcNow
+      $format="yyyy-MM-ddTHH:mm:ss.fff'Z'"
+      $culture=[Globalization.CultureInfo]::InvariantCulture
+      if (!(FreshConnectionTime ($now.ToString($format,$culture)) $now $now) -or
+          (FreshConnectionTime ($now.AddMinutes(-5).ToString($format,$culture)) $now $now) -or
+          (FreshConnectionTime ($now.AddMinutes(5).ToString($format,$culture)) $now $now) -or
+          (FreshConnectionTime 'invalid' $now $now)) {
+        throw 'DEVICE_TEST_HEARTBEAT_TIME_VALIDATION_FAILED'
+      }
+      Write-Output 'KMJ_UNIVERSAL_PINNED_RECONNECT_SELFTEST=PASS'
+      Write-Output 'KMJ_UNIVERSAL_HEARTBEAT_TIME_SELFTEST=PASS'
       Write-Output 'KMJ_UNIVERSAL_CUSTOMER_CHOOSER_SELFTEST=PASS'
       Write-Output 'KMJ_UNIVERSAL_SPACE_DIR_SELFTEST=PASS'
       Write-Output 'KMJ_UNIVERSAL_RETRY_SELFTEST=PASS'
@@ -549,6 +635,27 @@ try {
   $version = [string](& $node --version)
   if ($LASTEXITCODE -ne 0 -or $version -notmatch '^v([0-9]+)\.' -or [int]$Matches[1] -lt 24) {
     throw 'DEVICE_NODE24_REQUIRED'
+  }
+  if (![string]::IsNullOrWhiteSpace($PreferEnrolledProjectId)) {
+    if ($AtLogon -or $DisableAutoStart -or ![string]::IsNullOrWhiteSpace($ConfigPath)) {
+      throw 'DEVICE_PINNED_RECONNECT_ARGUMENT_CONFLICT'
+    }
+    $pinned = PinnedEnrollmentPath $PreferEnrolledProjectId $privateRoot
+    if (Test-Path -LiteralPath $pinned) {
+      $pinnedCfg = ReadApproved $pinned
+      AssertPinnedEnrollment $pinnedCfg $PreferEnrolledProjectId $pinned $privateRoot
+      $actualRoot = [IO.Path]::GetFullPath([string]$pinnedCfg.projects[0].root)
+      $matches = @(FindKnownApproved $actualRoot $PreferEnrolledProjectId)
+      if ($matches.Count -ne 1 -or $matches[0] -ine $pinned) {
+        throw 'DEVICE_DUPLICATE_PROJECT_ENROLLMENTS_REVIEW'
+      }
+      $ConfigPath = $pinned
+      Write-Host 'KMJ_UNIVERSAL=PINNED_EXISTING_PROJECT_ENROLLMENT_SELECTED'
+    } else {
+      # New pairing still requires the explicitly selected approved Git root.
+      if ([string]::IsNullOrWhiteSpace($ProjectRoot)) { throw 'DEVICE_PROJECT_ROOT_MISSING' }
+      AssertPinnedProjectRoot (SelectProject) $PreferEnrolledProjectId
+    }
   }
   if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
     if ($AtLogon) { throw 'DEVICE_UNATTENDED_REQUIRES_EXACT_CONFIG' }
@@ -595,6 +702,7 @@ try {
     Ordinary $file $false
     $existing = $shell.CreateShortcut($file)
     if (!(VerifyShortcut $existing $systemPs $params $repo)) {
+      Write-Host 'KMJ_UNIVERSAL_NEXT_ACTION=VERIFY_EXISTING_REGISTERED_RUNTIME'
       throw 'DEVICE_STARTUP_SHORTCUT_CONFLICT'
     }
   }
@@ -603,7 +711,14 @@ try {
     Write-Output 'KMJ_UNIVERSAL=AUTOSTART_DISABLED'
     exit 0
   }
-  RunApprovedAgent $ConfigPath $cfg $node
+  $agentState = RunApprovedAgent $ConfigPath $cfg $node
+  if ($agentState -eq 'pending') {
+    Write-Output 'KMJ_UNIVERSAL=CONNECTION_PENDING'
+    Write-Output 'ACCOUNT_READY=CHECK_AUTHENTICATED_CONNECTION_OVERVIEW'
+    Write-Output 'PRIVATE_TOKENS_PRINTED=NO'
+    exit 3
+  }
+  if ($agentState -cnotin @('existing','fresh')) { throw 'DEVICE_AGENT_STATE_UNVERIFIED' }
   if (!$AtLogon -and !$exists) {
     $link = $shell.CreateShortcut($file)
     $link.TargetPath = $systemPs
