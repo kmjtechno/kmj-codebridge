@@ -136,8 +136,7 @@ function auditGitHubWorkflow(file, content, findings, counters) {
     }
     if (inTriggers) {
       const event = /^ {2}(?:(\S+?)\s*:|-\s+(.+?)\s*$)/.exec(line);
-      if (event && isPushOrPr(event[1] ?? event[2]))
-        hasTriggerPushOrPr = true;
+      if (event && isPushOrPr(event[1] ?? event[2])) hasTriggerPushOrPr = true;
     }
     if (
       inWorkflowConcurrency &&
@@ -268,7 +267,8 @@ function auditGitHubWorkflow(file, content, findings, counters) {
       line: concurrencyLine,
       message:
         "The bounded audit did not establish unconditional workflow-level cancellation of older runs.",
-      freeAlternative: "For supersedable CI only, review workflow-level cancel-in-progress; preserve deployment and recovery safety.",
+      freeAlternative:
+        "For supersedable CI only, review workflow-level cancel-in-progress; preserve deployment and recovery safety.",
       evidence: "concurrency:",
     });
 }
