@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 const ALLOWED = new Set([
   "CONNECTED",
@@ -59,6 +60,65 @@ export class AgentConnectionRecorder {
       try {
         fs.unlinkSync(tmp);
       } catch {}
+    }
+  }
+}
+
+/**
+ * Local activation evidence is separate from a successful gateway response.
+ * An unavailable marker cannot attest readiness, but must not discard that
+ * response or trigger a retry of an already accepted request.
+ */
+export class AgentConnectionMarker {
+  constructor(stateDir, { now = () => Date.now() } = {}) {
+    this.file = path.join(stateDir, "connection.json");
+    this.now = now;
+    this.connected = false;
+    this.retryAt = 0;
+  }
+
+  disconnected() {
+    this.connected = false;
+    this.retryAt = 0;
+  }
+
+  record(identity) {
+    if (this.connected) return true;
+    const now = this.now();
+    if (now < this.retryAt) return false;
+    this.retryAt = now + 5000;
+    const tmp = this.file + ".tmp-" + process.pid + "-" + randomUUID();
+    let fd;
+    let owned = false;
+    try {
+      fd = fs.openSync(tmp, "wx", 0o600);
+      owned = true;
+      fs.writeFileSync(
+        fd,
+        JSON.stringify({
+          connectedAt: new Date(now).toISOString(),
+          ...identity,
+        }),
+      );
+      fs.closeSync(fd);
+      fd = undefined;
+      fs.renameSync(tmp, this.file);
+      owned = false;
+      this.connected = true;
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch {}
+      }
+      if (owned) {
+        try {
+          fs.unlinkSync(tmp);
+        } catch {}
+      }
     }
   }
 }
