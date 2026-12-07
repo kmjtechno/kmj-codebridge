@@ -58,7 +58,6 @@ for (const file of [
   });
 }
 
-
 test("V3 dead-owner gateway lock recovery requires exact signed healthy predecessor", (t) => {
   if (process.platform !== "linux") return t.skip("Linux owner-host recovery");
   const result = spawnSync(
