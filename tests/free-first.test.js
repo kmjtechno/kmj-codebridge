@@ -364,3 +364,64 @@ test("free_first_audit on a project with no CI config reports nothing, not an er
   assert.deepEqual(r.checkedFiles, []);
   assert.equal(r.spendRisk, "low");
 });
+
+test("workflow trigger and cancellation checks stay at workflow scope", () => {
+  const manual = auditFreeFirst([
+    wf(
+      "manual.yml",
+      `on:
+  workflow_dispatch:
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+`,
+    ),
+  ]);
+  assert.ok(!ids(manual).includes("NO_CONCURRENCY"));
+  for (const value of ["false", "true"]) {
+    const result = auditFreeFirst([
+      wf(
+        "scope.yml",
+        `on: [push, pull_request]
+concurrency:
+  group: ci
+  cancel-in-progress: ${value}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: job
+      cancel-in-progress: true
+`,
+      ),
+    ]);
+    assert.equal(ids(result).includes("NO_CANCEL_IN_PROGRESS"), value === "false");
+    assert.ok(!ids(result).includes("NO_CONCURRENCY"));
+  }
+});
+
+test("quoted triggers and intervening comments preserve bounded CI findings", () => {
+  const result = auditFreeFirst([
+    wf(
+      "quoted.yml",
+      `"on":
+  "pull_request":
+jobs:
+# A comment must not terminate the jobs section.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        os: [a, b]
+`,
+    ),
+  ]);
+  assert.ok(ids(result).includes("NO_CONCURRENCY"));
+  assert.ok(ids(result).includes("HOSTED_RUNNER"));
+  const matrix = result.findings.find((f) => f.id === "MATRIX_NO_MAX_PARALLEL");
+  assert.equal(matrix.severity, "info");
+  assert.match(matrix.message, /not total billed minutes/);
+});
