@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  resolveChatWorkspaceCheckpoint,
-} from "../src/chat-workspace-continuity.js";
+import { resolveChatWorkspaceCheckpoint } from "../src/chat-workspace-continuity.js";
 import { buildDevelopmentFlow } from "../src/development-flow.js";
 
 const scope = { device: "d1", project: "p1", lane: "coding" };
