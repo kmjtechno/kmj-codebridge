@@ -1,0 +1,50 @@
+KMJ CodeBridge / ELITE V3 Guarded Orphan Gateway Lock Recovery
+Date: 07122026 IST
+
+STATUS: OWNER-REVIEW CANDIDATE ONLY. NOT APPLIED TO THE KMJ-elite HOST.
+
+Observed trigger: private V3 state phase feed_ready seq81 4de640e3, timer active,
+V3 service failed with generic exception, signed runtime installed, gateway
+still serving, 25 systemd drop-ins, and root-owned lock with valid PID 2293393
+whose /proc entry was absent at the owner's 07122026 inspection.
+
+DO NOT just remove the lock. Its existence can mean failed/uncertain rollback.
+
+This Python helper is intentionally standalone and uses only Python standard
+library and already installed, hash-pinned owner-reviewed release modules.
+It has NO shell / arbitrary path / signing / gateway restart / environment key
+operations. It uses the existing installed release helper to attest current
+running gateway revision via direct and local-Nginx MCP probes, requires its
+root-owned signed manifest and verified owner Ed25519 signature, exact policy
+and V3 state, exactly one-sequence predecessor, inactive V3 service, active
+allowed timer, stable root-owned lock and provably absent owner PID.
+
+The default is a NO-MUTATION qualification:
+  python3 -I -B owner_recover_orphaned_gateway_lock_v3.py
+
+Only after separate owner review of this exact file hash, and only when the
+read-only result prints V3_ORPHAN_GATEWAY_LOCK=OWNER_RECOVERY_CANDIDATE:
+  python3 -I -B owner_recover_orphaned_gateway_lock_v3.py \
+    --apply --confirm-owner-attested-orphan-lock-recovery
+
+The apply path acquires the existing V3 lock flock, stops only the V3 TIMER,
+re-checks exact evidence, writes a private durable root-only archive receipt,
+atomically renames only the proven dead-owner gateway lock WITHOUT overwrite,
+and resumes that same timer. It does not activate a release by itself. If any
+post-mutation state is uncertain, it intentionally leaves the timer stopped
+for independent review, preserving archives and no forced restart.
+
+Tests (disposable Linux execution only):
+  python3 -I -B -m unittest discover -s tests -p 'test_*.py' -v
+
+Rollback: do NOT automatically put the old stale lock back after a successful
+archive; it would reblock verified V3 release. For a post-mutation failure,
+retain recovery files, inspect V3 phase and gateway health with owner.
+
+After apply, verify actual V3 phase/sequence/revision, gateway direct/local
+MCP commit, public signed release parity, rollback availability and P520
+OmniDesk reconnect. PR1569 source commit 9b35afba does NOT become live merely
+because seq81 (4de640e3) eventually cuts over.
+
+No paid services. No P520 private config, native Supervisor V2, local checkout,
+owner key, main platform, mail engine, or production gateway config are changed.
