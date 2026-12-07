@@ -89,6 +89,28 @@ function registryParentIdentity(target) {
     }
   }
 }
+// Remote *identity* may use the approved owner's canonical GitHub SSH
+// spelling. Network fetch still uses only the separately pinned HTTPS URL;
+// an origin never supplies fetch arguments, credentials or another host.
+// This intentionally does not normalize or trust arbitrary Git URLs.
+function samePinnedRepositoryOrigin(remote, reviewedUrl) {
+  const withoutGitSuffix = reviewedUrl.endsWith(".git")
+    ? reviewedUrl.slice(0, -4)
+    : reviewedUrl;
+  if (remote === reviewedUrl || remote === withoutGitSuffix) return true;
+  const approvedName =
+    reviewedUrl === "https://github.com/kmjtechno/kmj-codebridge.git"
+      ? "kmj-codebridge"
+      : reviewedUrl === "https://github.com/kmjtechno/kmj-main-platform.git"
+        ? "kmj-main-platform"
+        : null;
+  if (approvedName === null) return false;
+  return (
+    remote === `git@github.com:kmjtechno/${approvedName}.git` ||
+    remote === `ssh://git@github.com/kmjtechno/${approvedName}.git`
+  );
+}
+
 function source(root) {
   const safe = directory(root);
   if (
@@ -468,7 +490,7 @@ export class WorktreeLanes {
     const repo = source(root);
     // Fail closed if this checkout is tracking a different repository.
     const remote = git(repo, ["config", "--get", "remote.origin.url"]);
-    if (remote !== reviewedUrl && remote !== reviewedUrl.replace(/\.git$/, ""))
+    if (!samePinnedRepositoryOrigin(remote, reviewedUrl))
       fail("WORKTREE_REMOTE_IDENTITY_MISMATCH");
     // Git URL rewrites are applied AFTER an origin's configured URL is read.
     // An owner checkout with url.<other-host>.insteadOf=https://github.com/

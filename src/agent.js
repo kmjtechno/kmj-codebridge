@@ -27,6 +27,7 @@ import {
   codingRouteApproved,
 } from "./autopilot-coding-worker.js";
 import { createNativeModelFabricWorkerModel } from "./native-modelfabric-worker-model.js";
+import { createNativeDevicePilotWorkerModel } from "./native-modelfabric-device-pilot-worker.js";
 import { modelFabricOnlyCodingProjects } from "./native-modelfabric-runtime-policy.js";
 import {
   createDisabledLocalModel,
@@ -433,6 +434,27 @@ export async function startAgent(
           },
         };
       }
+      if (approvedConfig.nativeDevicePilot !== undefined) {
+        const cached = nativeCodingModels.get(project);
+        const fingerprint = JSON.stringify(approvedConfig.nativeDevicePilot);
+        if (
+          cached?.config === approvedConfig &&
+          cached.pilotFingerprint === fingerprint
+        )
+          return cached.model;
+        const model = createNativeDevicePilotWorkerModel({
+          agent: c,
+          project,
+          deviceCredential: gatewayCredential,
+          authorized: () => codingRouteApproved(approvedConfig),
+        });
+        nativeCodingModels.set(project, {
+          config: approvedConfig,
+          pilotFingerprint: fingerprint,
+          model,
+        });
+        return model;
+      }
       const tokenEnv = approvedConfig.nativeTokenEnv;
       const token = process.env[tokenEnv];
       const cached = nativeCodingModels.get(project);
@@ -501,6 +523,15 @@ export async function startAgent(
         !codingRouteApproved(config)
       )
         return "NOT_AUTHORIZED";
+      if (config.nativeDevicePilot !== undefined) {
+        const cached = nativeCodingModels.get(project);
+        if (
+          cached?.config !== config ||
+          cached.pilotFingerprint !== JSON.stringify(config.nativeDevicePilot)
+        )
+          return "NOT_VERIFIED";
+        return cached.model.readiness();
+      }
       const token = process.env[config.nativeTokenEnv];
       if (
         typeof token !== "string" ||

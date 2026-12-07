@@ -143,6 +143,43 @@ test("parser accepts exactly the categorical diagnostic and reports only safe fi
   );
 });
 
+test("non-255 successful root unit is categorical only, not an exit-255 failure", () => {
+  const ok = parseOffsiteDiagnostic(
+    out({
+      result: "success",
+      exec_main_status: "0",
+      journal_scope: "UNAVAILABLE",
+      journal_lines_scanned: "0",
+      failure_class: "NOT_EXIT_255",
+    }),
+  );
+  assert.equal(ok.failure_class, "NOT_EXIT_255");
+  for (const changes of [
+    { exec_main_status: "255", result: "exit-code" },
+    { exec_main_status: "unknown", result: "success" },
+    { exec_main_status: "0", journal_scope: "EXACT_INVOCATION" },
+    { exec_main_status: "0", journal_lines_scanned: "1" },
+    { load_state: "not-found" },
+    { active_state: "active/running" },
+    { active_state: "activating/start" },
+    { exec_main_status: "999" },
+  ])
+    assert.throws(
+      () =>
+        parseOffsiteDiagnostic(
+          out({
+            result: "success",
+            exec_main_status: "0",
+            journal_scope: "UNAVAILABLE",
+            journal_lines_scanned: "0",
+            failure_class: "NOT_EXIT_255",
+            ...changes,
+          }),
+        ),
+      /SUPERVISOR_OFFSITE_DIAGNOSTIC_INCONSISTENT/,
+    );
+});
+
 test("parser fails closed on extra keys, duplicates, missing keys and raw leaks", () => {
   const bad = [
     out() + "extra=1\n",

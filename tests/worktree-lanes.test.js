@@ -739,6 +739,77 @@ test("configured Git URL rewrite is denied before any external fetch", (t) => {
   );
 });
 
+test("pinned HTTPS fetch accepts exact first-party SSH clone identity without changing owner files", (t) => {
+  const x = remoteMainFixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const reviewed = "https://github.com/kmjtechno/kmj-main-platform.git";
+  let fetches = 0;
+  for (const remote of [
+    "git@github.com:kmjtechno/kmj-main-platform.git",
+    "ssh://git@github.com/kmjtechno/kmj-main-platform.git",
+  ]) {
+    git(x.repo, "remote", "set-url", "origin", remote);
+    const result = lanes.refreshPinnedRemoteMain(
+      "project1",
+      x.repo,
+      x.expected,
+      reviewed,
+      (root, url, temporary) => {
+        fetches += 1;
+        assert.equal(url, reviewed, "fetch URL must stay canonical HTTPS");
+        x.fetchLocalOnly(root, x.bare, temporary);
+      },
+    );
+    assert.equal(result.verifiedRemoteHead, x.expected);
+    assert.equal(git(x.repo, "rev-parse", "HEAD"), x.head);
+    assert.equal(
+      fs.readFileSync(path.join(x.repo, "README.md"), "utf8"),
+      "OWNER UNSAVED EDIT\n",
+    );
+    assert.equal(
+      fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
+      "PRESERVE OWNER DATA\n",
+    );
+  }
+  assert.equal(fetches, 2);
+});
+
+test("SSH origin alias rejects other repositories and hosts before any fetch", (t) => {
+  const x = remoteMainFixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const reviewed = "https://github.com/kmjtechno/kmj-main-platform.git";
+  let fetchAttempted = false;
+  for (const remote of [
+    "git@github.com:kmjtechno/kmj-codebridge.git",
+    "ssh://git@github.com/other/kmj-main-platform.git",
+    "ssh://git@github.com.evil.invalid/kmjtechno/kmj-main-platform.git",
+    "https://github.com/kmjtechno/kmj-main-platform.git/",
+    "https://github.com/other/kmj-main-platform.git",
+    "https://credential@github.com/kmjtechno/kmj-main-platform.git",
+  ]) {
+    git(x.repo, "remote", "set-url", "origin", remote);
+    assert.throws(
+      () =>
+        lanes.refreshPinnedRemoteMain(
+          "project1",
+          x.repo,
+          x.expected,
+          reviewed,
+          () => {
+            fetchAttempted = true;
+          },
+        ),
+      /WORKTREE_REMOTE_IDENTITY_MISMATCH/,
+    );
+    assert.equal(fetchAttempted, false);
+    assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
+  }
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
+    "PRESERVE OWNER DATA\n",
+  );
+});
+
 test("pinned main fetch is separately opted in and rejects untrusted configured origin", (t) => {
   const x = remoteMainFixture(t);
   const lanes = new WorktreeLanes(x.state);

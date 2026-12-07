@@ -101,7 +101,7 @@ import {
 // jobs.js exactly (same text, same flags) so a value only ever counts as
 // "sensitive" here when redact() would also mask it there.
 const BEARER_BINDING = /Bearer\s+([A-Za-z0-9._~+\/-]+)/gi;
-const NATIVE_TOKEN_BINDING = /kmjmf_[A-Za-z0-9]{48,}/g;
+const NATIVE_TOKEN_BINDING = /kmjm[fd]_[A-Za-z0-9]{48,}/g;
 const KEY_VALUE_BINDING =
   /(password|secret|token|api[_-]?key)\s*[=:]\s*([^\s,;]+)/gi;
 const PRIVATE_KEY_BINDING =
@@ -3916,6 +3916,9 @@ export function createDispatcher(
               "BUSY",
               "FREE_ADMISSION_CACHED",
               "NOT_VERIFIED",
+              "PILOT_ELIGIBLE_NOT_ADMITTED",
+              "PILOT_EXCHANGE_COOLDOWN",
+              "PILOT_ATTEMPT_CONSUMED",
             ].includes(state)
           )
             nativeReadiness = state;
@@ -5223,7 +5226,18 @@ export function createDispatcher(
         const exit255Observed =
           diagnostic.exec_main_status === "255" &&
           diagnostic.result === "exit-code";
-        if (
+        if (diagnostic.failure_class === "NOT_EXIT_255") {
+          const non255Observed =
+            /^[0-9]{1,3}$/.test(diagnostic.exec_main_status) &&
+            Number(diagnostic.exec_main_status) <= 254 &&
+            diagnostic.load_state === "loaded" &&
+            ["inactive/dead", "failed/failed"].includes(
+              diagnostic.active_state,
+            ) &&
+            diagnostic.journal_scope === "UNAVAILABLE";
+          if (!non255Observed)
+            fail("MAIN_PLATFORM_OFFSITE_DIAGNOSTIC_UNVERIFIED");
+        } else if (
           diagnostic.failure_class !== "UNKNOWN_EXIT_255_NEEDS_LOG" &&
           (!exit255Observed || diagnostic.journal_scope !== "EXACT_INVOCATION")
         )
