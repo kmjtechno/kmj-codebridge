@@ -73,44 +73,6 @@ export function buildChatWorkspaceOpen({
       }))
     : [];
   const exists = checkpoint?.exists === true;
-  const developmentFlow = buildDevelopmentFlow({
-    device,
-    project,
-    lane,
-    checkpoint,
-    progress,
-  });
-  // Recommendations are not permissions. Avoid asking for facts already in
-  // this snapshot; specialized tools remain discoverable when needed.
-  const nextTools = [];
-  const canSave = ["compact_session_save", "chat_continuity_save"].includes(
-    checkpointSaveTool,
-  );
-  const action = developmentFlow.recommendedAction.code;
-  if (action === "REVIEW_INCOMPLETE_GUIDANCE") {
-    if (checkpointSaveTool === "compact_session_save")
-      nextTools.push("compact_session_resume");
-  } else {
-    if (
-      action === "VERIFY_NEXT_READY_TASK" ||
-      developmentFlow.work.independentTaskCandidate
-    )
-      nextTools.push("autopilot_status");
-    if (action !== "REVIEW_REPORTED_BLOCKERS") {
-      if (
-        !Array.isArray(explorer?.entries) ||
-        explorer.truncated !== false ||
-        explorer.entries.length > 40
-      )
-        nextTools.push("project_tree");
-      nextTools.push("project_file_info");
-      if (writable === true) nextTools.push("chat_lane_reserve");
-      nextTools.push("verification_plan");
-    }
-    if (!Array.isArray(progress?.jobs?.recent))
-      nextTools.push("list_project_jobs");
-    if (canSave) nextTools.push(checkpointSaveTool);
-  }
   const payload = {
     kind: "codebridge.chat_workspace_open",
     version: 1,
@@ -150,7 +112,13 @@ export function buildChatWorkspaceOpen({
           recentJobs: recent,
         }
       : null,
-    developmentFlow,
+    developmentFlow: buildDevelopmentFlow({
+      device,
+      project,
+      lane,
+      checkpoint,
+      progress,
+    }),
     checkpoint: {
       status: checkpoint ? (exists ? "SAVED" : "NONE") : "UNAVAILABLE",
       revision: exists ? checkpoint.revision : null,
@@ -182,7 +150,7 @@ export function buildChatWorkspaceOpen({
         ? checkpointSaveTool
         : null,
     },
-    nextTools,
+    nextTools: [],
     hostLimitations: {
       chatTranscriptCaptured: false,
       hostContextWindowExtended: false,
@@ -191,6 +159,38 @@ export function buildChatWorkspaceOpen({
       wholeProjectCompletionVerified: false,
     },
   };
+  // Recommendations are not permissions. Avoid asking for facts already in
+  // this snapshot; specialized tools remain discoverable when needed.
+  const nextTools = payload.nextTools;
+  const developmentFlow = payload.developmentFlow;
+  const canSave = ["compact_session_save", "chat_continuity_save"].includes(
+    checkpointSaveTool,
+  );
+  const action = developmentFlow.recommendedAction.code;
+  if (action === "REVIEW_INCOMPLETE_GUIDANCE") {
+    if (checkpointSaveTool === "compact_session_save")
+      nextTools.push("compact_session_resume");
+  } else {
+    if (
+      action === "VERIFY_NEXT_READY_TASK" ||
+      developmentFlow.work.independentTaskCandidate
+    )
+      nextTools.push("autopilot_status");
+    if (action !== "REVIEW_REPORTED_BLOCKERS") {
+      if (
+        !Array.isArray(explorer?.entries) ||
+        explorer.truncated !== false ||
+        explorer.entries.length > 40
+      )
+        nextTools.push("project_tree");
+      nextTools.push("project_file_info");
+      if (writable === true) nextTools.push("chat_lane_reserve");
+      nextTools.push("verification_plan");
+    }
+    if (!Array.isArray(progress?.jobs?.recent))
+      nextTools.push("list_project_jobs");
+    if (canSave) nextTools.push(checkpointSaveTool);
+  }
   // Integrity and ifNoneMatch are scoped to this bounded snapshot, not proof
   // the repository, network or the chat host is unchanged.
   const revision = createHash("sha256")
