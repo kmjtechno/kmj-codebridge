@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { generatedDrift } from "../scripts/generate-product-artifacts.js";
-import { assertVpsDeployedCommit } from "../scripts/verify-vps-catalog.mjs";
+import {
+  assertVpsDeployedCommit,
+  probeVpsDeployedCommit,
+} from "../scripts/verify-vps-catalog.mjs";
 
 const origin = "https://kmjtechno.com";
 const read = (name) => fs.readFileSync(name, "utf8");
@@ -107,4 +110,102 @@ test("VPS smoke requires a full deployed commit and optional exact release parit
   assert.match(smokeSource, /KMJ_VPS_MCP_COMMIT_OBSERVED=/);
   assert.match(smokeSource, /FULL_SHA\.test\(error\?\.expectedCommit\)/);
   assert.match(smokeSource, /FULL_SHA\.test\(error\?\.observedCommit\)/);
+});
+
+test("signed VPS release smoke accepts an immediately matching commit without delay", async () => {
+  const live = "a".repeat(40);
+  let probes = 0;
+  let pauses = 0;
+  assert.equal(
+    await probeVpsDeployedCommit(live, {
+      probe: async () => {
+        probes++;
+        return live;
+      },
+      pause: async () => {
+        pauses++;
+      },
+    }),
+    live,
+  );
+  assert.equal(probes, 1);
+  assert.equal(pauses, 0);
+});
+
+test("bounded cutover retry accepts only two consecutive current commits", async () => {
+  const live = "a".repeat(40);
+  const old = "b".repeat(40);
+  const sequence = [old, live, live];
+  const waits = [];
+  assert.equal(
+    await probeVpsDeployedCommit(live, {
+      probe: async () => sequence.shift(),
+      pause: async (ms) => waits.push(ms),
+    }),
+    live,
+  );
+  assert.deepEqual(waits, [3000, 3000]);
+});
+
+test("permanently stale VPS fails after a bounded retry budget", async () => {
+  const live = "a".repeat(40);
+  const old = "b".repeat(40);
+  let probes = 0;
+  let pauses = 0;
+  await assert.rejects(
+    probeVpsDeployedCommit(live, {
+      probe: async () => {
+        probes++;
+        return old;
+      },
+      pause: async () => {
+        pauses++;
+      },
+    }),
+    (error) => {
+      assert.equal(error.message, "VPS_COMMIT_MISMATCH");
+      assert.equal(error.expectedCommit, live);
+      assert.equal(error.observedCommit, old);
+      return true;
+    },
+  );
+  assert.equal(probes, 4);
+  assert.equal(pauses, 3);
+});
+
+test("flapping commit or late single match cannot create a false PASS", async () => {
+  const live = "a".repeat(40);
+  const old = "b".repeat(40);
+  const sequence = [old, live, old, live];
+  await assert.rejects(
+    probeVpsDeployedCommit(live, {
+      probe: async () => sequence.shift(),
+      pause: async () => {},
+    }),
+    /VPS_COMMIT_UNSTABLE/,
+  );
+});
+
+test("malformed VPS identity and invalid expected commit never enter the retry loop", async () => {
+  const live = "a".repeat(40);
+  let calls = 0;
+  for (const [commit, expected, code] of [
+    [null, live, "VPS_COMMIT_UNVERIFIED"],
+    ["short", live, "VPS_COMMIT_UNVERIFIED"],
+    [live, "invalid-input", "VPS_COMMIT_MISMATCH"],
+  ]) {
+    await assert.rejects(
+      probeVpsDeployedCommit(expected, {
+        probe: async () => {
+          calls++;
+          return commit;
+        },
+        pause: async () => {
+          throw Error("NO_RETRY_EXPECTED");
+        },
+      }),
+      (error) => error.message === code,
+    );
+  }
+  assert.equal(calls, 3);
 });

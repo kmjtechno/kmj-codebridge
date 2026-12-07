@@ -28,6 +28,38 @@ export function assertVpsDeployedCommit(commit, expected = "") {
   return commit;
 }
 
+// A signed latest feed can move ahead of a draining gateway for a few
+// seconds. Retry only a valid, full-SHA commit mismatch; never retry missing
+// identity, malformed metadata or catalog/schema errors into a false PASS.
+// Once a mismatch was observed, require two consecutive matching receipts.
+export async function probeVpsDeployedCommit(
+  expected = "",
+  {
+    probe = () => probeServerCommit(ENDPOINTS.production),
+    pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  } = {},
+) {
+  let previous = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const observed = await probe();
+    assertVpsDeployedCommit(observed);
+    if (expected === "") return observed;
+    if (!FULL_SHA.test(expected))
+      return assertVpsDeployedCommit(observed, expected);
+    if (observed === expected) {
+      if (previous === null || previous === expected) return observed;
+    } else if (attempt === 3) {
+      return assertVpsDeployedCommit(observed, expected);
+    }
+    if (attempt < 3) {
+      previous = observed;
+      await pause(3000);
+    } else {
+      throw new Error("VPS_COMMIT_UNSTABLE");
+    }
+  }
+}
+
 export async function verifyVpsPublicMcp() {
   const catalog = await probeWithWarmup(
     ENDPOINTS.production,
@@ -43,8 +75,7 @@ export async function verifyVpsPublicMcp() {
   }
   verifyCriticalToolSchemas(catalog);
 
-  const commit = assertVpsDeployedCommit(
-    await probeServerCommit(ENDPOINTS.production),
+  const commit = await probeVpsDeployedCommit(
     process.env.EXPECT_DEPLOYED_COMMIT ?? "",
   );
   const pushed = process.env.GITHUB_SHA ?? "";
@@ -72,6 +103,7 @@ if (
     const known = new Set([
       "VPS_COMMIT_UNVERIFIED",
       "VPS_COMMIT_MISMATCH",
+      "VPS_COMMIT_UNSTABLE",
       "VPS_CATALOG_INCOMPLETE",
       "VPS_REQUIRED_TOOL_MISSING",
       "MCP_CATALOG_PROBE_UNAVAILABLE",
