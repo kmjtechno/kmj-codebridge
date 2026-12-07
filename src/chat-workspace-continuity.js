@@ -38,6 +38,20 @@ function currentCompact(result, scope) {
     summary: value.summary,
     blockers: [...value.blockers],
     nextSteps: [...value.nextSteps],
+    // Retain the saved goal guidance once, without forwarding raw handoffs
+    // or arbitrary grants. Null marks malformed fields for explicit review.
+    ...Object.fromEntries(
+      [
+        ["decisions", 10, 200],
+        ["constraints", 12, 200],
+        ["evidence", 10, 180],
+      ]
+        .filter(([key]) => value[key] !== undefined)
+        .map(([key, count, length]) => [
+          key,
+          boundedList(value[key], count, length) ? [...value[key]] : null,
+        ]),
+    ),
   };
 }
 
