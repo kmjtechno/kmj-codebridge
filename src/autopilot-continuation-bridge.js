@@ -7,6 +7,7 @@ import { AgentCoordination } from "./agent-coordination.js";
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/;
 const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
 const MAX_HISTORY = 50;
+const RETRY_MS = 60_000;
 
 export function continuationReceipts(journal, project) {
   if (!PROJECT.test(project)) throw new Error("CONTINUATION_PROJECT_INVALID");
@@ -77,6 +78,7 @@ export class AutopilotContinuationBridge {
     this.deliveredCount = 0;
     this.closed = false;
     this.scheduled = false;
+    this.retryTimer = null;
     this.unsubscribe = journal.subscribe(() => this.schedule());
     // Reconcile after restarts; immutable request keys deduplicate messages
     // that were successfully committed before a crash.
@@ -93,7 +95,27 @@ export class AutopilotContinuationBridge {
     });
   }
 
+  scheduleRetry() {
+    if (this.closed || this.retryTimer !== null) return;
+    // A quiet journal must not strand a failed handoff. This timer is only
+    // active while delivery is pending and never keeps the process alive.
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.schedule();
+    }, RETRY_MS);
+    this.retryTimer?.unref?.();
+  }
+
+  cancelRetry() {
+    if (this.retryTimer === null) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
   flush() {
+    if (this.closed) return;
+    let retryNeeded = false;
+    let errorCode = null;
     for (const project of this.projects) {
       try {
         const receipts = continuationReceipts(this.journal, project);
@@ -104,8 +126,13 @@ export class AutopilotContinuationBridge {
           const previousAttempt = this.attempted.get(seenKey);
           // Transient storage failures can retry after a bounded cooldown,
           // never on every persist in the same event burst.
-          if (previousAttempt !== undefined && now - previousAttempt < 60_000)
+          if (
+            previousAttempt !== undefined &&
+            now - previousAttempt < RETRY_MS
+          ) {
+            retryNeeded = true;
             continue;
+          }
           this.attempted.set(seenKey, now);
           // The immutable mailbox holds a single receipt for each task/state.
           // Only journal-derived, bounded identifiers are included.
@@ -119,16 +146,23 @@ export class AutopilotContinuationBridge {
           });
           this.delivered.add(seenKey);
           this.deliveredCount++;
-          this.lastError = null;
         }
       } catch (error) {
         // The journal transaction succeeded already. Never roll it back,
         // retry in a tight loop or claim the chat was notified.
-        this.lastError =
+        retryNeeded = true;
+        errorCode =
           error?.code === "COORDINATION_CAPACITY_REACHED"
             ? "COORDINATION_CAPACITY_REACHED"
             : "COORDINATION_HANDOFF_FAILED";
       }
+    }
+    if (retryNeeded) {
+      this.lastError = errorCode ?? this.lastError;
+      this.scheduleRetry();
+    } else {
+      this.lastError = null;
+      this.cancelRetry();
     }
   }
 
@@ -150,6 +184,7 @@ export class AutopilotContinuationBridge {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.cancelRetry();
     this.unsubscribe();
   }
 }
