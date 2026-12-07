@@ -397,7 +397,10 @@ jobs:
 `,
       ),
     ]);
-    assert.equal(ids(result).includes("NO_CANCEL_IN_PROGRESS"), value === "false");
+    assert.equal(
+      ids(result).includes("NO_CANCEL_IN_PROGRESS"),
+      value === "false",
+    );
     assert.ok(!ids(result).includes("NO_CONCURRENCY"));
   }
 });
@@ -421,7 +424,9 @@ jobs:
   ]);
   assert.ok(ids(result).includes("NO_CONCURRENCY"));
   assert.ok(ids(result).includes("HOSTED_RUNNER"));
-  const matrix = result.findings.find((f) => f.id === "MATRIX_NO_MAX_PARALLEL");
+  const matrix = result.findings.find(
+    (f) => f.id === "MATRIX_NO_MAX_PARALLEL",
+  );
   assert.equal(matrix.severity, "info");
   assert.match(matrix.message, /not total billed minutes/);
 });
