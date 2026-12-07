@@ -1086,9 +1086,18 @@ export function createGitHubBridge(config) {
         ...runs.filter((run) => !superseded.has(run.id)),
       ];
       const pending = current.some((entry) => entry.status !== "completed");
+      // A skipped conditional job is neither an executed test failure nor
+      // proof that the required verification ran. Read-only status must
+      // preserve that distinction; protected merge stays fail-closed.
+      const skipped = current.some(
+        (entry) =>
+          entry.status === "completed" && entry.conclusion === "skipped",
+      );
       const failed = current.some(
         (entry) =>
-          entry.status === "completed" && entry.conclusion !== "success",
+          entry.status === "completed" &&
+          entry.conclusion !== "success" &&
+          entry.conclusion !== "skipped",
       );
       const fullyObserved = checksComplete && workflowsComplete;
       const anyDenied = checkOutcome.denied || workflowOutcome.denied;
@@ -1100,7 +1109,9 @@ export function createGitHubBridge(config) {
           ? "pending"
           : failed
             ? "failed"
-            : "green"
+            : skipped
+              ? "unverified"
+              : "green"
         : anyDenied && failed
           ? "failed"
           : anyDenied && pending
@@ -1126,6 +1137,12 @@ export function createGitHubBridge(config) {
         verdict,
         verifiedComplete: verdict === "green",
         evidenceComplete: fullyObserved,
+        // Show that the run did not execute. Do not grant CI or merge credit.
+        skippedCount: current.filter(
+          (entry) =>
+            entry.status === "completed" && entry.conclusion === "skipped",
+        ).length,
+        skippedIsUnverified: skipped,
         evidenceSources,
         checks: checks.slice(0, 100).map((check) => ({
           name: check.name,

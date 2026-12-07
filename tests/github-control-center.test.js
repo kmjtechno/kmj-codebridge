@@ -154,6 +154,93 @@ test("CI refuses false green for queued, failed, missing or truncated evidence",
   }
 });
 
+test("CI reports skipped checks without declaring a test failure, green or merge-ready", async (t) => {
+  let outcome = "skipped";
+  let writes = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const p = pathOf(url);
+    if (options.method === "PUT") {
+      writes++;
+      throw new Error("UNAUTHORIZED_MERGE_ATTEMPT");
+    }
+    if (p.endsWith("/pulls/38"))
+      return resp({ state: "open", draft: false, head: { sha: SHA } });
+    if (p.endsWith("/check-runs"))
+      return resp({
+        total_count: 2,
+        check_runs: [
+          {
+            id: 101,
+            head_sha: SHA,
+            name: "required-test",
+            status: outcome === "pending" ? "queued" : "completed",
+            conclusion: outcome === "pending" ? null : "success",
+          },
+          {
+            id: 102,
+            head_sha: SHA,
+            name: "branch-only-optional",
+            status: "completed",
+            conclusion: outcome === "failed" ? "failure" : "skipped",
+          },
+        ],
+      });
+    if (p.endsWith("/actions/runs"))
+      return resp({
+        total_count: 2,
+        workflow_runs: [
+          {
+            id: 201,
+            head_sha: SHA,
+            name: "CI",
+            status: "completed",
+            conclusion: "success",
+          },
+          {
+            id: 202,
+            head_sha: SHA,
+            name: "Draft-only resolver",
+            status: "completed",
+            conclusion: "skipped",
+          },
+        ],
+      });
+    throw Error("Unexpected endpoint " + p);
+  });
+  const dispatch = bridge(t);
+  for (const [value, verdict, skippedCount] of [
+    ["skipped", "unverified", 2],
+    ["failed", "failed", 1],
+    ["pending", "pending", 2],
+  ]) {
+    outcome = value;
+    const ci = await dispatch("github_pull_request_ci", {
+      repository,
+      number: 38,
+    });
+    assert.equal(ci.verdict, verdict);
+    assert.equal(ci.evidenceComplete, true);
+    assert.equal(ci.verifiedComplete, false);
+    assert.equal(ci.skippedCount, skippedCount);
+    assert.equal(ci.skippedIsUnverified, true);
+    assert.equal(
+      ci.checks[1].conclusion,
+      value === "failed" ? "failure" : "skipped",
+    );
+    assert.equal(ci.workflows[1].conclusion, "skipped");
+    await assert.rejects(
+      dispatch("github_merge_pull_request", {
+        repository,
+        number: 38,
+        expectedHeadSha: SHA,
+        method: "squash",
+      }),
+      /GITHUB_CHECKS_NOT_GREEN/,
+    );
+  }
+  assert.equal(writes, 0);
+});
+
 test("CI keeps Actions evidence when Checks access is denied and never reports green", async (t) => {
   let scenario = "success";
   t.mock.method(globalThis, "fetch", async (url) => {
