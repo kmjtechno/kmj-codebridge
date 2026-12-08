@@ -152,3 +152,16 @@ for a different project under the same owner/request key returns the
 ordinary not-found receipt. It does not grant authority or initialize storage.
 These checks are source-level hardening; the optional pilot still needs
 actual owner enrollment and independent adapter execution evidence.
+
+## Smart CI build-profile pilot
+
+The same read-only Release OS CLI accepts `--ci-plan` with an exact
+project/repository/branch, event, base and head SHA, completeness flag and
+bounded file-status/mode comparison report. It recommends a faster PR profile
+only for existing regular Python files in the Mail Engine pilot. All other
+projects and incomplete, risky or release comparisons retain full validation.
+The Mail Engine workflow independently computes its actual Git diff; the
+planner report cannot authorize a fast build or satisfy an exact-head check.
+Required tests, security checks, independent review, and the full release build
+remain mandatory. No cache service, additional runner, signing key, or paid
+infrastructure is introduced. No project is automatically enrolled for release.
