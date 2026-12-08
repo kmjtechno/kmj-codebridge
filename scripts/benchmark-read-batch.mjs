@@ -5,7 +5,10 @@
 import { performance } from "node:perf_hooks";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { summarizeReadProbe } from "../src/read-benchmark-stats.js";
+import {
+  countSuccessfulReadResults,
+  summarizeReadProbe,
+} from "../src/read-benchmark-stats.js";
 
 const identifier = /^[A-Za-z0-9_-]{1,64}$/;
 const {
@@ -91,22 +94,7 @@ async function main() {
         if (!response.isError && typeof raw === "string") {
           responseBytes = Buffer.byteLength(raw);
           const parsed = JSON.parse(raw);
-          if (
-            Array.isArray(parsed.results) &&
-            parsed.results.length === length
-          ) {
-            const keys = new Set();
-            for (const row of parsed.results) {
-              if (
-                row.key === `read-${keys.size}` &&
-                row.ok === true &&
-                !keys.has(row.key)
-              ) {
-                passed++;
-                keys.add(row.key);
-              } else break;
-            }
-          }
+          passed = countSuccessfulReadResults(parsed.results, calls);
         }
       } catch {
         // A failure cannot include its raw error body in the benchmark.
