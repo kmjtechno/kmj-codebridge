@@ -116,3 +116,27 @@ test("explicit foreign device checkpoint is not restored through the gateway", (
     saved.objective,
   );
 });
+
+test("mission-bound resume revalidates the intended task rather than switching", () => {
+  const missionBinding = {
+    missionId: "11111111-1111-4111-8111-111111111111",
+    taskId: "22222222-2222-4222-8222-222222222222",
+    sourceSha: "a".repeat(40),
+    policyDigest: "b".repeat(64),
+  };
+  const flow = resume({ ...saved, missionBinding });
+  assert.deepEqual(flow.roadmap.missionBinding, missionBinding);
+  assert.equal(flow.roadmap.missionBindingStatus, "REPORTED_REVERIFY_REQUIRED");
+  assert.equal(flow.recommendedAction.code, "REVERIFY_BOUND_MISSION_CONTEXT");
+  assert.equal(flow.recommendedAction.taskId, missionBinding.taskId);
+  assert.equal(flow.work.releaseVerified, false);
+  const blocked = resume({ ...saved, missionBinding, blockers: ["Owner gate"] });
+  assert.equal(blocked.work.independentTaskCandidate, null);
+  const invalid = resume({
+    ...saved,
+    missionBinding: { ...missionBinding, ownerGrant: true },
+  });
+  assert.equal(invalid.roadmap.missionBindingStatus, "INVALID_REVIEW_REQUIRED");
+  assert.equal(invalid.recommendedAction.code, "REVIEW_INCOMPLETE_GUIDANCE");
+  assert.equal(invalid.work.independentTaskCandidate, null);
+});
