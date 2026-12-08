@@ -920,7 +920,9 @@ export class AutopilotJournal {
     return this.state.missions.some(
       (mission) =>
         mission.project === project &&
-        task.key.startsWith("mission:" + mission.fingerprint.slice(0, 12) + ":") &&
+        task.key.startsWith(
+          "mission:" + mission.fingerprint.slice(0, 12) + ":",
+        ) &&
         mission.taskSpecs.some((spec) => {
           if (
             missionTaskId(mission, spec.key) !== task.id ||
