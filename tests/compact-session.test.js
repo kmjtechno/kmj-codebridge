@@ -493,3 +493,85 @@ test("existing legacy lane can adopt a binding but cannot later lose it", (t) =>
     binding.missionId,
   );
 });
+
+test("restart tolerates a private abandoned atomic-write temp without deleting it", (t) => {
+  const { state, store } = fixture(t);
+  const before = store.save("p1", "main", {
+    requestKey: "first",
+    expectedRevision: null,
+    ...draft(),
+  });
+  const orphan = path.join(
+    state,
+    "compact-sessions",
+    "00000000-0000-4000-8000-000000000001.tmp",
+  );
+  fs.writeFileSync(orphan, "partial checkpoint from killed process", {
+    mode: 0o600,
+  });
+  const restarted = new CompactSessionStore(state);
+  assert.equal(restarted.resume("p1", "main").revision, before.revision);
+  const second = restarted.save("p1", "main", {
+    requestKey: "after-restart",
+    expectedRevision: before.revision,
+    ...draft({ summary: "Resumed the reviewed work after interrupted write" }),
+  });
+  assert.notEqual(second.revision, before.revision);
+  assert.equal(restarted.resume("p1", "main").sequence, 2);
+  assert.equal(
+    fs.readFileSync(orphan, "utf8"),
+    "partial checkpoint from killed process",
+  );
+  assert.equal(fs.existsSync(orphan), true);
+});
+
+test("abandoned temp recovery rejects foreign files and unsafe temporary entries", (t) => {
+  const { state, store } = fixture(t);
+  const directory = path.join(state, "compact-sessions");
+  const save = () =>
+    store.save("p1", "fresh", {
+      requestKey: "fresh",
+      expectedRevision: null,
+      ...draft(),
+    });
+  const rogue = path.join(directory, "unreviewed.tmp");
+  fs.writeFileSync(rogue, "foreign", { mode: 0o600 });
+  assert.throws(save, /COMPACT_SESSION_UNSAFE_DIRECTORY/);
+  fs.unlinkSync(rogue);
+  if (process.platform !== "win32") {
+    const orphan = path.join(
+      directory,
+      "00000000-0000-4000-8000-000000000002.tmp",
+    );
+    fs.symlinkSync(path.join(state, "source"), orphan);
+    assert.throws(save, /COMPACT_SESSION_UNSAFE_DIRECTORY/);
+    fs.unlinkSync(orphan);
+    fs.writeFileSync(orphan, "group writable", { mode: 0o660 });
+    assert.throws(save, /COMPACT_SESSION_UNSAFE_DIRECTORY/);
+    fs.unlinkSync(orphan);
+  }
+  assert.equal(save().reused, false);
+});
+
+test("abandoned temporary capacity is bounded and never triggers destructive cleanup", (t) => {
+  const { state, store } = fixture(t);
+  const directory = path.join(state, "compact-sessions");
+  for (let i = 0; i < 33; i++) {
+    const uuid = i.toString(16).padStart(12, "0");
+    fs.writeFileSync(
+      path.join(directory, `00000000-0000-4000-8000-${uuid}.tmp`),
+      "partial",
+      { mode: 0o600 },
+    );
+  }
+  assert.throws(
+    () =>
+      store.save("p1", "new", {
+        requestKey: "first",
+        expectedRevision: null,
+        ...draft(),
+      }),
+    /COMPACT_SESSION_ORPHAN_LIMIT_REACHED/,
+  );
+  assert.equal(fs.readdirSync(directory).length, 33);
+});
