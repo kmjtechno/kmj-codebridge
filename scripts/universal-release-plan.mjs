@@ -7,6 +7,8 @@ import {
   UNIVERSAL_RELEASE_PROJECTS,
 } from "../src/universal-release-plan.js";
 
+import { planUniversalCi } from "../src/universal-release-ci-plan.js";
+
 const MAX_INPUT = 128 * 1024;
 
 async function main() {
@@ -23,7 +25,7 @@ async function main() {
     );
     return;
   }
-  if (args.length !== 1 || args[0] !== "--plan")
+  if (args.length !== 1 || !["--plan", "--ci-plan"].includes(args[0]))
     throw Error("RELEASE_CLI_ARGUMENTS_INVALID");
   const chunks = [];
   let size = 0;
@@ -33,7 +35,13 @@ async function main() {
     chunks.push(chunk);
   }
   const request = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  console.log(JSON.stringify(planUniversalRelease(request)));
+  console.log(
+    JSON.stringify(
+      args[0] === "--ci-plan"
+        ? planUniversalCi(request)
+        : planUniversalRelease(request),
+    ),
+  );
 }
 
 main().catch((error) => {
