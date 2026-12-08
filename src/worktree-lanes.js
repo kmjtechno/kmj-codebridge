@@ -13,6 +13,17 @@ const ELITE_DEV_LANE_LIMIT = 8;
 
 // Protected agent configuration only, not a tool argument or license grant.
 export function configuredWorktreeLaneLimit(config) {
+  if (config.eliteMainPlatformExtraWorktrees === true) {
+    if (
+      config.eliteDevExtraWorktrees === true ||
+      config.id !== "kmj-elite-main-platform" ||
+      config.projects?.length !== 1 ||
+      config.projects[0].id !== "kmj-main-platform" ||
+      config.projects[0].writable !== true
+    )
+      fail("ELITE_MAIN_PLATFORM_LANE_SCOPE_INVALID");
+    return ELITE_DEV_LANE_LIMIT;
+  }
   if (config.eliteDevExtraWorktrees !== true) return DEFAULT_LANE_LIMIT;
   if (
     config.id !== "kmj-codebridge-elite" ||
