@@ -8,8 +8,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { summarizeReadProbe } from "../src/read-benchmark-stats.js";
 
 const identifier = /^[A-Za-z0-9_-]{1,64}$/;
-const { KMJ_BENCH_MCP_URL, KMJ_BENCH_TOKEN, KMJ_BENCH_DEVICE, KMJ_BENCH_PROJECT } =
-  process.env;
+const {
+  KMJ_BENCH_MCP_URL,
+  KMJ_BENCH_TOKEN,
+  KMJ_BENCH_DEVICE,
+  KMJ_BENCH_PROJECT,
+} = process.env;
 
 function settings() {
   if (
@@ -87,7 +91,10 @@ async function main() {
         if (!response.isError && typeof raw === "string") {
           responseBytes = Buffer.byteLength(raw);
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed.results) && parsed.results.length === length) {
+          if (
+            Array.isArray(parsed.results) &&
+            parsed.results.length === length
+          ) {
             const keys = new Set();
             for (const row of parsed.results) {
               if (
