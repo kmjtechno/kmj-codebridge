@@ -1076,7 +1076,7 @@ export const definitions = {
   compact_session_save: {
     title: "Compact current engineering session (durable checkpoint)",
     description:
-      "Save a bounded structured, caller-authored session handoff for one authorized project/chat lane. Keeps objective, locked decisions and constraints, unverified evidence references, blockers and next steps. Rejects secrets, transcript dumps and stale revisions. Does not alter ChatGPT's model context window or automatically read chat history.",
+      "Save a bounded caller-authored, untrusted project/chat-lane handoff. Preserve reported objective, decisions, constraints, evidence and blockers; they are NOT verified owner-locked policy or execution authority. Reject secrets, transcript dumps and stale revisions. Does not extend ChatGPT context or automatically read chat history.",
     input: {
       ...scoped,
       lane: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/),
@@ -2042,6 +2042,29 @@ export const definitions = {
           policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
         })
         .strict(),
+    },
+    access: "read",
+  },
+  mission_action_preflight: {
+    title: "Preview the next action against the exact mission task",
+    description:
+      "Read-only, non-authorizing intent preflight. Compare caller's proposed edit, test or publish action and exact task ID to the live same-project mission, Git HEAD, clean worktree and policy catalogue. Stale or foreign task context cannot be called ready. Never claims an executable lease, owner approval, source-processing consent, signed runtime or ChatGPT host control; does not start work.",
+    input: {
+      ...scoped,
+      binding: z
+        .object({
+          missionId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          taskId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+          policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .strict(),
+      requestedTaskId: z.string().uuid(),
+      requestedAction: z.enum(["edit", "test", "publish"]),
     },
     access: "read",
   },
@@ -3997,6 +4020,60 @@ export function createDispatcher(
           policyCatalogDigest,
         }),
         device: config.id,
+      };
+    }
+    if (name === "mission_action_preflight") {
+      const review = await dispatchCore(
+        "mission_context_review",
+        {
+          device: a.device,
+          project: p.id,
+          binding: a.binding,
+        },
+        permissions,
+      );
+      const taskScopeMatched =
+        review.missionTaskVerified === true &&
+        a.requestedTaskId === a.binding.taskId;
+      let status;
+      if (!taskScopeMatched) status = "ACTION_TASK_MISMATCH";
+      else if (!review.contextMatched) status = "CONTEXT_REVIEW_REQUIRED";
+      else if (review.taskState !== "running")
+        status = "TASK_LEASE_REQUIRED";
+      else if (a.requestedAction === "publish")
+        status = "PROTECTED_RELEASE_ADMISSION_REQUIRED";
+      else status = "LEASE_AND_OWNER_GATES_REQUIRED";
+      // Never upgrade a read-only observation into execution authority.
+      // The real action still needs its own lease, owner/tenant grants,
+      // source-processing consent, license and signed release gates.
+      return {
+        kind: "codebridge.mission_action_preflight",
+        version: 1,
+        device: config.id,
+        project: p.id,
+        requestedTaskId: a.requestedTaskId,
+        requestedAction: a.requestedAction,
+        referenceStatus: review.status,
+        observedTaskState: review.taskState,
+        taskScopeMatched,
+        contextMatched: taskScopeMatched && review.contextMatched,
+        status,
+        recommendedAction:
+          status === "ACTION_TASK_MISMATCH"
+            ? "REVIEW_PROPOSED_TASK_SCOPE"
+            : status === "CONTEXT_REVIEW_REQUIRED"
+              ? "REVALIDATE_EXACT_MISSION_CONTEXT"
+              : status === "TASK_LEASE_REQUIRED"
+                ? "VERIFY_LEASE_AND_TASK_DEPENDENCIES"
+                : status === "PROTECTED_RELEASE_ADMISSION_REQUIRED"
+                  ? "VERIFY_INDEPENDENT_PROTECTED_RELEASE_GATES"
+                  : "VERIFY_LEASE_OWNER_POLICY_AND_SOURCE_CONSENT",
+        workAuthorized: false,
+        leaseVerified: false,
+        ownerApprovalVerified: false,
+        signedRuntimeVerified: false,
+        actionExecuted: false,
+        hostChatControlled: false,
       };
     }
     if (name === "mission_evidence")
