@@ -145,6 +145,7 @@ test("real temporary Git repository provides read-only mission freshness proof",
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const scope = { device: "d1", project: "p1" };
+  let liveTaskState = "waiting";
   const dispatch = createDispatcher(
     {
       id: "d1",
@@ -162,7 +163,7 @@ test("real temporary Git repository provides read-only mission freshness proof",
         return {
           id,
           project,
-          tasks: [{ taskId: binding.taskId, state: "waiting" }],
+          tasks: [{ taskId: binding.taskId, state: liveTaskState }],
         };
       },
     },
@@ -195,6 +196,54 @@ test("real temporary Git repository provides read-only mission freshness proof",
   assert.equal(verified.workAuthorized, false);
   assert.equal(verified.ownerApprovalVerified, false);
   assert.equal(verified.signedRuntimeVerified, false);
+  const preflight = (requestedTaskId, requestedAction, evidence = bound) =>
+    dispatch(
+      "mission_action_preflight",
+      {
+        ...scope,
+        binding: evidence,
+        requestedTaskId,
+        requestedAction,
+      },
+      ["read"],
+    );
+  const waiting = await preflight(bound.taskId, "edit");
+  assert.equal(waiting.referenceStatus, "REFERENCES_MATCH_REVIEW_ONLY");
+  assert.equal(waiting.taskScopeMatched, true);
+  assert.equal(waiting.contextMatched, true);
+  assert.equal(waiting.status, "TASK_LEASE_REQUIRED");
+  assert.equal(waiting.workAuthorized, false);
+  assert.equal(waiting.leaseVerified, false);
+  assert.equal(waiting.ownerApprovalVerified, false);
+  assert.equal(waiting.actionExecuted, false);
+  const foreign = await preflight(
+    "33333333-3333-4333-8333-333333333333",
+    "edit",
+  );
+  assert.equal(foreign.status, "ACTION_TASK_MISMATCH");
+  assert.equal(foreign.taskScopeMatched, false);
+  assert.equal(foreign.workAuthorized, false);
+  liveTaskState = "running";
+  const editing = await preflight(bound.taskId, "edit");
+  assert.equal(editing.status, "LEASE_AND_OWNER_GATES_REQUIRED");
+  assert.equal(editing.contextMatched, true);
+  assert.equal(editing.workAuthorized, false);
+  const publishing = await preflight(bound.taskId, "publish");
+  assert.equal(publishing.status, "PROTECTED_RELEASE_ADMISSION_REQUIRED");
+  assert.equal(publishing.workAuthorized, false);
+  await assert.rejects(
+    dispatch(
+      "mission_action_preflight",
+      {
+        ...scope,
+        binding: bound,
+        requestedTaskId: bound.taskId,
+        requestedAction: "edit",
+      },
+      ["write"],
+    ),
+    /ACCESS_DENIED/,
+  );
   await assert.rejects(
     dispatch("mission_context_review", { ...scope, binding: bound }, ["write"]),
     /ACCESS_DENIED/,
@@ -216,6 +265,10 @@ test("real temporary Git repository provides read-only mission freshness proof",
   );
   assert.equal(dirty.status, "WORKTREE_NOT_CLEAN");
   assert.equal(dirty.workAuthorized, false);
+  const dirtyPreflight = await preflight(bound.taskId, "edit");
+  assert.equal(dirtyPreflight.status, "CONTEXT_REVIEW_REQUIRED");
+  assert.equal(dirtyPreflight.referenceStatus, "WORKTREE_NOT_CLEAN");
+  assert.equal(dirtyPreflight.workAuthorized, false);
   runGit("add", "--", "README.md");
   runGit(
     "-c",
@@ -234,4 +287,8 @@ test("real temporary Git repository provides read-only mission freshness proof",
   );
   assert.equal(moved.status, "SOURCE_DRIFT");
   assert.equal(moved.contextMatched, false);
+  const movedPreflight = await preflight(bound.taskId, "test");
+  assert.equal(movedPreflight.status, "CONTEXT_REVIEW_REQUIRED");
+  assert.equal(movedPreflight.referenceStatus, "SOURCE_DRIFT");
+  assert.equal(movedPreflight.actionExecuted, false);
 });
