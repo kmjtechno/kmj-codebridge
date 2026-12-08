@@ -2023,8 +2023,12 @@ export const definitions = {
       ...scoped,
       binding: z
         .object({
-          missionId: z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
-          taskId: z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          missionId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          taskId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
           sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
           policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
         })
