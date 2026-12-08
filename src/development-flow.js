@@ -112,9 +112,7 @@ export function buildDevelopmentFlow({
   const taskJournalAvailable =
     matchesDevelopmentScope(progress, { device, project, lane }) &&
     progress.taskTrackingAvailable === true;
-  const ready = taskJournalAvailable
-    ? safeId(progress.nextReadyTaskId)
-    : null;
+  const ready = taskJournalAvailable ? safeId(progress.nextReadyTaskId) : null;
   const guidance = savedGuidance(stored ? checkpoint : null);
   const incompleteGuidance = guidance.status === "INCOMPLETE_REVIEW_REQUIRED";
   const recommendedAction = incompleteGuidance
