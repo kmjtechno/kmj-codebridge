@@ -929,7 +929,10 @@ test("repository map strict subtree reduces scanning and preserves policy", asyn
     path.join(root, "scripts", "audit.js"),
     "export const audit = true;\n",
   );
-  fs.writeFileSync(path.join(root, "src", ".env"), "TOKEN=secret-must-not-leak\n");
+  fs.writeFileSync(
+    path.join(root, "src", ".env"),
+    "TOKEN=secret-must-not-leak\n",
+  );
   const read = async (pathPrefix) =>
     content(
       await client.callTool({
@@ -982,7 +985,10 @@ test("repository map subtree refuses traversal and protected paths", async (t) =
   const missing = await read("not-a-dir");
   assert.equal(missing.error, "FILE_NOT_FOUND");
   const scoped = await read("src");
-  assert.deepEqual(scoped.files.map((x) => x.path), ["src/safe.js"]);
+  assert.deepEqual(
+    scoped.files.map((x) => x.path),
+    ["src/safe.js"],
+  );
 });
 
 test("context pack is delta-first, bounded and deterministic", async (t) => {
