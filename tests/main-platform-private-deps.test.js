@@ -207,3 +207,33 @@ test("private dependency command rejects absent lock and unauthorized overrides"
   );
   assert.equal(allowed.calls.length, 0);
 });
+
+test("explicit UI dependencies reuse an exact registered lane, never the shared checkout", async (t) => {
+  const x = fixture(t);
+  await x.dispatch("run_project_command", args(), ["execute"]);
+  const first = x.calls[0];
+  const laneId = first.gate.split("@")[1].split("#")[0];
+  x.git("commit", "--allow-empty", "-qm", "shared checkout advances independently");
+  assert.notEqual(x.git("rev-parse", "HEAD"), x.head);
+  await x.dispatch(
+    "run_project_command",
+    args("kmj-main-platform", { laneId, expectedHead: x.head, requestKey: "explicit-exact-lane" }),
+    ["execute"],
+  );
+  assert.equal(x.calls.length, 2);
+  assert.equal(x.calls[1].cwd, first.cwd);
+  assert.equal(x.calls[1].gate, first.gate);
+  assert.equal(x.calls[1].beforeStart(), first.cwd);
+  for (const selection of [
+    { laneId, expectedHead: "a".repeat(40) },
+    { laneId: "unregistered", expectedHead: x.head },
+  ]) {
+    await assert.rejects(
+      x.dispatch("run_project_command", args("kmj-main-platform", selection), ["execute"]),
+      /WORKTREE_HEAD_MISMATCH/,
+    );
+  }
+  assert.equal(x.calls.length, 2);
+  fs.writeFileSync(path.join(first.cwd, "owner-untracked.txt"), "preserve");
+  assert.throws(() => x.calls[1].beforeStart(), /WORKTREE_HAS_UNSAVED_WORK/);
+});
