@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { fail } from "./errors.js";
 import { redact } from "./jobs.js";
+import { parseMissionBinding } from "./mission-context-binding.js";
 
 // This stores only caller-authored compact facts, never ChatGPT's transcript.
 // A checksum detects corruption, NOT whether a caller's claims are correct.
@@ -59,6 +60,11 @@ export function validateCompactDraft(draft) {
     }
     result[key] = list.map((value) => cleanText(value, maxLength));
   }
+  if (draft.missionBinding !== undefined) {
+    const binding = parseMissionBinding(draft.missionBinding);
+    if (!binding) fail("COMPACT_SESSION_INVALID_MISSION_BINDING");
+    result.missionBinding = binding;
+  }
   return result;
 }
 
@@ -82,6 +88,16 @@ export function compactSessionHandoff(packet) {
     "Objective: " + packet.objective,
     "Summary: " + packet.summary,
   ];
+  if (packet.missionBinding) {
+    const binding = packet.missionBinding;
+    lines.push(
+      "Mission reference (reverify; no execution authority): " +
+        binding.missionId,
+      "Task reference: " + binding.taskId,
+      "Reported source SHA: " + binding.sourceSha,
+      "Reported policy digest: " + binding.policyDigest,
+    );
+  }
   for (const [label, key] of [
     ["Locked decisions", "decisions"],
     ["Must-preserve constraints", "constraints"],
@@ -185,6 +201,8 @@ export class CompactSessionStore {
     if (!ID.test(requestKey ?? "")) fail("COMPACT_SESSION_INVALID_UPDATE");
     const safe = validateCompactDraft(draft);
     const current = this.read(project, lane);
+    if (current?.missionBinding && safe.missionBinding === undefined)
+      fail("COMPACT_SESSION_MISSION_BINDING_REQUIRED");
     if (current?.requestKey === requestKey) {
       if (
         JSON.stringify(safe) !== JSON.stringify(validateCompactDraft(current))
