@@ -1185,7 +1185,20 @@ export class ProjectFiles {
     // Scope before traversing or hashing. Reuse the policy-checked list
     // boundary to reject traversal, symlink directories and denied names.
     // Unlike a ranking query, pathPrefix is a strict subtree restriction.
-    if (pathPrefix !== "") this.list(pathPrefix);
+    if (pathPrefix !== "") {
+      // A manually supplied subtree must not re-enter paths skipped by
+      // the normal walker, including nested generated state directories.
+      if (
+        pathPrefix
+          .split("/")
+          .some(
+            (segment) =>
+              skipped.has(segment) || segment.startsWith(".codebridge-"),
+          )
+      )
+        fail("INVALID_PATH");
+      this.list(pathPrefix);
+    }
 
     const manifests = new Set([
       "package.json",
