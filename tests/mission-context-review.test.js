@@ -41,7 +41,10 @@ test("source drift, unstable observation, dirty worktree and policy change fail 
   for (const [patch, status] of [
     [{ sourceBefore: null }, "SOURCE_UNVERIFIED"],
     [{ sourceAfter: "c".repeat(40) }, "SOURCE_UNVERIFIED"],
-    [{ sourceBefore: "c".repeat(40), sourceAfter: "c".repeat(40) }, "SOURCE_DRIFT"],
+    [
+      { sourceBefore: "c".repeat(40), sourceAfter: "c".repeat(40) },
+      "SOURCE_DRIFT",
+    ],
     [{ sourceDirty: true }, "WORKTREE_NOT_CLEAN"],
     [{ sourceDirty: null }, "WORKTREE_NOT_CLEAN"],
     [{ policyCatalogDigest: null }, "POLICY_CATALOG_UNVERIFIED"],
@@ -65,13 +68,16 @@ test("foreign project, task, malformed reference and cancelled task cannot match
     assert.equal(result.status, "MISSION_TASK_MISMATCH");
   }
   assert.equal(
-    reviewMissionBinding(fixture({ binding: { ...binding, ownerGrant: true } })).status,
+    reviewMissionBinding(fixture({ binding: { ...binding, ownerGrant: true } }))
+      .status,
     "INVALID_BINDING",
   );
   assert.equal(parseMissionBinding(binding)?.sourceSha, binding.sourceSha);
   for (const state of ["failed", "cancelled"]) {
     const result = reviewMissionBinding(
-      fixture({ mission: { ...mission, tasks: [{ taskId: binding.taskId, state }] } }),
+      fixture({
+        mission: { ...mission, tasks: [{ taskId: binding.taskId, state }] },
+      }),
     );
     assert.equal(result.status, "TASK_TERMINAL_REVIEW");
     assert.equal(result.workAuthorized, false);
