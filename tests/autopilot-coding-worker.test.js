@@ -2134,7 +2134,9 @@ test("mission coding refuses cross-project and changed objective claims", (t) =>
     project: "repo",
     key: "mission-custody-fixture",
     objective: "Preserve reviewed task objective",
-    tasks: [{ key: codeKey, objective: "Change value from 1 to 2", dependsOn: [] }],
+    tasks: [
+      { key: codeKey, objective: "Change value from 1 to 2", dependsOn: [] },
+    ],
     definitionOfDone: "Review the patch",
   });
   const id = mission.tasks[0].taskId;
@@ -2178,7 +2180,9 @@ test("changed compiled mission objective during model readiness prevents claim",
     project: "repo",
     key: "objective-readiness-revocation",
     objective: "Keep the owner goal",
-    tasks: [{ key, objective: "Change the reviewed value from 1 to 2", dependsOn: [] }],
+    tasks: [
+      { key, objective: "Change the reviewed value from 1 to 2", dependsOn: [] },
+    ],
     definitionOfDone: "Independent owner review",
   });
   id = mission.tasks[0].taskId;
@@ -2203,7 +2207,9 @@ test("changed compiled mission objective during generation cannot apply patch", 
     project: "repo",
     key: "objective-generation-revocation",
     objective: "Keep the owner goal",
-    tasks: [{ key, objective: "Change the reviewed value from 1 to 2", dependsOn: [] }],
+    tasks: [
+      { key, objective: "Change the reviewed value from 1 to 2", dependsOn: [] },
+    ],
     definitionOfDone: "Independent owner review",
   });
   id = mission.tasks[0].taskId;
