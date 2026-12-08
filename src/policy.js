@@ -1168,7 +1168,7 @@ export class ProjectFiles {
       truncated,
     };
   }
-  repoMap(query = "", maxFiles = 80, maxSymbolsPerFile = 12) {
+  repoMap(query = "", maxFiles = 80, maxSymbolsPerFile = 12, pathPrefix = "") {
     if (
       typeof query !== "string" ||
       query.length > 120 ||
@@ -1177,9 +1177,15 @@ export class ProjectFiles {
       maxFiles > 200 ||
       !Number.isInteger(maxSymbolsPerFile) ||
       maxSymbolsPerFile < 1 ||
-      maxSymbolsPerFile > 50
+      maxSymbolsPerFile > 50 ||
+      typeof pathPrefix !== "string" ||
+      pathPrefix.length > 120
     )
       fail("INVALID_REPO_MAP");
+    // Scope before traversing or hashing. Reuse the policy-checked list
+    // boundary to reject traversal, symlink directories and denied names.
+    // Unlike a ranking query, pathPrefix is a strict subtree restriction.
+    if (pathPrefix !== "") this.list(pathPrefix);
 
     const manifests = new Set([
       "package.json",
@@ -1285,7 +1291,7 @@ export class ProjectFiles {
         }
       }
     };
-    walk("", 0);
+    walk(pathPrefix, 0);
 
     candidates.sort(
       (a, b) => b.score - a.score || a.path.localeCompare(b.path),
@@ -1295,6 +1301,7 @@ export class ProjectFiles {
     if (incomplete || truncated) dependencyGraph.truncated = true;
     return {
       query,
+      pathPrefix,
       files: selected.map(({ score, dependencyHints, ...file }) => file),
       dependencyGraph,
       count: selected.length,
