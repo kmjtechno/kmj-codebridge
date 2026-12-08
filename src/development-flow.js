@@ -1,4 +1,5 @@
 import { redact } from "./jobs.js";
+import { parseMissionBinding } from "./mission-context-binding.js";
 
 // This module summarizes *already authorized* device-local checkpoint + task
 // observations. A checkpoint is a user/client-authored roadmap hint, never
@@ -117,20 +118,33 @@ export function buildDevelopmentFlow({
     progress.taskTrackingAvailable === true;
   const ready = taskJournalAvailable ? safeId(progress.nextReadyTaskId) : null;
   const guidance = savedGuidance(stored ? checkpoint : null);
-  const incompleteGuidance = guidance.status === "INCOMPLETE_REVIEW_REQUIRED";
+  const bindingReported = stored && checkpoint.missionBinding !== undefined;
+  const binding = bindingReported
+    ? parseMissionBinding(checkpoint.missionBinding)
+    : null;
+  const incompleteGuidance =
+    guidance.status === "INCOMPLETE_REVIEW_REQUIRED" ||
+    (bindingReported && !binding);
   const recommendedAction = incompleteGuidance
     ? { code: "REVIEW_INCOMPLETE_GUIDANCE", source: "CHECKPOINT_CLAIM" }
     : blockers.length
       ? { code: "REVIEW_REPORTED_BLOCKERS", source: "CHECKPOINT_CLAIM" }
-      : ready
+      : binding
         ? {
-            code: "VERIFY_NEXT_READY_TASK",
-            source: "AUTHORIZED_PROJECT_TASK_JOURNAL",
-            taskId: ready,
+            code: "REVERIFY_BOUND_MISSION_CONTEXT",
+            source: "CHECKPOINT_CLAIM",
+            missionId: binding.missionId,
+            taskId: binding.taskId,
           }
-        : nextSteps.length
-          ? { code: "REVERIFY_REPORTED_NEXT_STEP", source: "CHECKPOINT_CLAIM" }
-          : { code: "CAPTURE_NEXT_MILESTONE", source: "WORKFLOW_DEFAULT" };
+        : ready
+          ? {
+              code: "VERIFY_NEXT_READY_TASK",
+              source: "AUTHORIZED_PROJECT_TASK_JOURNAL",
+              taskId: ready,
+            }
+          : nextSteps.length
+            ? { code: "REVERIFY_REPORTED_NEXT_STEP", source: "CHECKPOINT_CLAIM" }
+            : { code: "CAPTURE_NEXT_MILESTONE", source: "WORKFLOW_DEFAULT" };
 
   return {
     version: 1,
@@ -146,6 +160,14 @@ export function buildDevelopmentFlow({
       blockers,
       nextSteps,
       guidance,
+      ...(bindingReported
+        ? {
+            missionBinding: binding,
+            missionBindingStatus: binding
+              ? "REPORTED_REVERIFY_REQUIRED"
+              : "INVALID_REVIEW_REQUIRED",
+          }
+        : {}),
       reportedNotVerified: true,
       source: stored ? "DEVICE_LOCAL_CHECKPOINT" : "NONE",
     },
@@ -155,7 +177,7 @@ export function buildDevelopmentFlow({
       // A blocked milestone need not hide other work. This is only a
       // verification candidate; never authorize execution from a hint.
       independentTaskCandidate:
-        !incompleteGuidance && blockers.length && ready
+        !incompleteGuidance && !binding && blockers.length && ready
           ? {
               code: "VERIFY_INDEPENDENT_READY_TASK",
               source: "AUTHORIZED_PROJECT_TASK_JOURNAL",
