@@ -321,3 +321,38 @@ test("workspace malformed checkpoint fields cannot crash the read-only resume", 
     "REVIEW_REPORTED_BLOCKERS",
   );
 });
+
+test("mission-bound chat recommends one scoped read-only preflight", () => {
+  const binding = {
+    missionId: "11111111-1111-4111-8111-111111111111",
+    taskId: "22222222-2222-4222-8222-222222222222",
+    sourceSha: "a".repeat(40),
+    policyDigest: "b".repeat(64),
+  };
+  const result = buildChatWorkspaceOpen({
+    device: "device1",
+    project: "project1",
+    lane: "chat-a",
+    writable: true,
+    checkpoint: {
+      exists: true,
+      revision: "c".repeat(64),
+      objective: "Preserve current mission",
+      summary: "Checkpoint after a source review",
+      decisions: [],
+      constraints: [],
+      evidence: [],
+      blockers: [],
+      nextSteps: ["Review exact reference"],
+      missionBinding: binding,
+    },
+  });
+  assert.equal(
+    result.developmentFlow.recommendedAction.code,
+    "REVERIFY_BOUND_MISSION_CONTEXT",
+  );
+  assert.deepEqual(result.nextTools.filter((x) => x.includes("mission_")), [
+    "mission_context_review",
+  ]);
+  assert.equal(result.developmentFlow.work.releaseVerified, false);
+});
