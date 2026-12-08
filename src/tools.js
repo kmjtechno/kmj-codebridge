@@ -60,6 +60,11 @@ import { ChatLaneRegistry } from "./chat-lanes.js";
 import { ChatContinuity } from "./chat-continuity.js";
 import { CompactSessionStore } from "./compact-session.js";
 import {
+  missionContainsTask,
+  parseMissionBinding,
+  reviewMissionBinding,
+} from "./mission-context-binding.js";
+import {
   HarnessLearningStore,
   reviewHarnessEvidence,
 } from "./harness-learning.js";
@@ -1087,6 +1092,14 @@ export const definitions = {
       evidence: z.array(z.string().min(1).max(180)).max(10).default([]),
       blockers: z.array(z.string().min(1).max(160)).max(8).default([]),
       nextSteps: z.array(z.string().min(1).max(180)).min(1).max(6),
+      missionBinding: z
+        .strictObject({
+          missionId: z.string().uuid(),
+          taskId: z.string().uuid(),
+          sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+          policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .optional(),
     },
     access: "write",
   },
@@ -2000,6 +2013,28 @@ export const definitions = {
     description:
       "Read one persisted mission, task DAG state, acceptance criteria and mapped evidence.",
     input: { ...scoped, mission: identifier },
+    access: "read",
+  },
+  mission_context_review: {
+    title:
+      "Review exact source and policy-catalog freshness for a saved mission",
+    description:
+      "Read-only same-project verification of mission task, stable Git HEAD, clean checkout and current policy-catalog digest. A matching result is not owner approval, a permission grant, an executable lease or signed runtime proof.",
+    input: {
+      ...scoped,
+      binding: z
+        .object({
+          missionId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          taskId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+          policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .strict(),
+    },
     access: "read",
   },
   mission_evidence: {
@@ -3091,7 +3126,16 @@ export function createDispatcher(
         evidence,
         blockers,
         nextSteps,
+        missionBinding,
       } = a;
+      if (missionBinding !== undefined) {
+        const binding = parseMissionBinding(missionBinding);
+        if (!binding) fail("COMPACT_SESSION_INVALID_MISSION_BINDING");
+        if (!autopilot) fail("AUTOPILOT_UNAVAILABLE");
+        const mission = autopilot.missionStatus(binding.missionId, p.id);
+        if (!missionContainsTask(mission, p.id, binding))
+          fail("COMPACT_SESSION_MISSION_TASK_MISMATCH");
+      }
       const saved = new CompactSessionStore(config.stateDir).save(
         p.id,
         a.lane,
@@ -3105,6 +3149,7 @@ export function createDispatcher(
           evidence,
           blockers,
           nextSteps,
+          missionBinding,
         },
       );
       return {
@@ -3880,6 +3925,65 @@ export function createDispatcher(
     }
     if (name === "mission_status")
       return autopilot.missionStatus(a.mission, p.id);
+    if (name === "mission_context_review") {
+      const binding = parseMissionBinding(a.binding);
+      if (!binding) fail("COMPACT_SESSION_INVALID_MISSION_BINDING");
+      const scope = { device: a.device, project: p.id };
+      const readHead = async () => {
+        const { log } = await dispatchCore(
+          "git_log",
+          { ...scope, limit: 1 },
+          permissions,
+        );
+        const sha = typeof log === "string" ? log.slice(0, 40) : "";
+        return /^[a-f0-9]{40}$/.test(sha) && log.charCodeAt(40) === 9
+          ? sha
+          : null;
+      };
+      // A read-only double observation detects ordinary concurrent ref
+      // changes without trusting a caller's reported source SHA.
+      const sourceBefore = await readHead();
+      const { status: gitStatus } = await dispatchCore(
+        "git_status",
+        scope,
+        permissions,
+      );
+      const catalogue = await dispatchCore(
+        "policy_catalog",
+        scope,
+        permissions,
+      );
+      const sourceAfter = await readHead();
+      const sourceDirty = gitStatus
+        .split(String.fromCharCode(10))
+        .some(
+          (line) =>
+            /^[ MADRCUT?!]{2} /.test(line) && line.slice(0, 2).trim() !== "",
+        );
+      const policyCatalogDigest = createHash("sha256")
+        .update(
+          JSON.stringify({
+            riskClasses: catalogue.riskClasses,
+            approvalRequiredFor: catalogue.approvalRequiredFor,
+            tools: catalogue.tools,
+            commands: catalogue.commands,
+          }),
+        )
+        .digest("hex");
+      const mission = autopilot.missionStatus(binding.missionId, p.id);
+      return {
+        ...reviewMissionBinding({
+          project: p.id,
+          binding,
+          mission,
+          sourceBefore,
+          sourceAfter,
+          sourceDirty,
+          policyCatalogDigest,
+        }),
+        device: config.id,
+      };
+    }
     if (name === "mission_evidence")
       return autopilot.missionEvidence(
         a.mission,
