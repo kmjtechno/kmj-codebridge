@@ -46,7 +46,7 @@ test("unreadable parts are UNKNOWN and listed, never guessed", () => {
 test("packet summarizes git, tasks, locks, mailbox and slots compactly", () => {
   const p = buildContextResume({
     ...base,
-    git: good({ status: "## main...origin/main\n M src/a.js\n" }),
+    git: good({ status: "## main...origin/main\n M src/a.js\n", head: "a".repeat(40) }),
     autopilot: good({
       counts: { queued: 2, running: 1, succeeded: 3 },
       next: { id: "t-1" },
@@ -86,7 +86,11 @@ test("packet summarizes git, tasks, locks, mailbox and slots compactly", () => {
       blocked: false,
     }),
   });
-  assert.deepEqual(p.git, { branch: "main...origin/main", dirty: true });
+  assert.deepEqual(p.git, {
+    branch: "main...origin/main",
+    head: "a".repeat(40),
+    dirty: true,
+  });
   assert.equal(p.tasks.counts.queued, 2);
   assert.deepEqual(
     p.tasks.topOpen.map((t) => t.id),
@@ -184,4 +188,29 @@ test("unchanged answer is tiny and carries only identity and digest", () => {
     "version",
   ]);
   assert.ok(JSON.stringify(u).length < JSON.stringify(a).length / 3);
+});
+
+test("clean commit changes invalidate resume digest and unknown HEAD stays explicit", () => {
+  const make = (head) =>
+    buildContextResume({ ...base, git: good({ status: "## main\n", head }) });
+  const a = make("a".repeat(40));
+  const b = make("b".repeat(40));
+  assert.notEqual(a.digest, b.digest);
+  assert.equal(a.git.head, "a".repeat(40));
+  for (const head of [undefined, null, "abc", ["a".repeat(40)]]) {
+    const packet = make(head);
+    assert.equal(packet.git.head, null);
+    assert.ok(packet.unknown.includes("git.head"));
+    assert.notEqual(packet.digest, a.digest);
+  }
+});
+
+test("invalid occupancy does not manufacture available capacity", () => {
+  for (const activeJobs of [-1, null, "1"]) {
+    const packet = buildContextResume({
+      ...base,
+      capacity: good({ effectiveMaxConcurrent: 1, activeJobs, blocked: false }),
+    });
+    assert.equal(packet.availableAuthorizedSlots, "UNKNOWN");
+  }
 });
