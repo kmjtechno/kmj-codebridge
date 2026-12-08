@@ -56,3 +56,17 @@ limit and independently observed job receipts before claiming readiness.
 Do not disable the option while more than four lanes remain; an old
 runtime or lower limit refuses over-limit operations rather than deleting
 any worktree. This source change does not change a live configuration.
+
+## Dedicated ELITE Main Platform QA capacity (explicit owner opt-in)
+
+The separate protected configuration option
+`"eliteMainPlatformExtraWorktrees": true` is restricted to device
+`kmj-elite-main-platform` with exactly one writable project,
+`kmj-main-platform`. Default capacity remains four. Opt-in allows eight
+registered private lanes, using the existing shared hard cap, preserving
+all existing ignored and untracked content. It does not grant execution,
+increase worker concurrency, alter the shared checkout, or authorize
+staging/production activation. The two dedicated options cannot be combined.
+The same protected owner configuration, exact signed-runtime validation,
+disk-capacity check, job-drained activation and independent receipt
+verification apply. Do not opt in when available disk space is insufficient.
