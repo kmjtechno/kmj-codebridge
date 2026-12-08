@@ -213,11 +213,20 @@ test("explicit UI dependencies reuse an exact registered lane, never the shared 
   await x.dispatch("run_project_command", args(), ["execute"]);
   const first = x.calls[0];
   const laneId = first.gate.split("@")[1].split("#")[0];
-  x.git("commit", "--allow-empty", "-qm", "shared checkout advances independently");
+  x.git(
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "shared checkout advances independently",
+  );
   assert.notEqual(x.git("rev-parse", "HEAD"), x.head);
   await x.dispatch(
     "run_project_command",
-    args("kmj-main-platform", { laneId, expectedHead: x.head, requestKey: "explicit-exact-lane" }),
+    args("kmj-main-platform", {
+      laneId,
+      expectedHead: x.head,
+      requestKey: "explicit-exact-lane",
+    }),
     ["execute"],
   );
   assert.equal(x.calls.length, 2);
@@ -229,7 +238,9 @@ test("explicit UI dependencies reuse an exact registered lane, never the shared 
     { laneId: "unregistered", expectedHead: x.head },
   ]) {
     await assert.rejects(
-      x.dispatch("run_project_command", args("kmj-main-platform", selection), ["execute"]),
+      x.dispatch("run_project_command", args("kmj-main-platform", selection), [
+        "execute",
+      ]),
       /WORKTREE_HEAD_MISMATCH/,
     );
   }
