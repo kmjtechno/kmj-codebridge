@@ -18,10 +18,16 @@ const hash = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 function parseSnapshot(value) {
-  if (!own(value, ["scope", "records"]) || !own(value.scope, ["tenant", "device", "project"]))
+  if (
+    !own(value, ["scope", "records"]) ||
+    !own(value.scope, ["tenant", "device", "project"])
+  )
     throw Error("DELTA_SNAPSHOT_INVALID");
   for (const field of ["tenant", "device", "project"])
-    if (typeof value.scope[field] !== "string" || !SCOPE_ID.test(value.scope[field]))
+    if (
+      typeof value.scope[field] !== "string" ||
+      !SCOPE_ID.test(value.scope[field])
+    )
       throw Error("DELTA_SCOPE_INVALID");
   if (!Array.isArray(value.records) || value.records.length > MAX_RECORDS)
     throw Error("DELTA_RECORD_LIMIT");
@@ -63,7 +69,11 @@ export function planBoundedMetadataDelta({
 }) {
   if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE)
     throw Error("DELTA_PAGE_LIMIT");
-  if (cursor !== null && (typeof cursor !== "string" || !/^[a-f0-9]{64}:[1-9][0-9]{0,4}$/.test(cursor)))
+  if (
+    cursor !== null &&
+    (typeof cursor !== "string" ||
+      !/^[a-f0-9]{64}:[1-9][0-9]{0,4}$/.test(cursor))
+  )
     throw Error("DELTA_CURSOR_INVALID");
   const prior = parseSnapshot(previous);
   const next = parseSnapshot(current);
@@ -72,13 +82,19 @@ export function planBoundedMetadataDelta({
 
   // A missing record requires a separate, authenticated reconciliation:
   // it is NOT permission to erase it on another device or in an archive.
-  const keys = [...new Set([...prior.records.keys(), ...next.records.keys()])].sort();
+  const keys = [
+    ...new Set([...prior.records.keys(), ...next.records.keys()]),
+  ].sort();
   const changes = [];
   for (const key of keys) {
     const old = prior.records.get(key);
     const now = next.records.get(key);
     if (!now) {
-      changes.push({ key, action: "MISSING_RECONCILE", previousVersion: old.version });
+      changes.push({
+        key,
+        action: "MISSING_RECONCILE",
+        previousVersion: old.version,
+      });
       continue;
     }
     if (old && now.version < old.version)
@@ -86,7 +102,12 @@ export function planBoundedMetadataDelta({
     if (old && now.version === old.version && now.digest !== old.digest)
       throw Error("DELTA_VERSION_COLLISION");
     if (!old || now.version !== old.version)
-      changes.push({ key, action: "UPSERT_METADATA", version: now.version, digest: now.digest });
+      changes.push({
+        key,
+        action: "UPSERT_METADATA",
+        version: now.version,
+        digest: now.digest,
+      });
   }
   const planDigest = hash({
     scope: next.scope,
