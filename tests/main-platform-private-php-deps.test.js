@@ -250,7 +250,12 @@ test("explicit PHP dependencies reuse an exact registered lane, never the shared
   await f.dispatch("run_project_command", input(), ["execute"]);
   const first = f.calls[0];
   const laneId = first.gate.split("@")[1].split("#")[0];
-  f.git("commit", "--allow-empty", "-qm", "shared checkout advances independently");
+  f.git(
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "shared checkout advances independently",
+  );
   assert.notEqual(f.git("rev-parse", "HEAD"), f.head);
   await f.dispatch(
     "run_project_command",
