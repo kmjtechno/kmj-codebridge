@@ -24,6 +24,8 @@ function safeList(value, limit, maxLength, preserveInvalid = false) {
   // Malformed reported blockers still require review, not task execution.
   if (!Array.isArray(value))
     return preserveInvalid && value != null ? ["[REDACTED]"] : [];
+  // An oversized blocker list may hide an important owner gate.
+  if (preserveInvalid && value.length > limit) return ["[REDACTED]"];
   return value
     .slice(0, limit)
     .map((x) => {
@@ -76,6 +78,19 @@ function savedGuidance(checkpoint) {
   return guidance;
 }
 
+// Explicit foreign scope is never accepted. Older device-local packets may
+// omit scope fields; the authenticated caller still owns that scope.
+export function matchesDevelopmentScope(value, scope) {
+  return (
+    value != null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    ["device", "project", "lane"].every(
+      (key) => value[key] === undefined || value[key] === scope[key],
+    )
+  );
+}
+
 function safeId(value) {
   return typeof value === "string" && ID.test(value) ? value : null;
 }
@@ -90,18 +105,17 @@ export function buildDevelopmentFlow({
   // Do not propagate untrusted cross-project data or malformed revisions.
   const stored =
     checkpoint?.exists === true &&
-    REVISION.test(checkpoint.revision ?? "") &&
-    (checkpoint.project === undefined || checkpoint.project === project) &&
-    (checkpoint.lane === undefined || checkpoint.lane === lane);
+    typeof checkpoint.revision === "string" &&
+    REVISION.test(checkpoint.revision) &&
+    matchesDevelopmentScope(checkpoint, { device, project, lane });
   const blockers = stored ? safeList(checkpoint.blockers, 8, 160, true) : [];
   const nextSteps = stored ? safeList(checkpoint.nextSteps, 6, 180) : [];
   const objective = stored ? safeText(checkpoint.objective, 240) : null;
   const summary = stored ? safeText(checkpoint.summary, 1800) : null;
-  const ready =
-    progress?.taskTrackingAvailable === true
-      ? safeId(progress.nextReadyTaskId)
-      : null;
-  const taskJournalAvailable = progress?.taskTrackingAvailable === true;
+  const taskJournalAvailable =
+    matchesDevelopmentScope(progress, { device, project, lane }) &&
+    progress.taskTrackingAvailable === true;
+  const ready = taskJournalAvailable ? safeId(progress.nextReadyTaskId) : null;
   const guidance = savedGuidance(stored ? checkpoint : null);
   const incompleteGuidance = guidance.status === "INCOMPLETE_REVIEW_REQUIRED";
   const recommendedAction = incompleteGuidance

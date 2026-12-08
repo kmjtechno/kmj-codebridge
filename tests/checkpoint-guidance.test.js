@@ -105,3 +105,14 @@ test("blocked milestone offers a verify-only independent task", () => {
     null,
   );
 });
+
+test("explicit foreign device checkpoint is not restored through the gateway", () => {
+  const flow = resume({ ...saved, device: "foreign-device" });
+  assert.equal(flow.roadmap.status, "NO_SAVED_CHECKPOINT");
+  assert.equal(flow.roadmap.objective, null);
+  assert.equal(flow.roadmap.guidance.status, "NOT_RECORDED");
+  assert.equal(
+    resume({ ...saved, device: scope.device }).roadmap.objective,
+    saved.objective,
+  );
+});
