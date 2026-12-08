@@ -1342,11 +1342,11 @@ export class ProjectFiles {
       (pageOffset > 0 && pageOffset >= candidates.length)
     )
       fail("REPO_MAP_STALE_OR_INVALID_PAGE");
-    const selected = selectGraphFiles(
-      candidates.slice(pageOffset),
-      q,
-      maxFiles,
-    );
+    // Rank once against the complete recognized inventory. Re-ranking a
+    // sliced tail for each page can duplicate dependency neighbors and omit
+    // other files, even when the fingerprint has not changed.
+    const ordered = selectGraphFiles(candidates, q, candidates.length);
+    const selected = ordered.slice(pageOffset, pageOffset + maxFiles);
     const dependencyGraph = buildRelativeDependencyGraph(selected, candidates);
     if (incomplete || truncated) dependencyGraph.truncated = true;
     const inventoryComplete = !incomplete && !truncated;
