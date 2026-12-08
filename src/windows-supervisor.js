@@ -466,9 +466,7 @@ export function createWindowsSupervisorHandler({
       let observation = null;
       if (typeof observeP520Identity === "function") {
         try {
-          observation = boundedP520IdentityObservation(
-            observeP520Identity(),
-          );
+          observation = boundedP520IdentityObservation(observeP520Identity());
         } catch {
           // A failed optional readback must not hide authenticated health.
           // Never return raw observer errors, paths or process arguments.
