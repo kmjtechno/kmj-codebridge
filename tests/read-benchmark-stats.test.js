@@ -65,13 +65,14 @@ test("one failed read does not mask later successes in same batch", () => {
     { ...calls[2], ok: true },
   ];
   assert.equal(countSuccessfulReadResults(rows, calls), 2);
-  assert.equal(countSuccessfulReadResults([rows[2], rows[1], rows[0]], calls), 0);
+  assert.equal(
+    countSuccessfulReadResults([rows[2], rows[1], rows[0]], calls),
+    0,
+  );
   assert.equal(countSuccessfulReadResults(rows.slice(0, 2), calls), 0);
   assert.equal(
     countSuccessfulReadResults(
-      rows.map((row, i) =>
-        i === 2 ? { ...row, tool: "read_file" } : row,
-      ),
+      rows.map((row, i) => (i === 2 ? { ...row, tool: "read_file" } : row)),
       calls,
     ),
     0,
