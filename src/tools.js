@@ -1562,6 +1562,11 @@ export const definitions = {
       // Optional strict subtree for multi-pass audits; no traversal/links.
       // Older clients still map the entire authorized project by default.
       pathPrefix: z.string().max(120).default(""),
+      pageOffset: z.number().int().min(0).max(999).default(0),
+      expectedInventoryDigest: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
       maxFiles: z.number().int().min(1).max(200).default(80),
       maxSymbolsPerFile: z.number().int().min(1).max(50).default(12),
     },
@@ -3468,6 +3473,8 @@ export function createDispatcher(
         a.maxFiles,
         a.maxSymbolsPerFile,
         a.pathPrefix,
+        a.pageOffset,
+        a.expectedInventoryDigest ?? null,
       );
     if (name === "context_pack") {
       const budgets = {
