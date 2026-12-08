@@ -4038,8 +4038,7 @@ export function createDispatcher(
       let status;
       if (!taskScopeMatched) status = "ACTION_TASK_MISMATCH";
       else if (!review.contextMatched) status = "CONTEXT_REVIEW_REQUIRED";
-      else if (review.taskState !== "running")
-        status = "TASK_LEASE_REQUIRED";
+      else if (review.taskState !== "running") status = "TASK_LEASE_REQUIRED";
       else if (a.requestedAction === "publish")
         status = "PROTECTED_RELEASE_ADMISSION_REQUIRED";
       else status = "LEASE_AND_OWNER_GATES_REQUIRED";
