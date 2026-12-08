@@ -385,3 +385,11 @@ test("dispatcher checks same-project mission membership before saving", async (t
   assert.deepEqual(read.missionBinding, binding);
   assert.equal(read.contentTrusted, false);
 });
+
+test("mission context review is read-only and requires separate authority", () => {
+  assert.equal(definitions.mission_context_review.access, "read");
+  assert.match(
+    definitions.mission_context_review.description,
+    /not owner approval/,
+  );
+});
