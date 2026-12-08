@@ -46,7 +46,10 @@ test("unreadable parts are UNKNOWN and listed, never guessed", () => {
 test("packet summarizes git, tasks, locks, mailbox and slots compactly", () => {
   const p = buildContextResume({
     ...base,
-    git: good({ status: "## main...origin/main\n M src/a.js\n", head: "a".repeat(40) }),
+    git: good({
+      status: "## main...origin/main\n M src/a.js\n",
+      head: "a".repeat(40),
+    }),
     autopilot: good({
       counts: { queued: 2, running: 1, succeeded: 3 },
       next: { id: "t-1" },
