@@ -1168,7 +1168,14 @@ export class ProjectFiles {
       truncated,
     };
   }
-  repoMap(query = "", maxFiles = 80, maxSymbolsPerFile = 12, pathPrefix = "") {
+  repoMap(
+    query = "",
+    maxFiles = 80,
+    maxSymbolsPerFile = 12,
+    pathPrefix = "",
+    pageOffset = 0,
+    expectedInventoryDigest = null,
+  ) {
     if (
       typeof query !== "string" ||
       query.length > 120 ||
@@ -1179,7 +1186,14 @@ export class ProjectFiles {
       maxSymbolsPerFile < 1 ||
       maxSymbolsPerFile > 50 ||
       typeof pathPrefix !== "string" ||
-      pathPrefix.length > 120
+      pathPrefix.length > 120 ||
+      !Number.isSafeInteger(pageOffset) ||
+      pageOffset < 0 ||
+      pageOffset > 999 ||
+      (expectedInventoryDigest !== null &&
+        (typeof expectedInventoryDigest !== "string" ||
+          !/^[a-f0-9]{64}$/.test(expectedInventoryDigest))) ||
+      (pageOffset !== 0 && expectedInventoryDigest === null)
     )
       fail("INVALID_REPO_MAP");
     // Scope before traversing or hashing. Reuse the policy-checked list
@@ -1297,6 +1311,9 @@ export class ProjectFiles {
           symbols,
           dependencyHints,
           score,
+          // Used only to reject stale cross-page inventories, not exposed
+          // in ordinary file cards. Hash is read from stable file bytes.
+          sourceSha256: file.sha256,
         });
         if (candidates.length >= 1000) {
           truncated = true;
@@ -1309,19 +1326,52 @@ export class ProjectFiles {
     candidates.sort(
       (a, b) => b.score - a.score || a.path.localeCompare(b.path),
     );
-    const selected = selectGraphFiles(candidates, q, maxFiles);
+    // Stable ranking + source digests make each offset conditional on the
+    // same scoped content snapshot, not merely the same file count.
+    const inventoryDigest = hash(
+      JSON.stringify([
+        query,
+        pathPrefix,
+        maxSymbolsPerFile,
+        candidates.map((file) => [file.path, file.sourceSha256]),
+      ]),
+    );
+    if (
+      (expectedInventoryDigest !== null &&
+        expectedInventoryDigest !== inventoryDigest) ||
+      (pageOffset > 0 && pageOffset >= candidates.length)
+    )
+      fail("REPO_MAP_STALE_OR_INVALID_PAGE");
+    const selected = selectGraphFiles(
+      candidates.slice(pageOffset),
+      q,
+      maxFiles,
+    );
     const dependencyGraph = buildRelativeDependencyGraph(selected, candidates);
     if (incomplete || truncated) dependencyGraph.truncated = true;
+    const inventoryComplete = !incomplete && !truncated;
+    const nextPageOffset =
+      inventoryComplete && pageOffset + selected.length < candidates.length
+        ? pageOffset + selected.length
+        : null;
     return {
       query,
       pathPrefix,
-      files: selected.map(({ score, dependencyHints, ...file }) => file),
+      pageOffset,
+      nextPageOffset,
+      inventoryDigest,
+      inventoryComplete,
+      coverageComplete: inventoryComplete && nextPageOffset === null,
+      files: selected.map(
+        ({ score, dependencyHints, sourceSha256, ...file }) => file,
+      ),
       dependencyGraph,
       count: selected.length,
       candidateFiles: candidates.length,
       visitedEntries: visited,
       scannedBytes,
-      truncated: incomplete || truncated || candidates.length > selected.length,
+      truncated:
+        !inventoryComplete || pageOffset + selected.length < candidates.length,
     };
   }
 
