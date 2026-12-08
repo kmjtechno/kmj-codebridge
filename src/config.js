@@ -884,7 +884,8 @@ export const enrolledAgentSchema = agentSchema.superRefine((agent, ctx) => {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["eliteMainPlatformExtraWorktrees"],
-      message: "Extra worktrees require the dedicated ELITE Main Platform agent",
+      message:
+        "Extra worktrees require the dedicated ELITE Main Platform agent",
     });
   if (Boolean(agent.token) === Boolean(agent.gatewayTokenFile))
     ctx.addIssue({
