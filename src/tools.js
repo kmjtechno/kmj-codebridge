@@ -4083,12 +4083,12 @@ export function createDispatcher(
             : status === "ACTION_OBJECTIVE_DRIFT"
               ? "REVERIFY_CANONICAL_MISSION_OBJECTIVE"
               : status === "CONTEXT_REVIEW_REQUIRED"
-              ? "REVALIDATE_EXACT_MISSION_CONTEXT"
-              : status === "TASK_LEASE_REQUIRED"
-                ? "VERIFY_LEASE_AND_TASK_DEPENDENCIES"
-                : status === "PROTECTED_RELEASE_ADMISSION_REQUIRED"
-                  ? "VERIFY_INDEPENDENT_PROTECTED_RELEASE_GATES"
-                  : "VERIFY_LEASE_OWNER_POLICY_AND_SOURCE_CONSENT",
+                ? "REVALIDATE_EXACT_MISSION_CONTEXT"
+                : status === "TASK_LEASE_REQUIRED"
+                  ? "VERIFY_LEASE_AND_TASK_DEPENDENCIES"
+                  : status === "PROTECTED_RELEASE_ADMISSION_REQUIRED"
+                    ? "VERIFY_INDEPENDENT_PROTECTED_RELEASE_GATES"
+                    : "VERIFY_LEASE_OWNER_POLICY_AND_SOURCE_CONSENT",
         workAuthorized: false,
         leaseVerified: false,
         ownerApprovalVerified: false,
