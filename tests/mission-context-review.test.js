@@ -1,5 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createDispatcher } from "../src/tools.js";
+import { JobRunner } from "../src/jobs.js";
 import {
   reviewMissionBinding,
   parseMissionBinding,
@@ -97,4 +104,137 @@ test("125 invalid source observations cannot synthesize authorization", () => {
       }
     }
   }
+});
+
+test("real temporary Git repository provides read-only mission freshness proof", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-mission-review-"));
+  const root = path.join(dir, "repo");
+  const state = path.join(dir, "state");
+  fs.mkdirSync(root);
+  fs.mkdirSync(state);
+  const runGit = (...args) =>
+    execFileSync("git", ["-C", root, ...args], {
+      encoding: "utf8",
+      timeout: 5000,
+      env: {
+        ...process.env,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL:
+          process.platform === "win32" ? "NUL" : "/dev/null",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_OPTIONAL_LOCKS: "0",
+      },
+    }).trim();
+  execFileSync("git", ["init", "-q", root], { timeout: 5000 });
+  fs.writeFileSync(path.join(root, "README.md"), "initial source\n");
+  runGit("add", "--", "README.md");
+  runGit(
+    "-c",
+    "user.name=KMJ CI",
+    "-c",
+    "user.email=ci@example.invalid",
+    "commit",
+    "-q",
+    "-m",
+    "initial source",
+  );
+  const initialHead = runGit("rev-parse", "HEAD");
+  assert.match(initialHead, /^[a-f0-9]{40}$/);
+  const runner = new JobRunner(path.join(state, "jobs"));
+  t.after(async () => {
+    await runner.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const scope = { device: "d1", project: "p1" };
+  const dispatch = createDispatcher(
+    {
+      id: "d1",
+      stateDir: state,
+      projects: [
+        { id: "p1", root, writable: false, gates: {}, commands: {} },
+      ],
+    },
+    runner,
+    () => ({
+      features: ["read"],
+      limits: { concurrent_jobs: 1 },
+    }),
+    {
+      missionStatus(id, project) {
+        assert.equal(project, "p1");
+        return {
+          id,
+          project,
+          tasks: [{ taskId: binding.taskId, state: "waiting" }],
+        };
+      },
+    },
+  );
+  const catalogue = await dispatch("policy_catalog", scope, ["read"]);
+  const policyDigest = createHash("sha256")
+    .update(
+      JSON.stringify({
+        riskClasses: catalogue.riskClasses,
+        approvalRequiredFor: catalogue.approvalRequiredFor,
+        tools: catalogue.tools,
+        commands: catalogue.commands,
+      }),
+    )
+    .digest("hex");
+  const bound = {
+    ...binding,
+    sourceSha: initialHead,
+    policyDigest,
+  };
+  const verified = await dispatch(
+    "mission_context_review",
+    { ...scope, binding: bound },
+    ["read"],
+  );
+  assert.equal(verified.status, "REFERENCES_MATCH_REVIEW_ONLY");
+  assert.equal(verified.observedSourceSha, initialHead);
+  assert.equal(verified.observedPolicyCatalogDigest, policyDigest);
+  assert.equal(verified.contextMatched, true);
+  assert.equal(verified.workAuthorized, false);
+  assert.equal(verified.ownerApprovalVerified, false);
+  assert.equal(verified.signedRuntimeVerified, false);
+  await assert.rejects(
+    dispatch("mission_context_review", { ...scope, binding: bound }, ["write"]),
+    /ACCESS_DENIED/,
+  );
+  const policyChanged = await dispatch(
+    "mission_context_review",
+    {
+      ...scope,
+      binding: { ...bound, policyDigest: "c".repeat(64) },
+    },
+    ["read"],
+  );
+  assert.equal(policyChanged.status, "POLICY_CATALOG_CHANGED");
+  fs.appendFileSync(path.join(root, "README.md"), "uncommitted change\n");
+  const dirty = await dispatch(
+    "mission_context_review",
+    { ...scope, binding: bound },
+    ["read"],
+  );
+  assert.equal(dirty.status, "WORKTREE_NOT_CLEAN");
+  assert.equal(dirty.workAuthorized, false);
+  runGit("add", "--", "README.md");
+  runGit(
+    "-c",
+    "user.name=KMJ CI",
+    "-c",
+    "user.email=ci@example.invalid",
+    "commit",
+    "-q",
+    "-m",
+    "new source revision",
+  );
+  const moved = await dispatch(
+    "mission_context_review",
+    { ...scope, binding: bound },
+    ["read"],
+  );
+  assert.equal(moved.status, "SOURCE_DRIFT");
+  assert.equal(moved.contextMatched, false);
 });
