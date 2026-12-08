@@ -505,11 +505,15 @@ export class JobRunner {
         : Math.min(configuredMaxConcurrent, cpuCount, memorySlots);
     const admission = this.localResourceMode
       ? localResourceAdmission(this.localResourceMode, {
-          cpuCount,
-          loadPerCpu,
-          totalMemoryBytes,
-          freeMemoryBytes,
-          freeDiskBytes,
+          // Keep the legacy display normalization separate from admission.
+          // Missing/invalid raw measurements must not look like idle CPUs.
+          cpuCount: raw?.cpuCount,
+          loadPerCpu: Number.isFinite(raw?.loadOne)
+            ? raw.loadOne / cpuCount
+            : NaN,
+          totalMemoryBytes: raw?.totalMemoryBytes,
+          freeMemoryBytes: raw?.freeMemoryBytes,
+          freeDiskBytes: raw?.freeDiskBytes,
           activeJobs: this.active.size,
           licensedCapacity: baseCapacity,
           windowsCpu: raw?.windowsCpu,
@@ -543,8 +547,8 @@ export class JobRunner {
       memoryFreeRatio,
       ...(raw?.windowsCpu !== undefined
         ? {
-            windowsCpuSampleState: raw.windowsCpu.state,
-            windowsCpuBusyRatio: raw.windowsCpu.busyRatio,
+            windowsCpuSampleState: raw.windowsCpu?.state ?? "UNAVAILABLE",
+            windowsCpuBusyRatio: raw.windowsCpu?.busyRatio ?? null,
           }
         : {}),
       freeDiskBytes,
