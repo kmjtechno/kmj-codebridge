@@ -141,3 +141,37 @@ test("owner-approved extra lanes preserve existing ignored content and retain a 
     /WORKTREE_LIMIT_INVALID/,
   );
 });
+
+test("Main Platform extra lanes require exact dedicated identity and owner opt-in", () => {
+  const main = {
+    ...owner,
+    id: "kmj-elite-main-platform",
+    projects: [{ ...owner.projects[0], id: "kmj-main-platform" }],
+  };
+  assert.equal(configuredWorktreeLaneLimit(enrolledAgentSchema.parse(main)), 4);
+  const optedIn = { ...main, eliteMainPlatformExtraWorktrees: true };
+  assert.equal(
+    configuredWorktreeLaneLimit(enrolledAgentSchema.parse(optedIn)),
+    8,
+  );
+  for (const denied of [
+    { ...optedIn, id: "another-device" },
+    { ...optedIn, id: "kmj-codebridge-elite" },
+    { ...optedIn, eliteDevExtraWorktrees: true },
+    { ...optedIn, projects: owner.projects },
+    {
+      ...optedIn,
+      projects: [{ ...main.projects[0], writable: false }],
+    },
+    {
+      ...optedIn,
+      projects: [...main.projects, owner.projects[0]],
+    },
+  ]) {
+    assert.equal(enrolledAgentSchema.safeParse(denied).success, false);
+    assert.throws(
+      () => configuredWorktreeLaneLimit(denied),
+      /ELITE_MAIN_PLATFORM_LANE_SCOPE_INVALID/,
+    );
+  }
+});
