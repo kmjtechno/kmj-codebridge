@@ -2166,7 +2166,7 @@ function qaReceiptCard() {
           id: "job-123",
           gate,
           state: "running",
-          at: "2026-10-16T02:00:00Z",
+          at: "2026-10-16T02:00:00.000Z",
         },
       ],
     },
