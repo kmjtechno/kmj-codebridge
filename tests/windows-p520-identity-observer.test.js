@@ -106,6 +106,7 @@ test("authenticated supervisor status preserves separate restart denial", async 
   const observation = {
     state: "CORRELATED_READ_ONLY",
     processIdentityCorrelated: true,
+    observationAgeMs: 120,
     signedRuntimeVerified: false,
     restartAuthorized: false,
     updateActivated: false,
@@ -139,5 +140,36 @@ test("only exact pinned probe source may execute", () => {
   assert.throws(
     () => encodeP520IdentityProbe(Buffer.concat([source, Buffer.from(" ")])),
     /P520_IDENTITY_PROBE_UNVERIFIED/,
+  );
+});
+
+test("Supervisor redacts unexpected process identity observer output", async () => {
+  const handler = createWindowsSupervisorHandler({
+    config: { ...config, agent: { installDir: "C:\\runtime" } },
+    revision: () => null,
+    exists: () => true,
+    observeP520Identity: () => ({
+      state: "CORRELATED_READ_ONLY",
+      observationAgeMs: 25,
+      processIdentityCorrelated: true,
+      signedRuntimeVerified: false,
+      restartAuthorized: false,
+      updateActivated: false,
+      accessToken: "PRIVATE_DO_NOT_LEAK",
+      commandLine: "--private-argument",
+      elevatedIdentity: true,
+    }),
+    runner: () => assert.fail("unexpected task command"),
+  });
+  const { response } = await handler({ op: "status", service: "agent" });
+  assert.equal(response.processIdentityObservation.processIdentityCorrelated, true);
+  assert.equal(response.activeProcessRuntime.verified, false);
+  assert.equal(response.restart.supported, false);
+  assert.equal(response.update.supported, false);
+  assert.ok(!JSON.stringify(response).includes("PRIVATE_DO_NOT_LEAK"));
+  assert.ok(!JSON.stringify(response).includes("private-argument"));
+  assert.equal(
+    Object.hasOwn(response.processIdentityObservation, "elevatedIdentity"),
+    false,
   );
 });
