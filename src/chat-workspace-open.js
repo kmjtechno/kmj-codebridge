@@ -189,7 +189,7 @@ export function buildChatWorkspaceOpen({
   );
   const action = developmentFlow.recommendedAction.code;
   if (developmentFlow.roadmap.missionBinding) {
-    nextTools.push("mission_status", "git_log", "policy_catalog");
+    nextTools.push("mission_context_review");
   }
   if (action === "REVIEW_INCOMPLETE_GUIDANCE") {
     if (checkpointSaveTool === "compact_session_save")
