@@ -2016,7 +2016,8 @@ export const definitions = {
     access: "read",
   },
   mission_context_review: {
-    title: "Review exact source and policy-catalog freshness for a saved mission",
+    title:
+      "Review exact source and policy-catalog freshness for a saved mission",
     description:
       "Read-only same-project verification of mission task, stable Git HEAD, clean checkout and current policy-catalog digest. A matching result is not owner approval, a permission grant, an executable lease or signed runtime proof.",
     input: {
@@ -3957,8 +3958,7 @@ export function createDispatcher(
         .split(String.fromCharCode(10))
         .some(
           (line) =>
-            /^[ MADRCUT?!]{2} /.test(line) &&
-            line.slice(0, 2).trim() !== "",
+            /^[ MADRCUT?!]{2} /.test(line) && line.slice(0, 2).trim() !== "",
         );
       const policyCatalogDigest = createHash("sha256")
         .update(
