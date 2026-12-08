@@ -27,7 +27,8 @@ MARKERS = (
     Path('/var/lib/kmj-codebridge-signer/.local/state/kmj-codebridge/auto-sign/release-sequence-ledger-v3.json'),
 )
 OLD = '042189331666e0a7823c58784cb1fb1d7b81a54624b8f4e59b8004e3fec475f5'
-NEW = '3cf3ee4cda97082d329026128e103de90dac84f3f469256703346e9ae9a137a5'
+INTERMEDIATE = '3cf3ee4cda97082d329026128e103de90dac84f3f469256703346e9ae9a137a5'
+NEW = 'ba82d12ce71542d75982ba3e4065f87b24b687ee2c2eab8ff88285a6bfc29fb1'
 LIMIT = 120000
 CONFIRM = '--confirm-owner-reviewed-v3-dispatcher-upgrade'
 
@@ -137,7 +138,8 @@ def transaction(target, wrapper, markers, source, *, apply=False,
     launcher = snapshot(wrapper, uid, 0o755)
     need(launcher[0] == wrapper_bytes, 'DISPATCHER_UPGRADE_WRAPPER_MISMATCH')
     need(v3_present(markers), 'DISPATCHER_UPGRADE_V3_FENCE_REQUIRED')
-    need(digest(before[0]) in (old, new), 'DISPATCHER_UPGRADE_PREDECESSOR_MISMATCH')
+    predecessors = (old, INTERMEDIATE) if old == OLD and new == NEW else (old,)
+    need(digest(before[0]) in (*predecessors, new), 'DISPATCHER_UPGRADE_PREDECESSOR_MISMATCH')
     if digest(before[0]) == new:
         return 'ALREADY_INSTALLED'
     if not apply:
