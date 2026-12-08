@@ -276,6 +276,13 @@ test("mission dependency gates actual coding and keeps downstream blocked until 
     definitionOfDone: "Independent patch review",
   });
   const taskId = mission.tasks.find((task) => task.key === codeKey).taskId;
+  assert.equal(
+    f.journal.isCompiledMissionTask(
+      "repo",
+      f.journal.get(taskId, "repo"),
+    ),
+    true,
+  );
   await f.worker.tick();
   assert.equal(f.generated(), 0);
   const baseline = f.journal.claim("repo", { holder: "fixture" });
@@ -2110,3 +2117,52 @@ test(
     assert.equal(calls.length, 0);
   },
 );
+
+test("fake mission-shaped coding task cannot claim work or generate a patch", async (t) => {
+  const f = fixture(t);
+  const forged = f.enqueue(
+    "mission:" + "f".repeat(12) + ":code.feature." + f.head,
+  );
+  assert.equal(f.journal.isCompiledMissionTask("repo", forged), false);
+  await f.worker.tick();
+  assert.equal(f.generated(), 0);
+  assert.equal(f.starts.length, 0);
+  assert.equal(f.journal.get(forged.id, "repo").state, "queued");
+});
+
+test("mission coding refuses cross-project and changed objective claims", (t) => {
+  const f = fixture(t);
+  const codeKey = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "mission-custody-fixture",
+    objective: "Preserve reviewed task objective",
+    tasks: [{ key: codeKey, objective: "Change value from 1 to 2" }],
+    definitionOfDone: "Review the patch",
+  });
+  const id = mission.tasks[0].taskId;
+  const original = f.journal.get(id, "repo");
+  assert.equal(f.journal.isCompiledMissionTask("repo", original), true);
+  assert.equal(f.journal.isCompiledMissionTask("other", original), false);
+  assert.equal(
+    f.journal.isCompiledMissionTask("repo", {
+      ...f.journal.public(original),
+      objective: "Do a different task",
+    }),
+    false,
+  );
+  assert.equal(
+    f.journal.isCompiledMissionTask("repo", {
+      ...f.journal.public(original),
+      dependsOn: ["foreign-task"],
+    }),
+    false,
+  );
+  assert.equal(
+    f.journal.isCompiledMissionTask("repo", {
+      ...f.journal.public(original),
+      key: "mission:" + "b".repeat(12) + ":" + codeKey,
+    }),
+    false,
+  );
+});
