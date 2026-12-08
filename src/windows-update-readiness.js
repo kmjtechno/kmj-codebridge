@@ -12,7 +12,8 @@ const HEX40 = /^[a-f0-9]{40}$/;
 // remain local even when the injected observer returns unexpected keys.
 export function boundedP520IdentityObservation(observation) {
   const record =
-    observation && typeof observation === "object" &&
+    observation &&
+    typeof observation === "object" &&
     !Array.isArray(observation)
       ? observation
       : {};
