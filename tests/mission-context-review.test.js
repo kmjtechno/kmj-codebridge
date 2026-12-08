@@ -146,6 +146,7 @@ test("real temporary Git repository provides read-only mission freshness proof",
   });
   const scope = { device: "d1", project: "p1" };
   let liveTaskState = "waiting";
+  let liveTaskObjective = "Implement exactly the reviewed goal";
   const dispatch = createDispatcher(
     {
       id: "d1",
@@ -163,7 +164,13 @@ test("real temporary Git repository provides read-only mission freshness proof",
         return {
           id,
           project,
-          tasks: [{ taskId: binding.taskId, state: liveTaskState }],
+          tasks: [
+            {
+              taskId: binding.taskId,
+              state: liveTaskState,
+              objective: liveTaskObjective,
+            },
+          ],
         };
       },
     },
@@ -196,13 +203,22 @@ test("real temporary Git repository provides read-only mission freshness proof",
   assert.equal(verified.workAuthorized, false);
   assert.equal(verified.ownerApprovalVerified, false);
   assert.equal(verified.signedRuntimeVerified, false);
-  const preflight = (requestedTaskId, requestedAction, evidence = bound) =>
+  const approvedGoal = createHash("sha256")
+    .update(liveTaskObjective)
+    .digest("hex");
+  const preflight = (
+    requestedTaskId,
+    requestedAction,
+    evidence = bound,
+    expectedObjectiveSha256 = approvedGoal,
+  ) =>
     dispatch(
       "mission_action_preflight",
       {
         ...scope,
         binding: evidence,
         requestedTaskId,
+        expectedObjectiveSha256,
         requestedAction,
       },
       ["read"],
@@ -210,6 +226,7 @@ test("real temporary Git repository provides read-only mission freshness proof",
   const waiting = await preflight(bound.taskId, "edit");
   assert.equal(waiting.referenceStatus, "REFERENCES_MATCH_REVIEW_ONLY");
   assert.equal(waiting.taskScopeMatched, true);
+  assert.equal(waiting.objectiveMatched, true);
   assert.equal(waiting.contextMatched, true);
   assert.equal(waiting.status, "TASK_LEASE_REQUIRED");
   assert.equal(waiting.workAuthorized, false);
@@ -223,6 +240,21 @@ test("real temporary Git repository provides read-only mission freshness proof",
   assert.equal(foreign.status, "ACTION_TASK_MISMATCH");
   assert.equal(foreign.taskScopeMatched, false);
   assert.equal(foreign.workAuthorized, false);
+  const forgedGoal = await preflight(
+    bound.taskId,
+    "edit",
+    bound,
+    "f".repeat(64),
+  );
+  assert.equal(forgedGoal.status, "ACTION_OBJECTIVE_DRIFT");
+  assert.equal(forgedGoal.contextMatched, false);
+  assert.equal(forgedGoal.workAuthorized, false);
+  liveTaskObjective = "A changed unapproved goal under the same task ID";
+  const changedGoal = await preflight(bound.taskId, "edit");
+  assert.equal(changedGoal.status, "ACTION_OBJECTIVE_DRIFT");
+  assert.equal(changedGoal.objectiveMatched, false);
+  assert.equal(changedGoal.actionExecuted, false);
+  liveTaskObjective = "Implement exactly the reviewed goal";
   liveTaskState = "running";
   const editing = await preflight(bound.taskId, "edit");
   assert.equal(editing.status, "LEASE_AND_OWNER_GATES_REQUIRED");
@@ -238,6 +270,7 @@ test("real temporary Git repository provides read-only mission freshness proof",
         ...scope,
         binding: bound,
         requestedTaskId: bound.taskId,
+        expectedObjectiveSha256: approvedGoal,
         requestedAction: "edit",
       },
       ["write"],
