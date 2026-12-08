@@ -130,7 +130,11 @@ test("mission-bound resume revalidates the intended task rather than switching",
   assert.equal(flow.recommendedAction.code, "REVERIFY_BOUND_MISSION_CONTEXT");
   assert.equal(flow.recommendedAction.taskId, missionBinding.taskId);
   assert.equal(flow.work.releaseVerified, false);
-  const blocked = resume({ ...saved, missionBinding, blockers: ["Owner gate"] });
+  const blocked = resume({
+    ...saved,
+    missionBinding,
+    blockers: ["Owner gate"],
+  });
   assert.equal(blocked.work.independentTaskCandidate, null);
   const invalid = resume({
     ...saved,
