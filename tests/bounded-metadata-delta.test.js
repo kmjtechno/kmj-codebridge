@@ -36,7 +36,11 @@ test("unchanged records and insertion order produce deterministic empty delta", 
   const b = { key: "b", version: 3, digest: one };
   const first = planBoundedMetadataDelta({
     previous: snap([a, b]),
-    current: snap([b, a], { project: scope.project, tenant: scope.tenant, device: scope.device }),
+    current: snap([b, a], {
+      project: scope.project,
+      tenant: scope.tenant,
+      device: scope.device,
+    }),
   });
   assert.equal(first.changeCount, 0);
   assert.deepEqual(first.changes, []);
@@ -54,7 +58,12 @@ test("cursor pages are bounded, stable and reject stale snapshots", () => {
   const seen = [];
   let cursor = null;
   for (let page = 0; page < 8; page++) {
-    const result = planBoundedMetadataDelta({ previous, current, pageSize: 12, cursor });
+    const result = planBoundedMetadataDelta({
+      previous,
+      current,
+      pageSize: 12,
+      cursor,
+    });
     assert.ok(result.changes.length <= 12);
     assert.equal(result.changeCount, 75);
     seen.push(...result.changes.map((item) => item.key));
@@ -66,15 +75,33 @@ test("cursor pages are bounded, stable and reject stale snapshots", () => {
   const changed = snap([...records, { key: "new", version: 1, digest: one }]);
   const first = planBoundedMetadataDelta({ previous, current, pageSize: 12 });
   assert.throws(
-    () => planBoundedMetadataDelta({ previous, current: changed, pageSize: 12, cursor: first.nextCursor }),
+    () =>
+      planBoundedMetadataDelta({
+        previous,
+        current: changed,
+        pageSize: 12,
+        cursor: first.nextCursor,
+      }),
     /DELTA_CURSOR_STALE/,
   );
   assert.throws(
-    () => planBoundedMetadataDelta({ previous, current, pageSize: 13, cursor: first.nextCursor }),
+    () =>
+      planBoundedMetadataDelta({
+        previous,
+        current,
+        pageSize: 13,
+        cursor: first.nextCursor,
+      }),
     /DELTA_CURSOR_STALE/,
   );
   assert.throws(
-    () => planBoundedMetadataDelta({ previous, current, pageSize: 12, cursor: zero + ":0" }),
+    () =>
+      planBoundedMetadataDelta({
+        previous,
+        current,
+        pageSize: 12,
+        cursor: zero + ":0",
+      }),
     /DELTA_CURSOR_INVALID/,
   );
 });
@@ -85,13 +112,17 @@ test("scope mismatch, stale versions and colliding equal versions fail closed", 
     snap([{ key: "job1", version: 1, digest: zero }]),
     snap([{ key: "job1", version: 2, digest: one }]),
   ]) {
-    assert.throws(() => planBoundedMetadataDelta({ previous: old, current: changed }), /DELTA_VERSION_/);
+    assert.throws(
+      () => planBoundedMetadataDelta({ previous: old, current: changed }),
+      /DELTA_VERSION_/,
+    );
   }
   assert.throws(
-    () => planBoundedMetadataDelta({
-      previous: old,
-      current: snap([], { ...scope, device: "other" }),
-    }),
+    () =>
+      planBoundedMetadataDelta({
+        previous: old,
+        current: snap([], { ...scope, device: "other" }),
+      }),
     /DELTA_SCOPE_MISMATCH/,
   );
 });
@@ -99,16 +130,34 @@ test("scope mismatch, stale versions and colliding equal versions fail closed", 
 test("untrusted source payloads, duplicates, invalid digests and excessive records reject", () => {
   const good = snap([{ key: "job1", version: 1, digest: zero }]);
   for (const invalid of [
-    snap([{ key: "job1", version: 1, digest: zero, payload: "privatePayload" }]),
-    snap([{ key: "job1", version: 1, digest: zero }, { key: "job1", version: 1, digest: zero }]),
+    snap([
+      { key: "job1", version: 1, digest: zero, payload: "privatePayload" },
+    ]),
+    snap([
+      { key: "job1", version: 1, digest: zero },
+      { key: "job1", version: 1, digest: zero },
+    ]),
     snap([{ key: "../private", version: 1, digest: zero }]),
     snap([{ key: "job1", version: 1, digest: "not-a-hash" }]),
     snap([{ key: "job1", version: -1, digest: zero }]),
-    snap(Array.from({ length: 1025 }, (_, i) => ({ key: "job" + i, version: 1, digest: zero }))),
+    snap(
+      Array.from({ length: 1025 }, (_, i) => ({
+        key: "job" + i,
+        version: 1,
+        digest: zero,
+      })),
+    ),
   ]) {
-    assert.throws(() => planBoundedMetadataDelta({ previous: good, current: invalid }), /DELTA_/);
+    assert.throws(
+      () => planBoundedMetadataDelta({ previous: good, current: invalid }),
+      /DELTA_/,
+    );
   }
   for (const pageSize of [0, -1, 33, 1.5]) {
-    assert.throws(() => planBoundedMetadataDelta({ previous: good, current: good, pageSize }), /DELTA_PAGE_LIMIT/);
+    assert.throws(
+      () =>
+        planBoundedMetadataDelta({ previous: good, current: good, pageSize }),
+      /DELTA_PAGE_LIMIT/,
+    );
   }
 });
