@@ -62,6 +62,7 @@ import { CompactSessionStore } from "./compact-session.js";
 import {
   missionContainsTask,
   parseMissionBinding,
+  reviewMissionBinding,
 } from "./mission-context-binding.js";
 import {
   HarnessLearningStore,
@@ -2014,6 +2015,23 @@ export const definitions = {
     input: { ...scoped, mission: identifier },
     access: "read",
   },
+  mission_context_review: {
+    title: "Review exact source and policy-catalog freshness for a saved mission",
+    description:
+      "Read-only same-project verification of mission task, stable Git HEAD, clean checkout and current policy-catalog digest. A matching result is not owner approval, a permission grant, an executable lease or signed runtime proof.",
+    input: {
+      ...scoped,
+      binding: z
+        .object({
+          missionId: z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          taskId: z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+          policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .strict(),
+    },
+    access: "read",
+  },
   mission_evidence: {
     title: "Record mission evidence",
     description:
@@ -3902,6 +3920,63 @@ export function createDispatcher(
     }
     if (name === "mission_status")
       return autopilot.missionStatus(a.mission, p.id);
+    if (name === "mission_context_review") {
+      const binding = parseMissionBinding(a.binding);
+      if (!binding) fail("COMPACT_SESSION_INVALID_MISSION_BINDING");
+      const scope = { device: a.device, project: p.id };
+      const readHead = async () => {
+        const { log } = await dispatchCore(
+          "git_log",
+          { ...scope, limit: 1 },
+          permissions,
+        );
+        return /^([a-f0-9]{40})\\t/.exec(log ?? "")?.[1] ?? null;
+      };
+      // A read-only double observation detects ordinary concurrent ref
+      // changes without trusting a caller's reported source SHA.
+      const sourceBefore = await readHead();
+      const { status: gitStatus } = await dispatchCore(
+        "git_status",
+        scope,
+        permissions,
+      );
+      const catalogue = await dispatchCore(
+        "policy_catalog",
+        scope,
+        permissions,
+      );
+      const sourceAfter = await readHead();
+      const sourceDirty = gitStatus
+        .split("\\n")
+        .some(
+          (line) =>
+            /^[ MADRCUT?!]{2} /.test(line) &&
+            line.slice(0, 2).trim() !== "",
+        );
+      const policyCatalogDigest = createHash("sha256")
+        .update(
+          JSON.stringify({
+            riskClasses: catalogue.riskClasses,
+            approvalRequiredFor: catalogue.approvalRequiredFor,
+            tools: catalogue.tools,
+            commands: catalogue.commands,
+          }),
+        )
+        .digest("hex");
+      const mission = autopilot.missionStatus(binding.missionId, p.id);
+      return {
+        ...reviewMissionBinding({
+          project: p.id,
+          binding,
+          mission,
+          sourceBefore,
+          sourceAfter,
+          sourceDirty,
+          policyCatalogDigest,
+        }),
+        device: config.id,
+      };
+    }
     if (name === "mission_evidence")
       return autopilot.missionEvidence(
         a.mission,
