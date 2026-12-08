@@ -72,6 +72,23 @@ class DispatcherUpgradeTests(unittest.TestCase):
             (SCRIPTS / 'elite_fast_release_v2.py').read_bytes()).hexdigest())
         self.assertEqual(upgrade.OLD, '042189331666e0a7823c58784cb1fb1d7b81a54624b8f4e59b8004e3fec475f5')
 
+    def test_known_intermediate_dispatcher_can_upgrade_without_reenrollment(self):
+        original_digest = upgrade.digest
+        def fixture_digest(raw):
+            if raw == self.old:
+                return upgrade.INTERMEDIATE
+            if raw == self.new:
+                return upgrade.NEW
+            return original_digest(raw)
+        self.assertEqual(upgrade.INTERMEDIATE,
+                         '3cf3ee4cda97082d329026128e103de90dac84f3f469256703346e9ae9a137a5')
+        with patch.object(upgrade, 'digest', side_effect=fixture_digest):
+            self.assertEqual(upgrade.transaction(
+                self.target, self.wrapper, (self.marker,), self.source,
+                uid=os.geteuid(), wrapper_bytes=self.launcher), 'DRY_RUN_UNCHANGED')
+        self.assertEqual(self.target.read_bytes(), self.old)
+        self.assertEqual(self.backups(), [])
+
     def test_dry_run_is_read_only_then_exact_atomic_upgrade(self):
         before = self.target.stat().st_ino
         self.assertEqual(self.run_transaction(), 'DRY_RUN_UNCHANGED')
