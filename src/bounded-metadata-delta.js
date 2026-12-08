@@ -47,7 +47,12 @@ function parseSnapshot(value) {
   const sorted = [...records.values()].sort((a, b) =>
     a.key < b.key ? -1 : a.key > b.key ? 1 : 0,
   );
-  return { scope: value.scope, records, digest: hash({ scope: value.scope, records: sorted }) };
+  const scope = {
+    tenant: value.scope.tenant,
+    device: value.scope.device,
+    project: value.scope.project,
+  };
+  return { scope, records, digest: hash({ scope, records: sorted }) };
 }
 
 export function planBoundedMetadataDelta({
