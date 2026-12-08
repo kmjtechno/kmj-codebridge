@@ -1102,6 +1102,51 @@ test("repository audit pages cover all flat source files without repetition", as
   assert.equal(outOfRange.error, "REPO_MAP_STALE_OR_INVALID_PAGE");
 });
 
+test("query-ranked pagination never repeats dependency neighbors", async (t) => {
+  const { client, root } = await setup(t);
+  fs.mkdirSync(path.join(root, "src"));
+  const fixtures = {
+    "focus-a.js": 'import { value } from "./z.js";\nexport const focusA = value;\n',
+    "focus-b.js": "export const focusB = true;\n",
+    "x.js": "export const x = 1;\n",
+    "y.js": "export const y = 2;\n",
+    "z.js": "export const value = 3;\n",
+  };
+  for (const [name, source] of Object.entries(fixtures))
+    fs.writeFileSync(path.join(root, "src", name), source);
+  const scan = async (pageOffset = 0, expectedInventoryDigest) =>
+    content(
+      await client.callTool({
+        name: "repo_map",
+        arguments: {
+          device: "d1",
+          project: "p1",
+          query: "focus",
+          pathPrefix: "src",
+          maxFiles: 3,
+          pageOffset,
+          ...(expectedInventoryDigest ? { expectedInventoryDigest } : {}),
+        },
+      }),
+    );
+  const first = await scan();
+  assert.equal(first.candidateFiles, 5);
+  assert.equal(first.files.length, 3);
+  assert.equal(first.nextPageOffset, 3);
+  const second = await scan(3, first.inventoryDigest);
+  assert.equal(second.coverageComplete, true);
+  assert.equal(second.nextPageOffset, null);
+  assert.equal(second.inventoryDigest, first.inventoryDigest);
+  const combined = [...first.files, ...second.files].map((row) => row.path);
+  assert.equal(combined.length, 5);
+  assert.equal(new Set(combined).size, 5);
+  assert.deepEqual(
+    [...combined].sort(),
+    Object.keys(fixtures).map((name) => `src/${name}`).sort(),
+  );
+  assert.deepEqual((await scan()).files, first.files);
+});
+
 test("context pack is delta-first, bounded and deterministic", async (t) => {
   const { client, root } = await setup(t);
   const { execFileSync } = await import("node:child_process");
