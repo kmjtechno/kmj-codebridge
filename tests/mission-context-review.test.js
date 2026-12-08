@@ -119,8 +119,7 @@ test("real temporary Git repository provides read-only mission freshness proof",
       env: {
         ...process.env,
         GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL:
-          process.platform === "win32" ? "NUL" : "/dev/null",
+        GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
         GIT_TERMINAL_PROMPT: "0",
         GIT_OPTIONAL_LOCKS: "0",
       },
@@ -150,9 +149,7 @@ test("real temporary Git repository provides read-only mission freshness proof",
     {
       id: "d1",
       stateDir: state,
-      projects: [
-        { id: "p1", root, writable: false, gates: {}, commands: {} },
-      ],
+      projects: [{ id: "p1", root, writable: false, gates: {}, commands: {} }],
     },
     runner,
     () => ({
