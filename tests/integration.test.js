@@ -1032,6 +1032,71 @@ test("repository map cannot scan ignored or generated subtrees by prefix", async
   assert.ok(!JSON.stringify(unscoped).includes("shouldNeverBeIndexed"));
 });
 
+test("repository audit pages cover all flat source files without repetition", async (t) => {
+  const { client, root } = await setup(t);
+  fs.mkdirSync(path.join(root, "src"));
+  for (let i = 0; i < 13; i++)
+    fs.writeFileSync(
+      path.join(root, "src", `module-${i}.js`),
+      `export function module${i}() { return ${i}; }\n`,
+    );
+  const scan = async (options) =>
+    content(
+      await client.callTool({
+        name: "repo_map",
+        arguments: {
+          device: "d1",
+          project: "p1",
+          query: "",
+          pathPrefix: "src",
+          maxFiles: 4,
+          maxSymbolsPerFile: 2,
+          ...options,
+        },
+      }),
+    );
+  const first = await scan({});
+  assert.equal(first.candidateFiles, 13);
+  assert.equal(first.inventoryComplete, true);
+  assert.equal(first.coverageComplete, false);
+  assert.equal(first.nextPageOffset, 4);
+  assert.match(first.inventoryDigest, /^[a-f0-9]{64}$/);
+  const seen = [];
+  let current = first;
+  while (current) {
+    seen.push(...current.files.map((row) => row.path));
+    assert.equal(current.inventoryDigest, first.inventoryDigest);
+    assert.equal(current.inventoryComplete, true);
+    assert.ok(!JSON.stringify(current).includes("sourceSha256"));
+    current =
+      current.nextPageOffset === null
+        ? null
+        : await scan({
+            pageOffset: current.nextPageOffset,
+            expectedInventoryDigest: first.inventoryDigest,
+          });
+  }
+  assert.equal(seen.length, 13);
+  assert.equal(new Set(seen).size, 13);
+  assert.equal((await scan({})).inventoryDigest, first.inventoryDigest);
+  const unbound = await scan({ pageOffset: 4 });
+  assert.equal(unbound.error, "INVALID_REPO_MAP");
+  fs.appendFileSync(path.join(root, "src", "module-0.js"), "// mutation\n");
+  const stale = await scan({
+    pageOffset: 4,
+    expectedInventoryDigest: first.inventoryDigest,
+  });
+  assert.equal(stale.error, "REPO_MAP_STALE_OR_INVALID_PAGE");
+  const refreshed = await scan({});
+  assert.notEqual(refreshed.inventoryDigest, first.inventoryDigest);
+  assert.equal(refreshed.nextPageOffset, 4);
+  const outOfRange = await scan({
+    pageOffset: 99,
+    expectedInventoryDigest: refreshed.inventoryDigest,
+  });
+  assert.equal(outOfRange.error, "REPO_MAP_STALE_OR_INVALID_PAGE");
+});
+
 test("context pack is delta-first, bounded and deterministic", async (t) => {
   const { client, root } = await setup(t);
   const { execFileSync } = await import("node:child_process");
