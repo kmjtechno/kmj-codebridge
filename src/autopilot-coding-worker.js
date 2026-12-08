@@ -587,7 +587,13 @@ export class LocalFirstCodingWorker {
                   existing.recipe,
                   project.gates?.[existing.recipe.verifyGate],
                 ) === existing.approvalFingerprint &&
-                hasCodingEntitlement(entitlement);
+                hasCodingEntitlement(entitlement) &&
+                (!existing.taskKey?.startsWith("mission:") ||
+                  (typeof this.journal.isCompiledMissionTask === "function" &&
+                    this.journal.isCompiledMissionTask(
+                      project.id,
+                      this.journal.get(existing.taskId, project.id),
+                    )));
             } catch {
               // Missing or invalid authorization fails closed.
             }
@@ -620,8 +626,13 @@ export class LocalFirstCodingWorker {
             recipes = config.recipes;
           const pilot = config.nativeDevicePilot;
           const pilotFingerprint = JSON.stringify(pilot);
+          const isRealMissionTask = (task) =>
+            !task.key.startsWith("mission:") ||
+            (typeof this.journal.isCompiledMissionTask === "function" &&
+              this.journal.isCompiledMissionTask(project.id, task));
           const eligible = (task) =>
             Boolean(parseCodingTask(task.key, recipes)) &&
+            isRealMissionTask(task) &&
             (pilot === undefined ||
               (nativeDevicePilotConfigApproved(config) &&
                 task.key === "auto-code:" + pilot.recipe + ":" + pilot.head));
@@ -838,6 +849,10 @@ export class LocalFirstCodingWorker {
           const authorizeRequest = () => {
             try {
               if (!ownsLease()) return false;
+              if (
+                !isRealMissionTask(this.journal.get(task.id, project.id))
+              )
+                return false;
               const currentEntitlement = this.licenseProvider();
               return (
                 this.canStart() &&
@@ -1007,6 +1022,7 @@ export class LocalFirstCodingWorker {
             });
             this.active.set(project.id, {
               taskId: task.id,
+              taskKey: task.key,
               leaseToken: task.leaseToken,
               jobId: job.id,
               lane: lane.path,
