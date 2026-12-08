@@ -17,6 +17,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -24,6 +25,22 @@ ROOT = Path('/usr/local/libexec/kmj-fast-release')
 MAIN_HELPER = ROOT / 'owner-release-main-platform.sh'
 # Reviewed owner helper at kmj-main-platform 7d8cc8d9e5c5...
 MAIN_HELPER_SHA256 = '325b24d32ebcf01b42994276a7beb550ed72c69cb044f8ffab03db6f1e218cec'
+# This reviewed operational source is immutable and independent of each release
+# candidate. Updating a candidate never requires re-pinning these same bytes.
+MAIN_PREPARE_COMMIT = '337914e8a47aa572d982fce2d0df5d8ea2293ef4'
+MAIN_PREPARE_SOURCES = {
+    'stage-fast-main-candidate-no-activation.sh': 'ebdb77fa56e8e48c32e21d7d1c53a28c56666dd0cc7c002d200706478e1e9a24',
+    'prepare-main-platform-local-recovery-exact.sh': '03b5a744005e9c2bbe27052f355a122002bda3ad2d9ba7c67b52a37f1574d006',
+    'audit-main-backup-upload-coverage-20261031.py': 'cbe18f3b393ecbe6dfad871db50794efaa2075690032b5a5ae1fa27265463468',
+    'prepare-elite-root-staging-candidate-20261119.py': 'a69a370786afa9f94b5b1860d0640c8b1cf12110863512470d4612b1c98eb83f',
+    'elite-preapproval-disposable-rehearsal.py': 'c000b971267de4f08c79ba1d654e6039e2ab92e87e21065abf8ea87d44efd726',
+    'rehearse-app-http-db-rollback-20261029.py': '839aecb416d917b8d6576634920a159129638481f1ef96b81cb1353ce4821dc9',
+}
+MAIN_PREPARE_STATE = Path('/var/lib/kmj-main-platform/release-prepare')
+MAIN_STAGE_SITE = Path('/home/kmjstage/htdocs/staging.kmjtechno.com')
+MAIN_STAGE_RELEASES = Path('/home/kmjstage/releases')
+MAIN_PREPARE_ENV = {'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+                    'HOME': '/root', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
 SIGNER = Path('/usr/local/libexec/kmj-codebridge-elite-signer/production/elite-onehost-release-v2.mjs')
 # Reviewed 2026-11-23 signer CI-gate upgrade; never trust a runtime-supplied hash.
 SIGNER_SHA256 = '3f86748f560427f7d6cc70cc049d1180506d79f0349c2d11e45a3e86535bbec3'
@@ -245,37 +262,198 @@ def invoke_fixed(argv: list[str], timeout: int, env: dict[str, str], *, owner_op
     return result.stdout[-16384:]
 
 
-def run_main_platform(action: str, sha: str) -> None:
-    trusted_regular_file(MAIN_HELPER, MAIN_HELPER_SHA256)
-    if action in ('prepare', 'release'):
-        verify_exact_main_ci(PROJECTS['main-platform']['repo'], sha,
-                             PROJECTS['main-platform']['required_workflows'])
-        if current_main_platform() == 'platform-' + sha[:12]:
-            print('FAST_RELEASE=ALREADY_LIVE_UNCHANGED')
-            return
-    elif action == 'post-activation':
-        # CI main may have moved *after* a reviewed activation. A post-activation
-        # migration must use the exact live SHA, not the newest GitHub main.
-        require(current_main_platform() == 'platform-' + sha[:12],
-                'POST_ACTIVATION_SHA_NOT_LIVE')
-    args = ['/bin/bash', str(MAIN_HELPER)]
+def main_prepare_source(name: str) -> bytes:
+    require(name in MAIN_PREPARE_SOURCES, 'MAIN_PREPARE_SOURCE_NOT_PINNED')
+    url = ('https://raw.githubusercontent.com/kmjtechno/kmj-main-platform/'
+           + MAIN_PREPARE_COMMIT + '/scripts/operations/' + name)
+    try:
+        with urlopen(Request(url, headers={'User-Agent': 'KMJ-Universal-Release'}), timeout=25) as res:
+            target = urlparse(res.geturl())
+            require(target.scheme == 'https' and target.hostname == 'raw.githubusercontent.com',
+                    'MAIN_PREPARE_SOURCE_REDIRECT')
+            raw = res.read(120001)
+    except (OSError, TimeoutError, ValueError):
+        raise Blocked('MAIN_PREPARE_SOURCE_UNAVAILABLE') from None
+    require(0 < len(raw) <= 120000 and hashlib.sha256(raw).hexdigest() ==
+            MAIN_PREPARE_SOURCES[name], 'MAIN_PREPARE_SOURCE_PIN_MISMATCH')
+    return raw
+
+
+def main_prepare_baseline() -> tuple[str, str]:
+    live = current_main_platform()
+    require(re.fullmatch(r'platform-[a-f0-9]{12}', live) is not None,
+            'MAIN_PREPARE_LIVE_IDENTITY')
+    require(MAIN_STAGE_SITE.is_symlink(), 'MAIN_PREPARE_STAGE_POINTER')
+    stage = MAIN_STAGE_SITE.resolve(strict=True)
+    stage_sha = stage.parent.parent.name
+    require(SHA.fullmatch(stage_sha) is not None and
+            stage == MAIN_STAGE_RELEASES / stage_sha / 'apps/platform',
+            'MAIN_PREPARE_STAGE_IDENTITY')
+    return live, stage_sha
+
+
+def main_prepare_refs(sha: str) -> None:
+    for ref in ('main', 'staging-approved'):
+        result = github_json('/repos/kmjtechno/kmj-main-platform/git/ref/heads/' + ref)
+        require(result.get('object', {}).get('sha') == sha,
+                'MAIN_PREPARE_EXACT_STAGE_REF_REQUIRED')
+
+
+def main_prepare_phases(sha, live, stage, work):
+    # The child programs have fixed reviewed byte pins. Only candidate and
+    # predecessor identities from the trusted host/GitHub reads are passed.
+    def py(name, *args):
+        return ['/usr/bin/python3', '-I', '-B', str(work / name), *args]
+
+    def sh(name, *args):
+        return ['/bin/bash', str(work / name), *args]
+
+    return (
+        ('build', sh('stage-fast-main-candidate-no-activation.sh', sha), 2100,
+         ('KMJ_CANDIDATE_SHA=' + sha, 'KMJ_PRODUCTION=UNCHANGED'),
+         ('KMJ_FAST_STAGE=PASS', 'KMJ_FAST_STAGE=EXISTING_VERIFIED')),
+        ('backup', sh('prepare-main-platform-local-recovery-exact.sh', sha, live), 3600,
+         ('LOCAL_BACKUP_WITNESS=PASS', 'LOCAL_DISPOSABLE_POSTGRES_RESTORE=PASS',
+          'LOCAL_SCHEMA_VERIFICATION=PASS', 'LOCAL_STORAGE_SCRATCH_RESTORE=PASS_PRIVATE_ONLY',
+          'LOCAL_CRITICAL_ROWCOUNT_PARITY=PASS_COUNTS_ONLY', 'APPROVAL_UPDATED=NO'), ()),
+        ('coverage', py('audit-main-backup-upload-coverage-20261031.py',
+                        '--candidate-sha', sha, '--expected-release', live), 900,
+         ('BACKUP_UPLOAD_AUDIT=STORAGE_APP_ONLY_PASS', 'STORAGE_APP_CONTENT_PARITY=PASS',
+          'PRODUCTION_RELEASE_MODIFIED=NO'), ()),
+        ('staging', py('prepare-elite-root-staging-candidate-20261119.py',
+                       '--prepare', sha, stage, live, 'OWNER_STAGE_PREPARE'), 3600,
+         ('STAGING_CANDIDATE=ROOT_OWNED_SEALED_PASS', 'STAGING_SOURCE_SHA=' + sha,
+          'STAGING_POINTER=UNCHANGED', 'PRODUCTION_POINTER=UNCHANGED',
+          'STAGING_PROTECTED_APPROVAL=NOT_CREATED', 'STAGE_ROOT_PREPARE=PASS'), ()),
+        ('rollback', py('elite-preapproval-disposable-rehearsal.py', '--run-prestage',
+                        '--candidate-sha', sha, '--expected-release', live,
+                        '--expected-stage', stage), 3900,
+         ('PREAPPROVAL_PG18_BACKUP_RESTORE=PASS', 'APP_HTTP_DB_ROLLBACK_REHEARSAL=PASS',
+          'PREAPPROVAL_ISOLATED_DB_AND_CODE_ROLLBACK=PASS',
+          'PRESTAGE_ROLLBACK_SCOPE=SEALED_CANDIDATE_ONLY', 'PREAPPROVAL_REHEARSAL=PASS',
+          'PRODUCTION_APPROVAL=NOT_GRANTED PRODUCTION_POINTER=UNCHANGED'), ()),
+    )
+
+
+def verify_main_prepare_receipt(output, required, alternatives):
+    lines = output.splitlines()
+    require(all(lines.count(marker) == 1 for marker in required)
+            and (not alternatives or sum(lines.count(marker) for marker in alternatives) == 1),
+            'MAIN_PREPARE_PHASE_RECEIPT_UNVERIFIED')
+    require(not any(line.startswith(('FAST_RELEASE=BLOCKED', 'STAGE_ROOT_PREPARE=BLOCKED',
+                                     'PREAPPROVAL_REHEARSAL=BLOCKED', 'FAILURES=')) and
+                    line != 'FAILURES=NONE' for line in lines),
+            'MAIN_PREPARE_PHASE_RECEIPT_UNVERIFIED')
+
+
+def execute_main_prepare(sha, baseline, work, record):
+    live, stage = baseline
+    for phase, argv, timeout, required, alternatives in main_prepare_phases(sha, live, stage, work):
+        main_prepare_refs(sha)
+        require(main_prepare_baseline() == baseline, 'MAIN_PREPARE_POINTER_DRIFT')
+        record(phase + ':STARTED')
+        output = invoke_fixed(argv, timeout, MAIN_PREPARE_ENV)
+        verify_main_prepare_receipt(output, required, alternatives)
+        require(main_prepare_baseline() == baseline, 'MAIN_PREPARE_POINTER_DRIFT')
+        record(phase + ':PASS')
+        print('MAIN_PREPARE_' + phase.upper() + '=PASS', flush=True)
+    main_prepare_refs(sha)
+    verify_exact_main_ci(PROJECTS['main-platform']['repo'], sha,
+                         PROJECTS['main-platform']['required_workflows'])
+    require(main_prepare_baseline() == baseline, 'MAIN_PREPARE_POINTER_DRIFT')
+    record('PREPARED_NOT_ADMITTED')
+
+
+def run_main_prepare(sha):
+    # No CI waiting inside a privileged invocation: unfinished CI/ref moves
+    # stop before creating a transaction or touching candidate/backup paths.
+    import fcntl
+    if sha is None:
+        sha = github_json('/repos/kmjtechno/kmj-main-platform/git/ref/heads/main').get('object', {}).get('sha')
+    sha = sha_input(sha)
+    verify_exact_main_ci(PROJECTS['main-platform']['repo'], sha,
+                         PROJECTS['main-platform']['required_workflows'])
+    main_prepare_refs(sha)
+    baseline = main_prepare_baseline()
+    if baseline[0] == 'platform-' + sha[:12]:
+        print('FAST_RELEASE=ALREADY_LIVE_UNCHANGED')
+        return
+    # Use the existing root-private release-prepare state directory. Require
+    # owner installation; do not initialize an untrusted/absent broker root.
+    for parent in (MAIN_PREPARE_STATE, *MAIN_PREPARE_STATE.parents):
+        info = parent.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and
+                not info.st_mode & 0o022, 'MAIN_PREPARE_STATE_UNTRUSTED')
+    require(not MAIN_PREPARE_STATE.lstat().st_mode & 0o077, 'MAIN_PREPARE_STATE_NOT_PRIVATE')
+    lock = os.open(MAIN_PREPARE_STATE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Blocked('MAIN_PREPARE_BUSY') from None
+        # Fence uncertain work across different revisions too. Only an exact
+        # terminal successful journal permits another candidate; never delete
+        # an interrupted transaction, automatically retry it or infer success.
+        for entry in sorted(MAIN_PREPARE_STATE.glob('universal-prepare-*.journal')):
+            require(re.fullmatch(r'universal-prepare-[a-f0-9]{40}\.journal', entry.name) is not None,
+                    'MAIN_PREPARE_JOURNAL_UNTRUSTED')
+            fd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            with os.fdopen(fd, 'rb') as stream:
+                st = os.fstat(stream.fileno())
+                require(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and st.st_nlink == 1
+                        and stat.S_IMODE(st.st_mode) == 0o600 and 0 < st.st_size <= 4096,
+                        'MAIN_PREPARE_JOURNAL_UNTRUSTED')
+                raw = stream.read(4097)
+            require(raw.endswith(b'PREPARED_NOT_ADMITTED\n'), 'MAIN_PREPARE_RECONCILIATION_REQUIRED')
+            require(entry.name != 'universal-prepare-' + sha + '.journal',
+                    'MAIN_PREPARE_ALREADY_RECORDED_RECHECK')
+        with tempfile.TemporaryDirectory(prefix='kmj-universal-prepare-', dir='/root') as directory:
+            work = Path(directory)
+            for name in MAIN_PREPARE_SOURCES:
+                raw = main_prepare_source(name)
+                with (work / name).open('xb') as stream:
+                    stream.write(raw)
+            main_prepare_refs(sha)
+            require(main_prepare_baseline() == baseline, 'MAIN_PREPARE_POINTER_DRIFT')
+            journal = MAIN_PREPARE_STATE / ('universal-prepare-' + sha + '.journal')
+            fd = os.open(journal, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                         os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            with os.fdopen(fd, 'w', encoding='ascii') as stream:
+                def record(line):
+                    stream.write(line + '\n')
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                record('CANDIDATE=' + sha)
+                record('LIVE=' + baseline[0])
+                record('STAGE=' + baseline[1])
+                os.fsync(lock)
+                execute_main_prepare(sha, baseline, work, record)
+    finally:
+        os.close(lock)
+    # Local proof is not an admission or activation. The protected staging
+    # and production authorities still have to evaluate all remaining gates.
+    print('MAIN_PREPARE_SHA=' + sha)
+    print('FAST_RELEASE=PREPARED_NOT_ADMITTED')
+    print('PRODUCTION_APPROVAL=NOT_GRANTED PRODUCTION_ACTIVATION=NOT_ATTEMPTED')
+
+
+def run_main_platform(action: str, sha: str | None) -> None:
     if action == 'prepare':
-        args.extend(['--prepare-only', sha])
-    elif action == 'post-activation':
-        args.extend(['--post-activation', sha])
-    else:
-        args.append(sha)
-    # Root-owned system dirs only. Ubuntu 24.04 ships runuser only in /usr/sbin and the pinned owner
-    # helper calls it by bare name; /usr/bin:/bin alone made post-activation exit 127.
-    receipt = invoke_fixed(args, 4500, {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/root',
-                                        'LANG': 'C', 'LC_ALL': 'C'})
-    markers = {
-        'prepare': 'APPROVAL_DONE_PREPARE_ONLY_ACTIVATE_THEN_RUN_POST_ACTIVATION',
-        'release': 'CHAIN_EXIT=0',
-        'post-activation': 'CHAIN_EXIT=0',
-    }
-    if markers[action] not in receipt or 'BLOCKED' in receipt:
-        raise Blocked('OWNER_RELEASE_RECEIPT_UNVERIFIED')
+        run_main_prepare(sha)
+        return
+    # The legacy helper used to assert backup/rollback while preparing the
+    # release. Do not invoke it as an admission or activation substitute.
+    if action == 'release':
+        raise Blocked('MAIN_PLATFORM_PROTECTED_ADMISSION_REQUIRED')
+    require(action == 'post-activation', 'ACTION_NOT_APPROVED_FOR_PROJECT')
+    sha = sha_input(sha)
+    require(current_main_platform() == 'platform-' + sha[:12],
+            'POST_ACTIVATION_SHA_NOT_LIVE')
+    trusted_regular_file(MAIN_HELPER, MAIN_HELPER_SHA256)
+    receipt = invoke_fixed(['/bin/bash', str(MAIN_HELPER), '--post-activation', sha], 4500,
+                           MAIN_PREPARE_ENV)
+    require('CHAIN_EXIT=0' in receipt and 'BLOCKED' not in receipt,
+            'OWNER_RELEASE_RECEIPT_UNVERIFIED')
     print('FAST_RELEASE=OWNER_STEP_COMPLETE_ACTIVATION_AND_LIVE_READBACK_REQUIRED')
 
 
@@ -579,14 +757,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == 'inspect':
         require(args.sha is None, 'INSPECT_SHA_NOT_ALLOWED')
         if args.project == 'main-platform':
-            trusted_regular_file(MAIN_HELPER, MAIN_HELPER_SHA256)
-            print('MAIN_PLATFORM_LIVE=' + current_main_platform())
-            print('FAST_RELEASE=MAIN_PLATFORM_ADAPTER_READY_READ_ONLY')
+            live, stage = main_prepare_baseline()
+            print('MAIN_PLATFORM_LIVE=' + live)
+            print('MAIN_PLATFORM_STAGE=' + stage)
+            print('FAST_RELEASE=MAIN_PLATFORM_PREPARE_INSPECT_NOT_ADMITTED')
         else:
             run_codebridge('inspect', None)
         return 0
     if args.project == 'main-platform':
-        run_main_platform(args.action, sha_input(args.sha))
+        run_main_platform(args.action, args.sha)
     else:
         run_codebridge(args.action, args.sha)
     return 0
