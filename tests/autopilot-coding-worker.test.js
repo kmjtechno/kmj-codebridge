@@ -277,10 +277,7 @@ test("mission dependency gates actual coding and keeps downstream blocked until 
   });
   const taskId = mission.tasks.find((task) => task.key === codeKey).taskId;
   assert.equal(
-    f.journal.isCompiledMissionTask(
-      "repo",
-      f.journal.get(taskId, "repo"),
-    ),
+    f.journal.isCompiledMissionTask("repo", f.journal.get(taskId, "repo")),
     true,
   );
   await f.worker.tick();
