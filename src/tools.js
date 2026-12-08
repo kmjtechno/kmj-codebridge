@@ -2048,7 +2048,7 @@ export const definitions = {
   mission_action_preflight: {
     title: "Preview the next action against the exact mission task",
     description:
-      "Read-only, non-authorizing intent preflight. Compare caller's proposed edit, test or publish action and exact task ID to the live same-project mission, Git HEAD, clean worktree and policy catalogue. Stale or foreign task context cannot be called ready. Never claims an executable lease, owner approval, source-processing consent, signed runtime or ChatGPT host control; does not start work.",
+      "Read-only, non-authorizing intent preflight. Compare proposed edit, test or publish action, exact task ID and pinned SHA256 of the canonical task objective to the live same-project mission, Git HEAD, clean worktree and policy catalogue. Stale or foreign task context cannot be called ready. Never claims an executable lease, owner approval, source-processing consent, signed runtime or ChatGPT host control; does not start work.",
     input: {
       ...scoped,
       binding: z
@@ -2064,6 +2064,7 @@ export const definitions = {
         })
         .strict(),
       requestedTaskId: z.string().uuid(),
+      expectedObjectiveSha256: z.string().regex(/^[a-f0-9]{64}$/),
       requestedAction: z.enum(["edit", "test", "publish"]),
     },
     access: "read",
@@ -4035,8 +4036,23 @@ export function createDispatcher(
       const taskScopeMatched =
         review.missionTaskVerified === true &&
         a.requestedTaskId === a.binding.taskId;
+      // Task identity alone is insufficient: a client retaining the same
+      // task ID must also pin the exact reviewed objective. This hash is a
+      // caller-held comparison, NOT a signed owner goal or grant.
+      const current = autopilot
+        .missionStatus(a.binding.missionId, p.id)
+        .tasks.find((task) => task.taskId === a.requestedTaskId);
+      const objectiveDigest =
+        typeof current?.objective === "string"
+          ? createHash("sha256").update(current.objective).digest("hex")
+          : null;
+      const objectiveMatched =
+        taskScopeMatched &&
+        objectiveDigest !== null &&
+        objectiveDigest === a.expectedObjectiveSha256;
       let status;
       if (!taskScopeMatched) status = "ACTION_TASK_MISMATCH";
+      else if (!objectiveMatched) status = "ACTION_OBJECTIVE_DRIFT";
       else if (!review.contextMatched) status = "CONTEXT_REVIEW_REQUIRED";
       else if (review.taskState !== "running") status = "TASK_LEASE_REQUIRED";
       else if (a.requestedAction === "publish")
@@ -4055,12 +4071,18 @@ export function createDispatcher(
         referenceStatus: review.status,
         observedTaskState: review.taskState,
         taskScopeMatched,
-        contextMatched: taskScopeMatched && review.contextMatched,
+        objectiveMatched,
+        // Never present a caller-supplied goal hash as owner approval.
+        objectiveDigestIsNotOwnerGrant: true,
+        contextMatched:
+          taskScopeMatched && objectiveMatched && review.contextMatched,
         status,
         recommendedAction:
           status === "ACTION_TASK_MISMATCH"
             ? "REVIEW_PROPOSED_TASK_SCOPE"
-            : status === "CONTEXT_REVIEW_REQUIRED"
+            : status === "ACTION_OBJECTIVE_DRIFT"
+              ? "REVERIFY_CANONICAL_MISSION_OBJECTIVE"
+              : status === "CONTEXT_REVIEW_REQUIRED"
               ? "REVALIDATE_EXACT_MISSION_CONTEXT"
               : status === "TASK_LEASE_REQUIRED"
                 ? "VERIFY_LEASE_AND_TASK_DEPENDENCIES"
