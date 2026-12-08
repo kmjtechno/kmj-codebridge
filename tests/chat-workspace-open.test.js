@@ -351,8 +351,9 @@ test("mission-bound chat recommends one scoped read-only preflight", () => {
     result.developmentFlow.recommendedAction.code,
     "REVERIFY_BOUND_MISSION_CONTEXT",
   );
-  assert.deepEqual(result.nextTools.filter((x) => x.includes("mission_")), [
-    "mission_context_review",
-  ]);
+  assert.deepEqual(
+    result.nextTools.filter((x) => x.includes("mission_")),
+    ["mission_context_review"],
+  );
   assert.equal(result.developmentFlow.work.releaseVerified, false);
 });
