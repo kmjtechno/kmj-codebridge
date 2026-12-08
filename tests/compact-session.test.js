@@ -43,7 +43,10 @@ test("save and resume a bounded project-scoped checkpoint with portable handoff"
   assert.equal(result.contentTrusted, false);
   assert.equal(result.hostContextWindowExtended, false);
   assert.equal(result.chatAutoWake, false);
-  assert.match(result.handoff, /Reported constraints \(reverify against owner policy\):/);
+  assert.match(
+    result.handoff,
+    /Reported constraints \(reverify against owner policy\):/,
+  );
   assert.match(result.handoff, /Reported decisions \(not owner-locked\):/);
   assert.match(result.handoff, /Do not overwrite dirty checkout/);
   assert.match(result.handoff, /CLIENT_REPORTED_UNVERIFIED/);
