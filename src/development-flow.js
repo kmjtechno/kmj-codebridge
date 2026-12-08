@@ -143,7 +143,10 @@ export function buildDevelopmentFlow({
               taskId: ready,
             }
           : nextSteps.length
-            ? { code: "REVERIFY_REPORTED_NEXT_STEP", source: "CHECKPOINT_CLAIM" }
+            ? {
+                code: "REVERIFY_REPORTED_NEXT_STEP",
+                source: "CHECKPOINT_CLAIM",
+              }
             : { code: "CAPTURE_NEXT_MILESTONE", source: "WORKFLOW_DEFAULT" };
 
   return {
