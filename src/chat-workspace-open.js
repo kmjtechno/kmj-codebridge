@@ -188,6 +188,9 @@ export function buildChatWorkspaceOpen({
     checkpointSaveTool,
   );
   const action = developmentFlow.recommendedAction.code;
+  if (developmentFlow.roadmap.missionBinding) {
+    nextTools.push("mission_status", "git_log", "policy_catalog");
+  }
   if (action === "REVIEW_INCOMPLETE_GUIDANCE") {
     if (checkpointSaveTool === "compact_session_save")
       nextTools.push("compact_session_resume");
@@ -197,7 +200,10 @@ export function buildChatWorkspaceOpen({
       developmentFlow.work.independentTaskCandidate
     )
       nextTools.push("autopilot_status");
-    if (action !== "REVIEW_REPORTED_BLOCKERS") {
+    if (
+      action !== "REVIEW_REPORTED_BLOCKERS" &&
+      action !== "REVERIFY_BOUND_MISSION_CONTEXT"
+    ) {
       if (
         !Array.isArray(explorer?.entries) ||
         explorer.truncated !== false ||
