@@ -911,6 +911,245 @@ test("repository map stays bounded on large candidate sets", async (t) => {
   assert.equal(result.truncated, true);
 });
 
+test("repository map strict subtree reduces scanning and preserves policy", async (t) => {
+  const { client, root } = await setup(t);
+  for (const dir of ["src", "tests", "scripts"])
+    fs.mkdirSync(path.join(root, dir));
+  for (let i = 0; i < 8; i++) {
+    fs.writeFileSync(
+      path.join(root, "src", `source-${i}.js`),
+      `export function source${i}() { return ${i}; }\n`,
+    );
+    fs.writeFileSync(
+      path.join(root, "tests", `test-${i}.js`),
+      `export function check${i}() { return ${i}; }\n`,
+    );
+  }
+  fs.writeFileSync(
+    path.join(root, "scripts", "audit.js"),
+    "export const audit = true;\n",
+  );
+  fs.writeFileSync(
+    path.join(root, "src", ".env"),
+    "TOKEN=secret-must-not-leak\n",
+  );
+  const read = async (pathPrefix) =>
+    content(
+      await client.callTool({
+        name: "repo_map",
+        arguments: {
+          device: "d1",
+          project: "p1",
+          query: "",
+          pathPrefix,
+          maxFiles: 20,
+          maxSymbolsPerFile: 4,
+        },
+      }),
+    );
+  const unscoped = await read("");
+  const scoped = await read("src");
+  assert.equal(scoped.pathPrefix, "src");
+  assert.equal(scoped.candidateFiles, 8);
+  assert.equal(scoped.files.length, 8);
+  assert.equal(scoped.truncated, false);
+  assert.ok(scoped.files.every((row) => row.path.startsWith("src/")));
+  assert.ok(!JSON.stringify(scoped).includes("secret-must-not-leak"));
+  assert.ok(scoped.visitedEntries < unscoped.visitedEntries);
+  assert.ok(scoped.scannedBytes < unscoped.scannedBytes);
+  const second = await read("tests");
+  assert.equal(second.candidateFiles, 8);
+  assert.equal(second.truncated, false);
+  assert.ok(second.files.every((row) => row.path.startsWith("tests/")));
+  assert.deepEqual(
+    scoped.files.map((row) => row.path).sort(),
+    (await read("src")).files.map((row) => row.path).sort(),
+  );
+});
+
+test("repository map subtree refuses traversal and protected paths", async (t) => {
+  const { client, root } = await setup(t);
+  fs.mkdirSync(path.join(root, "src"));
+  fs.writeFileSync(path.join(root, "src", "safe.js"), "export const x = 1;\n");
+  const read = async (pathPrefix) =>
+    content(
+      await client.callTool({
+        name: "repo_map",
+        arguments: { device: "d1", project: "p1", pathPrefix },
+      }),
+    );
+  for (const bad of ["../src", "/src", "src/..", "src/", ".env", ".git"]) {
+    const result = await read(bad);
+    assert.equal(result.error, "INVALID_PATH", bad);
+  }
+  const missing = await read("not-a-dir");
+  assert.equal(missing.error, "FILE_NOT_FOUND");
+  const scoped = await read("src");
+  assert.deepEqual(
+    scoped.files.map((x) => x.path),
+    ["src/safe.js"],
+  );
+});
+
+test("repository map cannot scan ignored or generated subtrees by prefix", async (t) => {
+  const { client, root } = await setup(t);
+  for (const location of [
+    "node_modules",
+    "vendor",
+    "build",
+    ".codebridge-state",
+    "src/node_modules",
+    "src/.codebridge-cache",
+  ]) {
+    const target = path.join(root, ...location.split("/"));
+    fs.mkdirSync(target, { recursive: true });
+    fs.writeFileSync(
+      path.join(target, "credential.js"),
+      "export const shouldNeverBeIndexed = true;\n",
+    );
+  }
+  const read = async (pathPrefix) =>
+    content(
+      await client.callTool({
+        name: "repo_map",
+        arguments: { device: "d1", project: "p1", pathPrefix },
+      }),
+    );
+  for (const prefix of [
+    "node_modules",
+    "vendor",
+    "build",
+    ".codebridge-state",
+    "src/node_modules",
+    "src/.codebridge-cache",
+  ]) {
+    const result = await read(prefix);
+    assert.equal(result.error, "INVALID_PATH", prefix);
+    assert.ok(!JSON.stringify(result).includes("shouldNeverBeIndexed"));
+  }
+  const unscoped = await read("");
+  assert.equal(unscoped.candidateFiles, 0);
+  assert.ok(!JSON.stringify(unscoped).includes("shouldNeverBeIndexed"));
+});
+
+test("repository audit pages cover all flat source files without repetition", async (t) => {
+  const { client, root } = await setup(t);
+  fs.mkdirSync(path.join(root, "src"));
+  for (let i = 0; i < 13; i++)
+    fs.writeFileSync(
+      path.join(root, "src", `module-${i}.js`),
+      `export function module${i}() { return ${i}; }\n`,
+    );
+  const scan = async (options) =>
+    content(
+      await client.callTool({
+        name: "repo_map",
+        arguments: {
+          device: "d1",
+          project: "p1",
+          query: "",
+          pathPrefix: "src",
+          maxFiles: 4,
+          maxSymbolsPerFile: 2,
+          ...options,
+        },
+      }),
+    );
+  const first = await scan({});
+  assert.equal(first.candidateFiles, 13);
+  assert.equal(first.inventoryComplete, true);
+  assert.equal(first.coverageComplete, false);
+  assert.equal(first.nextPageOffset, 4);
+  assert.match(first.inventoryDigest, /^[a-f0-9]{64}$/);
+  const seen = [];
+  let current = first;
+  let pages = 0;
+  while (current) {
+    assert.ok(++pages <= 5, "bounded page traversal");
+    seen.push(...current.files.map((row) => row.path));
+    assert.equal(current.inventoryDigest, first.inventoryDigest);
+    assert.equal(current.inventoryComplete, true);
+    assert.ok(!JSON.stringify(current).includes("sourceSha256"));
+    if (current.nextPageOffset === null) {
+      assert.equal(current.coverageComplete, true);
+      break;
+    }
+    assert.ok(Number.isSafeInteger(current.nextPageOffset));
+    assert.ok(current.nextPageOffset > current.pageOffset);
+    current = await scan({
+      pageOffset: current.nextPageOffset,
+      expectedInventoryDigest: first.inventoryDigest,
+    });
+  }
+  assert.equal(seen.length, 13);
+  assert.equal(new Set(seen).size, 13);
+  assert.equal((await scan({})).inventoryDigest, first.inventoryDigest);
+  const unbound = await scan({ pageOffset: 4 });
+  assert.equal(unbound.error, "INVALID_REPO_MAP");
+  fs.appendFileSync(path.join(root, "src", "module-0.js"), "// mutation\n");
+  const stale = await scan({
+    pageOffset: 4,
+    expectedInventoryDigest: first.inventoryDigest,
+  });
+  assert.equal(stale.error, "REPO_MAP_STALE_OR_INVALID_PAGE");
+  const refreshed = await scan({});
+  assert.notEqual(refreshed.inventoryDigest, first.inventoryDigest);
+  assert.equal(refreshed.nextPageOffset, 4);
+  const outOfRange = await scan({
+    pageOffset: 99,
+    expectedInventoryDigest: refreshed.inventoryDigest,
+  });
+  assert.equal(outOfRange.error, "REPO_MAP_STALE_OR_INVALID_PAGE");
+});
+
+test("query-ranked pagination never repeats dependency neighbors", async (t) => {
+  const { client, root } = await setup(t);
+  fs.mkdirSync(path.join(root, "src"));
+  const fixtures = {
+    "focus-a.js":
+      'import { value } from "./z.js";\nexport const focusA = value;\n',
+    "focus-b.js": "export const focusB = true;\n",
+    "x.js": "export const x = 1;\n",
+    "y.js": "export const y = 2;\n",
+    "z.js": "export const value = 3;\n",
+  };
+  for (const [name, source] of Object.entries(fixtures))
+    fs.writeFileSync(path.join(root, "src", name), source);
+  const scan = async (pageOffset = 0, expectedInventoryDigest) =>
+    content(
+      await client.callTool({
+        name: "repo_map",
+        arguments: {
+          device: "d1",
+          project: "p1",
+          query: "focus",
+          pathPrefix: "src",
+          maxFiles: 3,
+          pageOffset,
+          ...(expectedInventoryDigest ? { expectedInventoryDigest } : {}),
+        },
+      }),
+    );
+  const first = await scan();
+  assert.equal(first.candidateFiles, 5);
+  assert.equal(first.files.length, 3);
+  assert.equal(first.nextPageOffset, 3);
+  const second = await scan(3, first.inventoryDigest);
+  assert.equal(second.coverageComplete, true);
+  assert.equal(second.nextPageOffset, null);
+  assert.equal(second.inventoryDigest, first.inventoryDigest);
+  const combined = [...first.files, ...second.files].map((row) => row.path);
+  assert.equal(combined.length, 5);
+  assert.equal(new Set(combined).size, 5);
+  assert.deepEqual(
+    [...combined].sort(),
+    Object.keys(fixtures)
+      .map((name) => `src/${name}`)
+      .sort(),
+  );
+  assert.deepEqual((await scan()).files, first.files);
+});
+
 test("context pack is delta-first, bounded and deterministic", async (t) => {
   const { client, root } = await setup(t);
   const { execFileSync } = await import("node:child_process");
