@@ -991,6 +991,47 @@ test("repository map subtree refuses traversal and protected paths", async (t) =
   );
 });
 
+test("repository map cannot scan ignored or generated subtrees by prefix", async (t) => {
+  const { client, root } = await setup(t);
+  for (const location of [
+    "node_modules",
+    "vendor",
+    "build",
+    ".codebridge-state",
+    "src/node_modules",
+    "src/.codebridge-cache",
+  ]) {
+    const target = path.join(root, ...location.split("/"));
+    fs.mkdirSync(target, { recursive: true });
+    fs.writeFileSync(
+      path.join(target, "credential.js"),
+      "export const shouldNeverBeIndexed = true;\n",
+    );
+  }
+  const read = async (pathPrefix) =>
+    content(
+      await client.callTool({
+        name: "repo_map",
+        arguments: { device: "d1", project: "p1", pathPrefix },
+      }),
+    );
+  for (const prefix of [
+    "node_modules",
+    "vendor",
+    "build",
+    ".codebridge-state",
+    "src/node_modules",
+    "src/.codebridge-cache",
+  ]) {
+    const result = await read(prefix);
+    assert.equal(result.error, "INVALID_PATH", prefix);
+    assert.ok(!JSON.stringify(result).includes("shouldNeverBeIndexed"));
+  }
+  const unscoped = await read("");
+  assert.equal(unscoped.candidateFiles, 0);
+  assert.ok(!JSON.stringify(unscoped).includes("shouldNeverBeIndexed"));
+});
+
 test("context pack is delta-first, bounded and deterministic", async (t) => {
   const { client, root } = await setup(t);
   const { execFileSync } = await import("node:child_process");
