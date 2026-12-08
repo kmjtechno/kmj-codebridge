@@ -99,8 +99,8 @@ export function compactSessionHandoff(packet) {
     );
   }
   for (const [label, key] of [
-    ["Locked decisions", "decisions"],
-    ["Must-preserve constraints", "constraints"],
+    ["Reported decisions (not owner-locked)", "decisions"],
+    ["Reported constraints (reverify against owner policy)", "constraints"],
     ["Reported evidence (reverify)", "evidence"],
     ["Known blockers", "blockers"],
     ["Next actions", "nextSteps"],
@@ -203,6 +203,15 @@ export class CompactSessionStore {
     const current = this.read(project, lane);
     if (current?.missionBinding && safe.missionBinding === undefined)
       fail("COMPACT_SESSION_MISSION_BINDING_REQUIRED");
+    if (
+      current?.missionBinding &&
+      (safe.missionBinding.missionId !== current.missionBinding.missionId ||
+        safe.missionBinding.taskId !== current.missionBinding.taskId)
+    )
+      // A client can update reported source/policy refs after a new
+      // checkpoint revision, but cannot silently reassign this lane to
+      // another mission or task. Start an explicitly separate lane instead.
+      fail("COMPACT_SESSION_MISSION_SCOPE_CONFLICT");
     if (current?.requestKey === requestKey) {
       if (
         JSON.stringify(safe) !== JSON.stringify(validateCompactDraft(current))
