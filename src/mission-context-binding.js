@@ -73,8 +73,7 @@ export function reviewMissionBinding({
     SHA.test(sourceBefore) &&
     sourceBefore === sourceAfter;
   const policyObserved =
-    typeof policyCatalogDigest === "string" &&
-    DIGEST.test(policyCatalogDigest);
+    typeof policyCatalogDigest === "string" && DIGEST.test(policyCatalogDigest);
   const task = parsed
     ? mission?.tasks?.find((row) => row?.taskId === parsed.taskId)
     : null;
