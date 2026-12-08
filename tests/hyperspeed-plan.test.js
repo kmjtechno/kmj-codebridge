@@ -325,3 +325,50 @@ test("every blocked task has its own reason even for inherited object names", ()
   assert.equal(blocked.scheduledCount, 0);
   assert.equal(blocked.logicalAgentCount, 1);
 });
+
+test("live occupied slots are excluded from additional modeled work", () => {
+  const tasks = [
+    task("a", { dataClass: "public" }),
+    task("b", { dataClass: "public" }),
+    task("c", { dataClass: "public" }),
+  ];
+  const pools = [pool("free")];
+  const occupied = plan(tasks, pools, 2, {
+    capacity: { blocked: false, effectiveMaxConcurrent: 2, activeJobs: 2 },
+  });
+  assert.equal(occupied.authorizedSlots, 2);
+  assert.equal(occupied.availableSlots, 0);
+  assert.equal(occupied.activeJobsObserved, true);
+  assert.equal(occupied.scheduledCount, 0);
+  assert.equal(occupied.blocked.a, "ACTIVE_JOBS_OCCUPY_CAPACITY");
+  const partial = plan(tasks, pools, 3, {
+    capacity: { blocked: false, effectiveMaxConcurrent: 3, activeJobs: 2 },
+  });
+  assert.equal(partial.availableSlots, 1);
+  assert.deepEqual(
+    partial.waves.map((wave) => wave.length),
+    [1, 1, 1],
+  );
+});
+
+test("overcommitted and malformed live capacity cannot create free slots", () => {
+  const tasks = [task("a", { dataClass: "public" })];
+  const pools = [pool("free")];
+  const over = plan(tasks, pools, 1, {
+    capacity: { blocked: false, effectiveMaxConcurrent: 1, activeJobs: 3 },
+  });
+  assert.equal(over.availableSlots, 0);
+  assert.equal(over.scheduledCount, 0);
+  for (const activeJobs of [null, "1", -1, 0.5, NaN, Infinity]) {
+    assert.throws(
+      () =>
+        plan(tasks, pools, 1, {
+          capacity: { blocked: false, effectiveMaxConcurrent: 1, activeJobs },
+        }),
+      /INVALID_HYPERSPEED_PLAN/,
+    );
+  }
+  const legacy = plan(tasks, pools, 1);
+  assert.equal(legacy.activeJobsObserved, false);
+  assert.equal(legacy.modeledOnly, true);
+});
