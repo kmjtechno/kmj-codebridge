@@ -5669,13 +5669,14 @@ export function createDispatcher(
           fail("READ_ONLY_PROJECT");
         // Explicit selection reuses only a registered project-private lane.
         // No caller path, ref checkout, or shared worktree is accepted.
-        const lane = a.laneId === undefined
-          ? worktreeLanes().prepareCurrentHead(
-              p.id,
-              p.files.root,
-              "mainplatform_ci",
-            )
-          : { laneId: a.laneId, head: a.expectedHead };
+        const lane =
+          a.laneId === undefined
+            ? worktreeLanes().prepareCurrentHead(
+                p.id,
+                p.files.root,
+                "mainplatform_ci",
+              )
+            : { laneId: a.laneId, head: a.expectedHead };
         const validate = () => {
           const row = worktreeLanes()
             .entries(p.id, p.files.root)
@@ -5766,13 +5767,14 @@ export function createDispatcher(
           fail("READ_ONLY_PROJECT");
         // Explicit selection reuses only a registered project-private lane.
         // No caller path, ref checkout, or shared worktree is accepted.
-        const lane = a.laneId === undefined
-          ? worktreeLanes().prepareCurrentHead(
-              p.id,
-              p.files.root,
-              "mainplatform_ci",
-            )
-          : { laneId: a.laneId, head: a.expectedHead };
+        const lane =
+          a.laneId === undefined
+            ? worktreeLanes().prepareCurrentHead(
+                p.id,
+                p.files.root,
+                "mainplatform_ci",
+              )
+            : { laneId: a.laneId, head: a.expectedHead };
         const validate = () => {
           const row = worktreeLanes()
             .entries(p.id, p.files.root)
