@@ -11,6 +11,27 @@ export function nearestRank(values, percentile) {
   return ordered[Math.ceil(percentile * ordered.length) - 1];
 }
 
+// A failed read must not erase successes later in the SAME batch. If the
+// envelope shape/key/tool ordering is wrong, treat all entries as unverified.
+export function countSuccessfulReadResults(results, calls) {
+  if (
+    !Array.isArray(results) ||
+    !Array.isArray(calls) ||
+    calls.length < 1 ||
+    calls.length > 8 ||
+    results.length !== calls.length ||
+    results.some(
+      (row, i) =>
+        !row ||
+        row.key !== calls[i].key ||
+        row.tool !== calls[i].tool ||
+        typeof row.ok !== "boolean",
+    )
+  )
+    return 0;
+  return results.filter((row) => row.ok === true).length;
+}
+
 export function summarizeReadProbe(samples) {
   if (
     !Array.isArray(samples) ||
