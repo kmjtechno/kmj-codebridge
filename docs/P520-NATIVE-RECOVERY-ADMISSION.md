@@ -9,8 +9,11 @@ helps reconcile contradictory dated P520 task observations without touching
 the agent or Scheduler. On the exact enrolled P520 it enumerates **visible**
 task paths, rejects visible duplicates and wrong paths, and classifies fixed
 owner SID, limited run level, one matching boot/logon trigger and one exact
-CLI/action/workdir. Windows task ACLs may hide other registered tasks from
-the caller; therefore even a successful enumeration cannot prove absence.
+CLI/action/workdir. A structurally matching S4U boot task is reported as
+`TASK_S4U_REQUIRES_SEPARATE_REVIEW`, **not** an interchangeable disabled or
+running interactive owner-session candidate. Windows task ACLs may hide other
+registered tasks from the caller; therefore even a successful enumeration
+cannot prove absence.
 Its Windows PowerShell `-SelfTest` runs synthetic negative fixtures only.
 Real read-only execution always returns a blocking exit status, including
 when it sees a matching disabled or running candidate. The output never

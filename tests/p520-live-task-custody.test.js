@@ -53,6 +53,9 @@ test("P520 live task policy never confuses task observation with signing or repa
   assert.match(script, /TASK_ACTION_BINDING_DIFFERENT/);
   assert.match(script, /TASK_OWNER_DIFFERENT/);
   assert.match(script, /TASK_PRIVILEGE_NOT_LIMITED/);
+  // An S4U boot preimage is not interchangeable with a limited interactive
+  // owner-logon task, even when its CLI path and owner SID match.
+  assert.match(script, /TASK_S4U_REQUIRES_SEPARATE_REVIEW/);
   assert.match(script, /TASK_TRIGGER_OWNER_DIFFERENT/);
   assert.match(script, /TASK_EXECUTABLE_UNTRUSTED/);
 });
