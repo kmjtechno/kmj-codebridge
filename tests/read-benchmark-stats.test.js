@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { nearestRank, summarizeReadProbe } from "../src/read-benchmark-stats.js";
+import {
+  nearestRank,
+  summarizeReadProbe,
+} from "../src/read-benchmark-stats.js";
 
 test("nearest-rank p50/p95 are deterministic and do not mutate measurements", () => {
   const data = [9, 2, 1, 8, 4, 3, 7, 5, 6, 10];
