@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 
-const SCRIPT = "scripts/production/owner_main_platform_staging_approval_e1f9287d.py";
+const SCRIPT =
+  "scripts/production/owner_main_platform_staging_approval_e1f9287d.py";
 const script = fs.readFileSync(SCRIPT, "utf8");
 const code = script.replace(/"""[\s\S]*?"""/, "");
 
@@ -22,11 +23,23 @@ ${body}`;
 
 test("fixed candidate, actual stage predecessor, live predecessor and runner/unit host pins are immutable", () => {
   assert.match(script, /APPROVED = "e1f9287d4c50a17b259a3e9638485a01239d191c"/);
-  assert.match(script, /EXPECTED_STAGE = "337914e8a47aa572d982fce2d0df5d8ea2293ef4"/);
+  assert.match(
+    script,
+    /EXPECTED_STAGE = "337914e8a47aa572d982fce2d0df5d8ea2293ef4"/,
+  );
   assert.match(script, /LIVE_RELEASE = "platform-3a4b96c3ed01"/);
-  assert.match(script, /RUNNER_SHA = "27f4c1734b15f886f761f60e37b6db9ddc5922737159a1c6089ad081b3b96477"/);
-  assert.match(script, /UNIT_SHA = "21e8566433cfbb7c86864844df68295fb1dd420b87ec21aa541a35a1656c9919"/);
-  assert.match(script, /require\(expected_current == EXPECTED_STAGE, "STAGING_PREDECESSOR_MISMATCH"\)/);
+  assert.match(
+    script,
+    /RUNNER_SHA = "27f4c1734b15f886f761f60e37b6db9ddc5922737159a1c6089ad081b3b96477"/,
+  );
+  assert.match(
+    script,
+    /UNIT_SHA = "21e8566433cfbb7c86864844df68295fb1dd420b87ec21aa541a35a1656c9919"/,
+  );
+  assert.match(
+    script,
+    /require\(expected_current == EXPECTED_STAGE, "STAGING_PREDECESSOR_MISMATCH"\)/,
+  );
 });
 
 test("dry run is the default; writing needs --apply plus all four attestations, nothing partial", () => {
