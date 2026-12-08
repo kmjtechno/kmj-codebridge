@@ -3930,7 +3930,10 @@ export function createDispatcher(
           { ...scope, limit: 1 },
           permissions,
         );
-        return /^([a-f0-9]{40})\\t/.exec(log ?? "")?.[1] ?? null;
+        const sha = typeof log === "string" ? log.slice(0, 40) : "";
+        return /^[a-f0-9]{40}$/.test(sha) && log.charCodeAt(40) === 9
+          ? sha
+          : null;
       };
       // A read-only double observation detects ordinary concurrent ref
       // changes without trusting a caller's reported source SHA.
@@ -3947,7 +3950,7 @@ export function createDispatcher(
       );
       const sourceAfter = await readHead();
       const sourceDirty = gitStatus
-        .split("\\n")
+        .split(String.fromCharCode(10))
         .some(
           (line) =>
             /^[ MADRCUT?!]{2} /.test(line) &&
