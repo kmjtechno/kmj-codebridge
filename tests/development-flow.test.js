@@ -153,3 +153,22 @@ test("gateway one-call and ordinary workspace both expose same guarded flow", ()
     /run_quality_gate|write_file|spawn\(/,
   );
 });
+
+test("explicit foreign device or task scope cannot steer development flow", () => {
+  for (const key of ["device", "project", "lane"]) {
+    const flow = buildDevelopmentFlow({
+      ...scope,
+      checkpoint: { ...checkpoint, [key]: "foreign" },
+      progress: {
+        taskTrackingAvailable: true,
+        nextReadyTaskId: "foreign-task",
+        [key]: "foreign",
+      },
+    });
+    assert.equal(flow.roadmap.status, "NO_SAVED_CHECKPOINT");
+    assert.equal(flow.work.taskJournalAvailable, false);
+    assert.equal(flow.work.nextReadyTaskId, null);
+    assert.equal(flow.recommendedAction.code, "CAPTURE_NEXT_MILESTONE");
+    assert.doesNotMatch(JSON.stringify(flow), /foreign-task/);
+  }
+});
