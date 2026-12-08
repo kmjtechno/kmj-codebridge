@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  countSuccessfulReadResults,
   nearestRank,
   summarizeReadProbe,
 } from "../src/read-benchmark-stats.js";
@@ -50,4 +51,36 @@ test("invalid measurements fail closed instead of forging positive result", () =
       /INVALID_BENCHMARK_SAMPLE/,
     );
   assert.throws(() => nearestRank([1, Number.NaN], 0.95), /INVALID/);
+});
+
+test("one failed read does not mask later successes in same batch", () => {
+  const calls = [
+    { key: "read-0", tool: "project_progress" },
+    { key: "read-1", tool: "execution_capacity" },
+    { key: "read-2", tool: "policy_catalog" },
+  ];
+  const rows = [
+    { ...calls[0], ok: false, error: "ACCESS_DENIED" },
+    { ...calls[1], ok: true },
+    { ...calls[2], ok: true },
+  ];
+  assert.equal(countSuccessfulReadResults(rows, calls), 2);
+  assert.equal(countSuccessfulReadResults([rows[2], rows[1], rows[0]], calls), 0);
+  assert.equal(countSuccessfulReadResults(rows.slice(0, 2), calls), 0);
+  assert.equal(
+    countSuccessfulReadResults(
+      rows.map((row, i) =>
+        i === 2 ? { ...row, tool: "read_file" } : row,
+      ),
+      calls,
+    ),
+    0,
+  );
+  assert.equal(
+    countSuccessfulReadResults(
+      rows.map((row, i) => (i === 1 ? { ...row, ok: "true" } : row)),
+      calls,
+    ),
+    0,
+  );
 });
