@@ -60,6 +60,10 @@ import { ChatLaneRegistry } from "./chat-lanes.js";
 import { ChatContinuity } from "./chat-continuity.js";
 import { CompactSessionStore } from "./compact-session.js";
 import {
+  missionContainsTask,
+  parseMissionBinding,
+} from "./mission-context-binding.js";
+import {
   HarnessLearningStore,
   reviewHarnessEvidence,
 } from "./harness-learning.js";
@@ -1087,6 +1091,14 @@ export const definitions = {
       evidence: z.array(z.string().min(1).max(180)).max(10).default([]),
       blockers: z.array(z.string().min(1).max(160)).max(8).default([]),
       nextSteps: z.array(z.string().min(1).max(180)).min(1).max(6),
+      missionBinding: z
+        .strictObject({
+          missionId: z.string().uuid(),
+          taskId: z.string().uuid(),
+          sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+          policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .optional(),
     },
     access: "write",
   },
@@ -3091,7 +3103,16 @@ export function createDispatcher(
         evidence,
         blockers,
         nextSteps,
+        missionBinding,
       } = a;
+      if (missionBinding !== undefined) {
+        const binding = parseMissionBinding(missionBinding);
+        if (!binding) fail("COMPACT_SESSION_INVALID_MISSION_BINDING");
+        if (!autopilot) fail("AUTOPILOT_UNAVAILABLE");
+        const mission = autopilot.missionStatus(binding.missionId, p.id);
+        if (!missionContainsTask(mission, p.id, binding))
+          fail("COMPACT_SESSION_MISSION_TASK_MISMATCH");
+      }
       const saved = new CompactSessionStore(config.stateDir).save(
         p.id,
         a.lane,
@@ -3105,6 +3126,7 @@ export function createDispatcher(
           evidence,
           blockers,
           nextSteps,
+          missionBinding,
         },
       );
       return {
