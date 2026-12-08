@@ -5657,22 +5657,25 @@ export function createDispatcher(
         });
       }
       // Dependency setup is a separate opt-in action, not implicit CI logic.
-      // The immutable HEAD is derived from the authorized checkout; npm only
-      // runs in the existing private SHA-pinned detached lane.
+      // The immutable HEAD is derived from the authorized checkout or an
+      // existing private SHA-pinned detached lane selected with its exact SHA.
       if (a.command === "main_platform_ui_deps") {
         if (
           a.variant !== "ci" ||
-          a.laneId !== undefined ||
-          a.expectedHead !== undefined
+          (a.laneId === undefined) !== (a.expectedHead === undefined)
         )
           fail("COMMAND_NOT_ALLOWED");
         if (p.id !== "kmj-main-platform" || !p.writable)
           fail("READ_ONLY_PROJECT");
-        const lane = worktreeLanes().prepareCurrentHead(
-          p.id,
-          p.files.root,
-          "mainplatform_ci",
-        );
+        // Explicit selection reuses only a registered project-private lane.
+        // No caller path, ref checkout, or shared worktree is accepted.
+        const lane = a.laneId === undefined
+          ? worktreeLanes().prepareCurrentHead(
+              p.id,
+              p.files.root,
+              "mainplatform_ci",
+            )
+          : { laneId: a.laneId, head: a.expectedHead };
         const validate = () => {
           const row = worktreeLanes()
             .entries(p.id, p.files.root)
@@ -5752,21 +5755,24 @@ export function createDispatcher(
       }
       // Separate explicit opt-in PHP setup for the SAME SHA-pinned, isolated
       // Main Platform CI lane used by the npm profile. Never use the shared
-      // checkout and never accept caller-selected paths, refs or env vars.
+      // checkout or accept caller-selected paths, new refs or env vars.
       if (a.command === "main_platform_php_deps") {
         if (
           !["ci", "routes", "test"].includes(a.variant) ||
-          a.laneId !== undefined ||
-          a.expectedHead !== undefined
+          (a.laneId === undefined) !== (a.expectedHead === undefined)
         )
           fail("COMMAND_NOT_ALLOWED");
         if (p.id !== "kmj-main-platform" || !p.writable)
           fail("READ_ONLY_PROJECT");
-        const lane = worktreeLanes().prepareCurrentHead(
-          p.id,
-          p.files.root,
-          "mainplatform_ci",
-        );
+        // Explicit selection reuses only a registered project-private lane.
+        // No caller path, ref checkout, or shared worktree is accepted.
+        const lane = a.laneId === undefined
+          ? worktreeLanes().prepareCurrentHead(
+              p.id,
+              p.files.root,
+              "mainplatform_ci",
+            )
+          : { laneId: a.laneId, head: a.expectedHead };
         const validate = () => {
           const row = worktreeLanes()
             .entries(p.id, p.files.root)
