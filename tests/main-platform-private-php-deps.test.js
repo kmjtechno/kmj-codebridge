@@ -244,3 +244,38 @@ test("PHP profile rejects caller overrides, unapproved projects, unsafe and miss
     /WORKTREE_COMPOSER_LOCK_MISSING/,
   );
 });
+
+test("explicit PHP dependencies reuse an exact registered lane, never the shared checkout", async (t) => {
+  const f = fixture(t);
+  await f.dispatch("run_project_command", input(), ["execute"]);
+  const first = f.calls[0];
+  const laneId = first.gate.split("@")[1].split("#")[0];
+  f.git(
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "shared checkout advances independently",
+  );
+  assert.notEqual(f.git("rev-parse", "HEAD"), f.head);
+  await f.dispatch(
+    "run_project_command",
+    input({ laneId, expectedHead: f.head, requestKey: "explicit-exact-lane" }),
+    ["execute"],
+  );
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[1].cwd, first.cwd);
+  assert.equal(f.calls[1].gate, first.gate);
+  assert.equal(f.calls[1].beforeStart(), first.cwd);
+  for (const selection of [
+    { laneId, expectedHead: "a".repeat(40) },
+    { laneId: "unregistered", expectedHead: f.head },
+  ]) {
+    await assert.rejects(
+      f.dispatch("run_project_command", input(selection), ["execute"]),
+      /WORKTREE_HEAD_MISMATCH/,
+    );
+  }
+  assert.equal(f.calls.length, 2);
+  fs.writeFileSync(path.join(first.cwd, "owner-untracked.txt"), "preserve");
+  assert.throws(() => f.calls[1].beforeStart(), /WORKTREE_HAS_UNSAVED_WORK/);
+});
