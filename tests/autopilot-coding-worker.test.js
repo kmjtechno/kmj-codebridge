@@ -2181,7 +2181,11 @@ test("changed compiled mission objective during model readiness prevents claim",
     key: "objective-readiness-revocation",
     objective: "Keep the owner goal",
     tasks: [
-      { key, objective: "Change the reviewed value from 1 to 2", dependsOn: [] },
+      {
+        key,
+        objective: "Change the reviewed value from 1 to 2",
+        dependsOn: [],
+      },
     ],
     definitionOfDone: "Independent owner review",
   });
@@ -2208,7 +2212,11 @@ test("changed compiled mission objective during generation cannot apply patch", 
     key: "objective-generation-revocation",
     objective: "Keep the owner goal",
     tasks: [
-      { key, objective: "Change the reviewed value from 1 to 2", dependsOn: [] },
+      {
+        key,
+        objective: "Change the reviewed value from 1 to 2",
+        dependsOn: [],
+      },
     ],
     definitionOfDone: "Independent owner review",
   });
