@@ -911,6 +911,80 @@ test("repository map stays bounded on large candidate sets", async (t) => {
   assert.equal(result.truncated, true);
 });
 
+test("repository map strict subtree reduces scanning and preserves policy", async (t) => {
+  const { client, root } = await setup(t);
+  for (const dir of ["src", "tests", "scripts"])
+    fs.mkdirSync(path.join(root, dir));
+  for (let i = 0; i < 8; i++) {
+    fs.writeFileSync(
+      path.join(root, "src", `source-${i}.js`),
+      `export function source${i}() { return ${i}; }\n`,
+    );
+    fs.writeFileSync(
+      path.join(root, "tests", `test-${i}.js`),
+      `export function check${i}() { return ${i}; }\n`,
+    );
+  }
+  fs.writeFileSync(
+    path.join(root, "scripts", "audit.js"),
+    "export const audit = true;\n",
+  );
+  fs.writeFileSync(path.join(root, "src", ".env"), "TOKEN=secret-must-not-leak\n");
+  const read = async (pathPrefix) =>
+    content(
+      await client.callTool({
+        name: "repo_map",
+        arguments: {
+          device: "d1",
+          project: "p1",
+          query: "",
+          pathPrefix,
+          maxFiles: 20,
+          maxSymbolsPerFile: 4,
+        },
+      }),
+    );
+  const unscoped = await read("");
+  const scoped = await read("src");
+  assert.equal(scoped.pathPrefix, "src");
+  assert.equal(scoped.candidateFiles, 8);
+  assert.equal(scoped.files.length, 8);
+  assert.equal(scoped.truncated, false);
+  assert.ok(scoped.files.every((row) => row.path.startsWith("src/")));
+  assert.ok(!JSON.stringify(scoped).includes("secret-must-not-leak"));
+  assert.ok(scoped.visitedEntries < unscoped.visitedEntries);
+  assert.ok(scoped.scannedBytes < unscoped.scannedBytes);
+  const second = await read("tests");
+  assert.equal(second.candidateFiles, 8);
+  assert.equal(second.truncated, false);
+  assert.ok(second.files.every((row) => row.path.startsWith("tests/")));
+  assert.deepEqual(
+    scoped.files.map((row) => row.path).sort(),
+    (await read("src")).files.map((row) => row.path).sort(),
+  );
+});
+
+test("repository map subtree refuses traversal and protected paths", async (t) => {
+  const { client, root } = await setup(t);
+  fs.mkdirSync(path.join(root, "src"));
+  fs.writeFileSync(path.join(root, "src", "safe.js"), "export const x = 1;\n");
+  const read = async (pathPrefix) =>
+    content(
+      await client.callTool({
+        name: "repo_map",
+        arguments: { device: "d1", project: "p1", pathPrefix },
+      }),
+    );
+  for (const bad of ["../src", "/src", "src/..", "src/", ".env", ".git"]) {
+    const result = await read(bad);
+    assert.equal(result.error, "INVALID_PATH", bad);
+  }
+  const missing = await read("not-a-dir");
+  assert.equal(missing.error, "FILE_NOT_FOUND");
+  const scoped = await read("src");
+  assert.deepEqual(scoped.files.map((x) => x.path), ["src/safe.js"]);
+});
+
 test("context pack is delta-first, bounded and deterministic", async (t) => {
   const { client, root } = await setup(t);
   const { execFileSync } = await import("node:child_process");
