@@ -1000,7 +1000,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
  // Convert only human-visible job timestamps. Authenticated receipts and
  // API/CI timestamps remain canonical ISO UTC for exact comparisons.
  function formatIstTimestamp(stamp){
-   if(typeof stamp!=="string"||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$/.test(stamp))return null;
+   if(typeof stamp!=="string"||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/.test(stamp))return null;
    var date=new Date(stamp);
    if(!Number.isFinite(date.getTime())||date.toISOString()!==stamp)return null;
    var fields={};
