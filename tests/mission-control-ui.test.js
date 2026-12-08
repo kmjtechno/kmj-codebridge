@@ -275,7 +275,7 @@ test("authenticated project job receipts render real status timeline without exe
   );
   assert.equal(
     view.element("activity-time-0").textContent,
-    "2026-10-16T01:59:00.000Z",
+    "16102026 07:29:00 IST",
   );
   assert.equal(view.element("activity-0").attributes["data-state"], "running");
   assert.equal(view.element("activity-1").hidden, false);
@@ -2166,7 +2166,7 @@ function qaReceiptCard() {
           id: "job-123",
           gate,
           state: "running",
-          at: "2026-10-16T02:00:00Z",
+          at: "2026-10-16T02:00:00.000Z",
         },
       ],
     },
@@ -2571,4 +2571,34 @@ test("progress refresh refuses an error result carrying plausible data", () => {
   v.replyResult(id, { isError: true, structuredContent: snapshot(9) });
   assert.equal(v.element("running").textContent, "1");
   assert.match(v.element("progressRefreshNotice").textContent, /unavailable/);
+});
+
+test("job activity displays ddmmyyyy IST after India midnight, without altering wire timestamps", () => {
+  const view = openCard();
+  const packet = (at) => ({
+    product: "KMJ CodeBridge",
+    project: "project1",
+    activity: {
+      source: "AUTHORIZED_PROJECT_JOB_RECEIPTS",
+      status: "AVAILABLE",
+      observedAt: "2026-12-31T20:30:00.000Z",
+      hasMore: false,
+      items: [{ id: "job-123", gate: "check", state: "running", at }],
+    },
+  });
+  view.send(packet("2026-12-31T20:15:00.000Z"));
+  assert.equal(view.element("activity-0").hidden, false);
+  assert.equal(
+    view.element("activity-time-0").textContent,
+    "01012027 01:45:00 IST",
+  );
+  for (const invalid of [
+    "2026-12-31T20:15:00Z",
+    "2026-12-31T20:15:00.000+00:00",
+    "2026-12-32T20:15:00.000Z",
+  ]) {
+    view.send(packet(invalid));
+    assert.equal(view.element("activity-0").hidden, true);
+    assert.equal(view.element("activity-time-0").textContent, "");
+  }
 });

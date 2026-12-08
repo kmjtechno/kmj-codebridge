@@ -96,3 +96,47 @@ test("JobRunner applies owner mode without adding any licensed slots", async (t)
   loadOne = 0.1;
   assert.equal(runner.capacity().effectiveMaxConcurrent, 2);
 });
+
+test("strict JobRunner admission rejects malformed raw measurements before normalization", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cb-local-invalid-"));
+  let sample = { ...healthy, loadOne: 0.1 };
+  const runner = new JobRunner(dir, {
+    maxConcurrent: 2,
+    localResourceMode: "balanced",
+    resourceProbe: () => sample,
+  });
+  t.after(async () => {
+    await runner.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  assert.equal(runner.capacity().effectiveMaxConcurrent, 2);
+  for (const override of [
+    { loadOne: undefined },
+    { loadOne: NaN },
+    { loadOne: -1 },
+    { loadOne: "0" },
+    { cpuCount: undefined },
+    { cpuCount: 0 },
+    { cpuCount: 2.5 },
+    { cpuCount: "16" },
+    { totalMemoryBytes: NaN },
+    { freeMemoryBytes: undefined },
+    { freeDiskBytes: Infinity },
+  ]) {
+    sample = { ...healthy, loadOne: 0.1, ...override };
+    const capacity = runner.capacity();
+    assert.equal(capacity.effectiveMaxConcurrent, 0);
+    assert.equal(
+      capacity.localResourceAdmission.reason,
+      "RESOURCE_SAMPLE_INVALID",
+    );
+  }
+  sample = { ...healthy, loadOne: 0.1, windowsCpu: null };
+  const unavailable = runner.capacity();
+  assert.equal(unavailable.effectiveMaxConcurrent, 0);
+  assert.equal(unavailable.localResourceAdmission.reason, "CPU_SAMPLE_PENDING");
+  assert.equal(unavailable.windowsCpuSampleState, "UNAVAILABLE");
+  assert.equal(unavailable.windowsCpuBusyRatio, null);
+  sample = { ...healthy, loadOne: 0.1 };
+  assert.equal(runner.capacity().effectiveMaxConcurrent, 2);
+});
