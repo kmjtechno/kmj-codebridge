@@ -2163,3 +2163,61 @@ test("mission coding refuses cross-project and changed objective claims", (t) =>
     false,
   );
 });
+
+test("changed compiled mission objective during model readiness prevents claim", async (t) => {
+  let f;
+  let id;
+  const options = {
+    onStatus: () => {
+      f.journal.get(id, "repo").objective = "A different unapproved objective";
+    },
+  };
+  f = fixture(t, options);
+  const key = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "objective-readiness-revocation",
+    objective: "Keep the owner goal",
+    tasks: [{ key, objective: "Change the reviewed value from 1 to 2" }],
+    definitionOfDone: "Independent owner review",
+  });
+  id = mission.tasks[0].taskId;
+  await f.worker.tick();
+  assert.equal(f.journal.get(id, "repo").state, "queued");
+  assert.equal(f.generated(), 0);
+  assert.equal(f.starts.length, 0);
+  assert.equal(f.lanes.status("repo", f.root).lanes.length, 0);
+});
+
+test("changed compiled mission objective during generation cannot apply patch", async (t) => {
+  let f;
+  let id;
+  const options = {
+    onGenerate: () => {
+      f.journal.get(id, "repo").objective = "An unapproved changed goal";
+    },
+  };
+  f = fixture(t, options);
+  const key = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "objective-generation-revocation",
+    objective: "Keep the owner goal",
+    tasks: [{ key, objective: "Change the reviewed value from 1 to 2" }],
+    definitionOfDone: "Independent owner review",
+  });
+  id = mission.tasks[0].taskId;
+  await f.worker.tick();
+  const task = f.journal.get(id, "repo");
+  assert.equal(f.generated(), 1);
+  assert.equal(f.starts.length, 0);
+  assert.equal(task.state, "waiting");
+  assert.equal(
+    task.lastReason,
+    "LOCAL_CODING_AUTHORIZATION_REVOKED_REVIEW_REQUIRED",
+  );
+  assert.equal(
+    fs.readFileSync(path.join(f.root, "src", "app.js"), "utf8"),
+    "export const value = 1;\n",
+  );
+});
