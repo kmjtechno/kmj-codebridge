@@ -849,9 +849,7 @@ export class LocalFirstCodingWorker {
           const authorizeRequest = () => {
             try {
               if (!ownsLease()) return false;
-              if (
-                !isRealMissionTask(this.journal.get(task.id, project.id))
-              )
+              if (!isRealMissionTask(this.journal.get(task.id, project.id)))
                 return false;
               const currentEntitlement = this.licenseProvider();
               return (
