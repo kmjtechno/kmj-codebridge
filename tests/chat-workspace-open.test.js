@@ -271,3 +271,53 @@ test("ordinary chat can open and resume a project in one scoped read-only call",
     /PROJECT_NOT_FOUND/,
   );
 });
+
+test("workspace rejects foreign checkpoint and journal on both projections", () => {
+  const scope = { device: "device1", project: "project1", lane: "chat-a" };
+  for (const key of ["device", "project", "lane"]) {
+    const result = buildChatWorkspaceOpen({
+      ...scope,
+      checkpoint: {
+        exists: true,
+        revision: "a".repeat(64),
+        objective: "FOREIGN_CHECKPOINT_FIXTURE",
+        blockers: [],
+        nextSteps: [],
+        [key]: "foreign",
+      },
+      progress: {
+        taskTrackingAvailable: true,
+        nextReadyTaskId: "foreign-task",
+        [key]: "foreign",
+      },
+    });
+    assert.equal(result.checkpoint.status, "UNAVAILABLE");
+    assert.equal(result.checkpoint.objective, null);
+    assert.equal(result.progress, null);
+    assert.equal(result.developmentFlow.work.nextReadyTaskId, null);
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /FOREIGN_CHECKPOINT_FIXTURE|foreign-task/,
+    );
+  }
+});
+
+test("workspace malformed checkpoint fields cannot crash the read-only resume", () => {
+  const result = buildChatWorkspaceOpen({
+    device: "device1",
+    project: "project1",
+    lane: "chat-a",
+    checkpoint: {
+      exists: true,
+      revision: "a".repeat(64),
+      blockers: { invalid: true },
+      nextSteps: null,
+    },
+  });
+  assert.deepEqual(result.checkpoint.blockers, ["[REDACTED]"]);
+  assert.deepEqual(result.checkpoint.nextSteps, []);
+  assert.equal(
+    result.developmentFlow.recommendedAction.code,
+    "REVIEW_REPORTED_BLOCKERS",
+  );
+});
