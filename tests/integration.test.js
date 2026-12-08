@@ -1106,7 +1106,8 @@ test("query-ranked pagination never repeats dependency neighbors", async (t) => 
   const { client, root } = await setup(t);
   fs.mkdirSync(path.join(root, "src"));
   const fixtures = {
-    "focus-a.js": 'import { value } from "./z.js";\nexport const focusA = value;\n',
+    "focus-a.js":
+      'import { value } from "./z.js";\nexport const focusA = value;\n',
     "focus-b.js": "export const focusB = true;\n",
     "x.js": "export const x = 1;\n",
     "y.js": "export const y = 2;\n",
@@ -1142,7 +1143,9 @@ test("query-ranked pagination never repeats dependency neighbors", async (t) => 
   assert.equal(new Set(combined).size, 5);
   assert.deepEqual(
     [...combined].sort(),
-    Object.keys(fixtures).map((name) => `src/${name}`).sort(),
+    Object.keys(fixtures)
+      .map((name) => `src/${name}`)
+      .sort(),
   );
   assert.deepEqual((await scan()).files, first.files);
 });
