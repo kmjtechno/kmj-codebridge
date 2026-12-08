@@ -1063,18 +1063,23 @@ test("repository audit pages cover all flat source files without repetition", as
   assert.match(first.inventoryDigest, /^[a-f0-9]{64}$/);
   const seen = [];
   let current = first;
+  let pages = 0;
   while (current) {
+    assert.ok(++pages <= 5, "bounded page traversal");
     seen.push(...current.files.map((row) => row.path));
     assert.equal(current.inventoryDigest, first.inventoryDigest);
     assert.equal(current.inventoryComplete, true);
     assert.ok(!JSON.stringify(current).includes("sourceSha256"));
-    current =
-      current.nextPageOffset === null
-        ? null
-        : await scan({
-            pageOffset: current.nextPageOffset,
-            expectedInventoryDigest: first.inventoryDigest,
-          });
+    if (current.nextPageOffset === null) {
+      assert.equal(current.coverageComplete, true);
+      break;
+    }
+    assert.ok(Number.isSafeInteger(current.nextPageOffset));
+    assert.ok(current.nextPageOffset > current.pageOffset);
+    current = await scan({
+      pageOffset: current.nextPageOffset,
+      expectedInventoryDigest: first.inventoryDigest,
+    });
   }
   assert.equal(seen.length, 13);
   assert.equal(new Set(seen).size, 13);
