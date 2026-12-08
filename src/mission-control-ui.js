@@ -997,6 +997,25 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      "Job has not finished. Inspect again to read its updated receipt.");
    receiptControls();return true;
  }
+ // Convert only human-visible job timestamps. Authenticated receipts and
+ // API/CI timestamps remain canonical ISO UTC for exact comparisons.
+ function formatIstTimestamp(stamp){
+   if(typeof stamp!=="string"||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/.test(stamp))return null;
+   var date=new Date(stamp);
+   if(!Number.isFinite(date.getTime())||date.toISOString()!==stamp)return null;
+   var fields={};
+   new Intl.DateTimeFormat("en-GB",{
+     timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit",
+     hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"
+   }).formatToParts(date).forEach(function(part){
+     if(part.type!=="literal")fields[part.type]=part.value;
+   });
+   if(!/^[0-9]{2}$/.test(fields.day)||!/^[0-9]{2}$/.test(fields.month)||
+      !/^[0-9]{4}$/.test(fields.year)||!/^[0-9]{2}$/.test(fields.hour)||
+      !/^[0-9]{2}$/.test(fields.minute)||!/^[0-9]{2}$/.test(fields.second))return null;
+   return fields.day+fields.month+fields.year+" "+fields.hour+":"+
+     fields.minute+":"+fields.second+" IST";
+ }
  function renderActivity(activity){
    resetReceiptView();
    var okay=activity&&activity.source==="AUTHORIZED_PROJECT_JOB_RECEIPTS"&&
@@ -1007,9 +1026,10 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    for(var i=0;i<6;i++){
      var row=document.getElementById("activity-"+i);
      var entry=okay?activity.items[i]:null;
+     var displayTime=entry?formatIstTimestamp(entry.at):null;
      var safe=entry&&receiptGate(entry.gate)&&
        ["queued","running","succeeded","failed","cancelled","timed_out","interrupted"].indexOf(entry.state)>=0&&
-       typeof entry.at==="string"&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(entry.at);
+       displayTime!==null;
      row.hidden=!safe;
      if(!safe){
        text("activity-title-"+i,"");text("activity-time-"+i,"");
@@ -1017,7 +1037,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      }
      row.setAttribute("data-state",entry.state);
      document.getElementById("activity-title-"+i).textContent=entry.gate+" · "+entry.state;
-     text("activity-time-"+i,entry.at);
+     text("activity-time-"+i,displayTime);
      if(validFleetId(entry.id))receiptItems[i]={id:entry.id,gate:entry.gate};
    }
    receiptControls();
