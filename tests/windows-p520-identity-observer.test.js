@@ -162,7 +162,10 @@ test("Supervisor redacts unexpected process identity observer output", async () 
     runner: () => assert.fail("unexpected task command"),
   });
   const { response } = await handler({ op: "status", service: "agent" });
-  assert.equal(response.processIdentityObservation.processIdentityCorrelated, true);
+  assert.equal(
+    response.processIdentityObservation.processIdentityCorrelated,
+    true,
+  );
   assert.equal(response.activeProcessRuntime.verified, false);
   assert.equal(response.restart.supported, false);
   assert.equal(response.update.supported, false);
