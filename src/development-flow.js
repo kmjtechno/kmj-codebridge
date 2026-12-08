@@ -24,6 +24,8 @@ function safeList(value, limit, maxLength, preserveInvalid = false) {
   // Malformed reported blockers still require review, not task execution.
   if (!Array.isArray(value))
     return preserveInvalid && value != null ? ["[REDACTED]"] : [];
+  // An oversized blocker list may hide an important owner gate.
+  if (preserveInvalid && value.length > limit) return ["[REDACTED]"];
   return value
     .slice(0, limit)
     .map((x) => {
@@ -103,7 +105,8 @@ export function buildDevelopmentFlow({
   // Do not propagate untrusted cross-project data or malformed revisions.
   const stored =
     checkpoint?.exists === true &&
-    REVISION.test(checkpoint.revision ?? "") &&
+    typeof checkpoint.revision === "string" &&
+    REVISION.test(checkpoint.revision) &&
     matchesDevelopmentScope(checkpoint, { device, project, lane });
   const blockers = stored ? safeList(checkpoint.blockers, 8, 160, true) : [];
   const nextSteps = stored ? safeList(checkpoint.nextSteps, 6, 180) : [];
