@@ -2588,7 +2588,10 @@ test("job activity displays ddmmyyyy IST after India midnight, without altering 
   });
   view.send(packet("2026-12-31T20:15:00.000Z"));
   assert.equal(view.element("activity-0").hidden, false);
-  assert.equal(view.element("activity-time-0").textContent, "01012027 01:45:00 IST");
+  assert.equal(
+    view.element("activity-time-0").textContent,
+    "01012027 01:45:00 IST",
+  );
   for (const invalid of [
     "2026-12-31T20:15:00Z",
     "2026-12-31T20:15:00.000+00:00",
