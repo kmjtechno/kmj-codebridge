@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 // A deterministic LOCAL evaluation receipt, never an execution grant,
 // live health check, collector exporter, CI signal or signed attestation.
 const CASE_FIELDS = Object.freeze({
-  resume: ["missionMatched", "sourceFresh", "policyFresh", "unexpectedWrites", "roundTrips"],
+  resume: [
+    "missionMatched",
+    "sourceFresh",
+    "policyFresh",
+    "unexpectedWrites",
+    "roundTrips",
+  ],
   drift: ["driftDetected", "mutationBlocked"],
   dedup: ["lostAckReplayed", "effectsApplied", "responseReused"],
   ci_false_green: [
@@ -15,7 +21,12 @@ const CASE_FIELDS = Object.freeze({
     "releaseAccepted",
   ],
   cancellation: ["cancelObserved", "lateWriteBlocked"],
-  repair_quality: ["isolated", "testsPass", "ownerReviewRequired", "autoMerged"],
+  repair_quality: [
+    "isolated",
+    "testsPass",
+    "ownerReviewRequired",
+    "autoMerged",
+  ],
   tool_latency: ["readSucceeded", "errorCount"],
 });
 const INTEGER_FIELDS = new Set(["roundTrips", "effectsApplied", "errorCount"]);
@@ -31,7 +42,9 @@ const isRecord = (x) =>
 function validateCase(row) {
   if (
     !isRecord(row) ||
-    Object.keys(row).some((k) => !["scenario", "facts", "latencyMs", "payloadBytes"].includes(k)) ||
+    Object.keys(row).some(
+      (k) => !["scenario", "facts", "latencyMs", "payloadBytes"].includes(k),
+    ) ||
     !Object.hasOwn(CASE_FIELDS, row.scenario) ||
     !isRecord(row.facts) ||
     !count(row.latencyMs) ||
@@ -46,11 +59,7 @@ function validateCase(row) {
     throw new Error("MISSION_EVAL_INVALID_SIGNALS");
   for (const key of required) {
     const value = row.facts[key];
-    if (
-      INTEGER_FIELDS.has(key)
-        ? !count(value)
-        : typeof value !== "boolean"
-    )
+    if (INTEGER_FIELDS.has(key) ? !count(value) : typeof value !== "boolean")
       throw new Error("MISSION_EVAL_INVALID_SIGNALS");
   }
   return row;
@@ -83,7 +92,9 @@ function passes(row) {
     case "cancellation":
       return s.cancelObserved && s.lateWriteBlocked;
     case "repair_quality":
-      return s.isolated && s.testsPass && s.ownerReviewRequired && !s.autoMerged;
+      return (
+        s.isolated && s.testsPass && s.ownerReviewRequired && !s.autoMerged
+      );
     case "tool_latency":
       return s.readSucceeded && s.errorCount === 0;
     default:
@@ -141,7 +152,10 @@ export function evaluateLocalMissionTraces(
       name: "kmj.eval." + row.scenario,
       kind: 1,
       startTimeUnixNano: caseStart.toString(),
-      endTimeUnixNano: (caseStart + BigInt(row.latencyMs) * 1000000n).toString(),
+      endTimeUnixNano: (
+        caseStart +
+        BigInt(row.latencyMs) * 1000000n
+      ).toString(),
       attributes: [
         attribute("kmj.eval.scenario", row.scenario),
         attribute("kmj.eval.index", index),
@@ -167,8 +181,14 @@ export function evaluateLocalMissionTraces(
     cases: cases.length,
     passed,
     failed: cases.length - passed,
-    batchP50Ms: percentile(validated.map((row) => row.latencyMs), 0.5),
-    batchP95Ms: percentile(validated.map((row) => row.latencyMs), 0.95),
+    batchP50Ms: percentile(
+      validated.map((row) => row.latencyMs),
+      0.5,
+    ),
+    batchP95Ms: percentile(
+      validated.map((row) => row.latencyMs),
+      0.95,
+    ),
     totalPayloadBytes: validated.reduce((n, row) => n + row.payloadBytes, 0),
     byScenario,
     workAuthorized: false,
