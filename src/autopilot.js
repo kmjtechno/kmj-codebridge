@@ -896,6 +896,52 @@ export class AutopilotJournal {
     return mission;
   }
 
+  // A task whose key only resembles a mission is not a materialized mission
+  // task. Reject spoofed keys, changed objectives and dependencies before
+  // any autonomous coding model is asked to process project source.
+  isCompiledMissionTask(project, task) {
+    if (
+      !task ||
+      task.project !== project ||
+      typeof task.id !== "string" ||
+      typeof task.key !== "string" ||
+      typeof task.objective !== "string" ||
+      !Array.isArray(task.dependsOn)
+    )
+      return false;
+    const stored = this.projectTaskIndex(project).get(task.id);
+    if (
+      !stored ||
+      stored.key !== task.key ||
+      stored.objective !== task.objective ||
+      JSON.stringify(stored.dependsOn) !== JSON.stringify(task.dependsOn)
+    )
+      return false;
+    return this.state.missions.some(
+      (mission) =>
+        mission.project === project &&
+        task.key.startsWith(
+          "mission:" + mission.fingerprint.slice(0, 12) + ":",
+        ) &&
+        mission.taskSpecs.some((spec) => {
+          if (
+            missionTaskId(mission, spec.key) !== task.id ||
+            task.key !==
+              "mission:" + mission.fingerprint.slice(0, 12) + ":" + spec.key ||
+            task.objective !== spec.objective
+          )
+            return false;
+          const expectedDeps = spec.dependsOn.map((key) =>
+            missionTaskId(mission, key),
+          );
+          return (
+            expectedDeps.every((id) => typeof id === "string") &&
+            JSON.stringify(expectedDeps) === JSON.stringify(task.dependsOn)
+          );
+        }),
+    );
+  }
+
   missionStatus(id, project) {
     const mission = this.getMission(id, project);
     const byId = this.projectTaskIndex(project);

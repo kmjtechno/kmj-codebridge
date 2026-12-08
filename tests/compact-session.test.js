@@ -260,3 +260,136 @@ test("capacity extends legacy lanes without evicting existing checkpoints", (t) 
   assert.equal(reopened.resume("p1", "lane-0").revision, updated.revision);
   assert.equal(reopened.resume("p1", "lane-255").exists, true);
 });
+
+const binding = {
+  missionId: "11111111-1111-4111-8111-111111111111",
+  taskId: "22222222-2222-4222-8222-222222222222",
+  sourceSha: "a".repeat(40),
+  policyDigest: "b".repeat(64),
+};
+
+test("mission binding persists across restart and cannot be silently dropped", (t) => {
+  const { state, store } = fixture(t);
+  const input = {
+    requestKey: "bound-one",
+    expectedRevision: null,
+    ...draft({ missionBinding: binding }),
+  };
+  const first = store.save("p1", "lane1", input);
+  const reopened = new CompactSessionStore(state);
+  const read = reopened.resume("p1", "lane1");
+  assert.deepEqual(read.missionBinding, binding);
+  assert.equal(read.contentTrusted, false);
+  assert.match(read.handoff, /no execution authority/);
+  assert.equal(reopened.save("p1", "lane1", input).reused, true);
+  assert.throws(
+    () =>
+      reopened.save("p1", "lane1", {
+        ...draft(),
+        requestKey: "legacy-overwrite",
+        expectedRevision: first.revision,
+      }),
+    /COMPACT_SESSION_MISSION_BINDING_REQUIRED/,
+  );
+  assert.throws(
+    () =>
+      reopened.save("p1", "lane1", {
+        ...input,
+        missionBinding: { ...binding, sourceSha: "c".repeat(40) },
+      }),
+    /COMPACT_SESSION_IDEMPOTENCY_CONFLICT/,
+  );
+  assert.equal(reopened.resume("p1", "lane1").revision, first.revision);
+});
+
+test("invalid and extra binding fields fail closed before persistence", (t) => {
+  const { store } = fixture(t);
+  for (const bad of [
+    null,
+    [],
+    { ...binding, taskId: "foreign" },
+    { ...binding, sourceSha: "abc" },
+    { ...binding, policyDigest: ["b".repeat(64)] },
+    { ...binding, ownerGrant: true },
+  ]) {
+    assert.throws(
+      () =>
+        store.save("p1", "lane1", {
+          requestKey: "invalid",
+          expectedRevision: null,
+          ...draft({ missionBinding: bad }),
+        }),
+      /COMPACT_SESSION_INVALID_MISSION_BINDING/,
+    );
+    assert.equal(store.resume("p1", "lane1").exists, false);
+  }
+});
+
+test("dispatcher checks same-project mission membership before saving", async (t) => {
+  const { dir, state } = fixture(t);
+  const root = path.join(dir, "repo");
+  fs.mkdirSync(root);
+  const runner = new JobRunner(path.join(state, "jobs"));
+  t.after(async () => runner.close());
+  const dispatch = createDispatcher(
+    {
+      id: "d1",
+      stateDir: state,
+      projects: [{ id: "p1", root, writable: true, gates: {}, commands: {} }],
+    },
+    runner,
+    () => ({
+      features: ["read", "write", "execute"],
+      limits: { concurrent_jobs: 1 },
+    }),
+    {
+      missionStatus(id, project) {
+        assert.equal(project, "p1");
+        return {
+          id,
+          project,
+          tasks: [{ taskId: binding.taskId, state: "waiting" }],
+        };
+      },
+    },
+  );
+  const input = {
+    device: "d1",
+    project: "p1",
+    lane: "chat1",
+    requestKey: "mission",
+    expectedRevision: null,
+    ...draft({ missionBinding: binding }),
+  };
+  await assert.rejects(
+    dispatch(
+      "compact_session_save",
+      {
+        ...input,
+        missionBinding: {
+          ...binding,
+          taskId: "33333333-3333-4333-8333-333333333333",
+        },
+      },
+      ["write"],
+    ),
+    /COMPACT_SESSION_MISSION_TASK_MISMATCH/,
+  );
+  const saved = await dispatch("compact_session_save", input, ["write"]);
+  assert.equal(saved.checkpointSaved, true);
+  const read = await dispatch(
+    "compact_session_resume",
+    { device: "d1", project: "p1", lane: "chat1" },
+    ["read"],
+  );
+  assert.deepEqual(read.missionBinding, binding);
+  assert.equal(read.contentTrusted, false);
+});
+
+test("mission context review is read-only and requires separate authority", () => {
+  assert.equal(definitions.mission_context_review.access, "read");
+  assert.match(
+    definitions.mission_context_review.description,
+    /not owner approval/,
+  );
+});

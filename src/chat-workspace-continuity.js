@@ -1,6 +1,7 @@
 // Reconcile durable compact sessions and legacy chat-continuity records.
 // These are caller-authored, *untrusted* checkpoint hints, never approvals.
 import { matchesDevelopmentScope } from "./development-flow.js";
+import { parseMissionBinding } from "./mission-context-binding.js";
 
 const REVISION = /^[a-f0-9]{64}$/;
 
@@ -39,6 +40,9 @@ function currentCompact(result, scope) {
     summary: value.summary,
     blockers: [...value.blockers],
     nextSteps: [...value.nextSteps],
+    ...(value.missionBinding !== undefined
+      ? { missionBinding: parseMissionBinding(value.missionBinding) }
+      : {}),
     // Retain the saved goal guidance once, without forwarding raw handoffs
     // or arbitrary grants. Null marks malformed fields for explicit review.
     ...Object.fromEntries(
