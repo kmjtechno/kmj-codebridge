@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { redact } from "./jobs.js";
-import { buildDevelopmentFlow } from "./development-flow.js";
+import {
+  buildDevelopmentFlow,
+  matchesDevelopmentScope,
+} from "./development-flow.js";
 
 // A bounded, portable snapshot of already-authorized local CodeBridge facts.
 // It is NOT an AI chat transcript, live file watcher, release gate or a clone
@@ -64,15 +67,21 @@ export function buildChatWorkspaceOpen({
         .slice(0, 40)
         .map(({ path, type, depth }) => ({ path, type, depth }))
     : [];
-  const recent = Array.isArray(progress?.jobs?.recent)
-    ? progress.jobs.recent.slice(0, 8).map((j) => ({
+  const scopedProgress = matchesDevelopmentScope(progress, {
+    device,
+    project,
+    lane,
+  })
+    ? progress
+    : null;
+  const recent = Array.isArray(scopedProgress?.jobs?.recent)
+    ? scopedProgress.jobs.recent.slice(0, 8).map((j) => ({
         id: safeLabel(j.id, 128),
         gate: safeLabel(j.gate),
         state: safeLabel(j.state, 32),
         exitCode: Number.isInteger(j.exitCode) ? j.exitCode : null,
       }))
     : [];
-  const exists = checkpoint?.exists === true;
   const payload = {
     kind: "codebridge.chat_workspace_open",
     version: 1,
@@ -100,15 +109,15 @@ export function buildChatWorkspaceOpen({
         : null,
       qualityGates: safeNames(qualityGates),
     },
-    progress: progress
+    progress: scopedProgress
       ? {
           measurement: "SCOPED_JOURNALS_ONLY",
-          taskTrackingAvailable: progress.taskTrackingAvailable === true,
-          trackedTasksTotal: progress.trackedTasksTotal ?? null,
+          taskTrackingAvailable: scopedProgress.taskTrackingAvailable === true,
+          trackedTasksTotal: scopedProgress.trackedTasksTotal ?? null,
           trackedTasksSucceededPercent:
-            progress.trackedTasksSucceededPercent ?? null,
-          nextReadyTaskId: safeLabel(progress.nextReadyTaskId, 128),
-          attention: safeNames(progress.attention, 12),
+            scopedProgress.trackedTasksSucceededPercent ?? null,
+          nextReadyTaskId: safeLabel(scopedProgress.nextReadyTaskId, 128),
+          attention: safeNames(scopedProgress.attention, 12),
           recentJobs: recent,
         }
       : null,
@@ -117,17 +126,9 @@ export function buildChatWorkspaceOpen({
       project,
       lane,
       checkpoint,
-      progress,
+      progress: scopedProgress,
     }),
-    checkpoint: {
-      status: checkpoint ? (exists ? "SAVED" : "NONE") : "UNAVAILABLE",
-      revision: exists ? checkpoint.revision : null,
-      objective: exists ? safeLabel(checkpoint.objective, 240) : null,
-      summary: exists ? safeLabel(checkpoint.summary, 1800) : null,
-      blockers: exists ? checkpoint.blockers.slice(0, 8).map(redact) : [],
-      nextSteps: exists ? checkpoint.nextSteps.slice(0, 6).map(redact) : [],
-      reportedNotVerified: true,
-    },
+    checkpoint: null,
     browser: browser
       ? {
           localFirst: true,
@@ -163,6 +164,26 @@ export function buildChatWorkspaceOpen({
   // this snapshot; specialized tools remain discoverable when needed.
   const nextTools = payload.nextTools;
   const developmentFlow = payload.developmentFlow;
+  // Use the same bounded, scope-checked data for both response surfaces.
+  // Do not leak rejected checkpoint fields through the legacy projection.
+  const roadmap = developmentFlow.roadmap;
+  const empty =
+    checkpoint?.exists === false &&
+    matchesDevelopmentScope(checkpoint, { device, project, lane });
+  payload.checkpoint = {
+    status:
+      roadmap.status === "CHECKPOINT_SAVED_UNVERIFIED"
+        ? "SAVED"
+        : empty
+          ? "NONE"
+          : "UNAVAILABLE",
+    revision: roadmap.revision,
+    objective: roadmap.objective,
+    summary: roadmap.summary,
+    blockers: roadmap.blockers,
+    nextSteps: roadmap.nextSteps,
+    reportedNotVerified: true,
+  };
   const canSave = ["compact_session_save", "chat_continuity_save"].includes(
     checkpointSaveTool,
   );
@@ -187,7 +208,7 @@ export function buildChatWorkspaceOpen({
       if (writable === true) nextTools.push("chat_lane_reserve");
       nextTools.push("verification_plan");
     }
-    if (!Array.isArray(progress?.jobs?.recent))
+    if (!Array.isArray(scopedProgress?.jobs?.recent))
       nextTools.push("list_project_jobs");
     if (canSave) nextTools.push(checkpointSaveTool);
   }

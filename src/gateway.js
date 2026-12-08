@@ -1058,7 +1058,10 @@ export async function startGateway(
     // compact checkpoint on this lane while legacy continuity *does* exist.
     // Fall back for absent/empty compact state; never claim a transcript or
     // permission grant based on caller-authored handoff data.
-    const legacyCheckpoint = needsLegacyContinuity(checkpoint, scope)
+    const legacyCheckpoint = needsLegacyContinuity(checkpoint, {
+      ...scope,
+      lane: args.lane,
+    })
       ? await read("chat_continuity_read", { ...scope, lane: args.lane })
       : null;
     const restored = resolveChatWorkspaceCheckpoint({
@@ -1098,21 +1101,27 @@ export async function startGateway(
     const scope = { device: args.device, project: args.project };
     // Request in parallel; a slow or temporarily offline lane should not
     // invent successful state or block the truthfulness of other evidence.
-    const [context, continuity] = await Promise.all([
+    const laneScope = { ...scope, lane: args.lane };
+    const read = async (name) => {
+      try {
+        return decodeForwardedResult(await forward(user, name, laneScope));
+      } catch (error) {
+        return { ok: false, error: publicError(error).error };
+      }
+    };
+    const [context, compact] = await Promise.all([
       getContextResume(user, scope),
-      (async () => {
-        try {
-          return decodeForwardedResult(
-            await forward(user, "chat_continuity_read", {
-              ...scope,
-              lane: args.lane,
-            }),
-          );
-        } catch (error) {
-          return { ok: false, error: publicError(error).error };
-        }
-      })(),
+      read("compact_session_resume"),
     ]);
+    const legacy = needsLegacyContinuity(compact, laneScope)
+      ? await read("chat_continuity_read")
+      : null;
+    const restored = resolveChatWorkspaceCheckpoint({
+      compact,
+      legacy,
+      scope: laneScope,
+    });
+    const checkpoint = restored.checkpoint;
     const summary = {
       version: 1,
       kind: "codebridge.multi_chat_sync",
@@ -1120,10 +1129,8 @@ export async function startGateway(
       project: args.project,
       lane: args.lane,
       contextDigest: context.digest,
-      checkpointRevision: continuity.ok
-        ? (continuity.value?.revision ?? null)
-        : "UNKNOWN",
-      checkpointAvailable: continuity.ok,
+      checkpointRevision: checkpoint ? checkpoint.revision : "UNKNOWN",
+      checkpointAvailable: checkpoint !== null,
     };
     const digest = createHash("sha256")
       .update(JSON.stringify(summary))
@@ -1141,17 +1148,11 @@ export async function startGateway(
       ...summary,
       digest,
       context,
-      checkpoint: continuity.ok
-        ? continuity.value
-        : { status: "UNKNOWN", error: continuity.error },
+      checkpoint: checkpoint ?? { status: "UNKNOWN" },
       developmentFlow: buildDevelopmentFlow({
         ...scope,
         lane: args.lane,
-        checkpoint: resolveChatWorkspaceCheckpoint({
-          compact: null,
-          legacy: continuity,
-          scope: { ...scope, lane: args.lane },
-        }).checkpoint,
+        checkpoint,
         progress:
           context.evidence?.tasks === true && context.tasks !== "UNKNOWN"
             ? {

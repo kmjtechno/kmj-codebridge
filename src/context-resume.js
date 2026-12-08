@@ -72,6 +72,11 @@ export function buildContextResume({
     const branch = /^## ([A-Za-z0-9._/-]{1,120})/.exec(first);
     packet.git = {
       branch: branch ? branch[1] : null,
+      head:
+        typeof git.value.head === "string" &&
+        /^[a-f0-9]{40}$/.test(git.value.head)
+          ? git.value.head
+          : null,
       // Porcelain v1 uses two status columns; type changes and copies are
       // changes too. Inspect both columns instead of a partial status list.
       dirty: git.value.status
@@ -140,8 +145,11 @@ export function buildContextResume({
   }
   if (
     ok(capacity) &&
+    typeof capacity.value.blocked === "boolean" &&
     Number.isSafeInteger(capacity.value.effectiveMaxConcurrent) &&
-    Number.isSafeInteger(capacity.value.activeJobs)
+    capacity.value.effectiveMaxConcurrent >= 0 &&
+    Number.isSafeInteger(capacity.value.activeJobs) &&
+    capacity.value.activeJobs >= 0
   ) {
     packet.availableAuthorizedSlots = capacity.value.blocked
       ? 0
@@ -151,6 +159,8 @@ export function buildContextResume({
             capacity.value.activeJobs,
         );
   }
+  if (packet.git !== "UNKNOWN" && packet.git.head === null)
+    unknown.push("git.head");
   for (const key of [
     "git",
     "tasks",

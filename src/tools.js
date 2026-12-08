@@ -4825,22 +4825,41 @@ export function createDispatcher(
                     "--branch",
                     "--untracked-files=normal",
                   ];
-        const output = execFileSync("git", args, {
-          cwd: p.files.root,
-          encoding: "utf8",
-          timeout: 5000,
-          maxBuffer:
-            name === "git_diff" || name === "git_show" ? 131072 : 32768,
-          env: {
-            PATH: process.env.PATH,
-            SystemRoot: process.env.SystemRoot,
-            GIT_CONFIG_NOSYSTEM: "1",
-            GIT_CONFIG_GLOBAL:
-              process.platform === "win32" ? "NUL" : "/dev/null",
-            GIT_TERMINAL_PROMPT: "0",
-            GIT_OPTIONAL_LOCKS: "0",
-          },
-        });
+        const runGit = (argv) =>
+          execFileSync("git", argv, {
+            cwd: p.files.root,
+            encoding: "utf8",
+            timeout: 5000,
+            maxBuffer:
+              name === "git_diff" || name === "git_show" ? 131072 : 32768,
+            env: {
+              PATH: process.env.PATH,
+              SystemRoot: process.env.SystemRoot,
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL:
+                process.platform === "win32" ? "NUL" : "/dev/null",
+              GIT_TERMINAL_PROMPT: "0",
+              GIT_OPTIONAL_LOCKS: "0",
+            },
+          });
+        // Observe the commit on both sides of status. A moving or unborn
+        // HEAD is not a verified source identity.
+        const readHead = () => {
+          try {
+            const head = runGit([
+              ...common,
+              "rev-parse",
+              "--verify",
+              "HEAD",
+            ]).trim();
+            return /^[a-f0-9]{40}$/.test(head) ? head : null;
+          } catch {
+            return null;
+          }
+        };
+        const before = name === "git_status" ? readHead() : null;
+        const output = runGit(args);
+        const after = name === "git_status" ? readHead() : null;
         const redacted = redact(output);
         if (name === "git_diff" || name === "git_show") {
           const bytes = Buffer.from(redacted);
@@ -4853,7 +4872,10 @@ export function createDispatcher(
             : { show: text, truncated };
         }
         if (name === "git_log") return { log: redacted };
-        return { status: redacted };
+        return {
+          status: redacted,
+          head: before !== null && before === after ? after : null,
+        };
       } catch {
         fail(
           name === "git_diff"
