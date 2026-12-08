@@ -114,10 +114,7 @@ test("false-green CI, duplicated writes, source drift and cancellation are detec
     ownerApproved: true,
     releaseAccepted: true,
   });
-  assert.equal(
-    evaluateLocalMissionTraces([allGreenButNotSigned]).failed,
-    1,
-  );
+  assert.equal(evaluateLocalMissionTraces([allGreenButNotSigned]).failed, 1);
   const allAuthenticated = row("ci_false_green", {
     ...allGreenButNotSigned.facts,
     signedRuntimeVerified: true,
