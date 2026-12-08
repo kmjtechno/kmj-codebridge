@@ -55,10 +55,7 @@ export function summarizeReadProbe(samples) {
         rows.map((row) => row.responseBytes),
         0.95,
       ),
-      totalResponseBytes: rows.reduce(
-        (sum, row) => sum + row.responseBytes,
-        0,
-      ),
+      totalResponseBytes: rows.reduce((sum, row) => sum + row.responseBytes, 0),
     };
   }
   return {
