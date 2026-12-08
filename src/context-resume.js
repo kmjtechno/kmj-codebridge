@@ -73,7 +73,8 @@ export function buildContextResume({
     packet.git = {
       branch: branch ? branch[1] : null,
       head:
-        typeof git.value.head === "string" && /^[a-f0-9]{40}$/.test(git.value.head)
+        typeof git.value.head === "string" &&
+        /^[a-f0-9]{40}$/.test(git.value.head)
           ? git.value.head
           : null,
       // Porcelain v1 uses two status columns; type changes and copies are
