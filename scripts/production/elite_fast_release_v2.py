@@ -364,6 +364,24 @@ def execute_main_prepare(sha, baseline, work, record):
     record('PREPARED_NOT_ADMITTED')
 
 
+def complete_main_prepare_journal(raw, sha):
+    # A terminal marker by itself is not a valid transaction. Bind every
+    # ordered phase and predecessor to the filename; corrupt/partial journals
+    # fence further work and require reviewed reconciliation.
+    try:
+        lines = raw.decode('ascii', errors='strict').splitlines()
+    except UnicodeError:
+        return False
+    phases = ('build', 'backup', 'coverage', 'staging', 'rollback')
+    expected = [item for phase in phases for item in (phase + ':STARTED', phase + ':PASS')]
+    return (raw.endswith(b'\n') and len(lines) == 14
+            and lines[0] == 'CANDIDATE=' + sha
+            and re.fullmatch(r'LIVE=platform-[a-f0-9]{12}', lines[1]) is not None
+            and re.fullmatch(r'STAGE=[a-f0-9]{40}', lines[2]) is not None
+            and lines[3:-1] == expected
+            and lines[-1] == 'PREPARED_NOT_ADMITTED')
+
+
 def run_main_prepare(sha):
     # No CI waiting inside a privileged invocation: unfinished CI/ref moves
     # stop before creating a transaction or touching candidate/backup paths.
@@ -404,7 +422,8 @@ def run_main_prepare(sha):
                         and stat.S_IMODE(st.st_mode) == 0o600 and 0 < st.st_size <= 4096,
                         'MAIN_PREPARE_JOURNAL_UNTRUSTED')
                 raw = stream.read(4097)
-            require(raw.endswith(b'PREPARED_NOT_ADMITTED\n'), 'MAIN_PREPARE_RECONCILIATION_REQUIRED')
+            require(complete_main_prepare_journal(raw, entry.name[18:-8]),
+                    'MAIN_PREPARE_RECONCILIATION_REQUIRED')
             require(entry.name != 'universal-prepare-' + sha + '.journal',
                     'MAIN_PREPARE_ALREADY_RECORDED_RECHECK')
         with tempfile.TemporaryDirectory(prefix='kmj-universal-prepare-', dir='/root') as directory:
