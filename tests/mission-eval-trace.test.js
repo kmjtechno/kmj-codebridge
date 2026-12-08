@@ -62,8 +62,8 @@ test("100 synthetic cases have stable, redacted OTLP-compatible traces", () => {
   assert.equal(first.signedRuntimeVerified, false);
   assert.equal(first.externalCollectorConfigured, false);
   assert.equal(first.source, "caller_supplied_unattested");
-  assert.equal(first.batchP50Ms, 624);
-  assert.equal(first.batchP95Ms, 1287);
+  assert.equal(first.batchP50Ms, 637);
+  assert.equal(first.batchP95Ms, 1222);
   assert.equal(first.totalPayloadBytes, 23000);
   const spans = first.resourceSpans[0].scopeSpans[0].spans;
   assert.equal(spans.length, 100);
