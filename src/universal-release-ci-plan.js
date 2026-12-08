@@ -59,7 +59,9 @@ export function planUniversalCi(request) {
       !file.path ||
       file.path.length > 1024 ||
       /[\x00-\x1f\x7f\\]/.test(file.path) ||
-      file.path.split("/").some((part) => !part || part === "." || part === "..") ||
+      file.path
+        .split("/")
+        .some((part) => !part || part === "." || part === "..") ||
       paths.has(file.path) ||
       !["M", "A", "D", "R", "C", "T", "U"].includes(file.status) ||
       !/^[0-7]{6}$/.test(file.oldMode) ||
