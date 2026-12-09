@@ -135,6 +135,28 @@ function verifyLane(root, candidate) {
 // This observation is shared by diagnosis and the actual cleanup guard.
 // No path names or contents are returned. A clean git status alone is
 // insufficient because ordinary worktree removal also deletes ignored files.
+// Generated untracked build outputs may be ignored, but tracked or staged
+// changes beneath that path must still block exact-head execution.
+function laneDirty(target) {
+  return (
+    git(target, [
+      "status",
+      "--porcelain",
+      "--untracked-files=normal",
+      "--",
+      ".",
+      `:(exclude)${BUILD_DIR}`,
+    ]) !== "" ||
+    git(target, [
+      "status",
+      "--porcelain",
+      "--untracked-files=no",
+      "--",
+      BUILD_DIR,
+    ]) !== ""
+  );
+}
+
 function cleanupEligibility(target, dirty) {
   if (dirty) return "TRACKED_OR_UNTRACKED_WORK_PRESERVED";
   if (
@@ -211,15 +233,7 @@ export class WorktreeLanes {
         const head = git(target, ["rev-parse", "--verify", "HEAD"]);
         // A deep untracked directory still marks the lane dirty; avoid
         // enumerating every generated file into a bounded child-process pipe.
-        const dirty =
-          git(target, [
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-            "--",
-            ".",
-            `:(exclude)${BUILD_DIR}`,
-          ]) !== "";
+        const dirty = laneDirty(target);
         return { laneId: name, head, dirty, path: target };
       })
       .sort((a, b) => a.laneId.localeCompare(b.laneId));
@@ -356,15 +370,7 @@ export class WorktreeLanes {
       let dirty;
       try {
         // Keep diagnosis read-only and truthful even with large untracked trees.
-        dirty =
-          git(target, [
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-            "--",
-            ".",
-            `:(exclude)${BUILD_DIR}`,
-          ]) !== "";
+        dirty = laneDirty(target);
       } catch {
         return {
           laneId: name,
