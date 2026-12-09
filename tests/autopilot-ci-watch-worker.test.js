@@ -669,3 +669,97 @@ test("CI API failure cooldown holds for authorization and server errors", async 
     assert.equal(f.journal.state.tasks.length, 0);
   }
 });
+
+test("mission PR watcher pins same repository, base, run and attempt", async (t) => {
+  const branch = "integration/mission-one-pass";
+  const baseSha = "b".repeat(40);
+  const repo = { id: 123, full_name: REPO };
+  const pr = {
+    number: 42,
+    state: "open",
+    head: { ref: branch, sha: HEAD, repo },
+    base: { ref: "main", sha: baseSha, repo },
+  };
+  const run = {
+    id: 101,
+    run_attempt: 2,
+    head_sha: HEAD,
+    head_branch: branch,
+    name: "CodeBridge CI",
+    event: "pull_request",
+    status: "completed",
+    conclusion: "failure",
+    head_repository: repo,
+    repository: repo,
+    pull_requests: [{ number: 42, head: pr.head, base: pr.base }],
+  };
+  for (const scenario of [
+    "exact",
+    "fork",
+    "stale-base",
+    "closed",
+    "wrong-attempt",
+    "rerun",
+    "newer-pending",
+    "pr-drift",
+  ]) {
+    const f = fixture(t, {
+      watch: { branch, pullRequest: { number: 42, baseSha } },
+      localBranch: branch,
+    });
+    let reads = 0;
+    let polls = 0;
+    f.worker.fetchImpl = async (url) => {
+      if (url.endsWith("/pulls/42")) {
+        reads++;
+        const observed = structuredClone(pr);
+        if (scenario === "fork") observed.head.repo.full_name = "fork/repo";
+        if (scenario === "stale-base") observed.base.sha = HEAD;
+        if (scenario === "closed") observed.state = "closed";
+        if (scenario === "pr-drift" && reads > 1) observed.head.sha = baseSha;
+        return Response.json(observed);
+      }
+      if (url.includes("/actions/runs?")) {
+        polls++;
+        const observed = structuredClone(run);
+        if (scenario === "rerun" && polls > 1) observed.run_attempt++;
+        const runs =
+          scenario === "newer-pending" && polls > 1
+            ? [observed, { ...observed, id: 102, status: "in_progress" }]
+            : [observed];
+        return Response.json({
+          total_count: runs.length,
+          workflow_runs: runs,
+        });
+      }
+      assert.ok(url.includes("/actions/runs/101/attempts/2/jobs?"));
+      return Response.json({
+        total_count: 1,
+        jobs: [
+          {
+            id: 202,
+            run_id: 101,
+            run_attempt: scenario === "wrong-attempt" ? 1 : 2,
+            head_sha: HEAD,
+            name: "verify (ubuntu-24.04)",
+            status: "completed",
+            conclusion: "failure",
+            steps: [{ status: "completed", conclusion: "failure" }],
+          },
+        ],
+      });
+    };
+    await f.worker.tick();
+    assert.equal(
+      f.journal.state.tasks.length,
+      scenario === "exact" ? 1 : 0,
+      scenario,
+    );
+    if (scenario === "exact") {
+      assert.equal(f.journal.state.tasks[0].key, "auto-repair:format:" + HEAD);
+      f.advance();
+      await f.worker.tick();
+      assert.equal(f.journal.state.tasks.length, 1);
+    }
+  }
+});

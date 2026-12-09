@@ -575,7 +575,18 @@ export const agentSchema = z.object({
               repository: z
                 .string()
                 .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
-              branch: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
+              branch: z
+                .string()
+                .regex(
+                  /^(?:[A-Za-z0-9._-]{1,64}|integration\/mission-[A-Za-z0-9_-]{1,80})$/,
+                ),
+              pullRequest: z
+                .object({
+                  number: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+                  baseSha: z.string().regex(/^[a-f0-9]{40}$/),
+                })
+                .strict()
+                .optional(),
               workflow: z.string().min(1).max(120),
               job: z.string().min(1).max(120),
               recipe: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
@@ -588,6 +599,15 @@ export const agentSchema = z.object({
             })
             .strict()
             .superRefine((watch, ctx) => {
+              if (
+                Boolean(watch.pullRequest) !==
+                watch.branch.startsWith("integration/mission-")
+              ) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  message: "Mission branch requires a pinned pull request",
+                });
+              }
               if (Boolean(watch.tokenEnv) === watch.publicReadOnly) {
                 ctx.addIssue({
                   code: z.ZodIssueCode.custom,

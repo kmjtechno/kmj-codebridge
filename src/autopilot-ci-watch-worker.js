@@ -39,7 +39,45 @@ export async function localCiWatchIdentity(root, { signal } = {}) {
   return { head: head.stdout.trim(), branch: branch.stdout.trim() };
 }
 
-function matchesFailedRun(data, config, identity) {
+// Opt-in mission PR observation: only the configured same-repository PR,
+// exact local branch/head, and pinned main base are admitted. This cannot
+// grant a checkout, branch write, approval, merge or release.
+function exactPullRequest(pr, config, identity) {
+  return (
+    pr?.number === config.pullRequest.number &&
+    pr.state === "open" &&
+    pr.head?.ref === config.branch &&
+    pr.head.sha === identity.head &&
+    pr.head.repo?.full_name === config.repository &&
+    pr.base?.ref === "main" &&
+    pr.base.sha === config.pullRequest.baseSha &&
+    pr.base.repo?.full_name === config.repository &&
+    Number.isSafeInteger(pr.head.repo.id) &&
+    pr.head.repo.id > 0 &&
+    pr.head.repo.id === pr.base.repo.id
+  );
+}
+
+function exactPullRequestRun(run, config, identity, pr) {
+  return (
+    run.event === "pull_request" &&
+    Number.isSafeInteger(run.run_attempt) &&
+    run.run_attempt > 0 &&
+    run.head_repository?.id === pr.head.repo.id &&
+    run.repository?.id === pr.base.repo.id &&
+    Array.isArray(run.pull_requests) &&
+    run.pull_requests.length === 1 &&
+    run.pull_requests[0].number === config.pullRequest.number &&
+    run.pull_requests[0].head?.sha === identity.head &&
+    run.pull_requests[0].head?.ref === config.branch &&
+    run.pull_requests[0].head?.repo?.id === pr.head.repo.id &&
+    run.pull_requests[0].base?.sha === config.pullRequest.baseSha &&
+    run.pull_requests[0].base?.ref === "main" &&
+    run.pull_requests[0].base?.repo?.id === pr.base.repo.id
+  );
+}
+
+function matchesFailedRun(data, config, identity, pr = null) {
   if (
     !data ||
     !Array.isArray(data.workflow_runs) ||
@@ -63,7 +101,9 @@ function matchesFailedRun(data, config, identity) {
         run.head_sha === identity.head &&
         run.head_branch === config.branch &&
         run.name === config.workflow &&
-        run.event === "push",
+        (pr
+          ? exactPullRequestRun(run, config, identity, pr)
+          : run.event === "push"),
     )
     .sort((a, b) => b.id - a.id);
   if (!matching.length) return null;
@@ -73,7 +113,7 @@ function matchesFailedRun(data, config, identity) {
     : null;
 }
 
-function matchesFailedJob(data, name, head) {
+function matchesFailedJob(data, name, head, attempt = null) {
   if (
     !data ||
     !Array.isArray(data.jobs) ||
@@ -95,6 +135,8 @@ function matchesFailedJob(data, name, head) {
   if (
     job.status !== "completed" ||
     job.conclusion !== "failure" ||
+    (attempt &&
+      (job.run_id !== attempt.id || job.run_attempt !== attempt.run_attempt)) ||
     !Array.isArray(job.steps) ||
     job.steps.length === 0 ||
     job.steps.length > 100 ||
@@ -248,6 +290,15 @@ export class GitHubCiWatchWorker {
             : undefined;
           if (config.tokenEnv && (!token || token.length < 16)) continue;
           const prefix = `${API}/repos/${config.repository}`;
+          let pr = null;
+          if (config.pullRequest) {
+            pr = await this.get(
+              `${prefix}/pulls/${config.pullRequest.number}`,
+              token,
+            );
+            if (!this.admitted() || !exactPullRequest(pr, config, actual))
+              continue;
+          }
           const params = new URLSearchParams({
             head_sha: actual.head,
             per_page: String(MAX_RUNS),
@@ -259,15 +310,23 @@ export class GitHubCiWatchWorker {
             MAX_RUNS,
           );
           if (!this.admitted()) continue;
-          const run = matchesFailedRun(runs, config, actual);
+          const run = matchesFailedRun(runs, config, actual, pr);
           if (!run) continue;
+          const jobPath = pr
+            ? `/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`
+            : `/actions/runs/${run.id}/jobs`;
           const jobs = await this.completeCollection(
-            `${prefix}/actions/runs/${run.id}/jobs?per_page=${MAX_JOBS}`,
+            `${prefix}${jobPath}?per_page=${MAX_JOBS}`,
             token,
             "jobs",
             MAX_JOBS,
           );
-          const failedJob = matchesFailedJob(jobs, config.job, actual.head);
+          const failedJob = matchesFailedJob(
+            jobs,
+            config.job,
+            actual.head,
+            pr ? run : null,
+          );
           if (!failedJob) continue;
           // Network observation can outlive an update drain, revoked execute
           // grant or a changed checkout. Re-admit immediately before writing
@@ -279,6 +338,35 @@ export class GitHubCiWatchWorker {
           if (!this.admitted()) continue;
           if (current.head !== actual.head || current.branch !== actual.branch)
             continue;
+          if (pr) {
+            // Re-observe the entire bounded run collection and PR: a rerun,
+            // newer pending run, base movement or closed PR invalidates work.
+            const freshRuns = await this.completeCollection(
+              `${prefix}/actions/runs?${params}`,
+              token,
+              "workflow_runs",
+              MAX_RUNS,
+            );
+            if (!this.admitted()) continue;
+            const freshPr = await this.get(
+              `${prefix}/pulls/${config.pullRequest.number}`,
+              token,
+            );
+            if (!this.admitted() || !exactPullRequest(freshPr, config, actual))
+              continue;
+            const fresh = matchesFailedRun(freshRuns, config, actual, freshPr);
+            if (fresh?.id !== run.id || fresh.run_attempt !== run.run_attempt)
+              continue;
+            const latest = await this.identity(project.root, {
+              signal: this.signal,
+            });
+            if (
+              !this.admitted() ||
+              latest.head !== actual.head ||
+              latest.branch !== actual.branch
+            )
+              continue;
+          }
           const failedStage = classifyCiFailureStage(failedJob);
           // The journal is durable: task keys encode the exact SHA and
           // recipe so repeated polls and restarts cannot queue duplicates.
