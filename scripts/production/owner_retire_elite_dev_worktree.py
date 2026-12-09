@@ -17,6 +17,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 
 CONFIG = Path("/etc/kmj-codebridge-dev/agent.json")
 UNIT = "kmj-codebridge-dev.service"
@@ -121,6 +122,24 @@ def identity(folder):
     return s.st_dev, s.st_ino
 
 
+def journal_write(path, record, core):
+    """Atomically publish a private, durable, create-only recovery record."""
+    fd, stage = tempfile.mkstemp(prefix=".retirement-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb", closefd=False) as stream:
+            stream.write((json.dumps(record, sort_keys=True) + "\n").encode())
+            stream.flush()
+        os.fchmod(fd, 0o600)
+        os.fsync(fd)
+        os.link(stage, path, follow_symlinks=False)
+        os.unlink(stage)
+        core.sync(path.parent)
+    finally:
+        os.close(fd)
+        if os.path.lexists(stage):
+            os.unlink(stage)
+
+
 def run_offline(core, state, root, active, archive, lane, head, check_owner):
     """Acquire the existing agent lock mutation guard; never recover stale locks."""
     check_owner()
@@ -145,11 +164,33 @@ def run_offline(core, state, root, active, archive, lane, head, check_owner):
         archive.mkdir(mode=0o700)
         core.sync(state)
     identity(archive)
+    # Keep the journal outside the active lane inventory. The guard remains
+    # present if a crash occurs before either durable record is completed.
+    journal = state / "dev-retirement-journal"
+    if not os.path.lexists(journal):
+        journal.mkdir(mode=0o700)
+        core.sync(state)
+    identity(journal)
+    need(core.LANE.fullmatch(lane) and core.SHA.fullmatch(head),
+         "DEV_LANE_INPUT_INVALID")
+    stem = lane + "-" + head
+    intent = journal / (stem + ".intent.json")
+    complete = journal / (stem + ".complete.json")
+    need(not os.path.lexists(intent) and not os.path.lexists(complete),
+         "DEV_LANE_JOURNAL_EXISTS")
+    record = {"schema": 1, "laneId": lane, "head": head,
+              "source": str(active / lane), "destination": str(archive / stem),
+              "guardDevice": recorded[0], "guardInode": recorded[1]}
+    check()
+    journal_write(intent, {**record, "phase": "MOVE_INTENT"}, core)
+    check()
     result = core.retire(root, active, archive, lane, head, check)
     check()
     need(result.get("state") == "RETAINED_LOCKED_WORKTREE"
          and result.get("activeSlotReleased") is True
          and result.get("dataDeleted") is False, "DEV_LANE_RESULT_UNVERIFIED")
+    journal_write(complete, {**record, "phase": "RETAINED_LOCKED_WORKTREE"}, core)
+    check()
     guard.rmdir()
     core.sync(state)
     return result

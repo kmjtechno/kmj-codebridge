@@ -1,6 +1,8 @@
 """Offline maintenance guard tests. No installed unit or real config is used."""
 import importlib.util
 import os
+import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,6 +15,9 @@ spec.loader.exec_module(a)
 
 
 class Core:
+    LANE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}\\Z")
+    SHA = re.compile(r"[a-f0-9]{40}\\Z")
+
     def __init__(self, uncertain=False):
         self.uncertain = uncertain
         self.called = False
@@ -61,11 +66,34 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(result["activeSlotReleased"])
         self.assertTrue(self.archive.is_dir())
         self.assertFalse(self.guard.exists())
+        journal = self.state / "dev-retirement-journal"
+        stem = "lane-" + "a" * 40
+        for suffix, phase in ((".intent.json", "MOVE_INTENT"),
+                              (".complete.json", "RETAINED_LOCKED_WORKTREE")):
+            file = journal / (stem + suffix)
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(file.read_bytes())["phase"], phase)
 
     def test_uncertainty_retains_guard(self):
         with self.assertRaisesRegex(ValueError, "uncertain move"):
             self.run_core(Core(uncertain=True))
         self.assertTrue(self.guard.is_dir())
+        journal = self.state / "dev-retirement-journal"
+        stem = "lane-" + "a" * 40
+        self.assertTrue((journal / (stem + ".intent.json")).is_file())
+        self.assertFalse((journal / (stem + ".complete.json")).exists())
+
+    def test_prior_intent_requires_owner_reconciliation(self):
+        journal = self.state / "dev-retirement-journal"
+        journal.mkdir(mode=0o700)
+        file = journal / ("lane-" + "a" * 40 + ".intent.json")
+        file.write_bytes(b"existing owner evidence")
+        core = Core()
+        with self.assertRaisesRegex(ValueError, "JOURNAL_EXISTS"):
+            self.run_core(core)
+        self.assertFalse(core.called)
+        self.assertTrue(self.guard.is_dir())
+        self.assertEqual(file.read_bytes(), b"existing owner evidence")
 
     def test_running_or_ambiguous_service_denied(self):
         good = dict(zip(a.KEYS, (a.UNIT, "loaded", "inactive", "dead", "0", "0",
