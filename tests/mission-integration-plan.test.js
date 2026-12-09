@@ -77,7 +77,13 @@ test("create-only blobs require an absent old identity", () => {
 });
 
 test("CI and review wait do not block independent ready work", () => {
-  const candidate = { repository, base, head, number: 42, policyDigest: digest };
+  const candidate = {
+    repository,
+    base,
+    head,
+    number: 42,
+    policyDigest: digest,
+  };
   const observed = {
     ...candidate,
     at: 1000,
@@ -125,7 +131,10 @@ test("CI and review wait do not block independent ready work", () => {
 });
 
 test("preflight never treats unknown dependency impact as a targeted pass", () => {
-  const selected = missionLocalPreflight(["tests/a.test.js", "tests/b.test.js"]);
+  const selected = missionLocalPreflight([
+    "tests/a.test.js",
+    "tests/b.test.js",
+  ]);
   assert.deepEqual(selected.args, [
     "--test",
     "tests/a.test.js",

@@ -93,7 +93,11 @@ export function planMissionIntegration({
 
 // An observation is not an authorization. No external side effect is
 // performed here; durable owner-scoped adapters must verify every input.
-export function missionCandidateNext({ candidate, observed, now = Date.now() }) {
+export function missionCandidateNext({
+  candidate,
+  observed,
+  now = Date.now(),
+}) {
   const result = (state, independentWorkAllowed = true) => ({
     state,
     independentWorkAllowed,
