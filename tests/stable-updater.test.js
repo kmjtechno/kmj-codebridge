@@ -717,9 +717,7 @@ test("automatic rollback rejects reconnect evidence from before rollback", async
   await runStableUpdate(cfg, {
     createStore: () => store,
     fetchBytes: async (url) =>
-      Buffer.from(
-        url.endsWith(".sig") ? signed.signature : signed.rawManifest,
-      ),
+      Buffer.from(url.endsWith(".sig") ? signed.signature : signed.rawManifest),
     now: () => now,
     nodeMajor: 24,
     activate: async ({ beforeMutation, rollbackHealthCheck }) => {

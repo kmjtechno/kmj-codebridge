@@ -673,7 +673,11 @@ export async function runStableUpdate(
       rollbackHealthCheck: async () =>
         Boolean(currentMarker) &&
         rollbackStart !== null &&
-        freshAuthenticatedConnection(agentStateDir, rollbackStart, currentMarker),
+        freshAuthenticatedConnection(
+          agentStateDir,
+          rollbackStart,
+          currentMarker,
+        ),
       attempts: config.health.attempts,
       delayMs: config.health.delayMs,
       sleep,
