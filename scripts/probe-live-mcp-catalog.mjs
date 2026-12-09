@@ -52,7 +52,9 @@ export function catalogFromResponse(raw) {
         throw new Error("CATALOG_DUPLICATE_TOOL");
       return {
         count: names.length,
-        missing: REQUIRED_EXTERNAL_TOOLS.filter((name) => !names.includes(name)),
+        missing: REQUIRED_EXTERNAL_TOOLS.filter(
+          (name) => !names.includes(name),
+        ),
         executionVerified: false,
         // Deterministic name-only checksum; never hash bearer tokens or response content.
         nameSha256: createHash("sha256")
