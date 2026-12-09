@@ -810,3 +810,71 @@ test("malformed durable CI repair admissions fail closed on restart", async (t) 
     /CORRUPT_AUTOPILOT_STATE/,
   );
 });
+
+test("mission-bound watcher persists pending and completed observations without blocking other tasks", async (t) => {
+  const branch = "integration/mission-observed";
+  const baseSha = "b".repeat(40);
+  const policyDigest = "c".repeat(64);
+  const f = fixture(t, {
+    watch: { branch, pullRequest: { number: 51, baseSha } },
+    localBranch: branch,
+  });
+  const mission = f.journal.compileMission({
+    project: "codebridge",
+    key: "observed",
+    objective: "Retain exact CI observation",
+    tasks: [{ key: "independent", objective: "Continue", dependsOn: [] }],
+    definitionOfDone: "Verified independently",
+  });
+  Object.assign(f.project.autopilotCiWatch.pullRequest, {
+    missionId: mission.id,
+    policyDigest,
+  });
+  const repo = { id: 123, full_name: REPO };
+  const pr = {
+    number: 51,
+    state: "open",
+    head: { ref: branch, sha: HEAD, repo },
+    base: { ref: "main", sha: baseSha, repo },
+  };
+  let status = "in_progress";
+  let conclusion = null;
+  f.worker.fetchImpl = async (url) => {
+    if (url.endsWith("/pulls/51")) return Response.json(pr);
+    assert.ok(url.includes("/actions/runs?"));
+    return Response.json({
+      total_count: 1,
+      workflow_runs: [
+        {
+          id: 201,
+          run_attempt: 1,
+          head_sha: HEAD,
+          head_branch: branch,
+          name: "CodeBridge CI",
+          event: "pull_request",
+          status,
+          conclusion,
+          head_repository: repo,
+          repository: repo,
+          pull_requests: [{ number: 51, head: pr.head, base: pr.base }],
+        },
+      ],
+    });
+  };
+  await f.worker.tick();
+  let observed = f.journal.missionStatus(mission.id, "codebridge");
+  assert.equal(observed.ciObservation.status, "in_progress");
+  assert.equal(observed.ciObservation.mergeAuthorized, false);
+  assert.equal(observed.tasks[0].ready, true);
+  f.worker.journal = new AutopilotJournal(f.journal.dir);
+  f.advance();
+  status = "completed";
+  conclusion = "success";
+  await f.worker.tick();
+  observed = f.worker.journal.missionStatus(mission.id, "codebridge");
+  assert.equal(observed.ciObservation.conclusion, "success");
+  assert.equal(observed.ciObservation.requiredChecksVerified, false);
+  assert.equal(observed.ciObservation.historicalOnly, true);
+  assert.equal(observed.tasks[0].ready, true);
+  assert.equal(f.worker.journal.state.tasks.length, 1);
+});

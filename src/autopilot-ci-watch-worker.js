@@ -77,7 +77,7 @@ function exactPullRequestRun(run, config, identity, pr) {
   );
 }
 
-function matchesFailedRun(data, config, identity, pr = null) {
+function newestMatchingRun(data, config, identity, pr = null) {
   if (
     !data ||
     !Array.isArray(data.workflow_runs) ||
@@ -108,7 +108,12 @@ function matchesFailedRun(data, config, identity, pr = null) {
   const newest = matching[0];
   // An ambiguous newest run must not expose an older, verified failure.
   if (pr && !exactPullRequestRun(newest, config, identity, pr)) return null;
-  return newest.status === "completed" && newest.conclusion === "failure"
+  return newest;
+}
+
+function matchesFailedRun(data, config, identity, pr = null) {
+  const newest = newestMatchingRun(data, config, identity, pr);
+  return newest?.status === "completed" && newest.conclusion === "failure"
     ? newest
     : null;
 }
@@ -310,6 +315,59 @@ export class GitHubCiWatchWorker {
             MAX_RUNS,
           );
           if (!this.admitted()) continue;
+          if (pr && config.pullRequest.missionId) {
+            const observed = newestMatchingRun(runs, config, actual, pr);
+            if (!observed) continue;
+            // Revalidate exact run and PR after network I/O, even when CI
+            // is still pending or green. This never pauses unrelated tasks.
+            const freshRuns = await this.completeCollection(
+              `${prefix}/actions/runs?${params}`,
+              token,
+              "workflow_runs",
+              MAX_RUNS,
+            );
+            if (!this.admitted()) continue;
+            const freshPr = await this.get(
+              `${prefix}/pulls/${config.pullRequest.number}`,
+              token,
+            );
+            if (!this.admitted() || !exactPullRequest(freshPr, config, actual))
+              continue;
+            const fresh = newestMatchingRun(freshRuns, config, actual, freshPr);
+            if (
+              fresh?.id !== observed.id ||
+              fresh.run_attempt !== observed.run_attempt ||
+              fresh.status !== observed.status ||
+              fresh.conclusion !== observed.conclusion
+            )
+              continue;
+            const local = await this.identity(project.root, {
+              signal: this.signal,
+            });
+            if (
+              !this.admitted() ||
+              local.head !== actual.head ||
+              local.branch !== actual.branch
+            )
+              continue;
+            this.journal.recordMissionCiObservation(
+              config.pullRequest.missionId,
+              project.id,
+              {
+                repository: config.repository,
+                branch: config.branch,
+                number: config.pullRequest.number,
+                base: config.pullRequest.baseSha,
+                head: actual.head,
+                policyDigest: config.pullRequest.policyDigest,
+                runId: fresh.id,
+                runAttempt: fresh.run_attempt,
+                status: fresh.status,
+                conclusion: fresh.conclusion,
+                observedAt: this.now(),
+              },
+            );
+          }
           const run = matchesFailedRun(runs, config, actual, pr);
           if (!run) continue;
           const jobPath = pr

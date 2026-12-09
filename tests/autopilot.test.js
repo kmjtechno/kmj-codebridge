@@ -585,3 +585,76 @@ test("restart keeps an incomplete mission visible at journal capacity", (t) => {
   assert.equal(mission.tasks[1].state, "pending_materialization");
   assert.equal(mission.state, "active");
 });
+
+test("mission CI binding replaces old evidence and survives restart", (t) => {
+  const { root, journal } = fixture(t);
+  const mission = journal.compileMission({
+    project: "p1",
+    key: "ci-binding",
+    objective: "Observe one stable candidate",
+    tasks: [{ key: "inspect", objective: "Inspect", dependsOn: [] }],
+    definitionOfDone: "Independent proof",
+  });
+  const first = {
+    repository: "kmjtechno/kmj-codebridge",
+    branch: "integration/mission-ci-binding",
+    number: 42,
+    base: "a".repeat(40),
+    head: "b".repeat(40),
+    policyDigest: "c".repeat(64),
+    runId: 101,
+    runAttempt: 2,
+    status: "completed",
+    conclusion: "success",
+    observedAt: 1000,
+  };
+  journal.recordMissionCiObservation(mission.id, "p1", first);
+  const reopened = new AutopilotJournal(root);
+  assert.equal(
+    reopened.missionStatus(mission.id, "p1").ciObservation.conclusion,
+    "success",
+  );
+  for (const mutation of [
+    { number: 43 },
+    { branch: "integration/mission-other" },
+  ]) {
+    assert.throws(
+      () =>
+        reopened.recordMissionCiObservation(mission.id, "p1", {
+          ...first,
+          ...mutation,
+        }),
+      /MISSION_CI_CANDIDATE_CONFLICT/,
+    );
+  }
+  assert.throws(
+    () =>
+      reopened.recordMissionCiObservation(mission.id, "p1", {
+        ...first,
+        runAttempt: 1,
+      }),
+    /MISSION_CI_OBSERVATION_STALE/,
+  );
+  const second = {
+    ...first,
+    head: "d".repeat(40),
+    policyDigest: "e".repeat(64),
+    runId: 102,
+    runAttempt: 1,
+    observedAt: 2000,
+    status: "queued",
+    conclusion: null,
+  };
+  reopened.recordMissionCiObservation(mission.id, "p1", second);
+  const observed = new AutopilotJournal(root).missionStatus(mission.id, "p1");
+  assert.equal(observed.ciObservation.head, second.head);
+  assert.equal(observed.ciObservation.policyDigest, second.policyDigest);
+  assert.equal(observed.ciObservation.conclusion, null);
+  assert.equal(observed.ciObservation.mergeAuthorized, false);
+  assert.equal(observed.ciObservation.independentReviewVerified, false);
+  assert.equal(observed.tasks[0].ready, true);
+  assert.throws(
+    () => reopened.recordMissionCiObservation(mission.id, "other", second),
+    /MISSION_NOT_FOUND/,
+  );
+});

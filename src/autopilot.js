@@ -56,6 +56,67 @@ function validCiRepairAdmissions(admissions, tasks) {
   return true;
 }
 
+const CI_PENDING = new Set([
+  "queued",
+  "in_progress",
+  "requested",
+  "waiting",
+  "pending",
+]);
+const CI_CONCLUSIONS = new Set([
+  "success",
+  "failure",
+  "neutral",
+  "cancelled",
+  "skipped",
+  "timed_out",
+  "action_required",
+  "stale",
+  "startup_failure",
+]);
+
+function validMissionCiObservation(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return false;
+  const fields = [
+    "repository",
+    "branch",
+    "number",
+    "base",
+    "head",
+    "policyDigest",
+    "runId",
+    "runAttempt",
+    "status",
+    "conclusion",
+    "observedAt",
+  ];
+  return (
+    Object.keys(value).length === fields.length &&
+    fields.every((key) => Object.hasOwn(value, key)) &&
+    value.repository === "kmjtechno/kmj-codebridge" &&
+    typeof value.branch === "string" &&
+    /^integration\/mission-[A-Za-z0-9_-]{1,80}$/.test(value.branch) &&
+    Number.isSafeInteger(value.number) &&
+    value.number > 0 &&
+    typeof value.base === "string" &&
+    /^[a-f0-9]{40}$/.test(value.base) &&
+    typeof value.head === "string" &&
+    /^[a-f0-9]{40}$/.test(value.head) &&
+    typeof value.policyDigest === "string" &&
+    /^[a-f0-9]{64}$/.test(value.policyDigest) &&
+    Number.isSafeInteger(value.runId) &&
+    value.runId > 0 &&
+    Number.isSafeInteger(value.runAttempt) &&
+    value.runAttempt > 0 &&
+    Number.isSafeInteger(value.observedAt) &&
+    value.observedAt >= 0 &&
+    (value.status === "completed"
+      ? CI_CONCLUSIONS.has(value.conclusion)
+      : CI_PENDING.has(value.status) && value.conclusion === null)
+  );
+}
+
 function cleanText(value, max) {
   if (typeof value !== "string") fail("INVALID_AUTOPILOT_TEXT");
   return redact(value).slice(0, max);
@@ -278,6 +339,11 @@ export class AutopilotJournal {
     )
       fail("CORRUPT_AUTOPILOT_STATE");
     for (const mission of state.missions) {
+      if (
+        mission.ciObservation !== undefined &&
+        !validMissionCiObservation(mission.ciObservation)
+      )
+        fail("CORRUPT_AUTOPILOT_STATE");
       if (mission.terminalTaskSnapshots === undefined) continue;
       const snapshots = mission.terminalTaskSnapshots;
       if (
@@ -1029,6 +1095,42 @@ export class AutopilotJournal {
     );
   }
 
+  // Internal authenticated worker observation only. Persist one PR identity
+  // per mission; head/base/policy changes replace rather than carry forward
+  // the previous run result. No stored observation is merge/sign authority.
+  recordMissionCiObservation(id, project, value) {
+    const mission = this.getMission(id, project);
+    if (!validMissionCiObservation(value))
+      fail("INVALID_MISSION_CI_OBSERVATION");
+    const previous = mission.ciObservation;
+    if (previous) {
+      if (
+        previous.repository !== value.repository ||
+        previous.branch !== value.branch ||
+        previous.number !== value.number
+      )
+        fail("MISSION_CI_CANDIDATE_CONFLICT");
+      const sameCandidate =
+        previous.base === value.base &&
+        previous.head === value.head &&
+        previous.policyDigest === value.policyDigest;
+      if (
+        value.observedAt < previous.observedAt ||
+        (sameCandidate &&
+          (value.runId < previous.runId ||
+            (value.runId === previous.runId &&
+              value.runAttempt < previous.runAttempt)))
+      )
+        fail("MISSION_CI_OBSERVATION_STALE");
+      if (sameCandidate && fingerprint(previous) === fingerprint(value))
+        return structuredClone(previous);
+    }
+    mission.ciObservation = structuredClone(value);
+    mission.updatedAt = new Date().toISOString();
+    this.persist();
+    return structuredClone(mission.ciObservation);
+  }
+
   missionStatus(id, project) {
     const mission = this.getMission(id, project);
     const byId = this.projectTaskIndex(project);
@@ -1090,6 +1192,18 @@ export class AutopilotJournal {
       definitionOfDone: mission.definitionOfDone,
       aiBudget: mission.aiBudget,
       evidence: mission.evidence,
+      ...(mission.ciObservation
+        ? {
+            ciObservation: {
+              ...mission.ciObservation,
+              historicalOnly: true,
+              requiredChecksVerified: false,
+              independentReviewVerified: false,
+              mergeAuthorized: false,
+              deploymentAuthorized: false,
+            },
+          }
+        : {}),
       evidenceComplete,
       state,
       tasks,

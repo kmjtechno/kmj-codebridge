@@ -584,6 +584,11 @@ export const agentSchema = z.object({
                 .object({
                   number: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
                   baseSha: z.string().regex(/^[a-f0-9]{40}$/),
+                  missionId: z.string().uuid().optional(),
+                  policyDigest: z
+                    .string()
+                    .regex(/^[a-f0-9]{64}$/)
+                    .optional(),
                 })
                 .strict()
                 .optional(),
@@ -606,6 +611,18 @@ export const agentSchema = z.object({
                 ctx.addIssue({
                   code: z.ZodIssueCode.custom,
                   message: "Mission branch requires a pinned pull request",
+                });
+              }
+              if (
+                watch.pullRequest &&
+                (Boolean(watch.pullRequest.missionId) !==
+                  Boolean(watch.pullRequest.policyDigest) ||
+                  (watch.pullRequest.missionId &&
+                    watch.repository !== "kmjtechno/kmj-codebridge"))
+              ) {
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  message: "Durable mission CI needs exact mission and policy",
                 });
               }
               if (Boolean(watch.tokenEnv) === watch.publicReadOnly) {
