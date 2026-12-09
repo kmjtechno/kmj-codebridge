@@ -13,6 +13,11 @@ const HASH = /^[a-f0-9]{64}$/;
 const MAX_FILE_BYTES = 16384;
 // Bounded device-wide capacity; never evict a live lane to make space.
 const MAX_LANES = 256;
+const MAX_ORPHAN_TEMPS = 32;
+// A crash can leave an incomplete wx-created 0600 atomic-write file.
+// Never read, follow, delete or promote it during a later save.
+const ORPHAN_TEMP =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.tmp$/;
 const FIELDS = Object.freeze({
   decisions: [10, 200],
   constraints: [12, 200],
@@ -225,13 +230,29 @@ export class CompactSessionStore {
     )
       fail("COMPACT_SESSION_VERSION_CONFLICT");
     const filenames = fs.readdirSync(this.directory);
-    if (
-      filenames.some(
-        (name) => !name.endsWith(".json") || !HASH.test(name.slice(0, -5)),
+    let laneCount = 0;
+    let orphanCount = 0;
+    for (const name of filenames) {
+      if (name.endsWith(".json") && HASH.test(name.slice(0, -5))) {
+        laneCount++;
+        continue;
+      }
+      if (!ORPHAN_TEMP.test(name)) fail("COMPACT_SESSION_UNSAFE_DIRECTORY");
+      const orphan = fs.lstatSync(path.join(this.directory, name));
+      if (
+        !orphan.isFile() ||
+        orphan.isSymbolicLink() ||
+        orphan.nlink !== 1 ||
+        orphan.size > MAX_FILE_BYTES ||
+        (process.platform !== "win32" && (orphan.mode & 0o077) !== 0)
       )
-    )
-      fail("COMPACT_SESSION_UNSAFE_DIRECTORY");
-    if (!current && filenames.length >= MAX_LANES)
+        fail("COMPACT_SESSION_UNSAFE_DIRECTORY");
+      if (++orphanCount > MAX_ORPHAN_TEMPS)
+        fail("COMPACT_SESSION_ORPHAN_LIMIT_REACHED");
+    }
+    // Valid abandoned private files count neither as lanes nor as approvals.
+    // Leave them untouched for explicit owner-side recovery; no auto-clean.
+    if (!current && laneCount >= MAX_LANES)
       fail("COMPACT_SESSION_CAPACITY_REACHED");
     const body = {
       version: 1,
