@@ -76,8 +76,7 @@ const CI_CONCLUSIONS = new Set([
 ]);
 
 function validMissionCiObservation(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    return false;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const fields = [
     "repository",
     "branch",
