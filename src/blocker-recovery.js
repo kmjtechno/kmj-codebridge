@@ -102,6 +102,10 @@ function issue(code, evidence, source = "CODEBRIDGE_RUNTIME") {
     evidence,
     evidenceSource: source,
     ...SAFE_ACTIONS[code],
+    scope:
+      code === "NO_AUTONOMOUS_CODING_EXECUTOR"
+        ? "INTERNAL_AUTONOMOUS_ONLY"
+        : "CAPABILITY_SPECIFIC",
     noAutomaticProductionChange: true,
   };
 }
@@ -315,7 +319,6 @@ export function inspectBlockers({
       }),
     );
   const expectedClientTools = [
-    ...REQUIRED_LOCAL_TOOLS,
     ...fixedProjectRequiredTools,
   ];
   const missingClientTools =
@@ -402,12 +405,19 @@ export function inspectBlockers({
     },
     workerHealth: health,
     blockers,
+    externalClientExecution: {
+      requiresInternalModel: false,
+      requiresInternalCodingWorker: false,
+      requiresAuthorizedToolAccess: true,
+      executionVerified: false,
+      note: "Continue authorized read, edit and fixed QA jobs using the external client model. Each tool retains its own permission, lease and gate checks.",
+    },
     safeIndependentWorkCanContinue: true,
     autonomousCodingProven: false,
     taskActuallyClaimed: false,
     freeProviderAutomaticallyConnected: false,
     productionOrBillingModified: false,
-    note: "Actions require real project permissions, provider consent, an authorized worker and independent QA. Advice alone neither enqueues nor runs tasks.",
+    note: "External client tools require their own project grants. Internal inference additionally requires provider consent and an authorized worker. Advice alone neither enqueues nor runs tasks.",
   };
 }
 
