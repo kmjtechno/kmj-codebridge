@@ -11,7 +11,7 @@ test("Elite manual release skips only automatic cooldown", () => {
       "-c",
       `
 import importlib.util
-s = importlib.util.spec_from_file_location("release", "scripts/production/owner_elite_artifact_release_v3.py")
+s = importlib.util.spec_from_file_location("release", "scripts/production/owner_elite_artifact_release_manual_v3.py")
 m = importlib.util.module_from_spec(s)
 s.loader.exec_module(m)
 class Adapter:
