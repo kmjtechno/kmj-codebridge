@@ -15,7 +15,10 @@ test("automatic CodeBridge CI runs on push and pull request", () => {
   assert.match(ci, /^  verify:\n/m);
   assert.match(ci, /name: verify \(ubuntu-24\.04\)/);
   assert.match(ci, /name: verify \(windows-latest\)/);
-  assert.match(ci, /needs: \[windows_native, windows_node_qa\]/);
+  assert.match(
+    ci,
+    /needs: \[windows_native, windows_node_qa, windows_node_qa_2\]/,
+  );
 });
 
 test("only superseded SHA runs for the same source branch cancel", () => {

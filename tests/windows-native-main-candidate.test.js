@@ -37,10 +37,25 @@ test("parallel Windows admission fails closed before exact main handoff", () => 
   assert.match(native, /Compile and CTest native Windows Supervisor V2/);
   assert.match(native, /Reject privileged owner launch imports/);
   assert.match(native, /runAttempt = \$env:CI_RUN_ATTEMPT/);
-  assert.match(aggregate, /needs: \[windows_native, windows_node_qa\]/);
+  assert.match(
+    aggregate,
+    /needs: \[windows_native, windows_node_qa, windows_node_qa_2\]/,
+  );
   assert.match(aggregate, /if: always\(\)/);
   assert.match(aggregate, /\$env:NATIVE_RESULT -cne 'success'/);
   assert.match(aggregate, /\$env:NODE_RESULT -cne 'success'/);
+  assert.match(aggregate, /\$env:NODE_SECOND_RESULT -cne 'success'/);
+  assert.match(aggregate, /\$env:NODE_ATTEMPT -cne \$env:CI_RUN_ATTEMPT/);
+  assert.match(
+    aggregate,
+    /\$env:NODE_SECOND_ATTEMPT -cne \$env:CI_RUN_ATTEMPT/,
+  );
+  assert.match(aggregate, /\$env:NODE_SECOND_SHA -cne \$env:EXPECTED_SHA/);
+  assert.match(aggregate, /\$env:NODE_SECOND_RUN -cne \$env:CI_RUN_ID/);
+  assert.ok(
+    aggregate.indexOf("WINDOWS_PARALLEL_VERIFICATION=PASS") <
+      aggregate.indexOf("run: npm run package:runtime"),
+  );
   assert.match(
     aggregate,
     /artifact-ids: \$\{\{ needs\.windows_native\.outputs\.review_artifact_id \}\}/,

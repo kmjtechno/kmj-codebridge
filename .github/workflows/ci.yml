@@ -123,6 +123,10 @@ jobs:
   windows_node_qa:
     runs-on: windows-latest
     timeout-minutes: 20
+    outputs:
+      source_sha: ${{ steps.qa_receipt.outputs.source_sha }}
+      run_id: ${{ steps.qa_receipt.outputs.run_id }}
+      run_attempt: ${{ steps.qa_receipt.outputs.run_attempt }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -202,17 +206,67 @@ jobs:
       # The original failing exit status remains the required job gate.
       - id: node_tests
         run: >-
-          node --test --test-concurrency=2
+          node --test --test-concurrency=2 --test-shard=1/2
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
           tests/*.test.js
-      - run: npm run package:runtime
-      - uses: actions/upload-artifact@v7.0.2
+      - name: Record successful exact Windows test shard
+        id: qa_receipt
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA) {
+            throw 'WINDOWS_TEST_SHARD_SOURCE_MISMATCH'
+          }
+          "source_sha=$actual" >> $env:GITHUB_OUTPUT
+          "run_id=$env:CI_RUN_ID" >> $env:GITHUB_OUTPUT
+          "run_attempt=$env:CI_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+  windows_node_qa_2:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      source_sha: ${{ steps.qa_receipt.outputs.source_sha }}
+      run_id: ${{ steps.qa_receipt.outputs.run_id }}
+      run_attempt: ${{ steps.qa_receipt.outputs.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
         with:
-          name: codebridge-runtime-windows-latest
-          path: dist/runtime/
-          if-no-files-found: error
-          retention-days: 14
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Both reporters consume one test run: keep normal logs and emit bounded
+      # REST-readable failure annotations without repeating the whole suite.
+      # The original failing exit status remains the required job gate.
+      - id: node_tests
+        run: >-
+          node --test --test-concurrency=2 --test-shard=2/2
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
+          tests/*.test.js
+      - name: Record successful exact Windows test shard
+        id: qa_receipt
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA) {
+            throw 'WINDOWS_TEST_SHARD_SOURCE_MISMATCH'
+          }
+          "source_sha=$actual" >> $env:GITHUB_OUTPUT
+          "run_id=$env:CI_RUN_ID" >> $env:GITHUB_OUTPUT
+          "run_attempt=$env:CI_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
   windows_native:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -334,21 +388,38 @@ jobs:
   # job. Verify source, attempt and every binary again before main handoff.
   verify_windows:
     name: verify (windows-latest)
-    needs: [windows_native, windows_node_qa]
+    needs: [windows_native, windows_node_qa, windows_node_qa_2]
     if: always()
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Require both Windows verification legs
+      - name: Require native and both Windows test shards
         shell: pwsh
         env:
           NATIVE_RESULT: ${{ needs.windows_native.result }}
           NODE_RESULT: ${{ needs.windows_node_qa.result }}
+          NODE_SECOND_RESULT: ${{ needs.windows_node_qa_2.result }}
+          NODE_SHA: ${{ needs.windows_node_qa.outputs.source_sha }}
+          NODE_SECOND_SHA: ${{ needs.windows_node_qa_2.outputs.source_sha }}
+          NODE_RUN: ${{ needs.windows_node_qa.outputs.run_id }}
+          NODE_SECOND_RUN: ${{ needs.windows_node_qa_2.outputs.run_id }}
+          NODE_ATTEMPT: ${{ needs.windows_node_qa.outputs.run_attempt }}
+          NODE_SECOND_ATTEMPT: ${{ needs.windows_node_qa_2.outputs.run_attempt }}
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
           ARTIFACT_ID: ${{ needs.windows_native.outputs.review_artifact_id }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:NATIVE_RESULT -cne 'success' -or
               $env:NODE_RESULT -cne 'success' -or
+              $env:NODE_SECOND_RESULT -cne 'success' -or
+              $env:NODE_SHA -cne $env:EXPECTED_SHA -or
+              $env:NODE_SECOND_SHA -cne $env:EXPECTED_SHA -or
+              $env:NODE_RUN -cne $env:CI_RUN_ID -or
+              $env:NODE_SECOND_RUN -cne $env:CI_RUN_ID -or
+              $env:NODE_ATTEMPT -cne $env:CI_RUN_ATTEMPT -or
+              $env:NODE_SECOND_ATTEMPT -cne $env:CI_RUN_ATTEMPT -or
               $env:ARTIFACT_ID -cnotmatch '\A[1-9][0-9]*\z') {
             throw 'WINDOWS_PARALLEL_VERIFICATION_INCOMPLETE'
           }
@@ -422,6 +493,19 @@ jobs:
           }
           if ($hashes[0] -ceq $hashes[1]) { throw 'WINDOWS_PARALLEL_REVIEW_ROLE_COLLISION' }
           Write-Output 'WINDOWS_PARALLEL_VERIFICATION=PASS'
+      # Package only after the complete native and both Node shards pass.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run package:runtime
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: codebridge-runtime-windows-latest
+          path: dist/runtime/
+          if-no-files-found: error
+          retention-days: 14
       # A separate main-only handoff, AFTER every Windows verification step.
       # Review artifacts remain explicitly non-signable. An Elite operator
       # must independently verify the run, protected main and exact bytes.

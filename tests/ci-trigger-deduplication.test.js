@@ -27,7 +27,11 @@ test("one PR workflow still runs all required security and packaging gates", () 
   assert.match(ci, /^  windows_node_qa:\n    runs-on: windows-latest$/m);
   assert.match(ci, /name: verify \(ubuntu-24\.04\)/);
   assert.match(ci, /name: verify \(windows-latest\)/);
-  assert.equal(ci.split("tests/*.test.js").length - 1, 2);
+  assert.match(ci, /^  windows_node_qa_2:\n    runs-on: windows-latest$/m);
+  assert.equal(ci.split("tests/*.test.js").length - 1, 3);
+  assert.equal(ci.split("--test-shard=1/2").length - 1, 1);
+  assert.equal(ci.split("--test-shard=2/2").length - 1, 1);
+  assert.doesNotMatch(ci, /continue-on-error:\s*true/);
   assert.match(ci, /Compile and CTest native Windows Supervisor V2/);
   assert.match(ci, /^\s*run: >-\s*\n\s*node --test --test-concurrency=2/m);
   assert.match(ci, /npm run package:runtime/);
