@@ -35,6 +35,7 @@ import { boundedWindowsUpdaterStatus } from "./windows-update-readiness.js";
 import { readStudioDesktopEvidence } from "./studio-desktop-evidence.js";
 import { inspectDevelopmentReadiness } from "./development-readiness.js";
 import { observeSupervisorSocket } from "./supervisor-socket-observation.js";
+import { ELITE_DEV_SUPERVISOR_SOCKET } from "./supervisor-client.js";
 import { selectSkillPacks } from "./skill-packs.js";
 import {
   planAutomaticFabricWork,
@@ -2816,6 +2817,11 @@ export function createDispatcher(
           writeGranted: granted("write"),
           revision: runtimeRevision(),
           supervisorVerified: doctorSupervisorVerified,
+          eliteDevReadOnlySupervisor:
+            process.platform === "linux" &&
+            config.id === "kmj-codebridge-elite" &&
+            p.id === "kmj-codebridge" &&
+            config.supervisorSocket === ELITE_DEV_SUPERVISOR_SOCKET,
           windowsSupervisor: doctorWindowsSupervisorStatus,
           commands,
           capacity,
