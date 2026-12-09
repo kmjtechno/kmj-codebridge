@@ -153,3 +153,64 @@ test("finalize refuses duplicate immutable release directories", (t) => {
   stageRuntime(store, m);
   assert.throws(() => store.staging(m), /UPDATE_RELEASE_EXISTS/);
 });
+
+test(
+  "missing activation candidate preserves both known-good pointers and history",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const { store } = setup(t);
+    const first = stageRuntime(store, manifest("0.2.0", "a"));
+    const second = stageRuntime(store, manifest("0.3.0", "b"));
+    store.activate(first.name);
+    store.activate(second.name);
+    const before = store.status();
+    assert.throws(
+      () => store.activate("0.4.0-cccccccccccc"),
+      /UPDATE_RELEASE_NOT_FOUND/,
+    );
+    assert.deepEqual(store.status(), before);
+  },
+);
+
+test(
+  "dangling rollback pointer blocks activation without rewriting it",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const { store } = setup(t);
+    const first = stageRuntime(store, manifest("0.2.0", "a"));
+    const second = stageRuntime(store, manifest("0.3.0", "b"));
+    store.activate(first.name);
+    const missing = "releases/0.1.0-cccccccccccc";
+    fs.symlinkSync(missing, store.previousLink);
+    assert.throws(() => store.status(), /UPDATE_RELEASE_LINK_INVALID/);
+    assert.throws(
+      () => store.activate(second.name),
+      /UPDATE_RELEASE_LINK_INVALID/,
+    );
+    assert.equal(fs.readlinkSync(store.previousLink), missing);
+    assert.equal(
+      fs.readlinkSync(store.currentLink),
+      path.join("releases", first.name),
+    );
+  },
+);
+
+test(
+  "corrupt history prevents pointer changes during activation and rollback",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const { store } = setup(t);
+    const first = stageRuntime(store, manifest("0.2.0", "a"));
+    const second = stageRuntime(store, manifest("0.3.0", "b"));
+    const third = stageRuntime(store, manifest("0.4.0", "c"));
+    store.activate(first.name);
+    store.activate(second.name);
+    fs.writeFileSync(store.historyFile, "invalid history");
+    const current = fs.readlinkSync(store.currentLink);
+    const previous = fs.readlinkSync(store.previousLink);
+    assert.throws(() => store.activate(third.name), /UPDATE_HISTORY_INVALID/);
+    assert.throws(() => store.rollback(), /UPDATE_HISTORY_INVALID/);
+    assert.equal(fs.readlinkSync(store.currentLink), current);
+    assert.equal(fs.readlinkSync(store.previousLink), previous);
+  },
+);

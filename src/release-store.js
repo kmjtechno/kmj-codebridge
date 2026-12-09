@@ -67,29 +67,49 @@ function safeReleaseName(name) {
 }
 
 function linkState(link, releases) {
-  if (!fs.existsSync(link)) return null;
-  const stat = fs.lstatSync(link);
+  // existsSync follows symlinks and treats a dangling managed pointer as
+  // absent. Observe the pointer itself instead, and reject missing targets.
+  let stat;
+  try {
+    stat = fs.lstatSync(link);
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    fail("UPDATE_RELEASE_LINK_INVALID");
+  }
   if (!stat.isSymbolicLink()) fail("UPDATE_RELEASE_LINK_INVALID");
   const target = fs.readlinkSync(link);
   const absolute = path.resolve(path.dirname(link), target);
   if (path.dirname(absolute) !== releases) fail("UPDATE_RELEASE_LINK_INVALID");
   const name = safeReleaseName(path.basename(absolute));
-  const releaseStat = fs.lstatSync(absolute);
+  let releaseStat;
+  try {
+    releaseStat = fs.lstatSync(absolute);
+  } catch {
+    fail("UPDATE_RELEASE_LINK_INVALID");
+  }
   if (!releaseStat.isDirectory() || releaseStat.isSymbolicLink())
     fail("UPDATE_RELEASE_LINK_INVALID");
   return name;
 }
 
-function atomicSymlink(link, releases, name) {
-  if (process.platform === "win32") fail("UPDATE_ACTIVATION_UNSUPPORTED");
+function releaseTarget(releases, name) {
   safeReleaseName(name);
   const target = path.join(releases, name);
-  const stat = fs.lstatSync(target);
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch {
+    fail("UPDATE_RELEASE_NOT_FOUND");
+  }
   if (!stat.isDirectory() || stat.isSymbolicLink())
     fail("UPDATE_RELEASE_NOT_FOUND");
+  return target;
+}
 
-  if (fs.existsSync(link) && !fs.lstatSync(link).isSymbolicLink())
-    fail("UPDATE_RELEASE_LINK_INVALID");
+function atomicSymlink(link, releases, name) {
+  if (process.platform === "win32") fail("UPDATE_ACTIVATION_UNSUPPORTED");
+  const target = releaseTarget(releases, name);
+  linkState(link, releases);
 
   const temp = `${link}.next-${process.pid}-${randomUUID()}`;
   try {
@@ -192,13 +212,16 @@ export class ReleaseStore {
   activate(name) {
     name = safeReleaseName(name);
     const current = linkState(this.currentLink, this.releases);
+    const previous = linkState(this.previousLink, this.releases);
     if (current === name)
-      return {
-        changed: false,
-        current,
-        previous: linkState(this.previousLink, this.releases),
-      };
+      return { changed: false, current, previous };
 
+    // Validate all preimages before changing either managed pointer. In
+    // particular, a missing candidate must never destroy the rollback target.
+    if (process.platform === "win32") fail("UPDATE_ACTIVATION_UNSUPPORTED");
+    releaseTarget(this.releases, name);
+    if (!current && previous) fail("UPDATE_RELEASE_LINK_INVALID");
+    this.history();
     if (current) atomicSymlink(this.previousLink, this.releases, current);
     atomicSymlink(this.currentLink, this.releases, name);
     this.record("activate", name, current);
@@ -209,6 +232,8 @@ export class ReleaseStore {
     const current = linkState(this.currentLink, this.releases);
     const previous = linkState(this.previousLink, this.releases);
     if (!previous) fail("UPDATE_ROLLBACK_UNAVAILABLE");
+    if (!current || current === previous) fail("UPDATE_RELEASE_LINK_INVALID");
+    this.history();
     atomicSymlink(this.currentLink, this.releases, previous);
     if (current) atomicSymlink(this.previousLink, this.releases, current);
     this.record("rollback", previous, current);
