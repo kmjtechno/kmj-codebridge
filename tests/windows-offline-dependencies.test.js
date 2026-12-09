@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  assertWindowsOfflineNpmResult,
   installWindowsOfflineDependencies,
+  WINDOWS_OFFLINE_NPM_TIMEOUT_MS,
   windowsOfflineNpmArguments,
 } from "../src/windows-offline-dependencies.js";
 
@@ -41,4 +43,23 @@ test("offline npm rejects an aliased user and global configuration path", () => 
       windowsOfflineNpmArguments("npm-cli.js", "cache", "config", "./config"),
     /WINDOWS_UPDATE_DEPENDENCY_INSTALL_UNVERIFIED/,
   );
+});
+
+test("offline npm child failures are categorical and never authorize readback", () => {
+  assert.equal(WINDOWS_OFFLINE_NPM_TIMEOUT_MS, 180000);
+  assert.doesNotThrow(() =>
+    assertWindowsOfflineNpmResult({ status: 0, signal: null }),
+  );
+  for (const [result, reason] of [
+    [{ error: { code: "ETIMEDOUT" } }, "TIMEOUT"],
+    [{ error: { code: "ENOBUFS" } }, "OUTPUT_LIMIT"],
+    [{ error: { code: "ENOENT", message: "private path" } }, "SPAWN_FAILED"],
+    [{ status: 0, signal: "SIGTERM" }, "TERMINATED"],
+    [{ status: 1, stderr: "private output" }, "NONZERO_EXIT"],
+    [null, "EXIT_UNVERIFIED"],
+  ]) {
+    assert.throws(() => assertWindowsOfflineNpmResult(result), {
+      message: "WINDOWS_UPDATE_DEPENDENCY_INSTALL_UNVERIFIED:" + reason,
+    });
+  }
 });
