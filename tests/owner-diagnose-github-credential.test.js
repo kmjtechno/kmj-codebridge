@@ -76,3 +76,25 @@ print(m.token_class("github_pat_x"),m.token_class("ghs_x"),m.token_class("zzz"))
     "fine_grained_pat app_installation unknown",
   );
 });
+
+test("diagnostic probes only the three exact gateway repositories", () => {
+  const r = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-B",
+      "-c",
+      `import importlib.util,sys
+s=importlib.util.spec_from_file_location("d",sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+print("|".join(m.REPOS))`,
+      file,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.trim().split("|"), [
+    "kmjtechno/kmj-codebridge",
+    "kmjtechno/kmj-main-platform",
+    "kmjtechno/kmj-omnidesk",
+  ]);
+});
