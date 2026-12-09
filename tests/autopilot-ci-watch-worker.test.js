@@ -669,3 +669,212 @@ test("CI API failure cooldown holds for authorization and server errors", async 
     assert.equal(f.journal.state.tasks.length, 0);
   }
 });
+
+test("mission PR watcher pins same repository, base, run and attempt", async (t) => {
+  const branch = "integration/mission-one-pass";
+  const baseSha = "b".repeat(40);
+  const repo = { id: 123, full_name: REPO };
+  const pr = {
+    number: 42,
+    state: "open",
+    head: { ref: branch, sha: HEAD, repo },
+    base: { ref: "main", sha: baseSha, repo },
+  };
+  const run = {
+    id: 101,
+    run_attempt: 2,
+    head_sha: HEAD,
+    head_branch: branch,
+    name: "CodeBridge CI",
+    event: "pull_request",
+    status: "completed",
+    conclusion: "failure",
+    head_repository: repo,
+    repository: repo,
+    pull_requests: [{ number: 42, head: pr.head, base: pr.base }],
+  };
+  for (const scenario of [
+    "exact",
+    "fork",
+    "stale-base",
+    "closed",
+    "wrong-attempt",
+    "rerun",
+    "newer-pending",
+    "newer-ambiguous",
+    "pr-drift",
+  ]) {
+    const f = fixture(t, {
+      watch: { branch, pullRequest: { number: 42, baseSha } },
+      localBranch: branch,
+    });
+    let reads = 0;
+    let polls = 0;
+    f.worker.fetchImpl = async (url) => {
+      if (url.endsWith("/pulls/42")) {
+        reads++;
+        const observed = structuredClone(pr);
+        if (scenario === "fork") observed.head.repo.full_name = "fork/repo";
+        if (scenario === "stale-base") observed.base.sha = HEAD;
+        if (scenario === "closed") observed.state = "closed";
+        if (scenario === "pr-drift" && reads > 1) observed.head.sha = baseSha;
+        return Response.json(observed);
+      }
+      if (url.includes("/actions/runs?")) {
+        polls++;
+        const observed = structuredClone(run);
+        if (scenario === "rerun" && polls > 1) observed.run_attempt++;
+        const runs = [observed];
+        if (scenario === "newer-pending" && polls > 1)
+          runs.push({ ...observed, id: 102, status: "in_progress" });
+        if (scenario === "newer-ambiguous")
+          runs.push({ ...observed, id: 102, pull_requests: [] });
+        return Response.json({
+          total_count: runs.length,
+          workflow_runs: runs,
+        });
+      }
+      assert.ok(url.includes("/actions/runs/101/attempts/2/jobs?"));
+      return Response.json({
+        total_count: 1,
+        jobs: [
+          {
+            id: 202,
+            run_id: 101,
+            run_attempt: scenario === "wrong-attempt" ? 1 : 2,
+            head_sha: HEAD,
+            name: "verify (ubuntu-24.04)",
+            status: "completed",
+            conclusion: "failure",
+            steps: [{ status: "completed", conclusion: "failure" }],
+          },
+        ],
+      });
+    };
+    await f.worker.tick();
+    assert.equal(
+      f.journal.state.tasks.length,
+      scenario === "exact" ? 1 : 0,
+      scenario,
+    );
+    if (scenario === "exact") {
+      assert.equal(f.journal.state.tasks[0].key, "auto-repair:format:" + HEAD);
+      f.advance();
+      await f.worker.tick();
+      assert.equal(f.journal.state.tasks.length, 1);
+    }
+  }
+});
+
+test("CI repair admission survives terminal pruning and agent restart", async (t) => {
+  const f = fixture(t);
+  await f.worker.tick();
+  const task = f.journal.claim("codebridge");
+  assert.equal(task.key, "auto-repair:format:" + HEAD);
+  f.journal.complete(task.id, "codebridge", {
+    state: "succeeded",
+    result: "reviewable patch",
+    leaseToken: task.leaseToken,
+  });
+  const root = f.journal.dir;
+  const reopened = new AutopilotJournal(root, { maxTasks: 1 });
+  reopened.enqueue({
+    project: "codebridge",
+    key: "independent",
+    objective: "Continue unrelated work",
+  });
+  assert.equal(reopened.state.tasks.length, 1);
+  assert.equal(reopened.state.tasks[0].key, "independent");
+  assert.deepEqual(reopened.state.ciRepairAdmissions, [
+    { project: "codebridge", key: task.key, taskId: task.id },
+  ]);
+  const again = new AutopilotJournal(root, { maxTasks: 1 });
+  f.worker.journal = again;
+  f.advance();
+  await f.worker.tick();
+  assert.equal(again.state.tasks[0].key, "independent");
+  assert.equal(again.state.ciRepairAdmissions.length, 1);
+  const unrelated = again.claim("codebridge");
+  assert.equal(unrelated.key, "independent");
+});
+
+test("malformed durable CI repair admissions fail closed on restart", async (t) => {
+  const f = fixture(t);
+  await f.worker.tick();
+  const file = path.join(f.journal.dir, "state.json");
+  const state = JSON.parse(fs.readFileSync(file, "utf8"));
+  state.ciRepairAdmissions.push(state.ciRepairAdmissions[0]);
+  fs.writeFileSync(file, JSON.stringify(state));
+  assert.throws(
+    () => new AutopilotJournal(f.journal.dir),
+    /CORRUPT_AUTOPILOT_STATE/,
+  );
+});
+
+test("mission-bound watcher persists pending and completed observations without blocking other tasks", async (t) => {
+  const branch = "integration/mission-observed";
+  const baseSha = "b".repeat(40);
+  const policyDigest = "c".repeat(64);
+  const f = fixture(t, {
+    watch: { branch, pullRequest: { number: 51, baseSha } },
+    localBranch: branch,
+  });
+  const mission = f.journal.compileMission({
+    project: "codebridge",
+    key: "observed",
+    objective: "Retain exact CI observation",
+    tasks: [{ key: "independent", objective: "Continue", dependsOn: [] }],
+    definitionOfDone: "Verified independently",
+  });
+  Object.assign(f.project.autopilotCiWatch.pullRequest, {
+    missionId: mission.id,
+    policyDigest,
+  });
+  const repo = { id: 123, full_name: REPO };
+  const pr = {
+    number: 51,
+    state: "open",
+    head: { ref: branch, sha: HEAD, repo },
+    base: { ref: "main", sha: baseSha, repo },
+  };
+  let status = "in_progress";
+  let conclusion = null;
+  f.worker.fetchImpl = async (url) => {
+    if (url.endsWith("/pulls/51")) return Response.json(pr);
+    assert.ok(url.includes("/actions/runs?"));
+    return Response.json({
+      total_count: 1,
+      workflow_runs: [
+        {
+          id: 201,
+          run_attempt: 1,
+          head_sha: HEAD,
+          head_branch: branch,
+          name: "CodeBridge CI",
+          event: "pull_request",
+          status,
+          conclusion,
+          head_repository: repo,
+          repository: repo,
+          pull_requests: [{ number: 51, head: pr.head, base: pr.base }],
+        },
+      ],
+    });
+  };
+  await f.worker.tick();
+  let observed = f.journal.missionStatus(mission.id, "codebridge");
+  assert.equal(observed.ciObservation.status, "in_progress");
+  assert.equal(observed.ciObservation.mergeAuthorized, false);
+  assert.equal(observed.tasks[0].ready, true);
+  f.worker.journal = new AutopilotJournal(f.journal.dir);
+  f.advance();
+  status = "completed";
+  conclusion = "success";
+  await f.worker.tick();
+  observed = f.worker.journal.missionStatus(mission.id, "codebridge");
+  assert.equal(observed.ciObservation.conclusion, "success");
+  assert.equal(observed.ciObservation.requiredChecksVerified, false);
+  assert.equal(observed.ciObservation.historicalOnly, true);
+  assert.equal(observed.tasks[0].ready, true);
+  assert.equal(f.worker.journal.state.tasks.length, 1);
+});

@@ -18,6 +18,103 @@ export const DEFAULT_LEASE_MS = 30 * 60 * 1000;
 const MIN_LEASE_MS = 60 * 1000;
 const MAX_LEASE_MS = 24 * 60 * 60 * 1000;
 const MAX_MISSION_SNAPSHOT_BYTES = 8 * 1024 * 1024;
+const CI_REPAIR_KEY = /^auto-repair:[A-Za-z0-9_-]{1,40}:[a-f0-9]{40}$/;
+const MAX_CI_REPAIR_ADMISSIONS = 4096;
+
+// Independent of bounded task retention. A completed repair that has been
+// pruned must never authorize automatic replay of the same source/recipe.
+function validCiRepairAdmissions(admissions, tasks) {
+  if (admissions === undefined) return true;
+  if (
+    !Array.isArray(admissions) ||
+    admissions.length > MAX_CI_REPAIR_ADMISSIONS
+  )
+    return false;
+  const keys = new Set();
+  const ids = new Set();
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  for (const entry of admissions) {
+    if (
+      !entry ||
+      Object.keys(entry).length !== 3 ||
+      typeof entry.project !== "string" ||
+      !PROJECT.test(entry.project) ||
+      typeof entry.key !== "string" ||
+      !CI_REPAIR_KEY.test(entry.key) ||
+      typeof entry.taskId !== "string" ||
+      !/^[a-f0-9-]{36}$/.test(entry.taskId) ||
+      keys.has(entry.project + ":" + entry.key) ||
+      ids.has(entry.taskId)
+    )
+      return false;
+    const task = byId.get(entry.taskId);
+    if (task && (task.project !== entry.project || task.key !== entry.key))
+      return false;
+    keys.add(entry.project + ":" + entry.key);
+    ids.add(entry.taskId);
+  }
+  return true;
+}
+
+const CI_PENDING = new Set([
+  "queued",
+  "in_progress",
+  "requested",
+  "waiting",
+  "pending",
+]);
+const CI_CONCLUSIONS = new Set([
+  "success",
+  "failure",
+  "neutral",
+  "cancelled",
+  "skipped",
+  "timed_out",
+  "action_required",
+  "stale",
+  "startup_failure",
+]);
+
+function validMissionCiObservation(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const fields = [
+    "repository",
+    "branch",
+    "number",
+    "base",
+    "head",
+    "policyDigest",
+    "runId",
+    "runAttempt",
+    "status",
+    "conclusion",
+    "observedAt",
+  ];
+  return (
+    Object.keys(value).length === fields.length &&
+    fields.every((key) => Object.hasOwn(value, key)) &&
+    value.repository === "kmjtechno/kmj-codebridge" &&
+    typeof value.branch === "string" &&
+    /^integration\/mission-[A-Za-z0-9_-]{1,80}$/.test(value.branch) &&
+    Number.isSafeInteger(value.number) &&
+    value.number > 0 &&
+    typeof value.base === "string" &&
+    /^[a-f0-9]{40}$/.test(value.base) &&
+    typeof value.head === "string" &&
+    /^[a-f0-9]{40}$/.test(value.head) &&
+    typeof value.policyDigest === "string" &&
+    /^[a-f0-9]{64}$/.test(value.policyDigest) &&
+    Number.isSafeInteger(value.runId) &&
+    value.runId > 0 &&
+    Number.isSafeInteger(value.runAttempt) &&
+    value.runAttempt > 0 &&
+    Number.isSafeInteger(value.observedAt) &&
+    value.observedAt >= 0 &&
+    (value.status === "completed"
+      ? CI_CONCLUSIONS.has(value.conclusion)
+      : CI_PENDING.has(value.status) && value.conclusion === null)
+  );
+}
 
 function cleanText(value, max) {
   if (typeof value !== "string") fail("INVALID_AUTOPILOT_TEXT");
@@ -133,6 +230,26 @@ export class AutopilotJournal {
     }
     for (const task of exhausted) this.failDependents(task, "failed");
     if (recovered || this.needsMigration) this.persist();
+    // A crash between persisting the mission, its task, and its task-ID
+    // mapping must not require a second mission_compile request. The same
+    // deterministic task key reconciles an already-persisted orphan task.
+    for (const mission of this.state.missions) {
+      if (mission.taskSpecs.every((spec) => missionTaskId(mission, spec.key)))
+        continue;
+      try {
+        this.materializeMission(mission);
+      } catch (error) {
+        // Capacity and missing live prerequisites leave the mission
+        // incomplete, without authorizing new tasks from historical snapshots.
+        // Preserve startup for independent work; explicit compile still
+        // rejects missing dependencies. Other errors remain fail closed.
+        if (
+          error?.code !== "AUTOPILOT_JOURNAL_FULL" &&
+          error?.code !== "AUTOPILOT_DEPENDENCY_NOT_FOUND"
+        )
+          throw error;
+      }
+    }
   }
 
   #stateFile() {
@@ -221,6 +338,11 @@ export class AutopilotJournal {
     )
       fail("CORRUPT_AUTOPILOT_STATE");
     for (const mission of state.missions) {
+      if (
+        mission.ciObservation !== undefined &&
+        !validMissionCiObservation(mission.ciObservation)
+      )
+        fail("CORRUPT_AUTOPILOT_STATE");
       if (mission.terminalTaskSnapshots === undefined) continue;
       const snapshots = mission.terminalTaskSnapshots;
       if (
@@ -241,6 +363,8 @@ export class AutopilotJournal {
         fail("CORRUPT_AUTOPILOT_STATE");
     }
     terminalSnapshotBytes(state.missions);
+    if (!validCiRepairAdmissions(state.ciRepairAdmissions, state.tasks))
+      fail("CORRUPT_AUTOPILOT_STATE");
     return state;
   }
 
@@ -466,7 +590,10 @@ export class AutopilotJournal {
     return true;
   }
 
-  enqueue({ project, key, objective, priority = 0, dependsOn = [] }) {
+  enqueue(
+    { project, key, objective, priority = 0, dependsOn = [] },
+    { retainCiRepair = false } = {},
+  ) {
     if (!PROJECT.test(project) || !KEY.test(key))
       fail("INVALID_AUTOPILOT_TASK");
     if (
@@ -487,11 +614,35 @@ export class AutopilotJournal {
       dependsOn: [...new Set(dependsOn)],
     };
     const fp = fingerprint(normalized);
+    // Internal worker-only option, never a gateway argument. Store the
+    // admission in the same atomic journal write as the task, not after it.
+    if (retainCiRepair && (!CI_REPAIR_KEY.test(key) || dependsOn.length))
+      fail("INVALID_CI_REPAIR_ADMISSION");
+    const retained = retainCiRepair
+      ? this.state.ciRepairAdmissions?.find(
+          (entry) => entry.project === project && entry.key === key,
+        )
+      : null;
+    if (retained) return null;
+    if (
+      retainCiRepair &&
+      (this.state.ciRepairAdmissions?.length ?? 0) >= MAX_CI_REPAIR_ADMISSIONS
+    )
+      fail("CI_REPAIR_ADMISSION_JOURNAL_FULL");
+    const remember = (task) => {
+      if (!retainCiRepair) return;
+      this.state.ciRepairAdmissions ??= [];
+      this.state.ciRepairAdmissions.push({ project, key, taskId: task.id });
+    };
     const existing = this.state.tasks.find(
       (task) => task.project === project && task.key === key,
     );
     if (existing) {
       if (existing.fingerprint !== fp) fail("AUTOPILOT_IDEMPOTENCY_CONFLICT");
+      if (retainCiRepair) {
+        remember(existing);
+        this.persist();
+      }
       return this.public(existing);
     }
     let failedDependency = null;
@@ -524,6 +675,7 @@ export class AutopilotJournal {
       updatedAt: now,
     };
     this.state.tasks.push(task);
+    remember(task);
     // A dependency may have ended before this task was created, after the
     // original failure cascade ran. Apply that same terminal outcome now.
     if (failedDependency)
@@ -942,6 +1094,42 @@ export class AutopilotJournal {
     );
   }
 
+  // Internal authenticated worker observation only. Persist one PR identity
+  // per mission; head/base/policy changes replace rather than carry forward
+  // the previous run result. No stored observation is merge/sign authority.
+  recordMissionCiObservation(id, project, value) {
+    const mission = this.getMission(id, project);
+    if (!validMissionCiObservation(value))
+      fail("INVALID_MISSION_CI_OBSERVATION");
+    const previous = mission.ciObservation;
+    if (previous) {
+      if (
+        previous.repository !== value.repository ||
+        previous.branch !== value.branch ||
+        previous.number !== value.number
+      )
+        fail("MISSION_CI_CANDIDATE_CONFLICT");
+      const sameCandidate =
+        previous.base === value.base &&
+        previous.head === value.head &&
+        previous.policyDigest === value.policyDigest;
+      if (
+        value.observedAt < previous.observedAt ||
+        (sameCandidate &&
+          (value.runId < previous.runId ||
+            (value.runId === previous.runId &&
+              value.runAttempt < previous.runAttempt)))
+      )
+        fail("MISSION_CI_OBSERVATION_STALE");
+      if (sameCandidate && fingerprint(previous) === fingerprint(value))
+        return structuredClone(previous);
+    }
+    mission.ciObservation = structuredClone(value);
+    mission.updatedAt = new Date().toISOString();
+    this.persist();
+    return structuredClone(mission.ciObservation);
+  }
+
   missionStatus(id, project) {
     const mission = this.getMission(id, project);
     const byId = this.projectTaskIndex(project);
@@ -1003,6 +1191,18 @@ export class AutopilotJournal {
       definitionOfDone: mission.definitionOfDone,
       aiBudget: mission.aiBudget,
       evidence: mission.evidence,
+      ...(mission.ciObservation
+        ? {
+            ciObservation: {
+              ...mission.ciObservation,
+              historicalOnly: true,
+              requiredChecksVerified: false,
+              independentReviewVerified: false,
+              mergeAuthorized: false,
+              deploymentAuthorized: false,
+            },
+          }
+        : {}),
       evidenceComplete,
       state,
       tasks,

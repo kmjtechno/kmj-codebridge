@@ -519,3 +519,142 @@ test("mission readiness exposes blocking dependencies and keeps project isolatio
   assert.deepEqual(after.tasks[1].blockingDependencies, []);
   assert.equal(journal.claim("p1").id, after.tasks[1].taskId);
 });
+
+test("restart reconciles a mission interrupted after task persistence", (t) => {
+  const { root, journal } = fixture(t);
+  const input = {
+    project: "p1",
+    key: "interrupted-mission",
+    objective: "Recover partial mission materialization",
+    tasks: [
+      { key: "a", objective: "first", dependsOn: [] },
+      { key: "b", objective: "second", dependsOn: ["a"] },
+    ],
+    definitionOfDone: "Both task mappings survive restart",
+  };
+  const persist = journal.persist.bind(journal);
+  let writes = 0;
+  journal.persist = () => {
+    // Mission and first task are on disk; its mapping is not.
+    if (++writes === 3) throw new Error("SIMULATED_POWER_LOSS");
+    persist();
+  };
+  assert.throws(() => journal.compileMission(input), /SIMULATED_POWER_LOSS/);
+  const disk = JSON.parse(
+    fs.readFileSync(path.join(root, "state.json"), "utf8"),
+  );
+  assert.equal(disk.tasks.length, 1);
+  assert.deepEqual(disk.missions[0].taskIds, {});
+  const recovered = new AutopilotJournal(root);
+  const mission = recovered.missionStatus(disk.missions[0].id, "p1");
+  assert.equal(mission.tasks[0].taskId, disk.tasks[0].id);
+  assert.equal(mission.tasks[0].ready, true);
+  assert.equal(mission.tasks[1].ready, false);
+  assert.equal(recovered.status("p1").counts.queued, 2);
+  assert.deepEqual(
+    new AutopilotJournal(root)
+      .missionStatus(mission.id, "p1")
+      .tasks.map((task) => task.taskId),
+    mission.tasks.map((task) => task.taskId),
+  );
+});
+
+test("restart keeps an incomplete mission visible at journal capacity", (t) => {
+  const { root } = fixture(t);
+  const journal = new AutopilotJournal(root, { maxTasks: 1 });
+  assert.throws(
+    () =>
+      journal.compileMission({
+        project: "p1",
+        key: "capacity-recovery",
+        objective: "Keep incomplete mission observable",
+        tasks: [
+          { key: "a", objective: "first", dependsOn: [] },
+          { key: "b", objective: "second", dependsOn: ["a"] },
+        ],
+        definitionOfDone: "Both tasks admitted",
+      }),
+    /AUTOPILOT_JOURNAL_FULL/,
+  );
+  const disk = JSON.parse(
+    fs.readFileSync(path.join(root, "state.json"), "utf8"),
+  );
+  const recovered = new AutopilotJournal(root, { maxTasks: 1 });
+  const mission = recovered.missionStatus(disk.missions[0].id, "p1");
+  assert.equal(mission.tasks[0].taskId, disk.tasks[0].id);
+  assert.equal(mission.tasks[1].state, "pending_materialization");
+  assert.equal(mission.state, "active");
+});
+
+test("mission CI binding replaces old evidence and survives restart", (t) => {
+  const { root, journal } = fixture(t);
+  const mission = journal.compileMission({
+    project: "p1",
+    key: "ci-binding",
+    objective: "Observe one stable candidate",
+    tasks: [{ key: "inspect", objective: "Inspect", dependsOn: [] }],
+    definitionOfDone: "Independent proof",
+  });
+  const first = {
+    repository: "kmjtechno/kmj-codebridge",
+    branch: "integration/mission-ci-binding",
+    number: 42,
+    base: "a".repeat(40),
+    head: "b".repeat(40),
+    policyDigest: "c".repeat(64),
+    runId: 101,
+    runAttempt: 2,
+    status: "completed",
+    conclusion: "success",
+    observedAt: 1000,
+  };
+  journal.recordMissionCiObservation(mission.id, "p1", first);
+  const reopened = new AutopilotJournal(root);
+  assert.equal(
+    reopened.missionStatus(mission.id, "p1").ciObservation.conclusion,
+    "success",
+  );
+  for (const mutation of [
+    { number: 43 },
+    { branch: "integration/mission-other" },
+  ]) {
+    assert.throws(
+      () =>
+        reopened.recordMissionCiObservation(mission.id, "p1", {
+          ...first,
+          ...mutation,
+        }),
+      /MISSION_CI_CANDIDATE_CONFLICT/,
+    );
+  }
+  assert.throws(
+    () =>
+      reopened.recordMissionCiObservation(mission.id, "p1", {
+        ...first,
+        runAttempt: 1,
+      }),
+    /MISSION_CI_OBSERVATION_STALE/,
+  );
+  const second = {
+    ...first,
+    head: "d".repeat(40),
+    policyDigest: "e".repeat(64),
+    runId: 102,
+    runAttempt: 1,
+    observedAt: 2000,
+    status: "queued",
+    conclusion: null,
+  };
+  reopened.recordMissionCiObservation(mission.id, "p1", second);
+  const observed = new AutopilotJournal(root).missionStatus(mission.id, "p1");
+  assert.equal(observed.ciObservation.head, second.head);
+  assert.equal(observed.ciObservation.policyDigest, second.policyDigest);
+  assert.equal(observed.ciObservation.conclusion, null);
+  assert.equal(observed.ciObservation.mergeAuthorized, false);
+  assert.equal(observed.ciObservation.independentReviewVerified, false);
+  assert.equal(observed.tasks[0].ready, true);
+  assert.throws(
+    () => reopened.recordMissionCiObservation(mission.id, "other", second),
+    /MISSION_NOT_FOUND/,
+  );
+});
