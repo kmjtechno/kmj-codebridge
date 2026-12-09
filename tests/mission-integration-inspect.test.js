@@ -56,7 +56,10 @@ test("real disjoint Git commits yield deterministic advisory integration", (t) =
   const head = f.git("rev-parse", "HEAD");
   const plan = inspectMissionGit(f.root, f.input);
   assert.equal(plan.files.length, 2);
-  assert.equal(plan.files[0].before, f.git("rev-parse", f.input.base + ":a.js"));
+  assert.equal(
+    plan.files[0].before,
+    f.git("rev-parse", f.input.base + ":a.js"),
+  );
   assert.equal(plan.files[0].after, f.git("rev-parse", f.first + ":a.js"));
   assert.equal(plan.files[1].before, null);
   assert.equal(plan.mergeAuthorized, false);
