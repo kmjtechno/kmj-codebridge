@@ -119,7 +119,7 @@ m.gh_get = lambda path,tok: (200,b'{"permissions":{"push":true}}') if not path.e
 print("OMNIDESK_GRANT_OK=" + str(m.probe("HIDDEN")))
 `);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /PROBE=kmjtechno\\/kmj-omnidesk http=200 push=unknown/);
+  assert.ok(r.stdout.includes("PROBE=kmjtechno/kmj-omnidesk http=200 push=unknown"));
   assert.match(r.stdout, /OMNIDESK_GRANT_OK=False/);
   assert.doesNotMatch(r.stdout, /HIDDEN/);
 });
