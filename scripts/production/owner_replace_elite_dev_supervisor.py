@@ -33,6 +33,7 @@ MAINTENANCE = Path("/run/kmj-codebridge-update/maintenance/request.json")
 STATE = "/var/lib/kmj-codebridge-dev"
 NODE = "/opt/kmj-codebridge-node/bin/node"
 CONFIRM = "--confirm-owner-signed-dev-supervisor-replacement"
+RECOVER = "--confirm-owner-verified-restored-dev-supervisor"
 PINS = {
     "owner_install_elite_dev_supervisor.py": "d62ab1a0c2f03eb92268e2be9f415c5925f0ad52",
     "owner_upgrade_elite_artifact_release_v3.py": "6888a9339be137f9a87ba2f8ae629bd4f4280b30",
@@ -260,7 +261,7 @@ def drained(helper, runtime):
              and (exit_code == 0 or failing), "DEV_SWAP_DRAIN_RELEASE_UNVERIFIED")
 
 
-def require_no_uncertain_transaction():
+def require_no_uncertain_transaction(recovery=None):
     for stage in UNIT_DIR.glob(".kmj-dev-supervisor-transaction-*"):
         info = os.lstat(stage)
         need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0
@@ -268,7 +269,74 @@ def require_no_uncertain_transaction():
              "DEV_SWAP_TRANSACTION_CUSTODY")
         terminals = [stage / name for name in ("committed.json", "rolled-back.json")
                      if os.path.lexists(stage / name)]
-        need(len(terminals) == 1, "DEV_SWAP_RETAINED_TRANSACTION_REVIEW")
+        if stage == recovery:
+            need(not terminals, "DEV_SWAP_RECOVERY_ALREADY_TERMINAL")
+        else:
+            need(len(terminals) == 1, "DEV_SWAP_RETAINED_TRANSACTION_REVIEW")
+
+
+def restored_snapshot(helper, stage, before, plan):
+    """Observe the predecessor, never claim the missing rollback executed."""
+    info = os.lstat(stage)
+    need(stage.parent == UNIT_DIR and
+         stat.S_ISDIR(info.st_mode) and info.st_uid == 0
+         and stat.S_IMODE(info.st_mode) == 0o700,
+         "DEV_SWAP_RECOVERY_STAGE_UNTRUSTED")
+    need({p.name for p in stage.iterdir()} == {"original.service", "prepared.json"},
+         "DEV_SWAP_RECOVERY_STAGE_CONTENTS")
+    receipt = helper.snapshot(stage / "prepared.json", private=True, limit=4096)
+    backup = helper.snapshot(stage / "original.service", private=True, limit=32768)
+    record = json.loads(receipt["data"])
+    need(type(record) is dict and set(record) == {"original", "candidate", "sha256"},
+         "DEV_SWAP_RECOVERY_PREPARED_INVALID")
+    def identity(value):
+        return (type(value) is list and len(value) == 3
+                and all(type(x) is int for x in value)
+                and value[0] == before["identity"][0] and value[1] > 0 and value[2] == 0)
+    need(identity(record["original"]) and identity(record["candidate"])
+         and record["original"] != record["candidate"]
+         and list(before["identity"]) != record["candidate"]
+         and list(backup["identity"]) not in (record["original"], record["candidate"])
+         and backup["identity"] != before["identity"],
+         "DEV_SWAP_RECOVERY_PREPARED_IDENTITY")
+    need(receipt["mode"] == backup["mode"] == 0o600 and before["mode"] == 0o644
+         and backup["data"] == before["data"]
+         and plan["state"] == "REPLACEMENT_CANDIDATE"
+         and hashlib.sha256(before["data"]).hexdigest() == plan["originalSha256"]
+         and record["sha256"] == plan["candidateSha256"]
+         and plan["originalSha256"] != plan["candidateSha256"],
+         "DEV_SWAP_RECOVERY_PREIMAGE_UNVERIFIED")
+    need(helper.snapshot(TARGET) == before, "DEV_SWAP_RECOVERY_TARGET_CHANGED")
+    return ((info.st_dev, info.st_ino, info.st_uid, info.st_mode), receipt, backup)
+
+
+def reconcile_restored(helper, stage, before, plan, check, probe):
+    evidence = restored_snapshot(helper, stage, before, plan)
+    check()
+    probe()
+    check()
+    need(restored_snapshot(helper, stage, before, plan) == evidence,
+         "DEV_SWAP_RECOVERY_EVIDENCE_CHANGED")
+    # No unit write, restart, archive mutation, or claim of historical
+    # transaction authorship. Record only the verified current predecessor.
+    raw = (json.dumps({
+        "state": "RECONCILED_PREDECESSOR",
+        "originalSha256": plan["originalSha256"],
+        "candidateSha256": plan["candidateSha256"],
+        "observedIdentity": list(before["identity"]),
+        "preparedSha256": hashlib.sha256(evidence[1]["data"]).hexdigest(),
+        "unitChanged": False,
+        "historicalRollbackProven": False,
+    }, sort_keys=True) + "\n").encode()
+    terminal = stage / "rolled-back.json"
+    created = helper.exclusive(terminal, raw, 0o600)
+    check()
+    need(helper.snapshot(terminal, private=True) == created
+         and helper.snapshot(stage / "prepared.json", private=True, limit=4096) == evidence[1]
+         and helper.snapshot(stage / "original.service", private=True, limit=32768) == evidence[2]
+         and helper.snapshot(TARGET) == before,
+         "DEV_SWAP_RECOVERY_TERMINAL_UNVERIFIED")
+    return "RESTORED_PREDECESSOR_RECONCILED"
 
 
 def replace_exact(helper, before, stage, data, check, activate):
@@ -312,7 +380,7 @@ def replace_exact(helper, before, stage, data, check, activate):
     return "UPDATED_DEV_SUPERVISOR_ONLY"
 
 
-def run(old_rev, new_rev, apply):
+def run(old_rev, new_rev, apply, recovery=None):
     installer = pinned_module("owner_install_elite_dev_supervisor.py")
     helper = pinned_module("owner_upgrade_elite_artifact_release_v3.py")
     pair = pinned_module("elite_dev_supervisor_signed_runtime_pair.py")
@@ -322,7 +390,7 @@ def run(old_rev, new_rev, apply):
     helper.strict_parents(TARGET)
     helper.strict_parents(LOCK)
     with helper.existing_lock(LOCK) as release_held:
-        require_no_uncertain_transaction()
+        require_no_uncertain_transaction(recovery)
         fields = unit(SERVICE, UNIT_FIELDS)
         signed = pair.signed_pair(installer, old_rev, new_rev, fields["WorkingDirectory"])
         old, new = signed["predecessor"], signed["candidate"]
@@ -340,7 +408,9 @@ def run(old_rev, new_rev, apply):
              and helper.snapshot(TARGET) == before
              and helper.snapshot(UNIT_DIR / SOCKET) == sockfile,
              "DEV_SWAP_PREFLIGHT_CHANGED")
-        if plan["state"] == "ALREADY_CONFIGURED":
+        if recovery is not None:
+            restored_snapshot(helper, recovery, before, plan)
+        elif plan["state"] == "ALREADY_CONFIGURED":
             return "ALREADY_CONFIGURED"
         if not apply:
             return "PREFLIGHT_PASS"
@@ -355,6 +425,9 @@ def run(old_rev, new_rev, apply):
                 # Socket service itself is never stopped or changed.
                 need(socket_identity() == sock, "DEV_SWAP_SOCKET_CHANGED")
             check()
+            if recovery is not None:
+                return reconcile_restored(helper, recovery, before, plan, check,
+                                          lambda: probe_live(installer, old["runtime"]))
             # Admission is now drained. Re-observe the predecessor by exact
             # signed runtime, not a possibly expired preflight process.
             previous = probe_live(installer, old["runtime"])
@@ -390,11 +463,19 @@ def main(args):
     need(os.geteuid() == 0 and sys.platform == "linux"
          and socket.gethostname().split(".")[0].lower() == "kmj-elite",
          "DEV_SWAP_OWNER_HOST_REQUIRED")
-    need(len(args) in (4, 6) and args[0] == "--from" and args[2] == "--to"
-         and all(re.fullmatch(r"[a-f0-9]{40}", args[i]) for i in (1, 3))
-         and (len(args) == 4 or args[4:] == ["--apply", CONFIRM]),
+    need(len(args) in (4, 6, 7) and args[0] == "--from" and args[2] == "--to"
+         and all(re.fullmatch(r"[a-f0-9]{40}", args[i]) for i in (1, 3)),
          "DEV_SWAP_ARGUMENTS_DENIED")
-    result = run(args[1], args[3], len(args) == 6)
+    recovery = None
+    if len(args) == 7:
+        need(args[4] == "--recover-restored" and args[6] == RECOVER
+             and re.fullmatch(r"\.kmj-dev-supervisor-transaction-[a-z0-9_]{8}", args[5]),
+             "DEV_SWAP_RECOVERY_ARGUMENTS_DENIED")
+        recovery = UNIT_DIR / args[5]
+    else:
+        need(len(args) == 4 or args[4:] == ["--apply", CONFIRM],
+             "DEV_SWAP_ARGUMENTS_DENIED")
+    result = run(args[1], args[3], len(args) != 4, recovery)
     print(json.dumps({"state": result, "agentRestarted": False,
                       "fleetVerified": False, "automaticUpdateEnabled": False}))
     return 2 if result == "ROLLED_BACK" else 0

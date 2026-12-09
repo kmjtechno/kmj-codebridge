@@ -1,5 +1,7 @@
 """Unit-scoped replacement regression tests, no real systemd/agent operations."""
 import importlib.util
+import hashlib
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -122,6 +124,62 @@ class SocketLifecycleTests(unittest.TestCase):
             with self.assertRaisesRegex(m.Blocked, "UID_MISMATCH"):
                 m.probe_live(installer, "/verified/runtime")
         installer.private_socket_probe.assert_called_once()
+
+
+
+@unittest.skipUnless(os.geteuid() == 0, "root custody fixture")
+class RestoredRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.target = self.root / "service"
+        self.target.write_bytes(b"old")
+        self.target.chmod(0o644)
+        self.stage = self.root / ".kmj-dev-supervisor-transaction-8rgbi880"
+        self.stage.mkdir(mode=0o700)
+        self.before = h.snapshot(self.target)
+        self.plan = {"state": "REPLACEMENT_CANDIDATE",
+                     "originalSha256": hashlib.sha256(b"old").hexdigest(),
+                     "candidateSha256": hashlib.sha256(b"new").hexdigest()}
+        backup = h.exclusive(self.stage / "original.service", b"old", 0o600)
+        dev = self.before["identity"][0]
+        unused = max(backup["identity"][1], self.before["identity"][1]) + 10
+        self.record = {"original": [dev, unused, 0],
+                       "candidate": [dev, unused + 1, 0],
+                       "sha256": self.plan["candidateSha256"]}
+        h.exclusive(self.stage / "prepared.json", json.dumps(self.record).encode(), 0o600)
+        for key, value in (("UNIT_DIR", self.root), ("TARGET", self.target)):
+            patcher = patch.object(m, key, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_restored_record_preserves_all_evidence_and_target(self):
+        self.assertEqual(m.reconcile_restored(h, self.stage, self.before, self.plan,
+                                              lambda: None, lambda: None),
+                         "RESTORED_PREDECESSOR_RECONCILED")
+        receipt = json.loads((self.stage / "rolled-back.json").read_text())
+        self.assertEqual(receipt["state"], "RECONCILED_PREDECESSOR")
+        self.assertFalse(receipt["historicalRollbackProven"])
+        self.assertEqual(h.snapshot(self.target), self.before)
+        m.require_no_uncertain_transaction()
+
+    def test_unknown_candidate_and_extra_files_fail_closed(self):
+        with self.assertRaisesRegex(m.Blocked, "PREIMAGE_UNVERIFIED"):
+            m.restored_snapshot(h, self.stage, self.before,
+                                {**self.plan, "candidateSha256": "f" * 64})
+        (self.stage / "candidate.service").write_bytes(b"new")
+        with self.assertRaisesRegex(m.Blocked, "STAGE_CONTENTS"):
+            m.restored_snapshot(h, self.stage, self.before, self.plan)
+        self.assertFalse((self.stage / "rolled-back.json").exists())
+
+    def test_failed_live_probe_never_creates_terminal(self):
+        def denied():
+            raise m.Blocked("RPC_UNVERIFIED")
+        with self.assertRaisesRegex(m.Blocked, "RPC_UNVERIFIED"):
+            m.reconcile_restored(h, self.stage, self.before, self.plan,
+                                 lambda: None, denied)
+        self.assertFalse((self.stage / "rolled-back.json").exists())
 
 
 if __name__ == "__main__":
