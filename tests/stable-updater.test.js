@@ -666,3 +666,73 @@ test("activation refuses a signed legacy runtime before draining or changing lin
   assert.equal(closed, true);
   assert.equal(readAcceptedUpdateState(cfg.stateDir), null);
 });
+
+test("rollback rechecks the maintenance fence before changing release pointers", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-rollback-fence-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const signed = signedFixture();
+  const cfg = config(root, signed.trustedKeys);
+  const store = fakeStore(root);
+  const previous = writeMarker(store, signed.manifest);
+  store.status = () => ({ current: "current", previous });
+  store.rollback = () => assert.fail("rollback pointer mutation forbidden");
+  await assert.rejects(
+    runStableRollback(cfg, {
+      createStore: () => store,
+      acquireMaintenance: () => ({
+        drain: async () => {},
+        assertHeld: () => {
+          throw Error("UPDATE_MAINTENANCE_LOST");
+        },
+        close: () => {},
+      }),
+    }),
+    /UPDATE_MAINTENANCE_LOST/,
+  );
+});
+
+test("automatic rollback rejects reconnect evidence from before rollback", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-rollback-fresh-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const signed = signedFixture();
+  const predecessor = {
+    ...signed.manifest,
+    sequence: 41,
+    revision: "c".repeat(40),
+  };
+  const cfg = config(root, signed.trustedKeys);
+  const store = fakeStore(root, releaseDirectoryName(predecessor));
+  writeMarker(store, predecessor);
+  writeMarker(store, signed.manifest);
+  const connection = (time) =>
+    fs.writeFileSync(
+      path.join(cfg.agentStateDir, "connection.json"),
+      JSON.stringify({
+        connectedAt: new Date(time).toISOString(),
+        version: predecessor.version,
+        release: predecessor,
+      }),
+    );
+  let now = 1000;
+  await runStableUpdate(cfg, {
+    createStore: () => store,
+    fetchBytes: async (url) =>
+      Buffer.from(url.endsWith(".sig") ? signed.signature : signed.rawManifest),
+    now: () => now,
+    nodeMajor: 24,
+    activate: async ({ beforeMutation, rollbackHealthCheck }) => {
+      connection(1500);
+      assert.equal(await rollbackHealthCheck(), false);
+      now = 2000;
+      beforeMutation("rollback");
+      assert.equal(await rollbackHealthCheck(), false);
+      connection(2100);
+      assert.equal(await rollbackHealthCheck(), true);
+      return {
+        changed: false,
+        current: releaseDirectoryName(predecessor),
+        healthy: true,
+      };
+    },
+  });
+});

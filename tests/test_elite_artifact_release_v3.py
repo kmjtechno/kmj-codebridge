@@ -262,6 +262,7 @@ class FilesystemTests(unittest.TestCase):
         stage = self.root / f".v3-publish-62-{REV}"
         stage.mkdir(mode=0o700)
         (stage / "release-manifest.json").touch(mode=0o644)
+        (stage / "release-manifest.json").chmod(0o644)
         archive = next(name for name in self.blobs() if name.endswith(".tar.gz"))
         a.write_exclusive(stage / archive, b"arch", 0o644)
         self.assertEqual(a.publish_files(self.root, RELEASE, self.blobs()), "PUBLISHED")
@@ -271,6 +272,7 @@ class FilesystemTests(unittest.TestCase):
     def test_once_public_private_stage_will_not_be_extended(self):
         stage = self.root / f".v3-publish-62-{REV}"
         stage.mkdir(mode=0o755)
+        stage.chmod(0o755)
         a.write_exclusive(stage / "release-manifest.json", b"mani", 0o644)
         with self.assertRaises(a.Blocked):
             a.publish_files(self.root, RELEASE, self.blobs())
@@ -279,6 +281,7 @@ class FilesystemTests(unittest.TestCase):
     def test_exposed_stage_with_missing_files_cannot_be_extended(self):
         stage = self.root / f".v3-publish-62-{REV}"
         stage.mkdir(mode=0o755)
+        stage.chmod(0o755)
         a.write_exclusive(stage / "release-manifest.json", b"manifest", 0o644)
         with self.assertRaises(a.Blocked):
             a.publish_files(self.root, RELEASE, self.blobs())
@@ -371,7 +374,8 @@ class FilesystemTests(unittest.TestCase):
 
     def test_stale_drain_intent_is_archived_only_after_exact_owner_is_proved_gone(self):
         folder = self.root / "maintenance"
-        folder.mkdir()
+        folder.mkdir(mode=0o755)
+        folder.chmod(0o755)
         request = {"schema": 1, "token": "a" * 36, "pid": os.getpid(),
                    "identity": "b" * 36 + ":1", "phase": "drain"}
         file = folder / "request.json"
@@ -391,7 +395,8 @@ class FilesystemTests(unittest.TestCase):
 
     def test_malformed_stale_intent_is_not_removed(self):
         folder = self.root / "maintenance"
-        folder.mkdir()
+        folder.mkdir(mode=0o755)
+        folder.chmod(0o755)
         (folder / "request.json").write_bytes(b"{}\n")
         (folder / "request.json").chmod(0o644)
         lease = object.__new__(a.GatewayMaintenance)
@@ -410,8 +415,10 @@ class GatewayLockFilesystemTests(unittest.TestCase):
         self.root = pathlib.Path(self.tmp.name)
         self.run = self.root / "run"
         self.run.mkdir(mode=0o755)
+        self.run.chmod(0o755)
         self.directory = self.run / "lock"
         self.directory.mkdir(mode=0o755)
+        self.directory.chmod(0o755)
         self.lock = self.directory / "kmj-codebridge-gateway-release.lock"
         self.production_lock = getattr(a, "GATEWAY_LOCK", None)
         self.original_identity = a.process_identity
