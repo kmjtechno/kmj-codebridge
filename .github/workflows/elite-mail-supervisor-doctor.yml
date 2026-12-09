@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   mail-supervisor-readonly-doctor:
-    if: github.repository == "kmjtechno/kmj-codebridge"
+    if: github.repository == 'kmjtechno/kmj-codebridge'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
