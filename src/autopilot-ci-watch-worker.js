@@ -101,13 +101,13 @@ function matchesFailedRun(data, config, identity, pr = null) {
         run.head_sha === identity.head &&
         run.head_branch === config.branch &&
         run.name === config.workflow &&
-        (pr
-          ? exactPullRequestRun(run, config, identity, pr)
-          : run.event === "push"),
+        run.event === (pr ? "pull_request" : "push"),
     )
     .sort((a, b) => b.id - a.id);
   if (!matching.length) return null;
   const newest = matching[0];
+  // An ambiguous newest run must not expose an older, verified failure.
+  if (pr && !exactPullRequestRun(newest, config, identity, pr)) return null;
   return newest.status === "completed" && newest.conclusion === "failure"
     ? newest
     : null;

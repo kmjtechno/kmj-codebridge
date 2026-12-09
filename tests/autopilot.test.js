@@ -539,10 +539,7 @@ test("restart reconciles a mission interrupted after task persistence", (t) => {
     if (++writes === 3) throw new Error("SIMULATED_POWER_LOSS");
     persist();
   };
-  assert.throws(
-    () => journal.compileMission(input),
-    /SIMULATED_POWER_LOSS/,
-  );
+  assert.throws(() => journal.compileMission(input), /SIMULATED_POWER_LOSS/);
   const disk = JSON.parse(
     fs.readFileSync(path.join(root, "state.json"), "utf8"),
   );

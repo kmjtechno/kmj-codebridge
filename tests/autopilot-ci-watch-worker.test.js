@@ -701,6 +701,7 @@ test("mission PR watcher pins same repository, base, run and attempt", async (t)
     "wrong-attempt",
     "rerun",
     "newer-pending",
+    "newer-ambiguous",
     "pr-drift",
   ]) {
     const f = fixture(t, {
@@ -723,10 +724,11 @@ test("mission PR watcher pins same repository, base, run and attempt", async (t)
         polls++;
         const observed = structuredClone(run);
         if (scenario === "rerun" && polls > 1) observed.run_attempt++;
-        const runs =
-          scenario === "newer-pending" && polls > 1
-            ? [observed, { ...observed, id: 102, status: "in_progress" }]
-            : [observed];
+        const runs = [observed];
+        if (scenario === "newer-pending" && polls > 1)
+          runs.push({ ...observed, id: 102, status: "in_progress" });
+        if (scenario === "newer-ambiguous")
+          runs.push({ ...observed, id: 102, pull_requests: [] });
         return Response.json({
           total_count: runs.length,
           workflow_runs: runs,
