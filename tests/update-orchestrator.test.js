@@ -299,7 +299,6 @@ test("rollback operation failure returns a structured fail-closed error", async 
   );
 });
 
-
 test("lost maintenance fence forbids rollback pointer mutation", async () => {
   for (const restartFails of [true, false]) {
     const store = fakeStore();
