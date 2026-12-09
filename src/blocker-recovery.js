@@ -318,9 +318,7 @@ export function inspectBlockers({
         connectionVerified: false,
       }),
     );
-  const expectedClientTools = [
-    ...fixedProjectRequiredTools,
-  ];
+  const expectedClientTools = [...fixedProjectRequiredTools];
   const missingClientTools =
     clientVisibleTools === null
       ? null
