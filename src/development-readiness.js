@@ -26,6 +26,7 @@ export function inspectDevelopmentReadiness({
   writeGranted,
   revision,
   supervisorVerified,
+  eliteDevReadOnlySupervisor = false,
   windowsSupervisor,
   commands,
   capacity,
@@ -65,6 +66,11 @@ export function inspectDevelopmentReadiness({
     add(
       "SUPERVISOR_NOT_VERIFIED",
       "Verify the existing supervisor enrollment.",
+    );
+  if (eliteDevReadOnlySupervisor === true)
+    add(
+      "ELITE_DEV_SIGNED_RELEASE_OWNER_ROUTE_REQUIRED",
+      "The dedicated development Supervisor is read-only. Use the existing Elite owner-approved signer and signed deployment controller; never share a privileged socket or retry forbidden operations.",
     );
   if (windows && windowsSupervisor?.activeProcessRuntime?.verified !== true)
     add(
@@ -171,6 +177,16 @@ export function inspectDevelopmentReadiness({
     runtime,
     latestSignedReleaseVerified: false,
     supervisorVerified: supervisorVerified === true,
+    ...(eliteDevReadOnlySupervisor === true
+      ? {
+          releaseControl: {
+            profile: "ELITE_DEV_READ_ONLY",
+            deploymentViaDevelopmentSupervisor: false,
+            ownerRoute: "ELITE_SIGNED_RELEASE_CONTROLLER",
+            ownerRouteVerified: false,
+          },
+        }
+      : {}),
     writable: writable === true && writeGranted === true,
     executeGranted: executeGranted === true,
     requiredProfiles,
