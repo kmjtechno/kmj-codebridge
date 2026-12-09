@@ -11,10 +11,12 @@ import {
 
 function readonlyFixture() {
   const used = [];
-  const refuse = (method) => (...args) => {
-    used.push({ method, args });
-    throw new Error("MAIL_PROFILE_PRIVILEGED_SIDE_EFFECT");
-  };
+  const refuse =
+    (method) =>
+    (...args) => {
+      used.push({ method, args });
+      throw new Error("MAIL_PROFILE_PRIVILEGED_SIDE_EFFECT");
+    };
   const handler = createSupervisorHandler({
     profile: "mail-elite",
     run: refuse("run"),
@@ -73,12 +75,21 @@ test("Elite Mail default-denies all privileged legacy, cross-project and file op
 });
 
 test("Only exact Mail socket is eligible; no aliases or borrowed root sockets", () => {
-  assert.equal(ELITE_MAIL_SUPERVISOR_SOCKET, "/run/kmj-codebridge-mail/supervisor.sock");
-  assert.ok(
-    [SUPERVISOR_SOCKET, ELITE_CLOUDOS_SUPERVISOR_SOCKET, ELITE_DEV_SUPERVISOR_SOCKET]
-      .every((other) => other !== ELITE_MAIL_SUPERVISOR_SOCKET),
+  assert.equal(
+    ELITE_MAIL_SUPERVISOR_SOCKET,
+    "/run/kmj-codebridge-mail/supervisor.sock",
   );
-  assert.equal(isAuthorizedSupervisorSocket(ELITE_MAIL_SUPERVISOR_SOCKET, "linux"), true);
+  assert.ok(
+    [
+      SUPERVISOR_SOCKET,
+      ELITE_CLOUDOS_SUPERVISOR_SOCKET,
+      ELITE_DEV_SUPERVISOR_SOCKET,
+    ].every((other) => other !== ELITE_MAIL_SUPERVISOR_SOCKET),
+  );
+  assert.equal(
+    isAuthorizedSupervisorSocket(ELITE_MAIL_SUPERVISOR_SOCKET, "linux"),
+    true,
+  );
   for (const alias of [
     "/run/kmj-codebridge-mail/../kmj-codebridge/supervisor.sock",
     "/run/kmj-codebridge-mail/supervisor.sock/",
