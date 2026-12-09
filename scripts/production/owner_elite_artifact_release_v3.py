@@ -348,7 +348,7 @@ def publish_files(root, release, blobs):
     return "PUBLISHED"
 
 
-def cycle(adapter, state, now, persist):
+def cycle(adapter, state, now, persist, *, owner_manual=False):
     """One non-waiting tick; adapters are local objects, never request-provided code."""
     state = dict(validate_state(state))
 
@@ -377,7 +377,8 @@ def cycle(adapter, state, now, persist):
     if state["phase"] in ("idle", "live"):
         if state["phase"] == "live":
             need(adapter.is_live(state["release"]), "V3_LIVE_RUNTIME_DRIFT")
-        if state["lastCutoverAt"] and now - state["lastCutoverAt"] < COOLDOWN_SECONDS:
+        if (not owner_manual and state["lastCutoverAt"]
+                and now - state["lastCutoverAt"] < COOLDOWN_SECONDS):
             return "COOLDOWN", state
         release = adapter.next_release()
         if release is None:
@@ -839,7 +840,8 @@ class HostAdapter:
 
 
 def run(argv):
-    need(argv == [], "V3_ARGUMENTS_NOT_ALLOWED")
+    need(argv in ([], ["--owner-manual-release"]), "V3_ARGUMENTS_NOT_ALLOWED")
+    owner_manual = argv == ["--owner-manual-release"]
     need(os.geteuid() == 0 and sys.platform == "linux"
          and socket.gethostname().split(".")[0].lower() == "kmj-elite", "V3_OWNER_HOST_REQUIRED")
     root_parents(LOCK)
@@ -860,7 +862,8 @@ def run(argv):
         state = load_state()
         with tempfile.TemporaryDirectory(prefix="v3-tick-", dir=STATE_DIR) as directory:
             adapter = HostAdapter(r, roller, pathlib.Path(directory))
-            outcome, _ = cycle(adapter, state, int(time.time()), save_state)
+            outcome, _ = cycle(adapter, state, int(time.time()), save_state,
+                               owner_manual=owner_manual)
         print("ARTIFACT_RELEASE_V3=" + outcome)
         return 2 if outcome.startswith("BLOCKED_") else 0
     finally:
