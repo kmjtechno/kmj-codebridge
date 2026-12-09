@@ -635,6 +635,21 @@ test("mission CI binding replaces old evidence and survives restart", (t) => {
       }),
     /MISSION_CI_OBSERVATION_STALE/,
   );
+  for (const mutation of [
+    { status: "in_progress", conclusion: null, observedAt: 2000 },
+    { conclusion: "failure", observedAt: 2000 },
+    { head: "d".repeat(40), observedAt: 2000 },
+    { policyDigest: "e".repeat(64), observedAt: 2000 },
+  ]) {
+    assert.throws(
+      () =>
+        reopened.recordMissionCiObservation(mission.id, "p1", {
+          ...first,
+          ...mutation,
+        }),
+      /MISSION_CI_OBSERVATION_STALE/,
+    );
+  }
   const second = {
     ...first,
     head: "d".repeat(40),
@@ -653,6 +668,21 @@ test("mission CI binding replaces old evidence and survives restart", (t) => {
   assert.equal(observed.ciObservation.mergeAuthorized, false);
   assert.equal(observed.ciObservation.independentReviewVerified, false);
   assert.equal(observed.tasks[0].ready, true);
+  const afterRestart = new AutopilotJournal(root);
+  assert.throws(
+    () =>
+      afterRestart.recordMissionCiObservation(mission.id, "p1", {
+        ...first,
+        observedAt: 3000,
+      }),
+    /MISSION_CI_OBSERVATION_STALE/,
+  );
+  const rerun = { ...second, runAttempt: 2, observedAt: 3000 };
+  afterRestart.recordMissionCiObservation(mission.id, "p1", rerun);
+  assert.equal(
+    afterRestart.missionStatus(mission.id, "p1").ciObservation.runAttempt,
+    2,
+  );
   assert.throws(
     () => reopened.recordMissionCiObservation(mission.id, "other", second),
     /MISSION_NOT_FOUND/,
