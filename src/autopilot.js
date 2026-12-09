@@ -133,6 +133,20 @@ export class AutopilotJournal {
     }
     for (const task of exhausted) this.failDependents(task, "failed");
     if (recovered || this.needsMigration) this.persist();
+    // A crash between persisting the mission, its task, and its task-ID
+    // mapping must not require a second mission_compile request. The same
+    // deterministic task key reconciles an already-persisted orphan task.
+    for (const mission of this.state.missions) {
+      if (mission.taskSpecs.every((spec) => missionTaskId(mission, spec.key)))
+        continue;
+      try {
+        this.materializeMission(mission);
+      } catch (error) {
+        // Capacity is an explicit incomplete mission, not an agent startup
+        // failure. Other corruption or storage errors must still fail closed.
+        if (error?.code !== "AUTOPILOT_JOURNAL_FULL") throw error;
+      }
+    }
   }
 
   #stateFile() {
