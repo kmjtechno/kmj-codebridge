@@ -206,7 +206,7 @@ jobs:
       # The original failing exit status remains the required job gate.
       - id: node_tests
         run: >-
-          node --test --test-concurrency=2 --test-shard=1/2
+          node --test --test-concurrency=2 --test-shard=1/4
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
           tests/*.test.js
@@ -247,7 +247,7 @@ jobs:
       # The original failing exit status remains the required job gate.
       - id: node_tests
         run: >-
-          node --test --test-concurrency=2 --test-shard=2/2
+          node --test --test-concurrency=2 --test-shard=2/4
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
           tests/*.test.js
@@ -267,6 +267,90 @@ jobs:
           "source_sha=$actual" >> $env:GITHUB_OUTPUT
           "run_id=$env:CI_RUN_ID" >> $env:GITHUB_OUTPUT
           "run_attempt=$env:CI_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+  windows_node_qa_3:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      source_sha: ${{ steps.qa_receipt.outputs.source_sha }}
+      run_id: ${{ steps.qa_receipt.outputs.run_id }}
+      run_attempt: ${{ steps.qa_receipt.outputs.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Both reporters consume one test run: keep normal logs and emit bounded
+      # REST-readable failure annotations without repeating the whole suite.
+      # The original failing exit status remains the required job gate.
+      - id: node_tests
+        run: >-
+          node --test --test-concurrency=2 --test-shard=3/4
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
+          tests/*.test.js
+      - name: Record successful exact Windows test shard
+        id: qa_receipt
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA) {
+            throw 'WINDOWS_TEST_SHARD_SOURCE_MISMATCH'
+          }
+          "source_sha=$actual" >> $env:GITHUB_OUTPUT
+          "run_id=$env:CI_RUN_ID" >> $env:GITHUB_OUTPUT
+          "run_attempt=$env:CI_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+
+  windows_node_qa_4:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      source_sha: ${{ steps.qa_receipt.outputs.source_sha }}
+      run_id: ${{ steps.qa_receipt.outputs.run_id }}
+      run_attempt: ${{ steps.qa_receipt.outputs.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Both reporters consume one test run: keep normal logs and emit bounded
+      # REST-readable failure annotations without repeating the whole suite.
+      # The original failing exit status remains the required job gate.
+      - id: node_tests
+        run: >-
+          node --test --test-concurrency=2 --test-shard=4/4
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
+          tests/*.test.js
+      - name: Record successful exact Windows test shard
+        id: qa_receipt
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA) {
+            throw 'WINDOWS_TEST_SHARD_SOURCE_MISMATCH'
+          }
+          "source_sha=$actual" >> $env:GITHUB_OUTPUT
+          "run_id=$env:CI_RUN_ID" >> $env:GITHUB_OUTPUT
+          "run_attempt=$env:CI_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+
   windows_native:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -388,23 +472,36 @@ jobs:
   # job. Verify source, attempt and every binary again before main handoff.
   verify_windows:
     name: verify (windows-latest)
-    needs: [windows_native, windows_node_qa, windows_node_qa_2]
+    needs:
+      - windows_native
+      - windows_node_qa
+      - windows_node_qa_2
+      - windows_node_qa_3
+      - windows_node_qa_4
     if: always()
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - name: Require native and both Windows test shards
+      - name: Require native and all four Windows test shards
         shell: pwsh
         env:
           NATIVE_RESULT: ${{ needs.windows_native.result }}
           NODE_RESULT: ${{ needs.windows_node_qa.result }}
           NODE_SECOND_RESULT: ${{ needs.windows_node_qa_2.result }}
+          NODE_THIRD_RESULT: ${{ needs.windows_node_qa_3.result }}
+          NODE_FOURTH_RESULT: ${{ needs.windows_node_qa_4.result }}
           NODE_SHA: ${{ needs.windows_node_qa.outputs.source_sha }}
           NODE_SECOND_SHA: ${{ needs.windows_node_qa_2.outputs.source_sha }}
+          NODE_THIRD_SHA: ${{ needs.windows_node_qa_3.outputs.source_sha }}
+          NODE_FOURTH_SHA: ${{ needs.windows_node_qa_4.outputs.source_sha }}
           NODE_RUN: ${{ needs.windows_node_qa.outputs.run_id }}
           NODE_SECOND_RUN: ${{ needs.windows_node_qa_2.outputs.run_id }}
+          NODE_THIRD_RUN: ${{ needs.windows_node_qa_3.outputs.run_id }}
+          NODE_FOURTH_RUN: ${{ needs.windows_node_qa_4.outputs.run_id }}
           NODE_ATTEMPT: ${{ needs.windows_node_qa.outputs.run_attempt }}
           NODE_SECOND_ATTEMPT: ${{ needs.windows_node_qa_2.outputs.run_attempt }}
+          NODE_THIRD_ATTEMPT: ${{ needs.windows_node_qa_3.outputs.run_attempt }}
+          NODE_FOURTH_ATTEMPT: ${{ needs.windows_node_qa_4.outputs.run_attempt }}
           EXPECTED_SHA: ${{ github.sha }}
           CI_RUN_ID: ${{ github.run_id }}
           CI_RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -414,12 +511,20 @@ jobs:
           if ($env:NATIVE_RESULT -cne 'success' -or
               $env:NODE_RESULT -cne 'success' -or
               $env:NODE_SECOND_RESULT -cne 'success' -or
+              $env:NODE_THIRD_RESULT -cne 'success' -or
+              $env:NODE_FOURTH_RESULT -cne 'success' -or
               $env:NODE_SHA -cne $env:EXPECTED_SHA -or
               $env:NODE_SECOND_SHA -cne $env:EXPECTED_SHA -or
+              $env:NODE_THIRD_SHA -cne $env:EXPECTED_SHA -or
+              $env:NODE_FOURTH_SHA -cne $env:EXPECTED_SHA -or
               $env:NODE_RUN -cne $env:CI_RUN_ID -or
               $env:NODE_SECOND_RUN -cne $env:CI_RUN_ID -or
+              $env:NODE_THIRD_RUN -cne $env:CI_RUN_ID -or
+              $env:NODE_FOURTH_RUN -cne $env:CI_RUN_ID -or
               $env:NODE_ATTEMPT -cne $env:CI_RUN_ATTEMPT -or
               $env:NODE_SECOND_ATTEMPT -cne $env:CI_RUN_ATTEMPT -or
+              $env:NODE_THIRD_ATTEMPT -cne $env:CI_RUN_ATTEMPT -or
+              $env:NODE_FOURTH_ATTEMPT -cne $env:CI_RUN_ATTEMPT -or
               $env:ARTIFACT_ID -cnotmatch '\A[1-9][0-9]*\z') {
             throw 'WINDOWS_PARALLEL_VERIFICATION_INCOMPLETE'
           }

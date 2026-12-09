@@ -172,8 +172,29 @@ export function inspectDevelopmentReadiness({
   const browserAvailable = browserState?.fidelity?.available === true;
   if (!browserAvailable)
     add("BROWSER_QA_UNVERIFIED", "Check the installed scoped QA browser.");
+  // Separate an external client's permitted development attempts from
+  // production release and autonomous-worker readiness. This is advice,
+  // not a job admission: every tool still checks its own grants and limits.
+  const canAttemptIndependentDevelopment =
+    writable === true &&
+    writeGranted === true &&
+    executeGranted === true &&
+    runtime !== null &&
+    Array.isArray(catalog) &&
+    catalog.length > 0 &&
+    configuredSlots !== null &&
+    effectiveSlots !== null &&
+    configuredSlots >= effectiveSlots &&
+    effectiveSlots > 0 &&
+    slots?.blocked === false;
   return {
     status: blockers.length ? "ACTION_REQUIRED" : "LIVE_PROOFS_REQUIRED",
+    independentDevelopment: {
+      canAttempt: canAttemptIndependentDevelopment,
+      executionProven: false,
+      releaseBlockersPreventDevelopment: false,
+      toolAdmissionRequired: true,
+    },
     runtime,
     latestSignedReleaseVerified: false,
     supervisorVerified: supervisorVerified === true,

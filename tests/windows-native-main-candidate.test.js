@@ -39,7 +39,7 @@ test("parallel Windows admission fails closed before exact main handoff", () => 
   assert.match(native, /runAttempt = \$env:CI_RUN_ATTEMPT/);
   assert.match(
     aggregate,
-    /needs: \[windows_native, windows_node_qa, windows_node_qa_2\]/,
+    /needs:\n      - windows_native\n      - windows_node_qa\n      - windows_node_qa_2\n      - windows_node_qa_3\n      - windows_node_qa_4/,
   );
   assert.match(aggregate, /if: always\(\)/);
   assert.match(aggregate, /\$env:NATIVE_RESULT -cne 'success'/);
@@ -52,6 +52,20 @@ test("parallel Windows admission fails closed before exact main handoff", () => 
   );
   assert.match(aggregate, /\$env:NODE_SECOND_SHA -cne \$env:EXPECTED_SHA/);
   assert.match(aggregate, /\$env:NODE_SECOND_RUN -cne \$env:CI_RUN_ID/);
+  for (const shard of ["THIRD", "FOURTH"]) {
+    for (const [field, expected] of [
+      ["RESULT", "'success'"],
+      ["SHA", "$env:EXPECTED_SHA"],
+      ["RUN", "$env:CI_RUN_ID"],
+      ["ATTEMPT", "$env:CI_RUN_ATTEMPT"],
+    ]) {
+      assert.ok(
+        aggregate.includes(
+          "$env:NODE_" + shard + "_" + field + " -cne " + expected,
+        ),
+      );
+    }
+  }
   assert.ok(
     aggregate.indexOf("WINDOWS_PARALLEL_VERIFICATION=PASS") <
       aggregate.indexOf("run: npm run package:runtime"),

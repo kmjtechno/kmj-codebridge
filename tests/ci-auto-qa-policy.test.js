@@ -17,7 +17,7 @@ test("automatic CodeBridge CI runs on push and pull request", () => {
   assert.match(ci, /name: verify \(windows-latest\)/);
   assert.match(
     ci,
-    /needs: \[windows_native, windows_node_qa, windows_node_qa_2\]/,
+    /needs:\n      - windows_native\n      - windows_node_qa\n      - windows_node_qa_2\n      - windows_node_qa_3\n      - windows_node_qa_4/,
   );
 });
 

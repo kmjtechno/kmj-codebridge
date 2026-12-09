@@ -1113,12 +1113,20 @@ export class AutopilotJournal {
         previous.base === value.base &&
         previous.head === value.head &&
         previous.policyDigest === value.policyDigest;
+      // GitHub run IDs form a high-water mark for this fixed PR/workflow.
+      // A new head, base or policy needs a newer run, not a relabelled
+      // observation from an earlier candidate. Terminal results cannot
+      // regress within the same attempt. A genuine rerun has a new attempt.
       if (
         value.observedAt < previous.observedAt ||
-        (sameCandidate &&
-          (value.runId < previous.runId ||
-            (value.runId === previous.runId &&
-              value.runAttempt < previous.runAttempt)))
+        value.runId < previous.runId ||
+        (value.runId === previous.runId &&
+          (!sameCandidate ||
+            value.runAttempt < previous.runAttempt ||
+            (value.runAttempt === previous.runAttempt &&
+              previous.status === "completed" &&
+              (value.status !== "completed" ||
+                value.conclusion !== previous.conclusion))))
       )
         fail("MISSION_CI_OBSERVATION_STALE");
       if (sameCandidate && fingerprint(previous) === fingerprint(value))

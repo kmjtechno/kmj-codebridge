@@ -141,3 +141,38 @@ test("Elite read-only development supervisor does not imply deployment authority
   assert.equal(report.noPermissionOrServiceMutation, true);
   assert.equal(inspectDevelopmentReadiness(baseline).releaseControl, undefined);
 });
+
+test("release and worker blockers do not stop scoped external development", () => {
+  const report = inspectDevelopmentReadiness({
+    ...baseline,
+    project: "kmj-codebridge",
+    platform: "linux",
+    eliteDevReadOnlySupervisor: true,
+    capacity: ok({
+      blocked: false,
+      configuredMaxConcurrent: 1,
+      effectiveMaxConcurrent: 1,
+    }),
+  });
+  assert.equal(report.independentDevelopment.canAttempt, true);
+  assert.equal(report.independentDevelopment.executionProven, false);
+  assert.equal(report.fullDevelopmentReady, false);
+  for (const blocked of [
+    { writeGranted: false },
+    { executeGranted: false },
+    { capacity: { ok: false } },
+    {
+      capacity: ok({
+        blocked: true,
+        configuredMaxConcurrent: 1,
+        effectiveMaxConcurrent: 1,
+      }),
+    },
+  ]) {
+    const denied = inspectDevelopmentReadiness({
+      ...baseline,
+      ...blocked,
+    });
+    assert.equal(denied.independentDevelopment.canAttempt, false);
+  }
+});
