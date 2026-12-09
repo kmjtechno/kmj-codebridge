@@ -18,6 +18,43 @@ export const DEFAULT_LEASE_MS = 30 * 60 * 1000;
 const MIN_LEASE_MS = 60 * 1000;
 const MAX_LEASE_MS = 24 * 60 * 60 * 1000;
 const MAX_MISSION_SNAPSHOT_BYTES = 8 * 1024 * 1024;
+const CI_REPAIR_KEY = /^auto-repair:[A-Za-z0-9_-]{1,40}:[a-f0-9]{40}$/;
+const MAX_CI_REPAIR_ADMISSIONS = 4096;
+
+// Independent of bounded task retention. A completed repair that has been
+// pruned must never authorize automatic replay of the same source/recipe.
+function validCiRepairAdmissions(admissions, tasks) {
+  if (admissions === undefined) return true;
+  if (
+    !Array.isArray(admissions) ||
+    admissions.length > MAX_CI_REPAIR_ADMISSIONS
+  )
+    return false;
+  const keys = new Set();
+  const ids = new Set();
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  for (const entry of admissions) {
+    if (
+      !entry ||
+      Object.keys(entry).length !== 3 ||
+      typeof entry.project !== "string" ||
+      !PROJECT.test(entry.project) ||
+      typeof entry.key !== "string" ||
+      !CI_REPAIR_KEY.test(entry.key) ||
+      typeof entry.taskId !== "string" ||
+      !/^[a-f0-9-]{36}$/.test(entry.taskId) ||
+      keys.has(entry.project + ":" + entry.key) ||
+      ids.has(entry.taskId)
+    )
+      return false;
+    const task = byId.get(entry.taskId);
+    if (task && (task.project !== entry.project || task.key !== entry.key))
+      return false;
+    keys.add(entry.project + ":" + entry.key);
+    ids.add(entry.taskId);
+  }
+  return true;
+}
 
 function cleanText(value, max) {
   if (typeof value !== "string") fail("INVALID_AUTOPILOT_TEXT");
@@ -261,6 +298,8 @@ export class AutopilotJournal {
         fail("CORRUPT_AUTOPILOT_STATE");
     }
     terminalSnapshotBytes(state.missions);
+    if (!validCiRepairAdmissions(state.ciRepairAdmissions, state.tasks))
+      fail("CORRUPT_AUTOPILOT_STATE");
     return state;
   }
 
@@ -486,7 +525,10 @@ export class AutopilotJournal {
     return true;
   }
 
-  enqueue({ project, key, objective, priority = 0, dependsOn = [] }) {
+  enqueue(
+    { project, key, objective, priority = 0, dependsOn = [] },
+    { retainCiRepair = false } = {},
+  ) {
     if (!PROJECT.test(project) || !KEY.test(key))
       fail("INVALID_AUTOPILOT_TASK");
     if (
@@ -507,11 +549,35 @@ export class AutopilotJournal {
       dependsOn: [...new Set(dependsOn)],
     };
     const fp = fingerprint(normalized);
+    // Internal worker-only option, never a gateway argument. Store the
+    // admission in the same atomic journal write as the task, not after it.
+    if (retainCiRepair && (!CI_REPAIR_KEY.test(key) || dependsOn.length))
+      fail("INVALID_CI_REPAIR_ADMISSION");
+    const retained = retainCiRepair
+      ? this.state.ciRepairAdmissions?.find(
+          (entry) => entry.project === project && entry.key === key,
+        )
+      : null;
+    if (retained) return null;
+    if (
+      retainCiRepair &&
+      (this.state.ciRepairAdmissions?.length ?? 0) >= MAX_CI_REPAIR_ADMISSIONS
+    )
+      fail("CI_REPAIR_ADMISSION_JOURNAL_FULL");
+    const remember = (task) => {
+      if (!retainCiRepair) return;
+      this.state.ciRepairAdmissions ??= [];
+      this.state.ciRepairAdmissions.push({ project, key, taskId: task.id });
+    };
     const existing = this.state.tasks.find(
       (task) => task.project === project && task.key === key,
     );
     if (existing) {
       if (existing.fingerprint !== fp) fail("AUTOPILOT_IDEMPOTENCY_CONFLICT");
+      if (retainCiRepair) {
+        remember(existing);
+        this.persist();
+      }
       return this.public(existing);
     }
     let failedDependency = null;
@@ -544,6 +610,7 @@ export class AutopilotJournal {
       updatedAt: now,
     };
     this.state.tasks.push(task);
+    remember(task);
     // A dependency may have ended before this task was created, after the
     // original failure cascade ran. Apply that same terminal outcome now.
     if (failedDependency)

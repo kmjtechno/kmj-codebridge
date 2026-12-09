@@ -370,17 +370,20 @@ export class GitHubCiWatchWorker {
           const failedStage = classifyCiFailureStage(failedJob);
           // The journal is durable: task keys encode the exact SHA and
           // recipe so repeated polls and restarts cannot queue duplicates.
-          this.journal.enqueue({
-            project: project.id,
-            key: `auto-repair:${config.recipe}:${actual.head}`,
-            objective:
-              "Owner-approved deterministic repair of exact-SHA failed CI. " +
-              "GitHub job-step evidence: " +
-              failedStage +
-              " (classification only, not verified root cause). " +
-              "Review and test required before publication",
-            priority: 0,
-          });
+          this.journal.enqueue(
+            {
+              project: project.id,
+              key: `auto-repair:${config.recipe}:${actual.head}`,
+              objective:
+                "Owner-approved deterministic repair of exact-SHA failed CI. " +
+                "GitHub job-step evidence: " +
+                failedStage +
+                " (classification only, not verified root cause). " +
+                "Review and test required before publication",
+              priority: 0,
+            },
+            { retainCiRepair: true },
+          );
         } catch {
           // Fail closed. The minimum interval controls remote API pressure.
           // A failed request is not CI failure evidence and cannot queue work.

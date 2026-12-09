@@ -765,3 +765,48 @@ test("mission PR watcher pins same repository, base, run and attempt", async (t)
     }
   }
 });
+
+test("CI repair admission survives terminal pruning and agent restart", async (t) => {
+  const f = fixture(t);
+  await f.worker.tick();
+  const task = f.journal.claim("codebridge");
+  assert.equal(task.key, "auto-repair:format:" + HEAD);
+  f.journal.complete(task.id, "codebridge", {
+    state: "succeeded",
+    result: "reviewable patch",
+    leaseToken: task.leaseToken,
+  });
+  const root = f.journal.dir;
+  const reopened = new AutopilotJournal(root, { maxTasks: 1 });
+  reopened.enqueue({
+    project: "codebridge",
+    key: "independent",
+    objective: "Continue unrelated work",
+  });
+  assert.equal(reopened.state.tasks.length, 1);
+  assert.equal(reopened.state.tasks[0].key, "independent");
+  assert.deepEqual(reopened.state.ciRepairAdmissions, [
+    { project: "codebridge", key: task.key, taskId: task.id },
+  ]);
+  const again = new AutopilotJournal(root, { maxTasks: 1 });
+  f.worker.journal = again;
+  f.advance();
+  await f.worker.tick();
+  assert.equal(again.state.tasks[0].key, "independent");
+  assert.equal(again.state.ciRepairAdmissions.length, 1);
+  const unrelated = again.claim("codebridge");
+  assert.equal(unrelated.key, "independent");
+});
+
+test("malformed durable CI repair admissions fail closed on restart", async (t) => {
+  const f = fixture(t);
+  await f.worker.tick();
+  const file = path.join(f.journal.dir, "state.json");
+  const state = JSON.parse(fs.readFileSync(file, "utf8"));
+  state.ciRepairAdmissions.push(state.ciRepairAdmissions[0]);
+  fs.writeFileSync(file, JSON.stringify(state));
+  assert.throws(
+    () => new AutopilotJournal(f.journal.dir),
+    /CORRUPT_AUTOPILOT_STATE/,
+  );
+});
