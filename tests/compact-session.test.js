@@ -546,7 +546,10 @@ test("abandoned temp recovery rejects foreign files and unsafe temporary entries
     fs.symlinkSync(path.join(state, "source"), orphan);
     assert.throws(save, /COMPACT_SESSION_UNSAFE_DIRECTORY/);
     fs.unlinkSync(orphan);
-    fs.writeFileSync(orphan, "group writable", { mode: 0o660 });
+    fs.writeFileSync(orphan, "group writable", { mode: 0o600 });
+    // Creation mode is masked by umask; explicitly establish the negative case.
+    fs.chmodSync(orphan, 0o660);
+    assert.equal(fs.statSync(orphan).mode & 0o777, 0o660);
     assert.throws(save, /COMPACT_SESSION_UNSAFE_DIRECTORY/);
     fs.unlinkSync(orphan);
   }

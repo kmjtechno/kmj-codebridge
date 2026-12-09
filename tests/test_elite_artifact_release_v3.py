@@ -504,15 +504,44 @@ class GatewayLockFilesystemTests(unittest.TestCase):
 
     def test_nonsticky_or_other_shared_lock_modes_are_rejected(self):
         adapter, fence, lock = self.recovery_adapter()
-        for mode in (0o777, 0o775, 0o1775, 0o3777):
+        def assert_rejected():
+            with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                adapter.capture_fence()
+            with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                adapter.recover_live(RELEASE, fence)
+            self.assertTrue(lock.exists())
+
+        for mode in (0o777, 0o775, 0o1775):
             with self.subTest(mode=oct(mode)):
                 self.directory.chmod(mode)
                 self.assertEqual(stat.S_IMODE(self.directory.lstat().st_mode), mode)
-                with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
-                    adapter.capture_fence()
-                with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
-                    adapter.recover_live(RELEASE, fence)
-                self.assertTrue(lock.exists())
+                assert_rejected()
+
+        # Restricted filesystems can deny or strip setgid. Retain the real
+        # mode test wherever supported; otherwise inject only the setgid bit
+        # at the existing fixture metadata boundary, never the policy result.
+        self.directory.chmod(0o1777)
+        try:
+            self.directory.chmod(0o3777)
+        except PermissionError:
+            pass
+        if stat.S_IMODE(self.directory.lstat().st_mode) == 0o3777:
+            assert_rejected()
+        else:
+            self.directory.chmod(0o1777)
+            self.assertEqual(stat.S_IMODE(self.directory.lstat().st_mode), 0o1777)
+            observed_lstat = a.os.lstat
+
+            def setgid_mode(file, *args, **kwargs):
+                observed = observed_lstat(file, *args, **kwargs)
+                if pathlib.Path(file) == self.directory:
+                    return types.SimpleNamespace(**{
+                        **vars(observed), "st_mode": observed.st_mode | stat.S_ISGID})
+                return observed
+
+            with patch.object(a.os, "lstat", setgid_mode):
+                self.assertEqual(stat.S_IMODE(a.os.lstat(self.directory).st_mode), 0o3777)
+                assert_rejected()
 
     def test_only_fixed_gateway_lock_path_can_be_captured_or_recovered(self):
         adapter, fence, lock = self.recovery_adapter()
