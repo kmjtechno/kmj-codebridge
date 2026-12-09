@@ -1,0 +1,24 @@
+name: KMJ Elite Mail Supervisor Structural Doctor
+on:
+  pull_request:
+    paths:
+      - "scripts/production/elite-mail-supervisor-readonly-doctor.py"
+      - "tests/test_elite_mail_supervisor_readonly_doctor.py"
+      - ".github/workflows/elite-mail-supervisor-doctor.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mail-supervisor-readonly-doctor:
+    if: github.repository == "kmjtechno/kmj-codebridge"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test strict offline systemd/socket structural proof
+        run: |
+          python3 -B -m py_compile scripts/production/elite-mail-supervisor-readonly-doctor.py tests/test_elite_mail_supervisor_readonly_doctor.py
+          python3 -B -m unittest discover -s tests -p test_elite_mail_supervisor_readonly_doctor.py -v
+          echo 'MAIL_SUPERVISOR_DOCTOR=OFFLINE_NO_ROOT_NO_RELEASE'
