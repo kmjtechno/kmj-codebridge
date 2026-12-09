@@ -333,7 +333,7 @@ WantedBy=sockets.target
 def show(unit, names):
     need(unit in (*AGENTS, SERVICE_UNIT, SOCKET_UNIT), "MAIL_UNIT_SCOPE")
     raw = run(["/usr/bin/systemctl", "show", unit, "--no-pager"] +
-              ["-p", name for name in names])
+              [item for name in names for item in ("-p", name)])
     fields = {}
     for line in raw.splitlines():
         key, sep, value = line.partition("=")
