@@ -2,7 +2,6 @@
 import importlib.util
 import os
 import json
-import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,9 +13,15 @@ a = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(a)
 
 
+core_spec = importlib.util.spec_from_file_location(
+    "retirement", ROOT / "elite_lossless_worktree_retirement.py")
+retirement = importlib.util.module_from_spec(core_spec)
+core_spec.loader.exec_module(retirement)
+
+
 class Core:
-    LANE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}\\Z")
-    SHA = re.compile(r"[a-f0-9]{40}\\Z")
+    LANE = retirement.LANE
+    SHA = retirement.SHA
 
     def __init__(self, uncertain=False):
         self.uncertain = uncertain
