@@ -341,3 +341,51 @@ test("lost maintenance fence prevents initial activation pointer mutation", asyn
   );
   assert.deepEqual(store.actions, []);
 });
+
+test("lease loss during a successful health probe cannot report activation", async () => {
+  const store = fakeStore();
+  let held = true;
+  await assert.rejects(
+    activateReleaseWithHealthCheck({
+      store,
+      releaseName: "0.2.3-bbbbbbbbbbbb",
+      assertMaintenance: () => {
+        if (!held) throw Error("UPDATE_MAINTENANCE_LOST");
+      },
+      restart: async () => {},
+      healthCheck: async () => {
+        held = false;
+        return true;
+      },
+      attempts: 1,
+    }),
+    /UPDATE_MAINTENANCE_LOST/,
+  );
+  assert.deepEqual(store.actions, [["activate", "0.2.3-bbbbbbbbbbbb"]]);
+});
+
+test("lease loss during rollback health cannot report recovered", async () => {
+  const store = fakeStore();
+  let held = true;
+  await assert.rejects(
+    activateReleaseWithHealthCheck({
+      store,
+      releaseName: "0.2.3-bbbbbbbbbbbb",
+      assertMaintenance: () => {
+        if (!held) throw Error("UPDATE_MAINTENANCE_LOST");
+      },
+      restart: async () => {},
+      healthCheck: async () => false,
+      rollbackHealthCheck: async () => {
+        held = false;
+        return true;
+      },
+      attempts: 1,
+    }),
+    /UPDATE_MAINTENANCE_LOST/,
+  );
+  assert.deepEqual(store.actions, [
+    ["activate", "0.2.3-bbbbbbbbbbbb"],
+    ["rollback"],
+  ]);
+});

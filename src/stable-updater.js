@@ -621,6 +621,7 @@ export async function runStableUpdate(
 
     if (manifest.sequence < minimumSequence) fail("UPDATE_ROLLBACK_REJECTED");
     if (manifest.sequence === minimumSequence) {
+      maintenance.assertHeld?.();
       if (releaseMatchesManifest(currentMarker, manifest))
         return {
           updated: false,
@@ -660,6 +661,7 @@ export async function runStableUpdate(
     const activation = await activate({
       store,
       releaseName: release.name,
+      assertMaintenance: () => maintenance.assertHeld?.(),
       beforeMutation: (phase) => {
         maintenance.assertHeld?.();
         if (phase === "rollback") rollbackStart = now();
@@ -683,6 +685,7 @@ export async function runStableUpdate(
       sleep,
     });
 
+    maintenance.assertHeld?.();
     return {
       updated: activation.changed,
       current: activation.current,
@@ -759,6 +762,7 @@ export async function runStableRollback(
           previousMarker,
         )
       ) {
+        maintenance.assertHeld?.();
         return { rolledBack: true, ...result };
       }
       if (attempt + 1 < config.health.attempts)

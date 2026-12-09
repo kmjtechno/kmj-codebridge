@@ -77,11 +77,22 @@ function rollbackOrFail(store) {
   }
 }
 
-async function waitForHealth({ healthCheck, attempts, delayMs, sleep }) {
+async function waitForHealth({
+  healthCheck,
+  assertMaintenance,
+  attempts,
+  delayMs,
+  sleep,
+}) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    assertMaintenance();
+    let healthy = false;
     try {
-      if (await healthCheck()) return true;
+      healthy = await healthCheck();
     } catch {}
+    // A failed ownership check must never be swallowed as a failed probe.
+    assertMaintenance();
+    if (healthy) return true;
     if (attempt + 1 < attempts) await sleep(delayMs);
   }
   return false;
@@ -131,6 +142,7 @@ export async function activateReleaseWithHealthCheck({
   healthCheck,
   rollbackHealthCheck = healthCheck,
   beforeMutation = () => {},
+  assertMaintenance = () => {},
   attempts = 5,
   delayMs = 1000,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -146,7 +158,12 @@ export async function activateReleaseWithHealthCheck({
     sleep,
   });
 
-  if (typeof beforeMutation !== "function") fail("UPDATE_ORCHESTRATOR_INVALID");
+  if (
+    typeof beforeMutation !== "function" ||
+    typeof assertMaintenance !== "function"
+  )
+    fail("UPDATE_ORCHESTRATOR_INVALID");
+  assertMaintenance();
   const before = store.status();
   beforeMutation("activate");
   const activation = store.activate(releaseName);
@@ -154,6 +171,7 @@ export async function activateReleaseWithHealthCheck({
   try {
     await restart();
   } catch {
+    assertMaintenance();
     if (activation.changed && before.current) {
       beforeMutation("rollback");
       rollbackOrFail(store);
@@ -164,6 +182,7 @@ export async function activateReleaseWithHealthCheck({
       }
       const recovered = await waitForHealth({
         healthCheck: rollbackHealthCheck,
+        assertMaintenance,
         attempts,
         delayMs,
         sleep,
@@ -176,10 +195,12 @@ export async function activateReleaseWithHealthCheck({
 
   const healthy = await waitForHealth({
     healthCheck,
+    assertMaintenance,
     attempts,
     delayMs,
     sleep,
   });
+  assertMaintenance();
   if (healthy) {
     return {
       changed: activation.changed,
@@ -202,6 +223,7 @@ export async function activateReleaseWithHealthCheck({
 
   const recovered = await waitForHealth({
     healthCheck: rollbackHealthCheck,
+    assertMaintenance,
     attempts,
     delayMs,
     sleep,
