@@ -13,6 +13,9 @@ spec.loader.exec_module(m)
 
 
 class Fixture:
+    class Blocked(Exception):
+        pass
+
     def __init__(self):
         self.calls = []
         self.target = Path("fixture/controller.py")
@@ -101,6 +104,22 @@ class MigrationTests(unittest.TestCase):
             self.run_fixture(f, fail=True)
         self.assertNotIn("restore", f.calls)
         self.assertNotIn("signer-release", f.calls)
+
+    def test_timer_busy_only_recheck(self):
+        f = Fixture()
+        calls = []
+        def probe():
+            calls.append("probe")
+            if len(calls) == 1:
+                raise f.Blocked("V3_UPGRADE_SERVICE_BUSY")
+            return "idle"
+        self.assertEqual(m.recheck_idle(f, probe, sleep=lambda _: None), "idle")
+        self.assertEqual(len(calls), 2)
+        for reason in ("V3_UPGRADE_GUARDS_CHANGED", "V3_UPGRADE_SERVICE_BUSY"):
+            def blocked():
+                raise f.Blocked(reason)
+            with self.assertRaisesRegex(f.Blocked, reason):
+                m.recheck_idle(f, blocked, sleep=lambda _: None, attempts=2)
 
     def test_uncertain_timer_restore_does_not_release_fence(self):
         f = Fixture()
