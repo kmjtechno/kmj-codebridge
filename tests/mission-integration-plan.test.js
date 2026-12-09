@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   missionCandidateNext,
+  missionLocalPreflight,
   planMissionIntegration,
 } from "../src/mission-integration-plan.js";
 
@@ -120,5 +121,29 @@ test("CI and review wait do not block independent ready work", () => {
   assert.equal(
     missionCandidateNext({ candidate, observed, now: 121001 }).state,
     "REFRESH_EXACT_EVIDENCE",
+  );
+});
+
+test("preflight never treats unknown dependency impact as a targeted pass", () => {
+  const selected = missionLocalPreflight(["tests/a.test.js", "tests/b.test.js"]);
+  assert.deepEqual(selected.args, [
+    "--test",
+    "tests/a.test.js",
+    "tests/b.test.js",
+  ]);
+  assert.equal(selected.mode, "TARGETED_ADVISORY");
+  assert.equal(selected.requiredFullCi, true);
+  assert.equal(selected.reusablePassReceipt, false);
+  for (const paths of [
+    ["src/a.js"],
+    ["package-lock.json"],
+    ["tests/a.test.js", ".github/workflows/ci.yml"],
+    ["tests/helper.js"],
+  ]) {
+    assert.equal(missionLocalPreflight(paths).mode, "FULL_LOCAL_REQUIRED");
+  }
+  assert.throws(
+    () => missionLocalPreflight(["../tests/a.test.js"]),
+    /MISSION_PREFLIGHT_PATHS_INVALID/,
   );
 });

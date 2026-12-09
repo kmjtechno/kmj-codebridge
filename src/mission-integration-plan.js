@@ -130,3 +130,27 @@ export function missionCandidateNext({ candidate, observed, now = Date.now() }) 
     return result("REFRESH_BASE_AND_REVERIFY");
   return result("READY_FOR_PROTECTED_MERGE_RECHECK");
 }
+
+// A changed test can be checked immediately before full QA. Without a
+// verified dependency graph, source/config/dependency changes require the
+// full suite; no guessed import closure or cached PASS is accepted.
+export function missionLocalPreflight(files) {
+  need(
+    Array.isArray(files) &&
+      files.length > 0 &&
+      files.length <= 100 &&
+      files.every(validPath) &&
+      new Set(files).size === files.length,
+    "MISSION_PREFLIGHT_PATHS_INVALID",
+  );
+  const tests = [...files].sort();
+  const testOnly = tests.every((file) =>
+    /^tests\/[A-Za-z0-9_-]+\.test\.js$/.test(file),
+  );
+  return {
+    mode: testOnly ? "TARGETED_ADVISORY" : "FULL_LOCAL_REQUIRED",
+    args: ["--test", ...(testOnly ? tests : ["tests/*.test.js"])],
+    requiredFullCi: true,
+    reusablePassReceipt: false,
+  };
+}
