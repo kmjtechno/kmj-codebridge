@@ -107,16 +107,32 @@ def unit(name, fields):
     return dict(pairs)
 
 
-def process_identity(pid, uid):
-    path = Path("/proc") / str(pid)
-    text = (path / "stat").read_text("ascii")
+def stat_identity(text, pid):
     fields = text[text.rindex(")") + 2:].split()
     need(int(text.split(" ", 1)[0]) == pid and pid > 1
-         and fields[0] not in ("Z", "X") and re.fullmatch(r"[0-9]+", fields[19])
-         and path.stat().st_uid == uid, "DEV_SWAP_PROCESS_IDENTITY")
+         and len(fields) > 19 and re.fullmatch(r"[0-9]+", fields[19]),
+         "DEV_SWAP_PROCESS_STAT_INVALID")
+    need(fields[0] not in ("Z", "X", "x"), "DEV_SWAP_PROCESS_EXITED")
+    return fields[19]
+
+
+def status_uid(text, uid):
+    # proc directory ownership can reflect dumpability rather than real
+    # credentials. Require all four kernel-reported UIDs (real, effective,
+    # saved and filesystem) to match the fixed expected account.
+    rows = [line.split()[1:] for line in text.splitlines() if line.startswith("Uid:")]
+    need(rows == [[str(uid)] * 4], "DEV_SWAP_PROCESS_UID_MISMATCH")
+
+
+def process_identity(pid, uid):
+    path = Path("/proc") / str(pid)
+    start = stat_identity((path / "stat").read_text("ascii"), pid)
+    status_uid((path / "status").read_text("utf-8"), uid)
     boot = Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip()
     need(re.fullmatch(r"[a-f0-9-]{36}", boot), "DEV_SWAP_BOOT_IDENTITY")
-    return boot + ":" + fields[19]
+    need(stat_identity((path / "stat").read_text("ascii"), pid) == start,
+         "DEV_SWAP_PROCESS_REUSED")
+    return boot + ":" + start
 
 
 def socket_identity():
@@ -168,6 +184,20 @@ def expected_process(fields, runtime):
     return (pid, identity)
 
 
+def probe_live(installer, runtime, *, exclude=None):
+    # A socket-activated Supervisor may legitimately be inactive during
+    # expensive archive verification. Wake it through the existing private
+    # authorized RPC, then bind a second RPC to the same verified process.
+    # Never turn an arbitrary identity/ACL mismatch into a retry.
+    installer.private_socket_probe()
+    live = expected_process(unit(SERVICE, UNIT_FIELDS), runtime)
+    need(exclude is None or live != exclude, "DEV_SWAP_FRESH_PROCESS_REQUIRED")
+    installer.private_socket_probe()
+    need(expected_process(unit(SERVICE, UNIT_FIELDS), runtime) == live,
+         "DEV_SWAP_RPC_PROCESS_CHANGED")
+    return live
+
+
 # Execute ONLY the maintenance implementation from the verified signed
 # candidate archive. The lease owner is a child whose stdin is held by
 # this transaction; EOF releases the lease even if its parent dies.
@@ -217,13 +247,17 @@ def drained(helper, runtime):
         yield held
         held()
     finally:
+        # Preserve the actual admission/transaction error if the child already
+        # exited and the fixed lease path is absent. Never erase an unknown
+        # or retained lease to make a diagnostic look successful.
+        failing = sys.exc_info()[0] is not None
         process.stdin.close()
         try:
             exit_code = process.wait(timeout=20)
         except subprocess.TimeoutExpired:
-            # Do not delete or steal an uncertain maintenance lease.
             raise Blocked("DEV_SWAP_DRAIN_RELEASE_UNVERIFIED") from None
-        need(exit_code == 0, "DEV_SWAP_DRAIN_RELEASE_UNVERIFIED")
+        need(not os.path.lexists(MAINTENANCE.parent)
+             and (exit_code == 0 or failing), "DEV_SWAP_DRAIN_RELEASE_UNVERIFIED")
 
 
 def require_no_uncertain_transaction():
@@ -292,7 +326,6 @@ def run(old_rev, new_rev, apply):
         fields = unit(SERVICE, UNIT_FIELDS)
         signed = pair.signed_pair(installer, old_rev, new_rev, fields["WorkingDirectory"])
         old, new = signed["predecessor"], signed["candidate"]
-        previous = expected_process(fields, old["runtime"])
         before = helper.snapshot(TARGET)
         sockfile = helper.snapshot(UNIT_DIR / SOCKET)
         need(before["mode"] == sockfile["mode"] == 0o644, "DEV_SWAP_UNIT_MODE")
@@ -300,7 +333,13 @@ def run(old_rev, new_rev, apply):
                             old["version"], old_rev, new["version"], new_rev, NODE)
         agent = agent_identity(installer, binding)
         sock = socket_identity()
-        installer.private_socket_probe()
+        # Verify signed archives and exact unit pair before triggering any RPC.
+        # The initial systemd read selects a signed directory, not a PID lease.
+        probe_live(installer, old["runtime"])
+        need(socket_identity() == sock and agent_identity(installer, binding) == agent
+             and helper.snapshot(TARGET) == before
+             and helper.snapshot(UNIT_DIR / SOCKET) == sockfile,
+             "DEV_SWAP_PREFLIGHT_CHANGED")
         if plan["state"] == "ALREADY_CONFIGURED":
             return "ALREADY_CONFIGURED"
         if not apply:
@@ -315,6 +354,10 @@ def run(old_rev, new_rev, apply):
                      "DEV_SWAP_HOST_GUARDS_CHANGED")
                 # Socket service itself is never stopped or changed.
                 need(socket_identity() == sock, "DEV_SWAP_SOCKET_CHANGED")
+            check()
+            # Admission is now drained. Re-observe the predecessor by exact
+            # signed runtime, not a possibly expired preflight process.
+            previous = probe_live(installer, old["runtime"])
             check()
             need(helper.snapshot(TARGET) == before
                  and expected_process(unit(SERVICE, UNIT_FIELDS), old["runtime"]) == previous,
@@ -337,11 +380,7 @@ def run(old_rev, new_rev, apply):
                      and effective["Group"] == "kmjdev" and effective["NeedDaemonReload"] == "no",
                      "DEV_SWAP_RELOAD_UNVERIFIED")
                 command("/usr/bin/systemctl", "restart", SERVICE)
-                live = expected_process(unit(SERVICE, UNIT_FIELDS), runtime)
-                need(live != previous, "DEV_SWAP_FRESH_PROCESS_REQUIRED")
-                installer.private_socket_probe()
-                need(expected_process(unit(SERVICE, UNIT_FIELDS), runtime) == live,
-                     "DEV_SWAP_RPC_PROCESS_CHANGED")
+                probe_live(installer, runtime, exclude=previous)
                 check()
 
             return replace_exact(helper, before, stage, plan["replacement"], check, activate)
