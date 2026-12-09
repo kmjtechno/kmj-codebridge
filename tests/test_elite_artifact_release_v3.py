@@ -660,5 +660,72 @@ class GatewayLockFilesystemTests(unittest.TestCase):
         self.assertTrue(lock.exists())
 
 
+
+class SupervisorBindingTests(unittest.TestCase):
+    expected = "/opt/kmj-codebridge-stable/releases/0.3.2-" + REV[:12]
+    old = "/opt/kmj-codebridge-stable/releases/0.3.2-" + "b" * 12
+
+    def raw(self, cwd=None, *, active="inactive", pid="0", reload="no"):
+        cwd = cwd or self.expected
+        return (
+            "LoadState=loaded\n"
+            f"NeedDaemonReload={reload}\n"
+            f"WorkingDirectory={cwd}\n"
+            "ExecStart={ path=/opt/kmj-codebridge-node/bin/node ; "
+            f"argv[]=/opt/kmj-codebridge-node/bin/node {cwd}/src/cli.js supervisor ; "
+            "ignore_errors=no ; }\n"
+            f"ActiveState={active}\nMainPID={pid}\n"
+        )
+
+    def test_old_immutable_supervisor_detected_even_when_gateway_live(self):
+        self.assertEqual(a.supervisor_binding_status(self.raw(self.old), self.expected),
+                         "PINNED_OTHER_RELEASE")
+
+    def test_matching_config_never_grants_live_attestation(self):
+        self.assertEqual(a.supervisor_binding_status(self.raw(), self.expected),
+                         "CONFIG_MATCH_SOCKET_ACTIVATION_UNVERIFIED")
+        self.assertEqual(a.supervisor_binding_status(
+            self.raw(active="active", pid="123"), self.expected),
+            "CONFIG_MATCH_PROCESS_RPC_UNVERIFIED")
+
+    def test_ambiguous_or_untrusted_configuration_refused(self):
+        for raw in (
+            self.raw(reload="yes"),
+            self.raw() + "MainPID=123\n",
+            self.raw().replace(self.expected + "/src/cli.js", self.old + "/src/cli.js"),
+            self.raw().replace("/opt/kmj-codebridge-node/bin/node", "/tmp/node"),
+            self.raw(cwd="/opt/kmj-codebridge-stable/current"),
+            self.raw(active="active", pid="0"),
+            self.raw().replace("supervisor ;", "gateway ;"),
+            self.raw().replace("LoadState=loaded", "LoadState=not-found"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(a.supervisor_binding_status(raw, self.expected), "UNVERIFIED")
+        self.assertEqual(a.supervisor_binding_status(self.raw(), ""), "UNVERIFIED")
+
+    def test_automatic_report_queries_fixed_units_and_never_claims_fleet_live(self):
+        import contextlib
+        import io
+        adapter = types.SimpleNamespace(last_verified_gateway={
+            "sequence": RELEASE["sequence"], "revision": REV,
+            "runtime_dir": pathlib.Path(self.expected),
+        })
+        responses = [
+            types.SimpleNamespace(returncode=0, stdout=self.raw(self.old).encode()),
+            types.SimpleNamespace(returncode=0, stdout=self.raw().encode()),
+        ]
+        out = io.StringIO()
+        with patch.object(a.subprocess, "run", side_effect=responses) as run, contextlib.redirect_stdout(out):
+            a.report_supervisor_bindings(adapter, RELEASE)
+        self.assertEqual(run.call_count, 2)
+        for call, (_, unit) in zip(run.call_args_list, a.SUPERVISOR_UNITS):
+            self.assertEqual(call.args[0][:4],
+                             ["/usr/bin/systemctl", "show", "--no-pager", unit])
+        self.assertIn("V3_PRODUCTION_SUPERVISOR_BINDING=PINNED_OTHER_RELEASE", out.getvalue())
+        self.assertIn("V3_DEVELOPMENT_SUPERVISOR_BINDING=CONFIG_MATCH_SOCKET_ACTIVATION_UNVERIFIED",
+                      out.getvalue())
+        self.assertIn("V3_FLEET_LIVE=NOT_ATTESTED", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
