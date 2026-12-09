@@ -411,6 +411,7 @@ def publish(path, data):
     root_parents(path)
     need(not os.path.lexists(path), "MAIL_FILE_COLLISION")
     fd, staged = tempfile.mkstemp(prefix=".mail-supervisor-", dir=path.parent)
+    published = False
     try:
         with os.fdopen(fd, "wb", closefd=False) as stream:
             stream.write(data)
@@ -419,11 +420,23 @@ def publish(path, data):
         os.fsync(fd)
         identity = os.fstat(fd)
         os.link(staged, path, follow_symlinks=False)
+        published = True
+        os.unlink(staged)
         sync_dir(path.parent)
         return identity.st_dev, identity.st_ino, data
+    except BaseException:
+        if published:
+            current = path.lstat()
+            identity = os.fstat(fd)
+            need((current.st_dev, current.st_ino) == (identity.st_dev, identity.st_ino),
+                 "MAIL_PUBLISH_ROLLBACK_IDENTITY_CHANGED")
+            path.unlink()
+            sync_dir(path.parent)
+        raise
     finally:
         os.close(fd)
-        os.unlink(staged)
+        if os.path.lexists(staged):
+            os.unlink(staged)
 
 
 def own(path, receipt):
@@ -525,6 +538,15 @@ def apply(source, binding, folder, dropin):
         for path, receipt in created.items():
             own(path, receipt)
         need(enrollment(source)[:-1] == binding[:-1], "MAIL_AGENT_CHANGED_REVIEW")
+        # Remove the new dependency before stopping the socket. Otherwise
+        # Requires= can propagate deactivation to the still-running Mail agent.
+        if dropin in created:
+            own(dropin, created[dropin])
+            dropin.unlink()
+            sync_dir(dropin.parent)
+            del created[dropin]
+            run(["/usr/bin/systemctl", "daemon-reload"])
+            need(enrollment(source) == binding, "MAIL_BINDING_ROLLBACK_UNVERIFIED")
         if started:
             run(["/usr/bin/systemctl", "disable", "--now", SOCKET_UNIT])
             run(["/usr/bin/systemctl", "stop", SERVICE_UNIT])
