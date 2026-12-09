@@ -18,7 +18,10 @@ import {
   defaultDeviceStatus,
 } from "./supervisor.js";
 import { runtimeRevision } from "./runtime-revision.js";
-import { windowsNativeUpdateReadiness } from "./windows-update-readiness.js";
+import {
+  boundedP520IdentityObservation,
+  windowsNativeUpdateReadiness,
+} from "./windows-update-readiness.js";
 import {
   windowsPipeRequestMac,
   windowsPipeResponseMac,
@@ -463,7 +466,7 @@ export function createWindowsSupervisorHandler({
       let observation = null;
       if (typeof observeP520Identity === "function") {
         try {
-          observation = observeP520Identity();
+          observation = boundedP520IdentityObservation(observeP520Identity());
         } catch {
           // A failed optional readback must not hide authenticated health.
           // Never return raw observer errors, paths or process arguments.
