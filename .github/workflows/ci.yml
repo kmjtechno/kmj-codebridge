@@ -69,6 +69,8 @@ jobs:
         run: python3 -B -m unittest discover -s tests -p 'test_guarded_d3_reset_failed_20261101.py' -v
       - name: Verify bounded owner policy renewal (no host mutation)
         run: python3 -B -m unittest discover -s tests -p 'test_elite_owner_cap100.py' -v
+      - name: Verify monotonic V3 policy cap renewal (no host mutation)
+        run: python3 -B -m unittest discover -s tests -p 'test_owner_renew_v3_protocol_cap.py' -v
       - name: Verify universal release authority and pinned dispatcher (no host mutation)
         run: python3 -B -m unittest discover -s tests -p 'test_elite_fast_release*.py' -v
       # Formats every path `npm run check` covers, so a failed check shows the
