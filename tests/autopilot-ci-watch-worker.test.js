@@ -878,3 +878,23 @@ test("mission-bound watcher persists pending and completed observations without 
   assert.equal(observed.tasks[0].ready, true);
   assert.equal(f.worker.journal.state.tasks.length, 1);
 });
+
+test("provider Retry-After extends configured poll interval without repair", async (t) => {
+  const f = fixture(t);
+  let calls = 0;
+  f.worker.fetchImpl = async () => {
+    calls++;
+    return new Response("", {
+      status: 429,
+      headers: { "retry-after": "1800" },
+    });
+  };
+  await f.worker.tick();
+  f.advance();
+  await f.worker.tick();
+  assert.equal(calls, 1);
+  f.advance();
+  await f.worker.tick();
+  assert.equal(calls, 2);
+  assert.equal(f.journal.state.tasks.length, 0);
+});
