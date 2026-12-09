@@ -142,9 +142,15 @@ export class AutopilotJournal {
       try {
         this.materializeMission(mission);
       } catch (error) {
-        // Capacity is an explicit incomplete mission, not an agent startup
-        // failure. Other corruption or storage errors must still fail closed.
-        if (error?.code !== "AUTOPILOT_JOURNAL_FULL") throw error;
+        // Capacity and missing live prerequisites leave the mission
+        // incomplete, without authorizing new tasks from historical snapshots.
+        // Preserve startup for independent work; explicit compile still
+        // rejects missing dependencies. Other errors remain fail closed.
+        if (
+          error?.code !== "AUTOPILOT_JOURNAL_FULL" &&
+          error?.code !== "AUTOPILOT_DEPENDENCY_NOT_FOUND"
+        )
+          throw error;
       }
     }
   }
