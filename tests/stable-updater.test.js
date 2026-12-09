@@ -666,3 +666,28 @@ test("activation refuses a signed legacy runtime before draining or changing lin
   assert.equal(closed, true);
   assert.equal(readAcceptedUpdateState(cfg.stateDir), null);
 });
+
+
+test("rollback rechecks the maintenance fence before changing release pointers", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-rollback-fence-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const signed = signedFixture();
+  const cfg = config(root, signed.trustedKeys);
+  const store = fakeStore(root);
+  const previous = writeMarker(store, signed.manifest);
+  store.status = () => ({ current: "current", previous });
+  store.rollback = () => assert.fail("rollback pointer mutation forbidden");
+  await assert.rejects(
+    runStableRollback(cfg, {
+      createStore: () => store,
+      acquireMaintenance: () => ({
+        drain: async () => {},
+        assertHeld: () => {
+          throw Error("UPDATE_MAINTENANCE_LOST");
+        },
+        close: () => {},
+      }),
+    }),
+    /UPDATE_MAINTENANCE_LOST/,
+  );
+});

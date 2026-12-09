@@ -298,3 +298,47 @@ test("rollback operation failure returns a structured fail-closed error", async 
     /UPDATE_ROLLBACK_FAILED/,
   );
 });
+
+
+test("lost maintenance fence forbids rollback pointer mutation", async () => {
+  for (const restartFails of [true, false]) {
+    const store = fakeStore();
+    const phases = [];
+    await assert.rejects(
+      activateReleaseWithHealthCheck({
+        store,
+        releaseName: "0.2.3-bbbbbbbbbbbb",
+        beforeMutation: (phase) => {
+          phases.push(phase);
+          if (phase === "rollback") throw Error("UPDATE_MAINTENANCE_LOST");
+        },
+        restart: async () => {
+          if (restartFails) throw Error("restart failed");
+        },
+        healthCheck: async () => false,
+        attempts: 1,
+        sleep: async () => {},
+      }),
+      /UPDATE_MAINTENANCE_LOST/,
+    );
+    assert.deepEqual(phases, ["activate", "rollback"]);
+    assert.deepEqual(store.actions, [["activate", "0.2.3-bbbbbbbbbbbb"]]);
+  }
+});
+
+test("lost maintenance fence prevents initial activation pointer mutation", async () => {
+  const store = fakeStore();
+  await assert.rejects(
+    activateReleaseWithHealthCheck({
+      store,
+      releaseName: "0.2.3-bbbbbbbbbbbb",
+      beforeMutation: () => {
+        throw Error("UPDATE_MAINTENANCE_LOST");
+      },
+      restart: async () => assert.fail("restart forbidden"),
+      healthCheck: async () => true,
+    }),
+    /UPDATE_MAINTENANCE_LOST/,
+  );
+  assert.deepEqual(store.actions, []);
+});

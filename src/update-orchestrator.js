@@ -130,6 +130,7 @@ export async function activateReleaseWithHealthCheck({
   restart,
   healthCheck,
   rollbackHealthCheck = healthCheck,
+  beforeMutation = () => {},
   attempts = 5,
   delayMs = 1000,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -145,13 +146,16 @@ export async function activateReleaseWithHealthCheck({
     sleep,
   });
 
+  if (typeof beforeMutation !== "function") fail("UPDATE_ORCHESTRATOR_INVALID");
   const before = store.status();
+  beforeMutation("activate");
   const activation = store.activate(releaseName);
 
   try {
     await restart();
   } catch {
     if (activation.changed && before.current) {
+      beforeMutation("rollback");
       rollbackOrFail(store);
       try {
         await restart();
@@ -188,6 +192,7 @@ export async function activateReleaseWithHealthCheck({
   if (!activation.changed || !before.current)
     fail("UPDATE_ACTIVATION_HEALTH_FAILED");
 
+  beforeMutation("rollback");
   rollbackOrFail(store);
   try {
     await restart();
