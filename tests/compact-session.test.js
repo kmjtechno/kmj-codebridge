@@ -43,7 +43,11 @@ test("save and resume a bounded project-scoped checkpoint with portable handoff"
   assert.equal(result.contentTrusted, false);
   assert.equal(result.hostContextWindowExtended, false);
   assert.equal(result.chatAutoWake, false);
-  assert.match(result.handoff, /Must-preserve constraints:/);
+  assert.match(
+    result.handoff,
+    /Reported constraints \(reverify against owner policy\):/,
+  );
+  assert.match(result.handoff, /Reported decisions \(not owner-locked\):/);
   assert.match(result.handoff, /Do not overwrite dirty checkout/);
   assert.match(result.handoff, /CLIENT_REPORTED_UNVERIFIED/);
   assert.ok(result.approxHandoffTokens > 0);
@@ -392,4 +396,182 @@ test("mission context review is read-only and requires separate authority", () =
     definitions.mission_context_review.description,
     /not owner approval/,
   );
+});
+
+test("mission-bound lane cannot silently switch tasks or missions with valid CAS", (t) => {
+  const { state, store } = fixture(t);
+  const saved = store.save("p1", "main", {
+    requestKey: "first",
+    expectedRevision: null,
+    ...draft({ missionBinding: binding }),
+  });
+  const anotherTask = {
+    ...binding,
+    taskId: "33333333-3333-4333-8333-333333333333",
+  };
+  const anotherMission = {
+    ...binding,
+    missionId: "44444444-4444-4444-8444-444444444444",
+  };
+  for (const [i, attempted] of [anotherTask, anotherMission].entries()) {
+    assert.throws(
+      () =>
+        store.save("p1", "main", {
+          requestKey: "switch-" + i,
+          expectedRevision: saved.revision,
+          ...draft({ missionBinding: attempted }),
+        }),
+      /COMPACT_SESSION_MISSION_SCOPE_CONFLICT/,
+    );
+    assert.equal(store.resume("p1", "main").revision, saved.revision);
+  }
+  const reopened = new CompactSessionStore(state);
+  assert.throws(
+    () =>
+      reopened.save("p1", "main", {
+        requestKey: "after-restart-switch",
+        expectedRevision: saved.revision,
+        ...draft({ missionBinding: anotherTask }),
+      }),
+    /COMPACT_SESSION_MISSION_SCOPE_CONFLICT/,
+  );
+  const updated = reopened.save("p1", "main", {
+    requestKey: "source-revalidated",
+    expectedRevision: saved.revision,
+    ...draft({
+      missionBinding: {
+        ...binding,
+        sourceSha: "c".repeat(40),
+        policyDigest: "d".repeat(64),
+      },
+    }),
+  });
+  assert.notEqual(updated.revision, saved.revision);
+  const read = reopened.resume("p1", "main");
+  assert.equal(read.missionBinding.missionId, binding.missionId);
+  assert.equal(read.missionBinding.taskId, binding.taskId);
+  assert.equal(read.missionBinding.sourceSha, "c".repeat(40));
+  assert.equal(read.contentTrusted, false);
+  assert.match(read.handoff, /no execution authority/);
+  assert.match(read.handoff, /not owner-locked/);
+
+  // An explicitly different lane can still have its own mission.
+  reopened.save("p1", "new-lane", {
+    requestKey: "new-mission",
+    expectedRevision: null,
+    ...draft({ missionBinding: anotherMission }),
+  });
+  assert.deepEqual(
+    reopened.resume("p1", "new-lane").missionBinding,
+    anotherMission,
+  );
+});
+
+test("existing legacy lane can adopt a binding but cannot later lose it", (t) => {
+  const { store } = fixture(t);
+  const old = store.save("p1", "legacy", {
+    requestKey: "legacy-one",
+    expectedRevision: null,
+    ...draft(),
+  });
+  const upgraded = store.save("p1", "legacy", {
+    requestKey: "bound-two",
+    expectedRevision: old.revision,
+    ...draft({ missionBinding: binding }),
+  });
+  assert.throws(
+    () =>
+      store.save("p1", "legacy", {
+        requestKey: "legacy-third",
+        expectedRevision: upgraded.revision,
+        ...draft(),
+      }),
+    /COMPACT_SESSION_MISSION_BINDING_REQUIRED/,
+  );
+  assert.equal(
+    store.resume("p1", "legacy").missionBinding.missionId,
+    binding.missionId,
+  );
+});
+
+test("restart tolerates a private abandoned atomic-write temp without deleting it", (t) => {
+  const { state, store } = fixture(t);
+  const before = store.save("p1", "main", {
+    requestKey: "first",
+    expectedRevision: null,
+    ...draft(),
+  });
+  const orphan = path.join(
+    state,
+    "compact-sessions",
+    "00000000-0000-4000-8000-000000000001.tmp",
+  );
+  fs.writeFileSync(orphan, "partial checkpoint from killed process", {
+    mode: 0o600,
+  });
+  const restarted = new CompactSessionStore(state);
+  assert.equal(restarted.resume("p1", "main").revision, before.revision);
+  const second = restarted.save("p1", "main", {
+    requestKey: "after-restart",
+    expectedRevision: before.revision,
+    ...draft({ summary: "Resumed the reviewed work after interrupted write" }),
+  });
+  assert.notEqual(second.revision, before.revision);
+  assert.equal(restarted.resume("p1", "main").sequence, 2);
+  assert.equal(
+    fs.readFileSync(orphan, "utf8"),
+    "partial checkpoint from killed process",
+  );
+  assert.equal(fs.existsSync(orphan), true);
+});
+
+test("abandoned temp recovery rejects foreign files and unsafe temporary entries", (t) => {
+  const { state, store } = fixture(t);
+  const directory = path.join(state, "compact-sessions");
+  const save = () =>
+    store.save("p1", "fresh", {
+      requestKey: "fresh",
+      expectedRevision: null,
+      ...draft(),
+    });
+  const rogue = path.join(directory, "unreviewed.tmp");
+  fs.writeFileSync(rogue, "foreign", { mode: 0o600 });
+  assert.throws(save, /COMPACT_SESSION_UNSAFE_DIRECTORY/);
+  fs.unlinkSync(rogue);
+  if (process.platform !== "win32") {
+    const orphan = path.join(
+      directory,
+      "00000000-0000-4000-8000-000000000002.tmp",
+    );
+    fs.symlinkSync(path.join(state, "source"), orphan);
+    assert.throws(save, /COMPACT_SESSION_UNSAFE_DIRECTORY/);
+    fs.unlinkSync(orphan);
+    fs.writeFileSync(orphan, "group writable", { mode: 0o660 });
+    assert.throws(save, /COMPACT_SESSION_UNSAFE_DIRECTORY/);
+    fs.unlinkSync(orphan);
+  }
+  assert.equal(save().reused, false);
+});
+
+test("abandoned temporary capacity is bounded and never triggers destructive cleanup", (t) => {
+  const { state, store } = fixture(t);
+  const directory = path.join(state, "compact-sessions");
+  for (let i = 0; i < 33; i++) {
+    const uuid = i.toString(16).padStart(12, "0");
+    fs.writeFileSync(
+      path.join(directory, `00000000-0000-4000-8000-${uuid}.tmp`),
+      "partial",
+      { mode: 0o600 },
+    );
+  }
+  assert.throws(
+    () =>
+      store.save("p1", "new", {
+        requestKey: "first",
+        expectedRevision: null,
+        ...draft(),
+      }),
+    /COMPACT_SESSION_ORPHAN_LIMIT_REACHED/,
+  );
+  assert.equal(fs.readdirSync(directory).length, 33);
 });
