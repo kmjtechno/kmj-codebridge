@@ -24,3 +24,32 @@ test("native main handoff is separate and after Windows verification", () => {
   assert.match(section, /NATIVE_MAIN_CANDIDATE_ROLE_COLLISION/);
   assert.match(ci, /kmj-native-v2-UNSIGNED-review-only/);
 });
+
+test("parallel Windows admission fails closed before exact main handoff", () => {
+  const native = ci.slice(
+    ci.indexOf("  windows_native:"),
+    ci.indexOf("  verify_windows:"),
+  );
+  const aggregate = ci.slice(
+    ci.indexOf("  verify_windows:"),
+    ci.indexOf("# CLIENTS:"),
+  );
+  assert.match(native, /Compile and CTest native Windows Supervisor V2/);
+  assert.match(native, /Reject privileged owner launch imports/);
+  assert.match(native, /runAttempt = \$env:CI_RUN_ATTEMPT/);
+  assert.match(aggregate, /needs: \[windows_native, windows_node_qa\]/);
+  assert.match(aggregate, /if: always\(\)/);
+  assert.match(aggregate, /\$env:NATIVE_RESULT -cne 'success'/);
+  assert.match(aggregate, /\$env:NODE_RESULT -cne 'success'/);
+  assert.match(
+    aggregate,
+    /artifact-ids: \$\{\{ needs\.windows_native\.outputs\.review_artifact_id \}\}/,
+  );
+  assert.match(aggregate, /digest-mismatch: error/);
+  assert.match(aggregate, /\$review\.runAttempt -cne \$env:CI_RUN_ATTEMPT/);
+  assert.match(aggregate, /WINDOWS_PARALLEL_REVIEW_HASH_MISMATCH/);
+  assert.ok(
+    aggregate.indexOf("WINDOWS_PARALLEL_VERIFICATION=PASS") <
+      aggregate.indexOf("Prepare exact-main unsigned native release candidate"),
+  );
+});
