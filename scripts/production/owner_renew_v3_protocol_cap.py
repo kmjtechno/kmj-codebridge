@@ -187,6 +187,7 @@ def sync(folder):
 @contextlib.contextmanager
 def root_fence():
     before = snapshot(ROOT_LOCK, 0, 128, empty=True, private=True)
+    need(stat.S_IMODE(before[1][4]) == 0o600, "RELEASE_LOCK_MODE_INVALID")
     fd = os.open(ROOT_LOCK, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -264,7 +265,10 @@ def replace(file, before, value, uid, backup_folder):
     need(snapshot(file, uid) == before, "POLICY_CHANGED_BEFORE_REPLACE")
     os.replace(temp, file)
     sync(file.parent)
-    need(snapshot(file, uid) == prepared, "POLICY_REPLACEMENT_UNVERIFIED")
+    after = snapshot(file, uid)
+    # Rename can change ctime; verify exact bytes, inode, ownership and mode.
+    need(after[0] == prepared[0] and after[1][:7] == prepared[1][:7],
+         "POLICY_REPLACEMENT_UNVERIFIED")
 
 
 def run(args):
