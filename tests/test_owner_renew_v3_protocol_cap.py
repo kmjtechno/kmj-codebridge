@@ -1,4 +1,8 @@
 import importlib.util
+import json
+import os
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 import unittest
 
@@ -75,6 +79,32 @@ class Tests(unittest.TestCase):
         with self.assertRaises(r.Blocked):
             r.quiescent({**state, "release": {**state["release"], "revision": "e"*40}},
                         ledger, pub)
+
+    def test_real_replacement_and_backup_replay(self):
+        owner, pub = policies()
+        _, renewed = r.plan(owner, pub, NOW)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            policy = root / "policy.json"
+            original = json.dumps(pub).encode()
+            policy.write_bytes(original)
+            policy.chmod(0o600)
+            backup = root / "backup"
+            backup.mkdir(mode=0o700)
+            uid = os.getuid()
+            # Temporary fixture only; real host parent custody remains required.
+            with patch.object(r, "parents"), patch.object(r, "create") as create:
+                def local_create(file, raw, ignored_uid, ignored_gid, mode):
+                    with file.open("xb") as stream:
+                        stream.write(raw)
+                    file.chmod(mode)
+                create.side_effect = local_create
+                before = r.snapshot(policy, uid)
+                r.replace(policy, before, renewed, uid, backup)
+                self.assertEqual(r.parse(policy.read_bytes()), renewed)
+                self.assertEqual(next(backup.iterdir()).read_bytes(), original)
+                r.replace(policy, r.snapshot(policy, uid), renewed, uid, backup)
+                self.assertEqual(len(list(backup.iterdir())), 1)
 
     def test_duplicate_json_rejected(self):
         with self.assertRaises(r.Blocked):
