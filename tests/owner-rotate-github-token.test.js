@@ -116,12 +116,18 @@ test("OmniDesk is covered by gateway rotation without wildcard access", () => {
 test("gateway rotation refuses an OmniDesk missing or unknown write grant", () => {
   const r = py(`
 m.gh_get = lambda path,tok: (200,b'{"permissions":{"push":true}}') if not path.endswith('/kmj-omnidesk') else (200,b'{"permissions":{}}')
-print("OMNIDESK_GRANT_OK=" + str(m.probe("HIDDEN")))
+print("OMNIDESK_GRANT_MISSING=" + str(m.probe("HIDDEN")))
+m.gh_get = lambda path,tok: (200,b'{"permissions":{"push":true}}') if not path.endswith('/kmj-omnidesk') else (200,b'{}')
+print("OMNIDESK_GRANT_UNKNOWN=" + str(m.probe("HIDDEN")))
 `);
   assert.equal(r.status, 0, r.stderr);
   assert.ok(
+    r.stdout.includes("PROBE=kmjtechno/kmj-omnidesk http=200 push=no"),
+  );
+  assert.ok(
     r.stdout.includes("PROBE=kmjtechno/kmj-omnidesk http=200 push=unknown"),
   );
-  assert.match(r.stdout, /OMNIDESK_GRANT_OK=False/);
+  assert.match(r.stdout, /OMNIDESK_GRANT_MISSING=False/);
+  assert.match(r.stdout, /OMNIDESK_GRANT_UNKNOWN=False/);
   assert.doesNotMatch(r.stdout, /HIDDEN/);
 });
