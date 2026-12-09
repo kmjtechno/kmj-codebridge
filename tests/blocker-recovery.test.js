@@ -81,18 +81,24 @@ test("retired inference tools do not block external MCP development", () => {
   assert.equal(result.mode, "READ_ONLY_ADVICE");
   assert.deepEqual(result.clientModelToolsMissing, []);
   assert.ok(
-    !result.blockers.some((entry) => entry.code === "CLIENT_TOOL_NOT_ADVERTISED"),
+    !result.blockers.some(
+      (entry) => entry.code === "CLIENT_TOOL_NOT_ADVERTISED",
+    ),
   );
   assert.equal(result.externalClientExecution.requiresInternalModel, false);
   assert.equal(
     result.externalClientExecution.requiresInternalCodingWorker,
     false,
   );
-  assert.equal(result.externalClientExecution.requiresAuthorizedToolAccess, true);
+  assert.equal(
+    result.externalClientExecution.requiresAuthorizedToolAccess,
+    true,
+  );
   assert.equal(result.externalClientExecution.executionVerified, false);
   assert.equal(
-    result.blockers.find((entry) => entry.code === "NO_AUTONOMOUS_CODING_EXECUTOR")
-      ?.scope,
+    result.blockers.find(
+      (entry) => entry.code === "NO_AUTONOMOUS_CODING_EXECUTOR",
+    )?.scope,
     "INTERNAL_AUTONOMOUS_ONLY",
   );
   assert.equal(result.autonomousCodingProven, false);
