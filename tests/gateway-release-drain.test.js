@@ -84,19 +84,26 @@ function fixture(t, overrides = {}) {
   };
 }
 
-test("drain fixtures retain exact modes under restrictive owner umask", linux, (t) => {
-  const previous = process.umask(0o077);
-  try {
-    const f = fixture(t);
-    const request = f.request();
-    assert.equal(fs.statSync(path.dirname(f.requestPath)).mode & 0o777, 0o755);
-    assert.equal(fs.statSync(f.requestPath).mode & 0o777, 0o644);
-    assert.equal(f.guard.refresh(), true);
-    assert.equal(f.ack().token, request.token);
-  } finally {
-    process.umask(previous);
-  }
-});
+test(
+  "drain fixtures retain exact modes under restrictive owner umask",
+  linux,
+  (t) => {
+    const previous = process.umask(0o077);
+    try {
+      const f = fixture(t);
+      const request = f.request();
+      assert.equal(
+        fs.statSync(path.dirname(f.requestPath)).mode & 0o777,
+        0o755,
+      );
+      assert.equal(fs.statSync(f.requestPath).mode & 0o777, 0o644);
+      assert.equal(f.guard.refresh(), true);
+      assert.equal(f.ack().token, request.token);
+    } finally {
+      process.umask(previous);
+    }
+  },
+);
 
 test("production gateway factory keeps release custody paths fixed", () => {
   const guard = createGatewayReleaseDrain({
