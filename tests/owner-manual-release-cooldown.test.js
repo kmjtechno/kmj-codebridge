@@ -4,7 +4,12 @@ import { spawnSync } from "node:child_process";
 
 test("Elite manual release skips only automatic cooldown", () => {
   if (process.platform === "win32") return;
-  const result = spawnSync("python3", ["-B", "-c", `
+  const result = spawnSync(
+    "python3",
+    [
+      "-B",
+      "-c",
+      `
 import importlib.util
 s = importlib.util.spec_from_file_location("release", "scripts/production/owner_elite_artifact_release_v3.py")
 m = importlib.util.module_from_spec(s)
@@ -31,6 +36,9 @@ except m.Blocked as e:
     assert str(e) == "V3_DISABLED_BY_OWNER"
 else:
     raise AssertionError("manual must not bypass admission")
-`], { encoding: "utf8" });
+`,
+    ],
+    { encoding: "utf8" },
+  );
   assert.equal(result.status, 0, result.stderr || String(result.error || ""));
 });
