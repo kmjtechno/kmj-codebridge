@@ -1,5 +1,8 @@
 """Exercise only disposable controller paths, never a real host."""
 import importlib.util
+import json
+import os
+import types
 from pathlib import Path
 import sys
 import tempfile
@@ -46,6 +49,29 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual((result["backup"] / "controller.original.py").read_bytes(), self.old)
         self.assertTrue((result["backup"] / "prepared.json").is_file())
         self.assertTrue((result["backup"] / "committed.json").is_file())
+
+    @unittest.skipUnless(os.geteuid() == 0, "root custody required by host recovery")
+    def test_committed_recovery_checks_exact_journal_and_fence(self):
+        migration = load("owner_upgrade_elite_v3_supervisor_observer")
+        q = load("elite_v3_supervisor_migration_qualification")
+        marker = b"V3_OWNER_ANCESTRY_MIGRATION\n"
+        fence_path = self.target.parent / "single-flight.lock"
+        fence = self.helper.exclusive(fence_path, marker, 0o600)
+        result = self.run_transaction()
+        host = types.SimpleNamespace(target=self.target, q=q)
+        # Test files remain disposable, but every stage and file is real.
+        with patch.object(self.helper, "strict_parents"):
+            receipt = migration.committed_stage(
+                self.helper, host, result["target"], fence, marker)
+            self.assertEqual(receipt[0], result["backup"])
+            terminal = result["backup"] / "committed.json"
+            value = json.loads(terminal.read_bytes())
+            value["identity"][1] += 1
+            terminal.write_text(json.dumps(value))
+            with self.assertRaisesRegex(migration.Blocked, "COMMIT_INVALID"):
+                migration.committed_stage(
+                    self.helper, host, result["target"], fence, marker)
+            self.assertTrue(fence_path.exists())
 
     def test_known_replacement_failure_restores_original(self):
         failed = False

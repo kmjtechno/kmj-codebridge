@@ -18,6 +18,7 @@ import types
 
 SOURCE = Path(__file__).resolve().parent
 CONFIRM = "--confirm-owner-reviewed-v3-supervisor-observer-migration"
+RECOVER = "--confirm-owner-reviewed-v3-supervisor-committed-recovery"
 PINS = {
     "owner_upgrade_elite_artifact_release_v3.py": "16deaf026e9ecfc20f1fb26fc377e53c331aea55163e48e893e479e24cea6749",
     "owner_upgrade_elite_artifact_ancestry_v3.py": "16c4b7a846b34a02de773a23865c9631f0373b12dbc1f474c8b5c055afbaf066",
@@ -159,6 +160,112 @@ class Host:
         self.systemd.restore_timer(baseline)
 
 
+def recheck_idle(helper, check, *, sleep=time.sleep, attempts=20):
+    # Restarting an enabled timer can dispatch an immediate tick. The
+    # existing release flock excludes cutover; retry ONLY the exact busy
+    # observation, never a changed host guard, signature or filesystem error.
+    for index in range(attempts):
+        try:
+            return check()
+        except helper.Blocked as error:
+            if str(error) != "V3_UPGRADE_SERVICE_BUSY" or index == attempts - 1:
+                raise
+            sleep(0.25)
+
+
+def committed_stage(helper, host, current, fence, marker):
+    """Read exact retained commit, not a generic stale-lock cleanup."""
+    stages = list(host.target.parent.glob(".v3-supervisor-transaction-*"))
+    need(len(stages) == 1, "V3_SUPERVISOR_RECOVERY_STAGE_COUNT")
+    stage = stages[0]
+    helper.strict_parents(stage / "committed.json")
+    identity = os.lstat(stage)
+    need(stat.S_ISDIR(identity.st_mode) and identity.st_uid == 0
+         and stat.S_IMODE(identity.st_mode) == 0o700,
+         "V3_SUPERVISOR_RECOVERY_STAGE_UNTRUSTED")
+    names = {"controller.original.py", "prepared.json", "committed.json"}
+    need({file.name for file in stage.iterdir()} == names,
+         "V3_SUPERVISOR_RECOVERY_STAGE_INCOMPLETE")
+    records = {name: helper.snapshot(stage / name, private=True) for name in names}
+    need(all(record["mode"] == 0o600 for record in records.values()),
+         "V3_SUPERVISOR_RECOVERY_MODE_INVALID")
+    backup = records["controller.original.py"]
+    prepared = json.loads(records["prepared.json"]["data"])
+    committed = json.loads(records["committed.json"]["data"])
+    q = host.q
+    need(digest(backup["data"]) == q.PREDECESSOR_SHA256
+         and digest(current["data"]) == q.SUCCESSOR_SHA256
+         and current["mode"] == 0o644,
+         "V3_SUPERVISOR_RECOVERY_BYTES_INVALID")
+    need(type(prepared) is dict and set(prepared) == {
+         "schema", "state", "originalSha256", "candidateSha256",
+         "originalIdentity", "backupIdentity", "candidateIdentity"}
+         and type(prepared["schema"]) is int and prepared["schema"] == 1
+         and prepared["state"] == "PREPARED"
+         and prepared["originalSha256"] == q.PREDECESSOR_SHA256
+         and prepared["candidateSha256"] == q.SUCCESSOR_SHA256
+         and prepared["backupIdentity"] == list(backup["identity"])
+         and prepared["candidateIdentity"] == list(current["identity"]),
+         "V3_SUPERVISOR_RECOVERY_PREPARED_INVALID")
+    prior = prepared["originalIdentity"]
+    need(type(prior) is list and len(prior) == 3
+         and all(type(value) is int for value in prior)
+         and prior[0] == current["identity"][0] == backup["identity"][0]
+         and prior[2] == 0
+         and len({prior[1], current["identity"][1], backup["identity"][1]}) == 3,
+         "V3_SUPERVISOR_RECOVERY_IDENTITIES_INVALID")
+    need(committed == {"schema": 1, "state": "REPLACEMENTS_VERIFIED",
+                       "sha256": q.SUCCESSOR_SHA256,
+                       "identity": list(current["identity"])}
+         and type(committed["schema"]) is int,
+         "V3_SUPERVISOR_RECOVERY_COMMIT_INVALID")
+    # The shared owner marker is also used by ancestry migration. Reject
+    # a marker written after this transaction, never clear a newer fence.
+    need(fence["data"] == marker and fence["mode"] == 0o600
+         and fence["identity"][2] == 0
+         and fence["fields"][8] <= backup["fields"][8]
+         <= records["prepared.json"]["fields"][8]
+         <= records["committed.json"]["fields"][8],
+         "V3_SUPERVISOR_RECOVERY_FENCE_UNRELATED")
+    end = os.lstat(stage)
+    need((identity.st_dev, identity.st_ino, identity.st_mode, identity.st_uid,
+          identity.st_mtime_ns, identity.st_ctime_ns)
+         == (end.st_dev, end.st_ino, end.st_mode, end.st_uid,
+             end.st_mtime_ns, end.st_ctime_ns),
+         "V3_SUPERVISOR_RECOVERY_STAGE_CHANGED")
+    return (stage, records, identity.st_dev, identity.st_ino,
+            identity.st_mtime_ns, identity.st_ctime_ns)
+
+
+def recover_committed(helper, host, ancestry):
+    """Explicit owner-only terminal recovery; no controller rewrite or deploy."""
+    with helper.existing_lock(host.lock) as held:
+        baseline = recheck_idle(helper, host.collect)
+        need(baseline["qualification"]["state"] == "ALREADY_CURRENT"
+             and baseline["timerActive"], "V3_SUPERVISOR_RECOVERY_HOST_UNVERIFIED")
+        exclusion = ancestry.OwnerSignerExclusion(helper)
+        exclusion.directories = exclusion.directory_identity()
+        need(not os.path.lexists(ancestry.SIGNER_RECOVERY),
+             "V3_SUPERVISOR_RECOVERY_OTHER_FENCE")
+        exclusion.record = helper.snapshot(ancestry.SIGNER_LOCK, private=True, limit=128)
+        exclusion.verify()
+        evidence = committed_stage(helper, host, baseline["target"],
+                                   exclusion.record, ancestry.FENCE_MARKER)
+        held()
+        recheck_idle(helper, lambda: host.verify(baseline, baseline["target"], paused=False))
+        held()
+        exclusion.verify()
+        need(committed_stage(helper, host, baseline["target"], exclusion.record,
+                             ancestry.FENCE_MARKER) == evidence,
+             "V3_SUPERVISOR_RECOVERY_STAGE_CHANGED")
+        exclusion.release()
+        held()
+        return {"state": "COMMITTED_FENCE_RECONCILED",
+                "changesApplied": False, "signerFenceReleased": True,
+                "directSigningInvoked": False, "directDeploymentInvoked": False,
+                "fleetVerified": False}
+
+
 def run_fenced(helper, host, baseline, candidate, exclusion, transaction):
     need(baseline["qualification"]["state"] == "EXACT_PREDECESSOR",
          "V3_SUPERVISOR_PREDECESSOR_REQUIRED")
@@ -187,13 +294,14 @@ def run_fenced(helper, host, baseline, candidate, exclusion, transaction):
              "V3_SUPERVISOR_TERMINAL_UNVERIFIED")
         check(target)
         host.restore_timer(baseline)
-        check(target, paused=False)
+        recheck_idle(helper, lambda: check(target, paused=False))
         exclusion.release()
         return result
 
 
 def main(argv):
-    need(argv in ([], ["--apply", CONFIRM]), "V3_SUPERVISOR_EXPLICIT_OWNER_CONFIRM_REQUIRED")
+    need(argv in ([], ["--apply", CONFIRM], ["--recover-committed", RECOVER]),
+         "V3_SUPERVISOR_EXPLICIT_OWNER_CONFIRM_REQUIRED")
     need(sys.platform == "linux" and os.geteuid() == 0
          and socket.gethostname().split(".")[0].lower() == "kmj-elite",
          "V3_SUPERVISOR_OWNER_HOST_REQUIRED")
@@ -211,6 +319,9 @@ def main(argv):
     predecessor = raw["owner_elite_artifact_release_v3.py"]
     candidate = builder.build_candidate(predecessor, raw["elite_supervisor_binding_v3.py"])
     host = Host(helper, qualifier, predecessor, candidate)
+    if argv == ["--recover-committed", RECOVER]:
+        print(json.dumps(recover_committed(helper, host, ancestry), separators=(",", ":")))
+        return 0
     baseline = host.collect()
     host.require_no_prior_stage()
     exclusion = ancestry.OwnerSignerExclusion(helper)
