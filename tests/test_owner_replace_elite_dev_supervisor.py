@@ -1,9 +1,10 @@
 """Unit-scoped replacement regression tests, no real systemd/agent operations."""
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1] / "scripts/production"
 
@@ -76,6 +77,51 @@ class TransactionTests(unittest.TestCase):
                 m.replace_exact(h, self.before, self.stage, b"new", check, activate)
         self.assertEqual(self.target.read_bytes(), b"new")
         self.assertFalse((self.stage / "rolled-back.json").exists())
+
+
+
+class SocketLifecycleTests(unittest.TestCase):
+    def test_kernel_uids_all_match(self):
+        m.status_uid("Name:\tnode\nUid:\t991\t991\t991\t991\n", 991)
+        for invalid in ("Uid: 991 0 991 991", "Uid: 0 0 0 0",
+                        "Uid: 991 991 991 991\nUid: 991 991 991 991", ""):
+            with self.assertRaisesRegex(m.Blocked, "UID_MISMATCH"):
+                m.status_uid(invalid, 991)
+
+    def test_live_proc_start_identity(self):
+        self.assertRegex(m.process_identity(os.getpid(), os.getuid()),
+                         r"^[a-f0-9-]{36}:[0-9]+$")
+
+    def test_socket_wakes_before_process_observation(self):
+        installer = Mock()
+        order = []
+        installer.private_socket_probe.side_effect = lambda: order.append("rpc")
+        def observed(*_):
+            order.append("identity")
+            return (123, "boot:start")
+        with patch.object(m, "unit", return_value={}), patch.object(
+                m, "expected_process", side_effect=observed):
+            self.assertEqual(m.probe_live(installer, "/verified/runtime"), (123, "boot:start"))
+        self.assertEqual(order, ["rpc", "identity", "rpc", "identity"])
+
+    def test_probe_rejects_identity_drift_and_same_predecessor(self):
+        installer = Mock()
+        with patch.object(m, "unit", return_value={}), patch.object(
+                m, "expected_process", side_effect=[(123, "boot:1"), (124, "boot:2")]):
+            with self.assertRaisesRegex(m.Blocked, "RPC_PROCESS_CHANGED"):
+                m.probe_live(installer, "/verified/runtime")
+        with patch.object(m, "unit", return_value={}), patch.object(
+                m, "expected_process", return_value=(123, "boot:1")):
+            with self.assertRaisesRegex(m.Blocked, "FRESH_PROCESS_REQUIRED"):
+                m.probe_live(installer, "/verified/runtime", exclude=(123, "boot:1"))
+
+    def test_no_retry_on_identity_or_rpc_failure(self):
+        installer = Mock()
+        with patch.object(m, "unit", return_value={}), patch.object(
+                m, "expected_process", side_effect=m.Blocked("DEV_SWAP_PROCESS_UID_MISMATCH")):
+            with self.assertRaisesRegex(m.Blocked, "UID_MISMATCH"):
+                m.probe_live(installer, "/verified/runtime")
+        installer.private_socket_probe.assert_called_once()
 
 
 if __name__ == "__main__":
