@@ -40,7 +40,7 @@ not permission to switch sockets.
   or log access, Main Platform operations, mail sends, and public cutover.
   A root Supervisor becoming reachable is not a production release grant.
 - A future separately reviewed and exact-owner-signed Mail cutover
-  capability needs its *own* narrow release/rollback broker, public CA
+  capability needs its _own_ narrow release/rollback broker, public CA
   cert binding and renewal, no-SNI/SNI proof, queue/history backup,
   PROXYv2 source-IP antiabuse, and post-cutover external inbound/outbound
   delivery receipts. No such privileged release operation is enabled here.
