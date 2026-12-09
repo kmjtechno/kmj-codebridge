@@ -213,8 +213,7 @@ export class ReleaseStore {
     name = safeReleaseName(name);
     const current = linkState(this.currentLink, this.releases);
     const previous = linkState(this.previousLink, this.releases);
-    if (current === name)
-      return { changed: false, current, previous };
+    if (current === name) return { changed: false, current, previous };
 
     // Validate all preimages before changing either managed pointer. In
     // particular, a missing candidate must never destroy the rollback target.
