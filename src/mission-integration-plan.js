@@ -1,0 +1,132 @@
+import { createHash } from "node:crypto";
+
+const SHA = /^[a-f0-9]{40}$/;
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const PATH = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/;
+const MODES = new Set(["100644", "100755"]);
+const validPath = (value) =>
+  typeof value === "string" &&
+  value.length <= 240 &&
+  PATH.test(value) &&
+  value.split("/").every((part) => part !== "." && part !== "..");
+
+function need(condition, reason) {
+  if (!condition) throw new Error(reason);
+}
+
+function identity(value) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+// Pure planning contract: caller must independently read Git blobs, policy,
+// and mission scope. This never grants write, merge, signing or deploy rights.
+export function planMissionIntegration({
+  mission,
+  repository,
+  base,
+  policyDigest,
+  allowedPaths,
+  patches,
+}) {
+  need(
+    ID.test(mission ?? "") &&
+      repository === "kmjtechno/kmj-codebridge" &&
+      SHA.test(base ?? "") &&
+      /^[a-f0-9]{64}$/.test(policyDigest ?? ""),
+    "MISSION_INTEGRATION_SCOPE_INVALID",
+  );
+  need(
+    Array.isArray(allowedPaths) &&
+      allowedPaths.length > 0 &&
+      allowedPaths.length <= 100 &&
+      allowedPaths.every(validPath) &&
+      new Set(allowedPaths).size === allowedPaths.length &&
+      Array.isArray(patches) &&
+      patches.length > 0 &&
+      patches.length <= 100,
+    "MISSION_INTEGRATION_INPUT_INVALID",
+  );
+  const scope = new Set(allowedPaths);
+  const seen = new Set();
+  const files = [];
+  for (const patch of patches) {
+    need(
+      patch &&
+        ID.test(patch.task ?? "") &&
+        SHA.test(patch.head ?? "") &&
+        validPath(patch.path) &&
+        scope.has(patch.path) &&
+        MODES.has(patch.mode) &&
+        SHA.test(patch.after ?? "") &&
+        (patch.before === null || SHA.test(patch.before ?? "")) &&
+        patch.before === patch.current &&
+        patch.before !== patch.after &&
+        (patch.before === null
+          ? patch.currentMode === null
+          : patch.currentMode === patch.mode),
+      "MISSION_INTEGRATION_PATCH_UNVERIFIED",
+    );
+    // No last-writer-wins, even when duplicate changes look identical.
+    need(!seen.has(patch.path), "MISSION_INTEGRATION_CONFLICT");
+    seen.add(patch.path);
+    files.push({
+      path: patch.path,
+      mode: patch.mode,
+      before: patch.before,
+      after: patch.after,
+      task: patch.task,
+      head: patch.head,
+    });
+  }
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const binding = { mission, repository, base, policyDigest, files };
+  return {
+    ...binding,
+    branch:
+      "integration/mission-" + identity([repository, mission]).slice(0, 24),
+    candidateDigest: identity(binding),
+    requiredFullCi: true,
+    writeAuthorized: false,
+    mergeAuthorized: false,
+  };
+}
+
+// An observation is not an authorization. No external side effect is
+// performed here; durable owner-scoped adapters must verify every input.
+export function missionCandidateNext({ candidate, observed, now = Date.now() }) {
+  const result = (state, independentWorkAllowed = true) => ({
+    state,
+    independentWorkAllowed,
+    writeAuthorized: false,
+    mergeAuthorized: false,
+    deploymentAuthorized: false,
+  });
+  if (
+    !candidate ||
+    !observed ||
+    !SHA.test(candidate.head ?? "") ||
+    !SHA.test(candidate.base ?? "") ||
+    !Number.isSafeInteger(candidate.number) ||
+    candidate.number < 1 ||
+    !Number.isSafeInteger(now) ||
+    !Number.isSafeInteger(observed.at) ||
+    observed.at > now ||
+    now - observed.at > 120000 ||
+    observed.repository !== candidate.repository ||
+    observed.number !== candidate.number ||
+    observed.head !== candidate.head ||
+    observed.base !== candidate.base ||
+    observed.policyDigest !== candidate.policyDigest ||
+    observed.complete !== true
+  )
+    return result("REFRESH_EXACT_EVIDENCE");
+  if (observed.closed === true) return result("RECONCILE_CLOSED_PR");
+  if (observed.ci === "failed") return result("REPAIR_SAME_BRANCH");
+  if (observed.ci !== "green" || observed.requiredChecksVerified !== true)
+    return result("WAIT_CI_CONTINUE_INDEPENDENT_WORK");
+  if (observed.exactIndependentReview !== true)
+    return result("WAIT_REVIEW_CONTINUE_INDEPENDENT_WORK");
+  if (observed.mergeable !== "clean" || observed.currentMain !== candidate.base)
+    return result("REFRESH_BASE_AND_REVERIFY");
+  return result("READY_FOR_PROTECTED_MERGE_RECHECK");
+}
