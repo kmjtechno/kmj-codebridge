@@ -92,8 +92,8 @@ test(
   },
 );
 
-test("probe requires read on both repos and refuses explicit no-push", () => {
-  assert.match(script, /st != 200 or push == "no"/);
+test("probe requires read and positive push on all three repositories", () => {
+  assert.match(script, /st != 200 or push != "yes"/);
   assert.match(script, /NEW_TOKEN_NOT_ACCEPTED_OR_NO_PUSH/);
 });
 
@@ -102,4 +102,30 @@ test("apply path backs up, restarts once and rolls back on failure", () => {
   assert.match(script, /ROLLED_BACK/);
   assert.match(script, /wait_active/);
   assert.equal((script.match(/"restart", UNIT/g) ?? []).length, 2);
+});
+
+test("OmniDesk is covered by gateway rotation without wildcard access", () => {
+  const r = py("print('|'.join(m.REPOS))");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(
+    r.stdout.trim(),
+    "kmjtechno/kmj-codebridge|kmjtechno/kmj-main-platform|kmjtechno/kmj-omnidesk",
+  );
+});
+
+test("gateway rotation refuses an OmniDesk missing or unknown write grant", () => {
+  const r = py(`
+m.gh_get = lambda path,tok: (200,b'{"permissions":{"push":true}}') if not path.endswith('/kmj-omnidesk') else (200,b'{"permissions":{}}')
+print("OMNIDESK_GRANT_MISSING=" + str(m.probe("HIDDEN")))
+m.gh_get = lambda path,tok: (200,b'{"permissions":{"push":true}}') if not path.endswith('/kmj-omnidesk') else (200,b'{}')
+print("OMNIDESK_GRANT_UNKNOWN=" + str(m.probe("HIDDEN")))
+`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes("PROBE=kmjtechno/kmj-omnidesk http=200 push=no"));
+  assert.ok(
+    r.stdout.includes("PROBE=kmjtechno/kmj-omnidesk http=200 push=unknown"),
+  );
+  assert.match(r.stdout, /OMNIDESK_GRANT_MISSING=False/);
+  assert.match(r.stdout, /OMNIDESK_GRANT_UNKNOWN=False/);
+  assert.doesNotMatch(r.stdout, /HIDDEN/);
 });
