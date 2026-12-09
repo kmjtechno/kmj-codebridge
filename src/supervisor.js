@@ -53,6 +53,10 @@ const ELITE_CLOUDOS_SUPERVISOR_PROFILE = "cloudos-elite";
 // Separate from the Main Platform and CloudOS privileges: allow only
 // status/device/disk for the enrolled kmjdev development agent.
 const ELITE_DEV_SUPERVISOR_PROFILE = "codebridge-dev-elite";
+// Mail's separate socket must NEVER inherit the Main Platform root RPCs.
+// The user-signed host installer must provision and authorize it independently.
+const ELITE_MAIL_SUPERVISOR_PROFILE = "mail-elite";
+const ELITE_MAIL_READONLY_OPERATIONS = new Set(["device_status"]);
 const ELITE_DEV_AGENT_UNIT = "kmj-codebridge-dev.service";
 // Dedicated Elite CloudOS agent only; never target the Main Platform agent.
 const ELITE_CLOUDOS_AGENT_UNIT = "kmj-codebridge-kmj-cloudos.service";
@@ -1554,6 +1558,7 @@ export function createSupervisorHandler({
       CLOUDOS_SUPERVISOR_PROFILE,
       ELITE_CLOUDOS_SUPERVISOR_PROFILE,
       ELITE_DEV_SUPERVISOR_PROFILE,
+      ELITE_MAIL_SUPERVISOR_PROFILE,
     ].includes(profile)
   )
     fail("SUPERVISOR_PROFILE_INVALID");
@@ -1739,6 +1744,15 @@ export function createSupervisorHandler({
         profile === ELITE_DEV_SUPERVISOR_PROFILE &&
         request.op === "update_status"
       )
+    )
+      fail("SUPERVISOR_OPERATION_NOT_ALLOWED");
+
+    // Mail's independently enrolled socket offers a bounded proof of the
+    // root Supervisor's presence only. No Main Platform, CloudOS, dev,
+    // update, email, config, logs, or other privileged operations are exposed.
+    if (
+      profile === ELITE_MAIL_SUPERVISOR_PROFILE &&
+      !ELITE_MAIL_READONLY_OPERATIONS.has(request.op)
     )
       fail("SUPERVISOR_OPERATION_NOT_ALLOWED");
 
