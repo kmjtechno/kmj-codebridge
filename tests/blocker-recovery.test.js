@@ -74,19 +74,32 @@ function fixture(
   };
 }
 
-test("recovery advisor maps absent client tool exposure to a safe native fix without privilege escalation", () => {
+test("retired inference tools do not block external MCP development", () => {
   const result = inspectBlockers({
     clientVisibleTools: ["connection_doctor", "autopilot_status"],
   });
   assert.equal(result.mode, "READ_ONLY_ADVICE");
-  assert.deepEqual(result.clientModelToolsMissing, [
-    "local_model_status",
-    "local_model_generate",
-    "autopilot_local_draft",
-  ]);
+  assert.deepEqual(result.clientModelToolsMissing, []);
+  assert.ok(
+    !result.blockers.some(
+      (entry) => entry.code === "CLIENT_TOOL_NOT_ADVERTISED",
+    ),
+  );
+  assert.equal(result.externalClientExecution.requiresInternalModel, false);
   assert.equal(
-    result.blockers[0].requiredCodeBridgeFeature,
-    "HOSTED_MCP_TOOL_CAPTURE_DIAGNOSTIC",
+    result.externalClientExecution.requiresInternalCodingWorker,
+    false,
+  );
+  assert.equal(
+    result.externalClientExecution.requiresAuthorizedToolAccess,
+    true,
+  );
+  assert.equal(result.externalClientExecution.executionVerified, false);
+  assert.equal(
+    result.blockers.find(
+      (entry) => entry.code === "NO_AUTONOMOUS_CODING_EXECUTOR",
+    )?.scope,
+    "INTERNAL_AUTONOMOUS_ONLY",
   );
   assert.equal(result.autonomousCodingProven, false);
   assert.equal(result.taskActuallyClaimed, false);
@@ -683,10 +696,11 @@ test("recovery doctor is callable from existing MCP client, remains read-only an
     observed.blockerRecovery.workerHealth.localDraft.loopStarted,
     false,
   );
-  assert.deepEqual(observed.blockerRecovery.clientModelToolsMissing, [
-    "local_model_generate",
-    "autopilot_local_draft",
-  ]);
+  assert.deepEqual(observed.blockerRecovery.clientModelToolsMissing, []);
+  assert.equal(
+    observed.blockerRecovery.externalClientExecution.requiresInternalModel,
+    false,
+  );
   assert.equal(
     observed.blockerRecovery.blockers.some(
       (item) => item.code === "CI_NO_RUNNER_STEPS",
