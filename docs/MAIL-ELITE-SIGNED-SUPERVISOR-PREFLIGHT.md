@@ -16,7 +16,7 @@ collision. The CodeBridge `connection_doctor` false-negative was repaired
 in reviewed source PR #1627; its signed deployment/readback is a separate step.
 
 For a future host with no Mail Supervisor, the one-time installation
-preflight below is *read-only*. Run it only after confirming the dedicated
+preflight below is _read-only_. Run it only after confirming the dedicated
 service/socket is absent. It does not itself issue a privileged grant.
 
 ## One owner-only preflight for an ABSENT Supervisor
