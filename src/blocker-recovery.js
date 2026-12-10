@@ -27,7 +27,7 @@ const SAFE_ACTIONS = Object.freeze({
   SUPERVISOR_HEALTH_NOT_VERIFIED: {
     requiredCodeBridgeFeature: "SUPERVISOR_SOCKET_LIVE_HEALTH_PROBE",
     nextAction:
-      "Supervisor path is configured, but connectivity is unknown. Run the existing read-only supervisor_status tool, inspect fixed socket service locally if unavailable, and verify runtime revision before any restart or update.",
+      "Supervisor socket is configured but its scoped RPC is not verified. For the dedicated Mail-only socket verify device_status (status(agent) is intentionally denied); otherwise use the allowed read-only status. Never infer agent identity, root authority, or release approval.",
   },
   SUPERVISOR_UNSUPPORTED_PLATFORM: {
     requiredCodeBridgeFeature: "WINDOWS_USER_MODE_AGENT_RECOVERY",
@@ -441,7 +441,7 @@ export function inspectBlockers({
       filesystemObservation: socketState,
       rpcFailure: supervisorHealthVerified ? null : supervisorRpcFailure,
       note: supervisorHealthVerified
-        ? "A trusted read-only supervisor status RPC succeeded. Windows named-pipe reachability does not prove the connected agent process revision, restart rights, or autonomous coding."
+        ? "A trusted scoped read-only Supervisor RPC succeeded. This does not prove connected agent identity, signed runtime, restart or root rights, autonomous coding, or production activation."
         : "A configured socket or Windows pipe alone does not prove authenticated Supervisor connectivity or service health.",
     },
     workerHealth: health,
