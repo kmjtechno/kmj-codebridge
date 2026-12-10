@@ -210,7 +210,26 @@ export class GitHubCiWatchWorker {
         : AbortSignal.timeout(10000),
     });
     this.signal?.throwIfAborted();
-    if (!response.ok) throw new Error("CI_WATCH_API_UNAVAILABLE");
+    if (!response.ok) {
+      const error = new Error("CI_WATCH_API_UNAVAILABLE");
+      if (response.status === 429 || response.status === 403) {
+        const retry = response.headers.get("retry-after") ?? "";
+        const reset = response.headers.get("x-ratelimit-reset") ?? "";
+        const remaining = response.headers.get("x-ratelimit-remaining");
+        const now = this.now();
+        const seconds = /^\d{1,10}$/.test(retry) ? Number(retry) : 0;
+        const resetMs =
+          remaining === "0" && /^\d{1,10}$/.test(reset)
+            ? Number(reset) * 1000 - now
+            : 0;
+        // Ignore malformed headers; respect bounded provider cooldowns.
+        error.retryMs = Math.min(
+          86400000,
+          Math.max(60000, seconds * 1000, resetMs),
+        );
+      }
+      throw error;
+    }
     return readJsonLimited(response.body, 512 * 1024);
   }
 
@@ -442,9 +461,21 @@ export class GitHubCiWatchWorker {
             },
             { retainCiRepair: true },
           );
-        } catch {
-          // Fail closed. The minimum interval controls remote API pressure.
-          // A failed request is not CI failure evidence and cannot queue work.
+        } catch (error) {
+          // Failed requests never authorize repair work. Keep the normal
+          // interval, but also honor a bounded provider rate-limit cooldown.
+          const now = this.now();
+          if (
+            Number.isSafeInteger(error?.retryMs) &&
+            error.retryMs > 0 &&
+            Number.isSafeInteger(now) &&
+            now >= observedNow &&
+            Number.isSafeInteger(now + error.retryMs)
+          )
+            this.nextCheck.set(
+              project.id,
+              Math.max(this.nextCheck.get(project.id), now + error.retryMs),
+            );
         }
       }
     } finally {
