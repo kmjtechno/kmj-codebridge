@@ -2759,6 +2759,13 @@ export function createDispatcher(
     if (name === "inspect_project" || name === "connection_doctor") {
       // Only a trusted read-only RPC can verify reachability.
       // Windows HMAC named pipes are independent of the Linux socket probe.
+      const doctorProbe = scopedSupervisorDoctorRequest({
+        platform: process.platform,
+        device: config.id,
+        project: p.id,
+        supervisorSocket: config.supervisorSocket,
+        enrolledProjects: config.projects,
+      });
       const doctorSocketObservation =
         name !== "connection_doctor"
           ? null
@@ -2775,6 +2782,7 @@ export function createDispatcher(
               }
             : observeSupervisorSocket({
                 configured: Boolean(config.supervisorSocket),
+                fixedProfile: doctorProbe.op === "device_status" ? "mail" : "default",
               });
       let doctorSupervisorVerified = false;
       let doctorWindowsSupervisorStatus = null;
@@ -2787,16 +2795,9 @@ export function createDispatcher(
         typeof supervisor?.request === "function"
       ) {
         try {
-          const probe = scopedSupervisorDoctorRequest({
-            platform: process.platform,
-            device: config.id,
-            project: p.id,
-            supervisorSocket: config.supervisorSocket,
-            enrolledProjects: config.projects,
-          });
-          const status = await supervisor.request(probe);
+          const status = await supervisor.request(doctorProbe);
           doctorSupervisorVerified =
-            probe.op === "device_status"
+            doctorProbe.op === "device_status"
               ? isTrustedMailSupervisorDeviceStatus(status)
               : doctorSocketObservation?.state ===
                   "WINDOWS_PIPE_CONFIGURED_UNVERIFIED"
