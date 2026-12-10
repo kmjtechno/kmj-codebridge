@@ -1,3 +1,4 @@
+import { ELITE_MAIL_SUPERVISOR_SOCKET } from "./supervisor-client.js";
 // Deterministic, read-only, secret-free recovery plans for known KMJ CodeBridge blockers.
 // No process is restarted, no lease is claimed and no credential is requested here.
 // Optional client/CI/checkout observations are unverified caller assertions.
@@ -26,7 +27,7 @@ const SAFE_ACTIONS = Object.freeze({
   SUPERVISOR_HEALTH_NOT_VERIFIED: {
     requiredCodeBridgeFeature: "SUPERVISOR_SOCKET_LIVE_HEALTH_PROBE",
     nextAction:
-      "Supervisor path is configured, but connectivity is unknown. Run the existing read-only supervisor_status tool, inspect fixed socket service locally if unavailable, and verify runtime revision before any restart or update.",
+      "Supervisor socket is configured but its scoped RPC is not verified. For the dedicated Mail-only socket verify device_status (status(agent) is intentionally denied); otherwise use the allowed read-only status. Never infer agent identity, root authority, or release approval.",
   },
   SUPERVISOR_UNSUPPORTED_PLATFORM: {
     requiredCodeBridgeFeature: "WINDOWS_USER_MODE_AGENT_RECOVERY",
@@ -145,6 +146,64 @@ export function safeSupervisorRpcFailure(error) {
 
 // A named-pipe reply proves authenticated supervisor transport reachability,
 // not the identity/version of the connected agent process or restart safety.
+// Mail has a dedicated root socket that intentionally allows ONLY device_status.
+// A generic status(agent) probe will be denied by policy, so never misdiagnose
+// a working Mail-only socket as an unavailable root Supervisor. This choice is
+// strictly bound to the enrolled device, sole project, Linux and exact socket.
+export function scopedSupervisorDoctorRequest({
+  platform,
+  device,
+  project,
+  supervisorSocket,
+  enrolledProjects,
+}) {
+  if (
+    platform === "linux" &&
+    device === "kmj-mail-engine-kmj-elite" &&
+    project === "kmj-mail-engine" &&
+    supervisorSocket === ELITE_MAIL_SUPERVISOR_SOCKET &&
+    Array.isArray(enrolledProjects) &&
+    enrolledProjects.length === 1 &&
+    enrolledProjects[0]?.id === "kmj-mail-engine"
+  )
+    return { op: "device_status" };
+  return { op: "status", service: "agent" };
+}
+
+// Verify only a bounded Linux resource shape from the authenticated Mail RPC.
+// This confirms read-only socket reachability, NOT the running Mail agent's
+// exact revision, owner signing, root command grants, or public mail LIVE.
+export function isTrustedMailSupervisorDeviceStatus(status) {
+  return (
+    status !== null &&
+    typeof status === "object" &&
+    status.platform === "linux" &&
+    status.hostname === "KMJ-elite" &&
+    status.arch === "x64" &&
+    Number.isSafeInteger(status.cpuCount) &&
+    status.cpuCount > 0 &&
+    Number.isSafeInteger(status.totalMemoryBytes) &&
+    status.totalMemoryBytes > 0 &&
+    Number.isSafeInteger(status.freeMemoryBytes) &&
+    status.freeMemoryBytes >= 0 &&
+    status.freeMemoryBytes <= status.totalMemoryBytes &&
+    Number.isSafeInteger(status.uptimeSeconds) &&
+    status.uptimeSeconds >= 0 &&
+    Number.isSafeInteger(status.processUptimeSeconds) &&
+    status.processUptimeSeconds >= 0 &&
+    typeof status.nodeVersion === "string" &&
+    /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(status.nodeVersion) &&
+    status.loadAverage !== null &&
+    typeof status.loadAverage === "object" &&
+    ["one", "five", "fifteen"].every(
+      (key) =>
+        typeof status.loadAverage[key] === "number" &&
+        Number.isFinite(status.loadAverage[key]) &&
+        status.loadAverage[key] >= 0,
+    )
+  );
+}
+
 export function isTrustedWindowsSupervisorStatus(status) {
   return (
     status !== null &&
@@ -398,7 +457,7 @@ export function inspectBlockers({
       filesystemObservation: socketState,
       rpcFailure: supervisorHealthVerified ? null : supervisorRpcFailure,
       note: supervisorHealthVerified
-        ? "A trusted read-only supervisor status RPC succeeded. Windows named-pipe reachability does not prove the connected agent process revision, restart rights, or autonomous coding."
+        ? "A trusted scoped read-only Supervisor RPC succeeded. This does not prove connected agent identity, signed runtime, restart or root rights, autonomous coding, or production activation."
         : "A configured socket or Windows pipe alone does not prove authenticated Supervisor connectivity or service health.",
     },
     workerHealth: health,

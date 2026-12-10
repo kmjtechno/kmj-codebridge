@@ -88,6 +88,8 @@ import { codingRouteApproved } from "./autopilot-coding-worker.js";
 import {
   inspectBlockers,
   isTrustedWindowsSupervisorStatus,
+  scopedSupervisorDoctorRequest,
+  isTrustedMailSupervisorDeviceStatus,
   safeSupervisorRpcFailure,
   BLOCKER_CODES,
   remediationTaskForBlocker,
@@ -2757,6 +2759,13 @@ export function createDispatcher(
     if (name === "inspect_project" || name === "connection_doctor") {
       // Only a trusted read-only RPC can verify reachability.
       // Windows HMAC named pipes are independent of the Linux socket probe.
+      const doctorProbe = scopedSupervisorDoctorRequest({
+        platform: process.platform,
+        device: config.id,
+        project: p.id,
+        supervisorSocket: config.supervisorSocket,
+        enrolledProjects: config.projects,
+      });
       const doctorSocketObservation =
         name !== "connection_doctor"
           ? null
@@ -2773,6 +2782,8 @@ export function createDispatcher(
               }
             : observeSupervisorSocket({
                 configured: Boolean(config.supervisorSocket),
+                fixedProfile:
+                  doctorProbe.op === "device_status" ? "mail" : "default",
               });
       let doctorSupervisorVerified = false;
       let doctorWindowsSupervisorStatus = null;
@@ -2785,18 +2796,17 @@ export function createDispatcher(
         typeof supervisor?.request === "function"
       ) {
         try {
-          const status = await supervisor.request({
-            op: "status",
-            service: "agent",
-          });
+          const status = await supervisor.request(doctorProbe);
           doctorSupervisorVerified =
-            doctorSocketObservation?.state ===
-            "WINDOWS_PIPE_CONFIGURED_UNVERIFIED"
-              ? isTrustedWindowsSupervisorStatus(status)
-              : status?.activeState === "active" &&
-                status?.subState === "running" &&
-                Number.isSafeInteger(status?.mainPid) &&
-                status.mainPid > 0;
+            doctorProbe.op === "device_status"
+              ? isTrustedMailSupervisorDeviceStatus(status)
+              : doctorSocketObservation?.state ===
+                  "WINDOWS_PIPE_CONFIGURED_UNVERIFIED"
+                ? isTrustedWindowsSupervisorStatus(status)
+                : status?.activeState === "active" &&
+                  status?.subState === "running" &&
+                  Number.isSafeInteger(status?.mainPid) &&
+                  status.mainPid > 0;
           if (
             doctorSupervisorVerified &&
             doctorSocketObservation.state ===
