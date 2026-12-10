@@ -7,7 +7,8 @@ const scripts = [
   "scripts/production/owner-trigger-signed-update-20261103.sh",
   "scripts/production/owner-trigger-signed-update-20261114.sh",
 ];
-const pythonPattern = /if ! python3 -I -S - "\$current_exec" <<'PY'\n([\s\S]*?)\nPY\n\s*then/;
+const pythonPattern =
+  /if ! python3 -I -S - "\$current_exec" <<'PY'\n([\s\S]*?)\nPY\n\s*then/;
 const command =
   "/opt/kmj-codebridge-node/bin/node /opt/kmj-codebridge-stable/current/src/cli.js stable-update /etc/kmj-codebridge-update/stable-update.json";
 const base = (fields = {}) =>
@@ -38,15 +39,25 @@ test(
     const programs = scripts.map((path) => {
       const shell = fs.readFileSync(path, "utf8");
       assert.match(shell, /SIGNED_UNIT_EXEC_DRIFT/);
-      assert.match(shell, /DROPIN_SHA256=6d7451c4759b6090f8d016ca8d12a97a7d9212b4f2b4d65be143c3f034204360/);
+      assert.match(
+        shell,
+        /DROPIN_SHA256=6d7451c4759b6090f8d016ca8d12a97a7d9212b4f2b4d65be143c3f034204360/,
+      );
       assert.ok(!shell.includes("EFFECTIVE_EXEC_SHA256="));
       const match = pythonPattern.exec(shell);
-      assert.ok(match, path + " must contain a bounded non-mutating Python parser");
+      assert.ok(
+        match,
+        path + " must contain a bounded non-mutating Python parser",
+      );
       const syntax = spawnSync("bash", ["-n", path], { encoding: "utf8" });
       assert.equal(syntax.status, 0, syntax.stderr);
       return match[1];
     });
-    assert.equal(programs[0], programs[1], "owner scripts must use identical attestation");
+    assert.equal(
+      programs[0],
+      programs[1],
+      "owner scripts must use identical attestation",
+    );
 
     const safe = [
       base(),
@@ -76,10 +87,15 @@ test(
       base().replace("/opt/kmj-codebridge-node/bin/node ;", "/bin/bash ;"),
       base().replace("argv[]=" + command, "argv[]=/usr/bin/bash -c false"),
       base().replace("cli.js stable-update", "cli.js gateway"),
-      base().replace("stable-update /etc/kmj-codebridge-update/stable-update.json",
-                     "stable-update /tmp/attacker.json"),
+      base().replace(
+        "stable-update /etc/kmj-codebridge-update/stable-update.json",
+        "stable-update /tmp/attacker.json",
+      ),
       base().replace(" ; pid=", " ; extra=evil ; pid="),
-      base().replace(" ; ignore_errors=", " ; flags=privileged ; ignore_errors="),
+      base().replace(
+        " ; ignore_errors=",
+        " ; flags=privileged ; ignore_errors=",
+      ),
       base().replace("code=(null)", "code=unknown"),
       base().replace("status=0/0", "status=not-a-number"),
       base() + " " + base(),
@@ -92,7 +108,11 @@ test(
     ];
     for (const value of unsafe) {
       const result = run(programs[0], value);
-      assert.equal(result.status, 2, "must fail closed on "+ value.slice(0, 72));
+      assert.equal(
+        result.status,
+        2,
+        "must fail closed on " + value.slice(0, 72),
+      );
       assert.equal(result.stdout, "", "bad commands never printed");
     }
   },
