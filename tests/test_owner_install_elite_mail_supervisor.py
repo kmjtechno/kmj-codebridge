@@ -31,6 +31,22 @@ class InstallerTests(unittest.TestCase):
         with self.assertRaises(m.Blocked):
             m.render(Path("/tmp/checkout"), "kmjmail", "kmjmail")
 
+    def test_safe_owner_diagnostics_never_export_untrusted_details(self):
+        for code in ("ELITE_ROOT_REQUIRED", "SIGNED_RELEASE_NOT_CURRENT",
+                     "MAIL_AGENT_SIGNED_RUNTIME_MISMATCH",
+                     "MAIL_AGENT_ENROLLMENT_MISMATCH",
+                     "MAIL_SOCKET_ACL_INVALID", "MAIL_PRIVATE_RPC_FAILED"):
+            self.assertIn(code, m.PUBLIC_BLOCKERS)
+            self.assertEqual(m.public_blocker(m.Blocked(code)), code)
+        for error in (m.Blocked("SECRET_ROOT_TOKEN=visible"),
+                      m.Blocked("/etc/kmj-mail-engine/privkey.pem"),
+                      m.Blocked("MAIL_UNREVIEWED_CODE"),
+                      m.Blocked({"private": "data"}),
+                      ValueError("unexpected secrets"),
+                      RuntimeError("MAIL_AGENT_NOT_UNIQUE")):
+            self.assertEqual(m.public_blocker(error), "OWNER_REVIEW_REQUIRED")
+        self.assertEqual(m.public_blocker(m.Blocked()), "OWNER_REVIEW_REQUIRED")
+
 
 if __name__ == "__main__":
     unittest.main()
