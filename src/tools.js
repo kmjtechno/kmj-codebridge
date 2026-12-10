@@ -88,6 +88,8 @@ import { codingRouteApproved } from "./autopilot-coding-worker.js";
 import {
   inspectBlockers,
   isTrustedWindowsSupervisorStatus,
+  scopedSupervisorDoctorRequest,
+  isTrustedMailSupervisorDeviceStatus,
   safeSupervisorRpcFailure,
   BLOCKER_CODES,
   remediationTaskForBlocker,
@@ -2785,18 +2787,24 @@ export function createDispatcher(
         typeof supervisor?.request === "function"
       ) {
         try {
-          const status = await supervisor.request({
-            op: "status",
-            service: "agent",
+          const probe = scopedSupervisorDoctorRequest({
+            platform: process.platform,
+            device: config.id,
+            project: p.id,
+            supervisorSocket: config.supervisorSocket,
+            enrolledProjects: config.projects,
           });
+          const status = await supervisor.request(probe);
           doctorSupervisorVerified =
-            doctorSocketObservation?.state ===
-            "WINDOWS_PIPE_CONFIGURED_UNVERIFIED"
-              ? isTrustedWindowsSupervisorStatus(status)
-              : status?.activeState === "active" &&
-                status?.subState === "running" &&
-                Number.isSafeInteger(status?.mainPid) &&
-                status.mainPid > 0;
+            probe.op === "device_status"
+              ? isTrustedMailSupervisorDeviceStatus(status)
+              : doctorSocketObservation?.state ===
+                  "WINDOWS_PIPE_CONFIGURED_UNVERIFIED"
+                ? isTrustedWindowsSupervisorStatus(status)
+                : status?.activeState === "active" &&
+                  status?.subState === "running" &&
+                  Number.isSafeInteger(status?.mainPid) &&
+                  status.mainPid > 0;
           if (
             doctorSupervisorVerified &&
             doctorSocketObservation.state ===
