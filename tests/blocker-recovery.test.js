@@ -1022,3 +1022,32 @@ test("Mail-only read-only authenticated device_status is bounded and grants no r
   assert.equal(report.productionOrBillingModified, false);
   assert.equal(report.taskActuallyClaimed, false);
 });
+
+
+test("Mail-only socket preflight observes its own fixed path, never arbitrary client path", () => {
+  const observations = [];
+  const lstat = (socketPath) => {
+    observations.push(socketPath);
+    return { isSocket: () => true, isSymbolicLink: () => false };
+  };
+  const mail = observeSupervisorSocket({
+    platform: "linux", configured: true, fixedProfile: "mail", lstat,
+  });
+  assert.equal(mail.state, "SOCKET_PRESENT_UNVERIFIED");
+  assert.deepEqual(observations, ["/run/kmj-codebridge-mail/supervisor.sock"]);
+  const defaultRpc = observeSupervisorSocket({
+    platform: "linux", configured: true, lstat,
+  });
+  assert.equal(defaultRpc.state, "SOCKET_PRESENT_UNVERIFIED");
+  assert.equal(observations.at(-1), "/run/kmj-codebridge/supervisor.sock");
+  assert.throws(() => observeSupervisorSocket({
+    platform: "linux", configured: true, fixedProfile: "/tmp/custom.sock", lstat,
+  }), /SUPERVISOR_PROBE_INPUT_INVALID/);
+  const absent = observeSupervisorSocket({
+    platform: "linux", configured: true, fixedProfile: "mail",
+    lstat: () => { const err = new Error("missing"); err.code = "ENOENT"; throw err; },
+  });
+  assert.equal(absent.state, "SOCKET_MISSING");
+  assert.equal(absent.authenticated, false);
+  assert.equal(absent.noServiceMutation, true);
+});
