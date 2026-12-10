@@ -10,6 +10,8 @@ import { observeSupervisorSocket } from "../src/supervisor-socket-observation.js
 import {
   inspectBlockers,
   isTrustedWindowsSupervisorStatus,
+  scopedSupervisorDoctorRequest,
+  isTrustedMailSupervisorDeviceStatus,
   safeSupervisorRpcFailure,
   remediationTaskForBlocker,
 } from "../src/blocker-recovery.js";
@@ -946,4 +948,139 @@ test("Windows connection doctor preserves unverified state with safe RPC reason"
       () => inspectBlockers(wrong),
       /INVALID_SUPERVISOR_RPC_FAILURE/,
     );
+});
+
+test("Mail-only Supervisor doctor uses exact scoped device_status, never forbidden status(agent)", () => {
+  const input = {
+    platform: "linux",
+    device: "kmj-mail-engine-kmj-elite",
+    project: "kmj-mail-engine",
+    supervisorSocket: "/run/kmj-codebridge-mail/supervisor.sock",
+    enrolledProjects: [{ id: "kmj-mail-engine" }],
+  };
+  assert.deepEqual(scopedSupervisorDoctorRequest(input), {
+    op: "device_status",
+  });
+  const invalid = [
+    { device: "kmj-codebridge-elite" },
+    { device: "kmj-elite-main-platform" },
+    { project: "kmj-main-platform" },
+    { platform: "win32" },
+    { platform: "darwin" },
+    { supervisorSocket: "/run/kmj-codebridge/supervisor.sock" },
+    {
+      supervisorSocket:
+        "/run/kmj-codebridge-mail/../kmj-codebridge-mail/supervisor.sock",
+    },
+    { enrolledProjects: [] },
+    {
+      enrolledProjects: [
+        { id: "kmj-mail-engine" },
+        { id: "kmj-main-platform" },
+      ],
+    },
+    { enrolledProjects: [{ id: "kmj-main-platform" }] },
+    { enrolledProjects: null },
+  ];
+  for (const variant of invalid)
+    assert.deepEqual(scopedSupervisorDoctorRequest({ ...input, ...variant }), {
+      op: "status",
+      service: "agent",
+    });
+});
+
+test("Mail-only read-only authenticated device_status is bounded and grants no root rights", () => {
+  const device = {
+    platform: "linux",
+    arch: "x64",
+    hostname: "KMJ-elite",
+    cpuCount: 16,
+    totalMemoryBytes: 33702178816,
+    freeMemoryBytes: 28000000000,
+    loadAverage: { one: 0.11, five: 0.21, fifteen: 0.25 },
+    uptimeSeconds: 2290800,
+    processUptimeSeconds: 0,
+    nodeVersion: "v24.21.0",
+  };
+  assert.equal(isTrustedMailSupervisorDeviceStatus(device), true);
+  for (const variant of [
+    { hostname: "different-host" },
+    { platform: "win32" },
+    { arch: "arm64" },
+    { cpuCount: 0 },
+    { totalMemoryBytes: -1 },
+    { freeMemoryBytes: device.totalMemoryBytes + 1 },
+    { uptimeSeconds: -1 },
+    { processUptimeSeconds: -1 },
+    { nodeVersion: "unknown" },
+    { loadAverage: { one: -1, five: 0, fifteen: 0 } },
+    { loadAverage: null },
+    { loadAverage: {} },
+  ])
+    assert.equal(
+      isTrustedMailSupervisorDeviceStatus({ ...device, ...variant }),
+      false,
+    );
+  for (const invalid of [null, {}, "device", 42])
+    assert.equal(isTrustedMailSupervisorDeviceStatus(invalid), false);
+  const report = inspectBlockers({
+    supervisorConfigured: true,
+    supervisorObservation: {
+      state: "SOCKET_PRESENT_UNVERIFIED",
+      observedPlatform: "linux",
+      authenticated: false,
+      noServiceMutation: true,
+    },
+    supervisorHealthVerified: isTrustedMailSupervisorDeviceStatus(device),
+  });
+  assert.equal(report.supervisor.connectionVerified, true);
+  assert.equal(report.autonomousCodingProven, false);
+  assert.equal(report.productionOrBillingModified, false);
+  assert.equal(report.taskActuallyClaimed, false);
+});
+
+test("Mail-only socket preflight observes its own fixed path, never arbitrary client path", () => {
+  const observations = [];
+  const lstat = (socketPath) => {
+    observations.push(socketPath);
+    return { isSocket: () => true, isSymbolicLink: () => false };
+  };
+  const mail = observeSupervisorSocket({
+    platform: "linux",
+    configured: true,
+    fixedProfile: "mail",
+    lstat,
+  });
+  assert.equal(mail.state, "SOCKET_PRESENT_UNVERIFIED");
+  assert.deepEqual(observations, ["/run/kmj-codebridge-mail/supervisor.sock"]);
+  const defaultRpc = observeSupervisorSocket({
+    platform: "linux",
+    configured: true,
+    lstat,
+  });
+  assert.equal(defaultRpc.state, "SOCKET_PRESENT_UNVERIFIED");
+  assert.equal(observations.at(-1), "/run/kmj-codebridge/supervisor.sock");
+  assert.throws(
+    () =>
+      observeSupervisorSocket({
+        platform: "linux",
+        configured: true,
+        fixedProfile: "/tmp/custom.sock",
+        lstat,
+      }),
+    /SUPERVISOR_PROBE_INPUT_INVALID/,
+  );
+  const absent = observeSupervisorSocket({
+    platform: "linux",
+    configured: true,
+    fixedProfile: "mail",
+    lstat: () => {
+      const err = new Error("missing");
+      err.code = "ENOENT";
+      throw err;
+    },
+  });
+  assert.equal(absent.state, "SOCKET_MISSING");
+  assert.equal(absent.authenticated, false);
+  assert.equal(absent.noServiceMutation, true);
 });
