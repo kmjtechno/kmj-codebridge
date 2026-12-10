@@ -192,7 +192,7 @@ export function isTrustedMailSupervisorDeviceStatus(status) {
     Number.isSafeInteger(status.processUptimeSeconds) &&
     status.processUptimeSeconds >= 0 &&
     typeof status.nodeVersion === "string" &&
-    /^v[0-9]+\\.[0-9]+\\.[0-9]+$/.test(status.nodeVersion) &&
+    /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(status.nodeVersion) &&
     status.loadAverage !== null &&
     typeof status.loadAverage === "object" &&
     ["one", "five", "fifteen"].every(
