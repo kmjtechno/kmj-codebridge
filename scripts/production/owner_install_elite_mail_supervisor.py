@@ -559,6 +559,40 @@ def apply(source, binding, folder, dropin):
         raise
 
 
+# Print only fixed, owner-actionable reason codes. Never expose paths,
+# service output, environment, trust material or unexpected exception text.
+PUBLIC_BLOCKERS = frozenset({
+    "ELITE_ROOT_REQUIRED",
+    "EXACT_SOURCE_SHA_REQUIRED",
+    "SIGNED_RELEASE_NOT_CURRENT",
+    "SIGNED_ARCHIVE_DIGEST_MISMATCH",
+    "OWNER_INSTALLER_MUST_RUN_FROM_SIGNED_RELEASE",
+    "MAIL_AGENT_NOT_UNIQUE",
+    "MAIL_AGENT_IDENTITY_INVALID",
+    "MAIL_AGENT_SIGNED_RUNTIME_MISMATCH",
+    "MAIL_AGENT_PROCESS_OWNER",
+    "MAIL_AGENT_COMMAND_UNEXPECTED",
+    "MAIL_AGENT_ENROLLMENT_MISMATCH",
+    "MAIL_BINDING_ALREADY_PRESENT",
+    "MAIL_BINDING_COLLISION",
+    "MAIL_SUPERVISOR_UNIT_COLLISION",
+    "MAIL_SOCKET_COLLISION",
+    "MAIL_SOCKET_PARENT_UNSAFE_OWNER_REVIEW",
+    "MAIL_SOCKET_ACL_INVALID",
+    "MAIL_PRIVATE_RPC_FAILED",
+    "MAIL_AGENT_CHANGED",
+    "MAIL_BINDING_STAGE_FAILED",
+})
+
+
+def public_blocker(error):
+    if (type(error) is Blocked and len(error.args) == 1
+            and type(error.args[0]) is str
+            and error.args[0] in PUBLIC_BLOCKERS):
+        return error.args[0]
+    return "OWNER_REVIEW_REQUIRED"
+
+
 def main(argv):
     need(len(argv) in (2, 4) and argv[0] == "--revision"
          and (len(argv) == 2 or argv[2:] == ["--apply", CONFIRM]),
@@ -579,6 +613,6 @@ def main(argv):
 if __name__ == "__main__":
     try:
         raise SystemExit(main(sys.argv[1:]))
-    except Exception:
-        print("MAIL_SUPERVISOR_INSTALL=BLOCKED_OWNER_REVIEW_REQUIRED")
+    except Exception as exc:
+        print("MAIL_SUPERVISOR_INSTALL=BLOCKED_" + public_blocker(exc))
         raise SystemExit(2) from None
