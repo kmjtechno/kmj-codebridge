@@ -2782,7 +2782,8 @@ export function createDispatcher(
               }
             : observeSupervisorSocket({
                 configured: Boolean(config.supervisorSocket),
-                fixedProfile: doctorProbe.op === "device_status" ? "mail" : "default",
+                fixedProfile:
+                  doctorProbe.op === "device_status" ? "mail" : "default",
               });
       let doctorSupervisorVerified = false;
       let doctorWindowsSupervisorStatus = null;
