@@ -25,7 +25,7 @@ UNIT_PATH=/etc/systemd/system/kmj-codebridge-stable-update.service
 # All other drop-ins fail closed. Never permit a caller-supplied allowlist.
 DROPIN_PATH=/etc/systemd/system/kmj-codebridge-stable-update.service.d/99-kmj-drain-runtime.conf
 DROPIN_SHA256=6d7451c4759b6090f8d016ca8d12a97a7d9212b4f2b4d65be143c3f034204360
-EFFECTIVE_EXEC_SHA256=d5de2691f3f7923acb1549c4fb23ce6b5a1570b97d20890c2fac3a793038bb56
+# Effective command is verified against an exact allowlist, not unstable runtime metadata.
 dropins=$(systemctl show "$UNIT" -p DropInPaths --value 2>/dev/null) ||
   fail SIGNED_UNIT_DROPINS_UNAVAILABLE
 [[ -z "$dropins" || "$dropins" == "$DROPIN_PATH" ]] ||
@@ -37,8 +37,39 @@ if [[ -n "$dropins" ]]; then
     fail SIGNED_UNIT_WORKDIR_DRIFT
   current_exec=$(systemctl show "$UNIT" -p ExecStart --value 2>/dev/null) ||
     fail SIGNED_UNIT_EXEC_UNVERIFIED
-  [[ $(printf '%s' "$current_exec" | sha256sum | cut -d ' ' -f1) == "$EFFECTIVE_EXEC_SHA256" ]] ||
+  # systemctl show ExecStart contains volatile last-run timestamps, PID, code
+  # and status. Hashing the entire rendering falsely rejects an unchanged,
+  # root-owned effective command after a service invocation. Require exactly
+  # one fully parsed, fixed executable+argv+ignore_errors=no command instead.
+  # All metadata fields are explicitly bounded; extra commands, flags, shell,
+  # changed path/argv or malformed properties remain fail-closed. The exact
+  # root-owned override's SHA256, directives and systemd unit ownership are
+  # independently checked below before any start.
+  if ! python3 -I -S - "$current_exec" <<'PY'
+import re, sys
+raw = sys.argv[1]
+if len(raw) > 3072 or "\n" in raw or "\r" in raw:
+    sys.exit(2)
+pattern = (
+    r"\{\s*"
+    r"path=/opt/kmj-codebridge-node/bin/node\s*;\s*"
+    r"argv\[\]=/opt/kmj-codebridge-node/bin/node "
+    r"/opt/kmj-codebridge-stable/current/src/cli\.js "
+    r"stable-update /etc/kmj-codebridge-update/stable-update\.json\s*;\s*"
+    r"ignore_errors=no\s*;\s*"
+    r"start_time=\[[^\[\];\r\n]{1,96}\]\s*;\s*"
+    r"stop_time=\[[^\[\];\r\n]{1,96}\]\s*;\s*"
+    r"pid=(?:0|[1-9][0-9]{0,9})\s*;\s*"
+    r"code=(?:\(null\)|exited|killed|dumped)\s*;\s*"
+    r"status=[0-9]{1,5}(?:/[0-9]{1,5})?\s*"
+    r"\}"
+)
+if re.fullmatch(pattern, raw.strip()) is None:
+    sys.exit(2)
+PY
+  then
     fail SIGNED_UNIT_EXEC_DRIFT
+  fi
   unset current_exec
 fi
 [[ $(systemctl show "$UNIT" -p User --value 2>/dev/null) == root ]] ||
