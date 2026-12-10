@@ -13,6 +13,22 @@ function reject() {
   throw new Error("WINDOWS_UPDATE_DEPENDENCY_INSTALL_UNVERIFIED");
 }
 
+// A fixed, finite budget for slower Windows disk/antivirus conditions.
+// This does not authorize a retry, registry access or partial installation.
+export const WINDOWS_OFFLINE_NPM_TIMEOUT_MS = 180000;
+
+// Never expose subprocess output, environment, paths or arbitrary error text.
+export function assertWindowsOfflineNpmResult(result) {
+  if (result && !result.error && result.status === 0 && !result.signal) return;
+  let reason = "EXIT_UNVERIFIED";
+  if (result?.error?.code === "ETIMEDOUT") reason = "TIMEOUT";
+  else if (result?.error?.code === "ENOBUFS") reason = "OUTPUT_LIMIT";
+  else if (result?.error) reason = "SPAWN_FAILED";
+  else if (result?.signal) reason = "TERMINATED";
+  else if (Number.isInteger(result?.status)) reason = "NONZERO_EXIT";
+  throw new Error("WINDOWS_UPDATE_DEPENDENCY_INSTALL_UNVERIFIED:" + reason);
+}
+
 function plainChain(directory) {
   if (!path.isAbsolute(directory) || path.resolve(directory) !== directory)
     reject();
@@ -178,7 +194,7 @@ export function installWindowsOfflineDependencies(
     windowsOfflineNpmArguments(cli, cache, userConfig, globalConfig),
     {
       cwd: stage,
-      timeout: 120000,
+      timeout: WINDOWS_OFFLINE_NPM_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
       shell: false,
       windowsHide: true,
@@ -193,7 +209,7 @@ export function installWindowsOfflineDependencies(
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  if (result.error || result.status !== 0 || result.signal) reject();
+  assertWindowsOfflineNpmResult(result);
   plainChain(path.join(stage, "node_modules"));
   return {
     ...verifyWindowsOfflineDependencyContentReadback(

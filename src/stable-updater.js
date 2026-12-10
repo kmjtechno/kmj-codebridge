@@ -621,6 +621,7 @@ export async function runStableUpdate(
 
     if (manifest.sequence < minimumSequence) fail("UPDATE_ROLLBACK_REJECTED");
     if (manifest.sequence === minimumSequence) {
+      maintenance.assertHeld?.();
       if (releaseMatchesManifest(currentMarker, manifest))
         return {
           updated: false,
@@ -654,10 +655,17 @@ export async function runStableUpdate(
     // signed manifest. Failure or rollback leaves this high-water mark intact;
     // further automatic attempts require protected owner reconciliation: the
     // same signed manifest cannot be retried; the owner signs a higher sequence.
+    maintenance.assertHeld?.();
     writeAcceptedUpdateState(config.stateDir, manifest, activationStart);
+    let rollbackStart = null;
     const activation = await activate({
       store,
       releaseName: release.name,
+      assertMaintenance: () => maintenance.assertHeld?.(),
+      beforeMutation: (phase) => {
+        maintenance.assertHeld?.();
+        if (phase === "rollback") rollbackStart = now();
+      },
       restart: () => {
         maintenance.assertHeld?.();
         return fixedAgentRestart(config.supervisorSocket, restartRequest);
@@ -666,9 +674,10 @@ export async function runStableUpdate(
         freshAuthenticatedConnection(agentStateDir, activationStart, manifest),
       rollbackHealthCheck: async () =>
         Boolean(currentMarker) &&
+        rollbackStart !== null &&
         freshAuthenticatedConnection(
           agentStateDir,
-          activationStart,
+          rollbackStart,
           currentMarker,
         ),
       attempts: config.health.attempts,
@@ -676,6 +685,7 @@ export async function runStableUpdate(
       sleep,
     });
 
+    maintenance.assertHeld?.();
     return {
       updated: activation.changed,
       current: activation.current,
@@ -728,16 +738,23 @@ export async function runStableRollback(
     assertMaintenanceRuntime(store, before.previous);
     await maintenance.drain();
     const rollbackStart = now();
+    const restart = () => {
+      maintenance.assertHeld?.();
+      return fixedAgentRestart(config.supervisorSocket, restartRequest);
+    };
+    maintenance.assertHeld?.();
     const result = store.rollback();
     try {
-      await fixedAgentRestart(config.supervisorSocket, restartRequest);
+      await restart();
     } catch {
+      maintenance.assertHeld?.();
       store.rollback();
-      await fixedAgentRestart(config.supervisorSocket, restartRequest);
+      await restart();
       fail("UPDATE_ROLLBACK_RESTART_FAILED");
     }
 
     for (let attempt = 0; attempt < config.health.attempts; attempt += 1) {
+      maintenance.assertHeld?.();
       if (
         freshAuthenticatedConnection(
           agentStateDir,
@@ -745,14 +762,16 @@ export async function runStableRollback(
           previousMarker,
         )
       ) {
+        maintenance.assertHeld?.();
         return { rolledBack: true, ...result };
       }
       if (attempt + 1 < config.health.attempts)
         await sleep(config.health.delayMs);
     }
 
+    maintenance.assertHeld?.();
     store.rollback();
-    await fixedAgentRestart(config.supervisorSocket, restartRequest);
+    await restart();
     fail("UPDATE_ROLLBACK_HEALTH_FAILED");
   } finally {
     maintenance.close();

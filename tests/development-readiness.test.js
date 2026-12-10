@@ -117,3 +117,62 @@ test("resource constraint is distinct from entitlement and denied capacity", () 
     assert.ok(report.blockers.some((item) => item.code === code));
   }
 });
+
+test("Elite read-only development supervisor does not imply deployment authority", () => {
+  const report = inspectDevelopmentReadiness({
+    ...baseline,
+    project: "kmj-codebridge",
+    platform: "linux",
+    supervisorVerified: true,
+    eliteDevReadOnlySupervisor: true,
+  });
+  assert.deepEqual(report.releaseControl, {
+    profile: "ELITE_DEV_READ_ONLY",
+    deploymentViaDevelopmentSupervisor: false,
+    ownerRoute: "ELITE_SIGNED_RELEASE_CONTROLLER",
+    ownerRouteVerified: false,
+  });
+  assert.ok(
+    report.blockers.some(
+      (entry) => entry.code === "ELITE_DEV_SIGNED_RELEASE_OWNER_ROUTE_REQUIRED",
+    ),
+  );
+  assert.equal(report.productionReleaseProven, false);
+  assert.equal(report.noPermissionOrServiceMutation, true);
+  assert.equal(inspectDevelopmentReadiness(baseline).releaseControl, undefined);
+});
+
+test("release and worker blockers do not stop scoped external development", () => {
+  const report = inspectDevelopmentReadiness({
+    ...baseline,
+    project: "kmj-codebridge",
+    platform: "linux",
+    eliteDevReadOnlySupervisor: true,
+    capacity: ok({
+      blocked: false,
+      configuredMaxConcurrent: 1,
+      effectiveMaxConcurrent: 1,
+    }),
+  });
+  assert.equal(report.independentDevelopment.canAttempt, true);
+  assert.equal(report.independentDevelopment.executionProven, false);
+  assert.equal(report.fullDevelopmentReady, false);
+  for (const blocked of [
+    { writeGranted: false },
+    { executeGranted: false },
+    { capacity: { ok: false } },
+    {
+      capacity: ok({
+        blocked: true,
+        configuredMaxConcurrent: 1,
+        effectiveMaxConcurrent: 1,
+      }),
+    },
+  ]) {
+    const denied = inspectDevelopmentReadiness({
+      ...baseline,
+      ...blocked,
+    });
+    assert.equal(denied.independentDevelopment.canAttempt, false);
+  }
+});

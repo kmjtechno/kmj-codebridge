@@ -15,6 +15,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("artifact_release", ROOT / "scripts/production/owner_elite_artifact_release_v3.py")
 a = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(a)
+binding_spec = importlib.util.spec_from_file_location(
+    "supervisor_binding", ROOT / "scripts/production/elite_supervisor_binding_v3.py")
+binding = importlib.util.module_from_spec(binding_spec)
+binding_spec.loader.exec_module(binding)
 REV = "a" * 40
 RELEASE = {"sequence": 62, "revision": REV, "manifestSha256": "b" * 64, "archiveSha256": "c" * 64}
 FENCE = {"pid": 12, "identity": "a" * 36 + ":1", "device": 1, "inode": 2, "lockSha256": "a" * 64}
@@ -262,6 +266,7 @@ class FilesystemTests(unittest.TestCase):
         stage = self.root / f".v3-publish-62-{REV}"
         stage.mkdir(mode=0o700)
         (stage / "release-manifest.json").touch(mode=0o644)
+        (stage / "release-manifest.json").chmod(0o644)
         archive = next(name for name in self.blobs() if name.endswith(".tar.gz"))
         a.write_exclusive(stage / archive, b"arch", 0o644)
         self.assertEqual(a.publish_files(self.root, RELEASE, self.blobs()), "PUBLISHED")
@@ -271,6 +276,7 @@ class FilesystemTests(unittest.TestCase):
     def test_once_public_private_stage_will_not_be_extended(self):
         stage = self.root / f".v3-publish-62-{REV}"
         stage.mkdir(mode=0o755)
+        stage.chmod(0o755)
         a.write_exclusive(stage / "release-manifest.json", b"mani", 0o644)
         with self.assertRaises(a.Blocked):
             a.publish_files(self.root, RELEASE, self.blobs())
@@ -279,6 +285,7 @@ class FilesystemTests(unittest.TestCase):
     def test_exposed_stage_with_missing_files_cannot_be_extended(self):
         stage = self.root / f".v3-publish-62-{REV}"
         stage.mkdir(mode=0o755)
+        stage.chmod(0o755)
         a.write_exclusive(stage / "release-manifest.json", b"manifest", 0o644)
         with self.assertRaises(a.Blocked):
             a.publish_files(self.root, RELEASE, self.blobs())
@@ -371,7 +378,8 @@ class FilesystemTests(unittest.TestCase):
 
     def test_stale_drain_intent_is_archived_only_after_exact_owner_is_proved_gone(self):
         folder = self.root / "maintenance"
-        folder.mkdir()
+        folder.mkdir(mode=0o755)
+        folder.chmod(0o755)
         request = {"schema": 1, "token": "a" * 36, "pid": os.getpid(),
                    "identity": "b" * 36 + ":1", "phase": "drain"}
         file = folder / "request.json"
@@ -391,7 +399,8 @@ class FilesystemTests(unittest.TestCase):
 
     def test_malformed_stale_intent_is_not_removed(self):
         folder = self.root / "maintenance"
-        folder.mkdir()
+        folder.mkdir(mode=0o755)
+        folder.chmod(0o755)
         (folder / "request.json").write_bytes(b"{}\n")
         (folder / "request.json").chmod(0o644)
         lease = object.__new__(a.GatewayMaintenance)
@@ -410,8 +419,10 @@ class GatewayLockFilesystemTests(unittest.TestCase):
         self.root = pathlib.Path(self.tmp.name)
         self.run = self.root / "run"
         self.run.mkdir(mode=0o755)
+        self.run.chmod(0o755)
         self.directory = self.run / "lock"
         self.directory.mkdir(mode=0o755)
+        self.directory.chmod(0o755)
         self.lock = self.directory / "kmj-codebridge-gateway-release.lock"
         self.production_lock = getattr(a, "GATEWAY_LOCK", None)
         self.original_identity = a.process_identity
@@ -497,15 +508,44 @@ class GatewayLockFilesystemTests(unittest.TestCase):
 
     def test_nonsticky_or_other_shared_lock_modes_are_rejected(self):
         adapter, fence, lock = self.recovery_adapter()
-        for mode in (0o777, 0o775, 0o1775, 0o3777):
+        def assert_rejected():
+            with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                adapter.capture_fence()
+            with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
+                adapter.recover_live(RELEASE, fence)
+            self.assertTrue(lock.exists())
+
+        for mode in (0o777, 0o775, 0o1775):
             with self.subTest(mode=oct(mode)):
                 self.directory.chmod(mode)
                 self.assertEqual(stat.S_IMODE(self.directory.lstat().st_mode), mode)
-                with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
-                    adapter.capture_fence()
-                with self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
-                    adapter.recover_live(RELEASE, fence)
-                self.assertTrue(lock.exists())
+                assert_rejected()
+
+        # Restricted filesystems can deny or strip setgid. Retain the real
+        # mode test wherever supported; otherwise inject only the setgid bit
+        # at the existing fixture metadata boundary, never the policy result.
+        self.directory.chmod(0o1777)
+        try:
+            self.directory.chmod(0o3777)
+        except PermissionError:
+            pass
+        if stat.S_IMODE(self.directory.lstat().st_mode) == 0o3777:
+            assert_rejected()
+        else:
+            self.directory.chmod(0o1777)
+            self.assertEqual(stat.S_IMODE(self.directory.lstat().st_mode), 0o1777)
+            observed_lstat = a.os.lstat
+
+            def setgid_mode(file, *args, **kwargs):
+                observed = observed_lstat(file, *args, **kwargs)
+                if pathlib.Path(file) == self.directory:
+                    return types.SimpleNamespace(**{
+                        **vars(observed), "st_mode": observed.st_mode | stat.S_ISGID})
+                return observed
+
+            with patch.object(a.os, "lstat", setgid_mode):
+                self.assertEqual(stat.S_IMODE(a.os.lstat(self.directory).st_mode), 0o3777)
+                assert_rejected()
 
     def test_only_fixed_gateway_lock_path_can_be_captured_or_recovered(self):
         adapter, fence, lock = self.recovery_adapter()
@@ -658,6 +698,72 @@ class GatewayLockFilesystemTests(unittest.TestCase):
              self.assertRaisesRegex(a.Blocked, "V3_DIRECTORY_UNTRUSTED"):
             adapter.recover_live(RELEASE, fence)
         self.assertTrue(lock.exists())
+
+
+class SupervisorBindingTests(unittest.TestCase):
+    expected = "/opt/kmj-codebridge-stable/releases/0.3.2-" + REV[:12]
+    old = "/opt/kmj-codebridge-stable/releases/0.3.2-" + "b" * 12
+
+    def raw(self, cwd=None, *, active="inactive", pid="0", reload="no"):
+        cwd = cwd or self.expected
+        return (
+            "LoadState=loaded\n"
+            f"NeedDaemonReload={reload}\n"
+            f"WorkingDirectory={cwd}\n"
+            "ExecStart={ path=/opt/kmj-codebridge-node/bin/node ; "
+            f"argv[]=/opt/kmj-codebridge-node/bin/node {cwd}/src/cli.js supervisor ; "
+            "ignore_errors=no ; }\n"
+            f"ActiveState={active}\nMainPID={pid}\n"
+        )
+
+    def test_old_immutable_supervisor_detected_even_when_gateway_live(self):
+        self.assertEqual(binding.supervisor_binding_status(self.raw(self.old), self.expected),
+                         "PINNED_OTHER_RELEASE")
+
+    def test_matching_config_never_grants_live_attestation(self):
+        self.assertEqual(binding.supervisor_binding_status(self.raw(), self.expected),
+                         "CONFIG_MATCH_SOCKET_ACTIVATION_UNVERIFIED")
+        self.assertEqual(binding.supervisor_binding_status(
+            self.raw(active="active", pid="123"), self.expected),
+            "CONFIG_MATCH_PROCESS_RPC_UNVERIFIED")
+
+    def test_ambiguous_or_untrusted_configuration_refused(self):
+        for raw in (
+            self.raw(reload="yes"),
+            self.raw() + "MainPID=123\n",
+            self.raw().replace(self.expected + "/src/cli.js", self.old + "/src/cli.js"),
+            self.raw().replace("/opt/kmj-codebridge-node/bin/node", "/tmp/node"),
+            self.raw(cwd="/opt/kmj-codebridge-stable/current"),
+            self.raw(active="active", pid="0"),
+            self.raw().replace("supervisor ;", "gateway ;"),
+            self.raw().replace("LoadState=loaded", "LoadState=not-found"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(binding.supervisor_binding_status(raw, self.expected), "UNVERIFIED")
+        self.assertEqual(binding.supervisor_binding_status(self.raw(), ""), "UNVERIFIED")
+
+    def test_automatic_report_queries_fixed_units_and_never_claims_fleet_live(self):
+        import contextlib
+        import io
+        adapter = types.SimpleNamespace(last_verified_gateway={
+            "sequence": RELEASE["sequence"], "revision": REV,
+            "runtime_dir": pathlib.Path(self.expected),
+        })
+        responses = [
+            types.SimpleNamespace(returncode=0, stdout=self.raw(self.old).encode()),
+            types.SimpleNamespace(returncode=0, stdout=self.raw().encode()),
+        ]
+        out = io.StringIO()
+        with patch.object(binding.subprocess, "run", side_effect=responses) as run, contextlib.redirect_stdout(out):
+            binding.report_supervisor_bindings(adapter, RELEASE)
+        self.assertEqual(run.call_count, 2)
+        for call, (_, unit) in zip(run.call_args_list, binding.SUPERVISOR_UNITS):
+            self.assertEqual(call.args[0][:4],
+                             ["/usr/bin/systemctl", "show", "--no-pager", unit])
+        self.assertIn("V3_PRODUCTION_SUPERVISOR_BINDING=PINNED_OTHER_RELEASE", out.getvalue())
+        self.assertIn("V3_DEVELOPMENT_SUPERVISOR_BINDING=CONFIG_MATCH_SOCKET_ACTIVATION_UNVERIFIED",
+                      out.getvalue())
+        self.assertIn("V3_FLEET_LIVE=NOT_ATTESTED", out.getvalue())
 
 
 if __name__ == "__main__":

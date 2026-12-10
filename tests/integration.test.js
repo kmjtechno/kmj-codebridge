@@ -64,7 +64,7 @@ async function setup(
         : []),
     ],
   });
-  const agent = await startAgent({
+  const agentConfig = {
     gateway: gw.url,
     token: agentToken,
     id: "d1",
@@ -157,7 +157,8 @@ async function setup(
       },
     ],
     license: { mode: "free" },
-  });
+  };
+  let agent = await startAgent(agentConfig);
   const client = new Client({ name: "test", version: "1.0" });
   const transport = new StreamableHTTPClientTransport(new URL("/mcp", gw.url), {
     requestInit: { headers: { Authorization: `Bearer ${userToken}` } },
@@ -169,7 +170,16 @@ async function setup(
     await gw.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  return { client, gw, root, dir };
+  return {
+    client,
+    gw,
+    root,
+    dir,
+    restartAgent: async () => {
+      await agent.close();
+      agent = await startAgent(agentConfig);
+    },
+  };
 }
 const content = (r) => JSON.parse(r.content[0].text);
 test("real MCP SDK discovers tools and reaches outbound agent", async (t) => {
@@ -186,6 +196,50 @@ test("real MCP SDK discovers tools and reaches outbound agent", async (t) => {
     arguments: { device: "d1", project: "p1", path: "hello.txt" },
   });
   assert.equal(content(r).content, "hello");
+});
+
+test("isolated agent restart reconnects and preserves durable job identity", async (t) => {
+  const { client, dir, root, restartAgent } = await setup(t);
+  const scope = { device: "d1", project: "p1" };
+  const request = { ...scope, gate: "unit", requestKey: "restart-proof" };
+  const invoke = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(result.isError, undefined);
+    return content(result);
+  };
+  const before = await invoke("run_quality_gate", request);
+  let done;
+  for (let i = 0; i < 30; i++) {
+    done = await invoke("get_job_status", {
+      ...scope,
+      job: before.id,
+      waitMs: 1000,
+    });
+    if (done.state === "succeeded") break;
+    assert.ok(["running", "queued"].includes(done.state));
+  }
+  assert.equal(done.state, "succeeded");
+  assert.equal(done.exitCode, 0);
+  const marker = path.join(dir, "state", "connection.json");
+  const prior = Date.parse(
+    JSON.parse(fs.readFileSync(marker, "utf8")).connectedAt,
+  );
+  assert.ok(Number.isFinite(prior));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const restartAt = Date.now();
+  await restartAgent();
+  const fresh = await invoke("read_file", { ...scope, path: "hello.txt" });
+  assert.equal(fresh.content, "hello");
+  const connected = Date.parse(
+    JSON.parse(fs.readFileSync(marker, "utf8")).connectedAt,
+  );
+  assert.ok(connected > prior && connected >= restartAt);
+  const replay = await invoke("run_quality_gate", request);
+  assert.equal(replay.id, before.id);
+  const retained = await invoke("get_job_status", { ...scope, job: replay.id });
+  assert.equal(retained.state, "succeeded");
+  assert.equal(retained.exitCode, 0);
+  assert.equal(fs.readFileSync(path.join(root, "hello.txt"), "utf8"), "hello");
 });
 
 test("fast context composes legacy read tools behind one MCP call", async (t) => {
