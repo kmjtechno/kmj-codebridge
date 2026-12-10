@@ -13,8 +13,11 @@ export function observeSupervisorSocket({
   fixedProfile = "default",
   lstat = fs.lstatSync,
 } = {}) {
-  if (typeof platform !== "string" || typeof configured !== "boolean" ||
-      !["default", "mail"].includes(fixedProfile))
+  if (
+    typeof platform !== "string" ||
+    typeof configured !== "boolean" ||
+    !["default", "mail"].includes(fixedProfile)
+  )
     throw new TypeError("SUPERVISOR_PROBE_INPUT_INVALID");
   if (platform !== "linux") {
     return {
@@ -35,7 +38,9 @@ export function observeSupervisorSocket({
     };
   }
   try {
-    const stat = lstat(fixedProfile === "mail" ? FIXED_MAIL_SOCKET : FIXED_SOCKET);
+    const stat = lstat(
+      fixedProfile === "mail" ? FIXED_MAIL_SOCKET : FIXED_SOCKET,
+    );
     return {
       state: stat.isSymbolicLink()
         ? "UNSAFE_SYMLINK"
