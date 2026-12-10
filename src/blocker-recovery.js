@@ -151,7 +151,11 @@ export function safeSupervisorRpcFailure(error) {
 // a working Mail-only socket as an unavailable root Supervisor. This choice is
 // strictly bound to the enrolled device, sole project, Linux and exact socket.
 export function scopedSupervisorDoctorRequest({
-  platform, device, project, supervisorSocket, enrolledProjects,
+  platform,
+  device,
+  project,
+  supervisorSocket,
+  enrolledProjects,
 }) {
   if (
     platform === "linux" &&
@@ -161,7 +165,8 @@ export function scopedSupervisorDoctorRequest({
     Array.isArray(enrolledProjects) &&
     enrolledProjects.length === 1 &&
     enrolledProjects[0]?.id === "kmj-mail-engine"
-  ) return { op: "device_status" };
+  )
+    return { op: "device_status" };
   return { op: "status", service: "agent" };
 }
 
@@ -170,21 +175,32 @@ export function scopedSupervisorDoctorRequest({
 // exact revision, owner signing, root command grants, or public mail LIVE.
 export function isTrustedMailSupervisorDeviceStatus(status) {
   return (
-    status !== null && typeof status === "object" &&
-    status.platform === "linux" && status.hostname === "KMJ-elite" &&
+    status !== null &&
+    typeof status === "object" &&
+    status.platform === "linux" &&
+    status.hostname === "KMJ-elite" &&
     status.arch === "x64" &&
-    Number.isSafeInteger(status.cpuCount) && status.cpuCount > 0 &&
-    Number.isSafeInteger(status.totalMemoryBytes) && status.totalMemoryBytes > 0 &&
-    Number.isSafeInteger(status.freeMemoryBytes) && status.freeMemoryBytes >= 0 &&
+    Number.isSafeInteger(status.cpuCount) &&
+    status.cpuCount > 0 &&
+    Number.isSafeInteger(status.totalMemoryBytes) &&
+    status.totalMemoryBytes > 0 &&
+    Number.isSafeInteger(status.freeMemoryBytes) &&
+    status.freeMemoryBytes >= 0 &&
     status.freeMemoryBytes <= status.totalMemoryBytes &&
-    Number.isSafeInteger(status.uptimeSeconds) && status.uptimeSeconds >= 0 &&
-    Number.isSafeInteger(status.processUptimeSeconds) && status.processUptimeSeconds >= 0 &&
+    Number.isSafeInteger(status.uptimeSeconds) &&
+    status.uptimeSeconds >= 0 &&
+    Number.isSafeInteger(status.processUptimeSeconds) &&
+    status.processUptimeSeconds >= 0 &&
     typeof status.nodeVersion === "string" &&
     /^v[0-9]+\\.[0-9]+\\.[0-9]+$/.test(status.nodeVersion) &&
-    status.loadAverage !== null && typeof status.loadAverage === "object" &&
-    ["one", "five", "fifteen"].every((key) =>
-      typeof status.loadAverage[key] === "number" &&
-      Number.isFinite(status.loadAverage[key]) && status.loadAverage[key] >= 0)
+    status.loadAverage !== null &&
+    typeof status.loadAverage === "object" &&
+    ["one", "five", "fifteen"].every(
+      (key) =>
+        typeof status.loadAverage[key] === "number" &&
+        Number.isFinite(status.loadAverage[key]) &&
+        status.loadAverage[key] >= 0,
+    )
   );
 }
 
