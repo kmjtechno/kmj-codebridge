@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compileMissionSpec, missionSpecHandoff } from "../src/mission-spec.js";
+import {
+  compileMissionSpec,
+  missionSpecConvergence,
+  missionSpecHandoff,
+} from "../src/mission-spec.js";
 
 const input = () => ({
   project: "codebridge",
@@ -59,5 +63,40 @@ test("lightweight bug mode uses the same scope and revision checks", () => {
   assert.throws(
     () => missionSpecHandoff(spec, "build", "c".repeat(64)),
     /DRIFT/,
+  );
+});
+
+test("convergence separates recorded evidence from independent verification", () => {
+  const spec = compileMissionSpec(input());
+  const tasks = [
+    { key: "build", state: "succeeded" },
+    { key: "qa", state: "succeeded" },
+  ];
+  const evidence = ["Build recorded", "QA recorded"];
+  const observation = {
+    base: spec.sourceSha,
+    policyDigest: spec.policyDigest,
+    head: "c".repeat(40),
+    status: "completed",
+    conclusion: "success",
+  };
+  const report = missionSpecConvergence(spec, tasks, evidence, observation);
+  assert.equal(report.recordedComplete, true);
+  assert.equal(report.matchingHistoricalCi, true);
+  assert.equal(report.status, "INDEPENDENT_VERIFICATION_REQUIRED");
+  assert.equal(report.independentlyVerified, false);
+  assert.equal(report.mergeAuthorized, false);
+  assert.equal(report.deploymentAuthorized, false);
+  assert.equal(
+    missionSpecConvergence(spec, tasks, evidence, {
+      ...observation,
+      policyDigest: "d".repeat(64),
+    }).status,
+    "EXACT_CI_EVIDENCE_REQUIRED",
+  );
+  assert.equal(
+    missionSpecConvergence(spec, tasks.slice(0, 1), evidence, observation)
+      .status,
+    "RECORDED_EVIDENCE_INCOMPLETE",
   );
 });

@@ -4,7 +4,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { fail } from "./errors.js";
 import { redact } from "./jobs.js";
 import { normalizeModelReceipt } from "./model-attribution.js";
-import { compileMissionSpec, missionSpecHandoff } from "./mission-spec.js";
+import {
+  compileMissionSpec,
+  missionSpecConvergence,
+  missionSpecHandoff,
+} from "./mission-spec.js";
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/;
 const KEY = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -1287,7 +1291,15 @@ export class AutopilotJournal {
       definitionOfDone: mission.definitionOfDone,
       aiBudget: mission.aiBudget,
       ...(mission.specification
-        ? { specificationRevision: mission.specification.revision }
+        ? {
+            specificationRevision: mission.specification.revision,
+            specificationConvergence: missionSpecConvergence(
+              mission.specification,
+              tasks,
+              mission.evidence,
+              mission.ciObservation,
+            ),
+          }
         : {}),
       evidence: mission.evidence,
       ...(mission.ciObservation

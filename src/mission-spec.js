@@ -116,3 +116,53 @@ export function missionSpecHandoff(spec, taskKey, expectedRevision) {
     workAuthorized: false,
   };
 }
+
+/**
+ * Summarize recorded evidence without treating it as independent verification.
+ * A stored CI observation is historical, even when its base and policy match.
+ */
+export function missionSpecConvergence(spec, tasks, evidence, observation) {
+  const current = compileMissionSpec(spec);
+  if (current.revision !== spec.revision)
+    throw new Error("MISSION_SPEC_DRIFT");
+  const criteria = current.criteria.map((_, index) => {
+    const required = current.tasks.filter((task) =>
+      task.criteria.includes(index),
+    );
+    const tasksSucceeded = required.every(
+      (task) =>
+        tasks.filter((entry) => entry.key === task.key).length === 1 &&
+        tasks.find((entry) => entry.key === task.key)?.state === "succeeded",
+    );
+    return {
+      index,
+      tasksSucceeded,
+      evidenceRecorded:
+        typeof evidence[index] === "string" && evidence[index].length > 0,
+    };
+  });
+  const recordedComplete = criteria.every(
+    (entry) => entry.tasksSucceeded && entry.evidenceRecorded,
+  );
+  const matchingHistoricalCi =
+    observation?.base === current.sourceSha &&
+    observation?.policyDigest === current.policyDigest &&
+    typeof observation?.head === "string" &&
+    SHA.test(observation.head) &&
+    observation.status === "completed" &&
+    observation.conclusion === "success";
+  return {
+    specRevision: current.revision,
+    criteria,
+    recordedComplete,
+    matchingHistoricalCi,
+    status: !recordedComplete
+      ? "RECORDED_EVIDENCE_INCOMPLETE"
+      : matchingHistoricalCi
+        ? "INDEPENDENT_VERIFICATION_REQUIRED"
+        : "EXACT_CI_EVIDENCE_REQUIRED",
+    independentlyVerified: false,
+    mergeAuthorized: false,
+    deploymentAuthorized: false,
+  };
+}
