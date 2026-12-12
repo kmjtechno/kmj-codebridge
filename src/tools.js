@@ -2023,7 +2023,10 @@ export const definitions = {
             .array(
               z.object({
                 key: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
-                criteria: z.array(z.number().int().min(0).max(29)).min(1).max(30),
+                criteria: z
+                  .array(z.number().int().min(0).max(29))
+                  .min(1)
+                  .max(30),
               }),
             )
             .min(1)
