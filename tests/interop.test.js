@@ -223,7 +223,9 @@ test("native mission specification survives MCP discovery and round-trip without
   const reader = await connect(readToken, "claude-code");
   for (const client of [writer, reader]) {
     const { tools } = await client.listTools();
-    const schema = tools.find((tool) => tool.name === "mission_compile").inputSchema;
+    const schema = tools.find(
+      (tool) => tool.name === "mission_compile",
+    ).inputSchema;
     const spec = schema.properties.specification;
     assert.equal(spec.type, "object");
     assert.ok(!schema.required.includes("specification"));
