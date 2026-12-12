@@ -866,3 +866,98 @@ function httpRequest(url, options = {}) {
     request.end(body);
   });
 }
+
+test("CineCore private opt-in adds only the exact repository and keeps existing grants", () => {
+  const secured = {
+    ...config,
+    github: {
+      apiBase: "https://existing-github-proxy.example/",
+      tokenEnv: "KMJ_GITHUB_PRIVATE_TOKEN",
+      repositories: ["kmjtechno/kmj-codebridge", "kmjtechno/kmj-cloudos"],
+      cacheSeconds: 30,
+    },
+  };
+  const raw = JSON.stringify(secured);
+  const before = hostedConfig(raw, "10000", {});
+  const after = hostedConfig(raw, "10000", {
+    CODEBRIDGE_ENABLE_CINECORE_REPOSITORY: "true",
+  });
+  assert.deepEqual(before.github.repositories, secured.github.repositories);
+  assert.deepEqual(after.github.repositories, [
+    ...secured.github.repositories,
+    "kmjtechno/kmj-cinecore",
+  ]);
+  assert.equal(after.github.tokenEnv, before.github.tokenEnv);
+  assert.equal(after.github.apiBase, before.github.apiBase);
+  assert.deepEqual(after.users, before.users);
+  assert.deepEqual(after.agents, before.agents);
+  const alreadyGranted = {
+    ...secured,
+    github: {
+      ...secured.github,
+      repositories: [...secured.github.repositories, "kmjtechno/kmj-cinecore"],
+    },
+  };
+  assert.deepEqual(
+    hostedConfig(JSON.stringify(alreadyGranted), "10000", {
+      CODEBRIDGE_ENABLE_CINECORE_REPOSITORY: "true",
+    }).github.repositories,
+    alreadyGranted.github.repositories,
+  );
+});
+
+test("CineCore private opt-in fails closed for missing, public or invalid GitHub scope", () => {
+  const raw = JSON.stringify(config);
+  const optIn = { CODEBRIDGE_ENABLE_CINECORE_REPOSITORY: "true" };
+  assert.throws(() => hostedConfig(raw, "10000", optIn), /HOSTED_CONFIG_INVALID/);
+  assert.throws(
+    () =>
+      hostedConfig(raw, "10000", {
+        ...optIn,
+        CODEBRIDGE_GITHUB_PUBLIC_READ_ONLY: "true",
+        CODEBRIDGE_GITHUB_REPOSITORIES: "kmjtechno/kmj-codebridge",
+      }),
+    /HOSTED_CONFIG_INVALID/,
+  );
+  for (const invalid of ["TRUE", "1", "", "True"]) {
+    assert.throws(
+      () =>
+        hostedConfig(raw, "10000", {
+          CODEBRIDGE_ENABLE_CINECORE_REPOSITORY: invalid,
+        }),
+      /HOSTED_CONFIG_INVALID/,
+    );
+  }
+  assert.deepEqual(
+    hostedConfig(raw, "10000", {
+      CODEBRIDGE_GITHUB_API_BASE: "https://github-proxy.example/",
+      CODEBRIDGE_GITHUB_PROXY_TOKEN: "x".repeat(48),
+      CODEBRIDGE_GITHUB_REPOSITORIES: "kmjtechno/kmj-codebridge",
+      ...optIn,
+    }).github.repositories,
+    ["kmjtechno/kmj-codebridge", "kmjtechno/kmj-cinecore"],
+  );
+});
+
+test("CineCore opt-in composes safely with the existing project grants", () => {
+  const secured = {
+    ...config,
+    github: {
+      tokenEnv: "KMJ_GITHUB_PRIVATE_TOKEN",
+      repositories: ["kmjtechno/kmj-codebridge"],
+    },
+  };
+  const after = hostedConfig(JSON.stringify(secured), "10000", {
+    CODEBRIDGE_ENABLE_CLOUDOS_REPOSITORY: "true",
+    CODEBRIDGE_ENABLE_CALIBRATION_STUDIO_REPOSITORY: "true",
+    CODEBRIDGE_ENABLE_OMNIDESK_REPOSITORY: "true",
+    CODEBRIDGE_ENABLE_CINECORE_REPOSITORY: "true",
+  });
+  assert.deepEqual(after.github.repositories, [
+    "kmjtechno/kmj-codebridge",
+    "kmjtechno/kmj-cloudos",
+    "kmjtechno/KMJ-Calibration-Studio",
+    "kmjtechno/kmj-cinecore",
+    "kmjtechno/kmj-omnidesk",
+  ]);
+});
