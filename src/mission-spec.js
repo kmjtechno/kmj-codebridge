@@ -123,8 +123,7 @@ export function missionSpecHandoff(spec, taskKey, expectedRevision) {
  */
 export function missionSpecConvergence(spec, tasks, evidence, observation) {
   const current = compileMissionSpec(spec);
-  if (current.revision !== spec.revision)
-    throw new Error("MISSION_SPEC_DRIFT");
+  if (current.revision !== spec.revision) throw new Error("MISSION_SPEC_DRIFT");
   const criteria = current.criteria.map((_, index) => {
     const required = current.tasks.filter((task) =>
       task.criteria.includes(index),
