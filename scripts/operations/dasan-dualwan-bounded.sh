@@ -60,7 +60,7 @@ transfer() {
     dev=$1
     out=$2
     # The caller supplies only the two literal, locally selected device names.
-    curl -4 -sS --interface "$dev" --connect-timeout 7 --max-time 30 \
+    curl -4 -sS --interface "$dev" --connect-timeout 7 --max-time 30 --max-filesize 20000000 \
         -o /dev/null -w '%{http_code} %{size_download} %{local_ip}\n' \
         "$URL" > "$out" 2> "$out.err"
 }
