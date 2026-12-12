@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 const SHA = /^[a-f0-9]{40}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const ID = /^[a-zA-Z0-9_-]{1,64}$/;
+const TASK = /^[a-zA-Z0-9._-]{1,64}$/;
 const hash = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const validText = (value, max) =>
   typeof value === "string" && value.trim().length > 0 && value.length <= max;
 const validId = (value) => typeof value === "string" && ID.test(value);
+const validTask = (value) => typeof value === "string" && TASK.test(value);
 
 function requireSpec(condition) {
   if (!condition) throw new Error("INVALID_MISSION_SPEC");
@@ -34,7 +36,7 @@ export function compileMissionSpec(input) {
       typeof policyDigest === "string" &&
       DIGEST.test(policyDigest) &&
       ["feature", "bug"].includes(mode) &&
-      validText(goal, 4096) &&
+      validText(goal, 8192) &&
       Array.isArray(constitution) &&
       constitution.length > 0 &&
       constitution.length <= 20 &&
@@ -53,14 +55,16 @@ export function compileMissionSpec(input) {
   for (const task of tasks) {
     requireSpec(
       task &&
-        validId(task.key) &&
+        validTask(task.key) &&
         !seen.has(task.key) &&
-        validText(task.objective, 4096) &&
+        validText(task.objective, 8192) &&
         Array.isArray(task.dependsOn) &&
-        task.dependsOn.every((key) => validId(key) && seen.has(key)) &&
+        task.dependsOn.length <= 20 &&
+        task.dependsOn.every((key) => validTask(key) && seen.has(key)) &&
         new Set(task.dependsOn).size === task.dependsOn.length &&
         Array.isArray(task.criteria) &&
         task.criteria.length > 0 &&
+        task.criteria.length <= 30 &&
         task.criteria.every(
           (index) =>
             Number.isInteger(index) && index >= 0 && index < criteria.length,

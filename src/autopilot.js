@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { fail } from "./errors.js";
 import { redact } from "./jobs.js";
 import { normalizeModelReceipt } from "./model-attribution.js";
+import { compileMissionSpec, missionSpecHandoff } from "./mission-spec.js";
 
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/;
 const KEY = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -338,6 +339,33 @@ export class AutopilotJournal {
     )
       fail("CORRUPT_AUTOPILOT_STATE");
     for (const mission of state.missions) {
+      if (mission.specification !== undefined) {
+        try {
+          const spec = compileMissionSpec(mission.specification);
+          if (
+            spec.revision !== mission.specification.revision ||
+            spec.project !== mission.project ||
+            spec.goal !== mission.objective ||
+            JSON.stringify(spec.criteria) !==
+              JSON.stringify(mission.acceptanceCriteria) ||
+            spec.tasks.length !== mission.taskSpecs.length ||
+            spec.tasks.some((task) => {
+              const stored = mission.taskSpecs.find(
+                (entry) => entry.key === task.key,
+              );
+              return (
+                !stored ||
+                stored.objective !== task.objective ||
+                JSON.stringify([...stored.dependsOn].sort()) !==
+                  JSON.stringify(task.dependsOn)
+              );
+            })
+          )
+            fail("CORRUPT_AUTOPILOT_STATE");
+        } catch {
+          fail("CORRUPT_AUTOPILOT_STATE");
+        }
+      }
       if (
         mission.ciObservation !== undefined &&
         !validMissionCiObservation(mission.ciObservation)
@@ -869,6 +897,7 @@ export class AutopilotJournal {
     ownerGates = [],
     definitionOfDone,
     aiBudget = "balanced",
+    specification,
   }) {
     if (!PROJECT.test(project) || !KEY.test(key)) fail("INVALID_MISSION");
     if (
@@ -961,6 +990,33 @@ export class AutopilotJournal {
       definitionOfDone: cleanText(definitionOfDone, 4096),
       aiBudget,
     };
+    if (specification !== undefined) {
+      const mapping = specification.taskCriteria;
+      if (
+        !Array.isArray(mapping) ||
+        mapping.length !== normalizedTasks.length ||
+        new Set(mapping.map((entry) => entry?.key)).size !== mapping.length
+      )
+        fail("INVALID_MISSION_SPEC");
+      normalized.specification = compileMissionSpec({
+        project,
+        sourceSha: specification.sourceSha,
+        policyDigest: specification.policyDigest,
+        mode: specification.mode,
+        goal: normalized.objective,
+        constitution: cleanList(specification.constitution, 20, 512),
+        criteria: normalized.acceptanceCriteria,
+        tasks: topological.map((taskKey) => {
+          const task = normalizedTasks.find((entry) => entry.key === taskKey);
+          return {
+            key: task.key,
+            objective: task.objective,
+            dependsOn: task.dependsOn,
+            criteria: mapping.find((entry) => entry?.key === taskKey)?.criteria,
+          };
+        }),
+      });
+    }
     const fp = fingerprint(normalized);
     let mission = this.state.missions.find(
       (candidate) => candidate.project === project && candidate.key === key,
@@ -1167,6 +1223,15 @@ export class AutopilotJournal {
         ),
         result: outcome?.result ?? null,
         checkpoint: outcome?.checkpoint ?? null,
+        ...(mission.specification
+          ? {
+              specHandoff: missionSpecHandoff(
+                mission.specification,
+                spec.key,
+                mission.specification.revision,
+              ),
+            }
+          : {}),
       };
     });
     const allMaterialized = tasks.every((task) => task.taskId !== null);
@@ -1198,6 +1263,9 @@ export class AutopilotJournal {
       ownerGates: mission.ownerGates,
       definitionOfDone: mission.definitionOfDone,
       aiBudget: mission.aiBudget,
+      ...(mission.specification
+        ? { specificationRevision: mission.specification.revision }
+        : {}),
       evidence: mission.evidence,
       ...(mission.ciObservation
         ? {

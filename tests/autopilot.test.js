@@ -688,3 +688,44 @@ test("mission CI binding replaces old evidence and survives restart", (t) => {
     /MISSION_NOT_FOUND/,
   );
 });
+
+test("optional specification persists mapped handoffs without granting work", (t) => {
+  const { root, journal } = fixture(t);
+  const input = {
+    project: "p1",
+    key: "spec-v1",
+    objective: "Fix scoped behavior",
+    acceptanceCriteria: ["Reproduction", "Regression"],
+    tasks: [
+      { key: "fix", objective: "Repair", dependsOn: ["inspect"] },
+      { key: "inspect", objective: "Reproduce", dependsOn: [] },
+    ],
+    definitionOfDone: "Evidence required",
+    specification: {
+      mode: "bug",
+      sourceSha: "a".repeat(40),
+      policyDigest: "b".repeat(64),
+      constitution: ["No bypass"],
+      taskCriteria: [
+        { key: "fix", criteria: [1] },
+        { key: "inspect", criteria: [0] },
+      ],
+    },
+  };
+  const mission = journal.compileMission(input);
+  const resumed = new AutopilotJournal(root).missionStatus(mission.id, "p1");
+  assert.equal(resumed.specificationRevision, mission.specificationRevision);
+  const handoff = resumed.tasks[0].specHandoff;
+  assert.deepEqual(handoff.acceptance, ["Regression"]);
+  assert.equal(handoff.workAuthorized, false);
+  assert.equal(handoff.specRevision, mission.specificationRevision);
+  assert.equal(journal.compileMission(input).id, mission.id);
+  assert.throws(
+    () =>
+      journal.compileMission({
+        ...input,
+        specification: { ...input.specification, mode: "feature" },
+      }),
+    /MISSION_IDEMPOTENCY_CONFLICT/,
+  );
+});
