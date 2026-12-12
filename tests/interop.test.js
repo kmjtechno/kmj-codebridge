@@ -217,6 +217,84 @@ test("tools/list exposes one canonical contract with schemas and annotations", a
   );
 });
 
+test("native mission specification survives MCP discovery and round-trip without granting authority", async (t) => {
+  const { connect } = await bridge(t);
+  const writer = await connect(fullToken, "openai-mcp");
+  const reader = await connect(readToken, "claude-code");
+  for (const client of [writer, reader]) {
+    const { tools } = await client.listTools();
+    const schema = tools.find((tool) => tool.name === "mission_compile").inputSchema;
+    const spec = schema.properties.specification;
+    assert.equal(spec.type, "object");
+    assert.ok(!schema.required.includes("specification"));
+    assert.deepEqual(Object.keys(spec.properties).sort(), [
+      "constitution",
+      "mode",
+      "policyDigest",
+      "sourceSha",
+      "taskCriteria",
+    ]);
+  }
+
+  const args = {
+    ...scoped,
+    key: "interop-native-spec",
+    objective: "Verify a native specification round-trip.",
+    acceptanceCriteria: ["Build verified", "Review verified"],
+    requirements: {},
+    tasks: [
+      { key: "build", objective: "Build" },
+      { key: "review", objective: "Review", dependsOn: ["build"] },
+    ],
+    definitionOfDone: "Independent evidence recorded.",
+    specification: {
+      mode: "feature",
+      sourceSha: "a".repeat(40),
+      policyDigest: "b".repeat(64),
+      constitution: ["No security bypass"],
+      taskCriteria: [
+        { key: "build", criteria: [0] },
+        { key: "review", criteria: [1] },
+      ],
+    },
+  };
+  const compile = (client, input) =>
+    client.callTool({ name: "mission_compile", arguments: input });
+  await expectRejected(compile(reader, args), "ACCESS_DENIED");
+  const mission = successfulBody(await compile(writer, args));
+  assert.match(mission.specificationRevision, /^[a-f0-9]{64}$/);
+  const observed = successfulBody(
+    await reader.callTool({
+      name: "mission_status",
+      arguments: { ...scoped, mission: mission.id },
+    }),
+  );
+  assert.equal(observed.specificationRevision, mission.specificationRevision);
+  const review = observed.tasks.find((task) => task.key === "review");
+  assert.deepEqual(review.specHandoff.acceptance, ["Review verified"]);
+  assert.equal(review.specHandoff.workAuthorized, false);
+  assert.equal(observed.specificationConvergence.independentlyVerified, false);
+  assert.equal(observed.specificationConvergence.deploymentAuthorized, false);
+
+  const repeated = successfulBody(await compile(writer, args));
+  assert.equal(repeated.id, mission.id);
+  await expectRejected(
+    compile(writer, {
+      ...args,
+      specification: { ...args.specification, sourceSha: "c".repeat(40) },
+    }),
+    "MISSION_IDEMPOTENCY_CONFLICT",
+  );
+  const legacy = successfulBody(
+    await compile(writer, {
+      ...args,
+      key: "interop-legacy-mission",
+      specification: undefined,
+    }),
+  );
+  assert.equal(legacy.specificationRevision, undefined);
+});
+
 test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced lease tokens", async (t) => {
   // Reproduce an enqueue that commits before its response arrives, slower
   // than the former 1.5s fixture timeout. The actual gateway, agent and MCP
