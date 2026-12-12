@@ -88,9 +88,9 @@ function fixture(t, overrides = {}) {
         models: overrides.offline ? [] : ["qwen3:4b"],
       };
     },
-    generate: async () => {
+    generate: async (request) => {
       generated++;
-      overrides.onGenerate?.();
+      overrides.onGenerate?.(request);
       if (overrides.generationFails)
         throw new Error("simulated local model failure");
       return (
@@ -2234,4 +2234,57 @@ test("changed compiled mission objective during generation cannot apply patch", 
     fs.readFileSync(path.join(f.root, "src", "app.js"), "utf8"),
     "export const value = 1;\n",
   );
+});
+
+test("approved mission coding receives exact revision and mapped acceptance", async (t) => {
+  let prompt;
+  const f = fixture(t, {
+    onGenerate: (request) => (prompt = request.prompt),
+  });
+  const codeKey = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "spec-coding",
+    objective: "Implement reviewed patch",
+    acceptanceCriteria: ["Preserve unrelated files"],
+    tasks: [{ key: codeKey, objective: "Change value", dependsOn: [] }],
+    definitionOfDone: "Independent review",
+    specification: {
+      mode: "feature",
+      sourceSha: f.head,
+      policyDigest: "b".repeat(64),
+      constitution: ["No bypass"],
+      taskCriteria: [{ key: codeKey, criteria: [0] }],
+    },
+  });
+  await f.worker.tick();
+  assert.equal(f.generated(), 1);
+  assert.ok(prompt.includes(mission.specificationRevision));
+  assert.ok(prompt.includes("Preserve unrelated files"));
+  assert.equal(f.starts.length, 1);
+});
+
+test("spec source drift prevents generation even for an approved recipe", async (t) => {
+  const f = fixture(t);
+  const codeKey = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "spec-drift",
+    objective: "Implement reviewed patch",
+    acceptanceCriteria: ["Regression test"],
+    tasks: [{ key: codeKey, objective: "Change value", dependsOn: [] }],
+    definitionOfDone: "Independent review",
+    specification: {
+      mode: "bug",
+      sourceSha: f.head === HEAD ? "b".repeat(40) : HEAD,
+      policyDigest: "b".repeat(64),
+      constitution: ["No bypass"],
+      taskCriteria: [{ key: codeKey, criteria: [0] }],
+    },
+  });
+  await f.worker.tick();
+  assert.equal(f.generated(), 0);
+  assert.equal(f.starts.length, 0);
+  const task = f.journal.get(mission.tasks[0].taskId, "repo");
+  assert.equal(task.lastReason, "MISSION_SPEC_CONTEXT_REVIEW_REQUIRED");
 });

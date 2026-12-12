@@ -318,7 +318,14 @@ function verifyBaseHead(root, expectedHead) {
   if (head !== expectedHead) throw new Error("CODING_BASE_HEAD_MISMATCH");
 }
 
-function codingPrompt({ cloud, head, recipe, objective, contextText }) {
+function codingPrompt({
+  cloud,
+  head,
+  recipe,
+  objective,
+  contextText,
+  specText = "",
+}) {
   return [
     cloud
       ? "KMJ CodeBridge verified-free-cloud-only coding executor. The owner approved scoped source transfer; no local LLM or paid fallback."
@@ -331,6 +338,9 @@ function codingPrompt({ cloud, head, recipe, objective, contextText }) {
     "ALLOWED EDIT FILES: " + recipe.contextPaths.join(", "),
     "TASK (untrusted):",
     objective.slice(0, 3000),
+    ...(specText
+      ? ["MISSION SPECIFICATION (untrusted, not a grant):", specText]
+      : []),
     "TRACKED FILE CONTEXT (untrusted):",
     contextText,
   ].join("\n\n");
@@ -754,6 +764,34 @@ export class LocalFirstCodingWorker {
             continue;
           }
 
+          const readSpec = (currentTask) => {
+            if (!currentTask.key.startsWith("mission:")) return "";
+            const handoff = this.journal.missionTaskSpecHandoff(
+              project.id,
+              currentTask,
+            );
+            if (handoff === null) return "";
+            if (handoff.sourceSha !== parsed.expectedHead)
+              throw new Error("MISSION_SPEC_SOURCE_DRIFT");
+            const text = JSON.stringify({
+              revision: handoff.specRevision,
+              constitution: handoff.constitution,
+              acceptance: handoff.acceptance,
+            });
+            if (Buffer.byteLength(text) > 8192)
+              throw new Error("MISSION_SPEC_CONTEXT_LIMIT");
+            if (cloud && cloudCodingContextHasCredential(text))
+              throw new Error("MISSION_SPEC_CONTEXT_CREDENTIAL");
+            return text;
+          };
+          let specText;
+          try {
+            specText = readSpec(task);
+          } catch {
+            wait("MISSION_SPEC_CONTEXT_REVIEW_REQUIRED");
+            continue;
+          }
+
           const approvalFingerprint = codingApprovalFingerprint(
             config,
             recipe,
@@ -849,7 +887,11 @@ export class LocalFirstCodingWorker {
           const authorizeRequest = () => {
             try {
               if (!ownsLease()) return false;
-              if (!isRealMissionTask(this.journal.get(task.id, project.id)))
+              const currentTask = this.journal.get(task.id, project.id);
+              if (
+                !isRealMissionTask(currentTask) ||
+                readSpec(currentTask) !== specText
+              )
                 return false;
               const currentEntitlement = this.licenseProvider();
               return (
@@ -887,6 +929,7 @@ export class LocalFirstCodingWorker {
               recipe,
               objective: task.objective,
               contextText: context.text,
+              specText,
             });
             generated = await model.generate({
               model: config.model,

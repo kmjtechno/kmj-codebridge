@@ -1150,6 +1150,29 @@ export class AutopilotJournal {
     );
   }
 
+  // Read the canonical task mapping, not caller-supplied prompt metadata.
+  missionTaskSpecHandoff(project, task) {
+    if (!this.isCompiledMissionTask(project, task))
+      fail("MISSION_SPEC_TASK_MISMATCH");
+    const mission = this.state.missions.find(
+      (entry) =>
+        entry.project === project &&
+        entry.taskSpecs.some(
+          (spec) => missionTaskId(entry, spec.key) === task.id,
+        ),
+    );
+    if (!mission) fail("MISSION_SPEC_TASK_MISMATCH");
+    if (!mission.specification) return null;
+    const key = mission.taskSpecs.find(
+      (spec) => missionTaskId(mission, spec.key) === task.id,
+    ).key;
+    return missionSpecHandoff(
+      mission.specification,
+      key,
+      mission.specification.revision,
+    );
+  }
+
   // Internal authenticated worker observation only. Persist one PR identity
   // per mission; head/base/policy changes replace rather than carry forward
   // the previous run result. No stored observation is merge/sign authority.
