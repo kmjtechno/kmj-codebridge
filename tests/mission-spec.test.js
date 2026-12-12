@@ -1,9 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  compileMissionSpec,
-  missionSpecHandoff,
-} from "../src/mission-spec.js";
+import { compileMissionSpec, missionSpecHandoff } from "../src/mission-spec.js";
 
 const input = () => ({
   project: "codebridge",

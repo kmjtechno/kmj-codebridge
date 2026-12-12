@@ -17,8 +17,16 @@ function requireSpec(condition) {
 // is copied or executed. References never confer authorization.
 export function compileMissionSpec(input) {
   requireSpec(input && typeof input === "object");
-  const { project, sourceSha, policyDigest, mode, goal, constitution, criteria, tasks } =
-    input;
+  const {
+    project,
+    sourceSha,
+    policyDigest,
+    mode,
+    goal,
+    constitution,
+    criteria,
+    tasks,
+  } = input;
   requireSpec(
     validId(project) &&
       typeof sourceSha === "string" &&
