@@ -2013,6 +2013,27 @@ export const definitions = {
         .max(50),
       ownerGates: z.array(z.string().min(1).max(1024)).max(20).default([]),
       definitionOfDone: z.string().min(1).max(4096),
+      specification: z
+        .object({
+          mode: z.enum(["feature", "bug"]),
+          sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+          policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+          constitution: z.array(z.string().min(1).max(512)).min(1).max(20),
+          taskCriteria: z
+            .array(
+              z.object({
+                key: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
+                criteria: z
+                  .array(z.number().int().min(0).max(29))
+                  .min(1)
+                  .max(30),
+              }),
+            )
+            .min(1)
+            .max(50),
+        })
+        .strict()
+        .optional(),
       aiBudget: z
         .enum(["economical", "balanced", "maximum_assurance"])
         .default("balanced"),
@@ -3976,6 +3997,7 @@ export function createDispatcher(
         ownerGates: a.ownerGates,
         definitionOfDone: a.definitionOfDone,
         aiBudget: a.aiBudget,
+        specification: a.specification,
       });
     }
     if (name === "mission_status")
