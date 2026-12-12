@@ -4,6 +4,7 @@ import { fail } from "./errors.js";
 const EXACT_CLOUDOS_REPO = "kmjtechno/kmj-cloudos";
 const EXACT_CALIBRATION_STUDIO_REPO = "kmjtechno/KMJ-Calibration-Studio";
 const EXACT_OMNIDESK_REPO = "kmjtechno/kmj-omnidesk";
+const EXACT_CINECORE_REPO = "kmjtechno/kmj-cinecore";
 function hostedGitHubConfig(env) {
   const apiBase = env.CODEBRIDGE_GITHUB_API_BASE;
   const token = env.CODEBRIDGE_GITHUB_PROXY_TOKEN;
@@ -61,11 +62,13 @@ export function hostedConfig(text, port = "10000", env = process.env) {
     const calibrationOptIn =
       env.CODEBRIDGE_ENABLE_CALIBRATION_STUDIO_REPOSITORY;
     const omnideskOptIn = env.CODEBRIDGE_ENABLE_OMNIDESK_REPOSITORY;
+    const cinecoreOptIn = env.CODEBRIDGE_ENABLE_CINECORE_REPOSITORY;
     const omnideskPublicReadOnlyOptIn =
       env.CODEBRIDGE_ENABLE_OMNIDESK_PUBLIC_READ_ONLY_REPOSITORY;
     for (const optIn of [
       cloudosOptIn,
       calibrationOptIn,
+      cinecoreOptIn,
       omnideskOptIn,
       omnideskPublicReadOnlyOptIn,
     ]) {
@@ -139,6 +142,24 @@ export function hostedConfig(text, port = "10000", env = process.env) {
       const repositories = existing.includes(EXACT_CALIBRATION_STUDIO_REPO)
         ? existing
         : [...existing, EXACT_CALIBRATION_STUDIO_REPO];
+      config = gatewaySchema.parse({
+        ...config,
+        github: { ...config.github, repositories },
+      });
+    }
+    // CineCore owner opt-in is exact, off by default and private-only.
+    // Preserve every prior repository and the existing gateway identity.
+    if (cinecoreOptIn === "true") {
+      if (
+        !config.github ||
+        config.github.publicReadOnly ||
+        !config.github.tokenEnv
+      )
+        fail("HOSTED_CONFIG_INVALID");
+      const existing = config.github.repositories;
+      const repositories = existing.includes(EXACT_CINECORE_REPO)
+        ? existing
+        : [...existing, EXACT_CINECORE_REPO];
       config = gatewaySchema.parse({
         ...config,
         github: { ...config.github, repositories },
