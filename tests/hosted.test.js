@@ -909,7 +909,10 @@ test("CineCore private opt-in adds only the exact repository and keeps existing 
 test("CineCore private opt-in fails closed for missing, public or invalid GitHub scope", () => {
   const raw = JSON.stringify(config);
   const optIn = { CODEBRIDGE_ENABLE_CINECORE_REPOSITORY: "true" };
-  assert.throws(() => hostedConfig(raw, "10000", optIn), /HOSTED_CONFIG_INVALID/);
+  assert.throws(
+    () => hostedConfig(raw, "10000", optIn),
+    /HOSTED_CONFIG_INVALID/,
+  );
   assert.throws(
     () =>
       hostedConfig(raw, "10000", {
