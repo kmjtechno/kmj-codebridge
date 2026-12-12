@@ -21,13 +21,17 @@ const dispatch = path.join(
   "dasan-dualwan-dispatch.sh",
 );
 
-test("both scripts parse with POSIX sh", () => {
+const shellSupported =
+  spawnSync("sh", ["-c", "exit 0"], { encoding: "utf8", timeout: 1000 })
+    .status === 0;
+
+test("both scripts parse with POSIX sh", { skip: !shellSupported }, () => {
   for (const p of [script, dispatch]) {
     assert.equal(spawnSync("sh", ["-n", p]).status, 0);
   }
 });
 
-test("unknown and missing variants fail before touching any device", () => {
+test("unknown and missing variants fail before touching any device", { skip: !shellSupported }, () => {
   for (const args of [
     [],
     ["raw-shell"],
@@ -43,7 +47,7 @@ test("unknown and missing variants fail before touching any device", () => {
   }
 });
 
-test("forced-command dispatcher refuses arbitrary SSH commands", () => {
+test("forced-command dispatcher refuses arbitrary SSH commands", { skip: !shellSupported }, () => {
   for (const original of [
     "",
     "id",
