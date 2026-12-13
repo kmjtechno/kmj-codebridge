@@ -44,12 +44,27 @@ class AlignmentTest(unittest.TestCase):
             return original(p)
         with patch.object(m.os, "lstat", side_effect=read_stat):
             with patch.object(m.os.path, "lexists", return_value=False):
+                source = m.RELEASES / "0.3.2-a2e1831aecfc"
                 self.assertEqual(
-                    m.inventory("kmj-codebridge-dev-supervisor.service"), folder)
+                    m.inventory("kmj-codebridge-dev-supervisor.service", source), folder)
                 with self.assertRaisesRegex(m.Blocked, "DROPIN_DIRECTORY_MISSING"):
-                    m.inventory("kmj-codebridge-dev-supervisor.service", aligned=True)
+                    m.inventory("kmj-codebridge-dev-supervisor.service", source, aligned=True)
                 with self.assertRaisesRegex(m.Blocked, "DROPIN_DIRECTORY_MISSING"):
-                    m.inventory("kmj-codebridge-supervisor.service")
+                    m.inventory("kmj-codebridge-supervisor.service", source)
+
+    def test_reject_unsigned_current_pointer_before_host_mutation(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        import stat
+        with patch.object(m.os, "lstat",
+                          return_value=SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_uid=0)):
+            with patch.object(m.os, "readlink", return_value="../../tmp/fake"):
+                with self.assertRaisesRegex(m.Blocked, "CURRENT_LINK_UNEXPECTED"):
+                    m.attest_signed_source()
+        with patch.object(m.os, "lstat",
+                          return_value=SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_uid=1000)):
+            with self.assertRaisesRegex(m.Blocked, "CURRENT_LINK_NOT_ROOT_OWNED"):
+                m.attest_signed_source()
 
     def test_protected_policy_and_process_changes_are_not_silent(self):
         a = {"PRODUCTION": {"unit": {k: "safe" for k in m.FROZEN}
