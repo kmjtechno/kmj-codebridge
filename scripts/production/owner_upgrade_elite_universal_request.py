@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Owner-only exact successor installation for the existing universal one-click dispatcher.
 
-Default is a read-only local plan. The input is an independently reviewed
-local copy of the fixed successor. No network, shell, signing, service/timer,
+Default is a read-only local plan. Derive the fixed pinned successor from
+the enrolled predecessor, or accept an independently reviewed exact local copy. No network, shell, signing, service/timer,
 policy, release state or production pointer operation is performed.
 """
 from __future__ import annotations
@@ -28,6 +28,35 @@ MARKERS = (
 )
 OLD = 'ba82d12ce71542d75982ba3e4065f87b24b687ee2c2eab8ff88285a6bfc29fb1'
 NEW = 'a58ff7e242d99dd7f33e2cfcb608c08ef7612a35b84777d3873553047e9983fe'
+BEFORE = """    require(timer == 'ACTIVE', 'V3_AUTOMATIC_CONTROLLER_NOT_ACTIVE')
+    raise Blocked('V3_AUTOMATIC_CONTROLLER_OWNS_RELEASE')
+"""
+
+AFTER = """    require(timer == 'ACTIVE', 'V3_AUTOMATIC_CONTROLLER_NOT_ACTIVE')
+    # The existing V3 controller follows its own enrolled main policy.
+    # Never pretend that a request with a pinned SHA can bind that controller.
+    require(sha is None, 'V3_AUTOMATIC_CONTROLLER_OWNS_RELEASE')
+    require(record is not None and record['phase'] in ('idle', 'live'),
+            'V3_TRANSACTION_REQUIRES_EXISTING_CONTROLLER_RECOVERY')
+    env = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'SYSTEMD_PAGER': 'cat'}
+    unit = 'kmj-codebridge-artifact-release-v3.service'
+    bound = subprocess.run(
+        ['/usr/bin/systemctl', 'show', V3_TIMER, '-p', 'Unit', '--value'],
+        capture_output=True, text=True, timeout=10, cwd='/', env=env, check=False)
+    require(bound.returncode == 0 and bound.stdout.strip() == unit,
+            'V3_TIMER_TARGET_UNVERIFIED')
+    loaded = subprocess.run(
+        ['/usr/bin/systemctl', 'show', unit, '-p', 'LoadState', '-p', 'NeedDaemonReload'],
+        capture_output=True, text=True, timeout=10, cwd='/', env=env, check=False)
+    require(loaded.returncode == 0 and
+            sorted(loaded.stdout.splitlines()) == ['LoadState=loaded', 'NeedDaemonReload=no'],
+            'V3_SERVICE_UNVERIFIED')
+    invoke_fixed(['/usr/bin/systemctl', 'start', '--no-block', unit], 15, env)
+    print('FAST_RELEASE=V3_REQUEST_ACCEPTED_NOT_LIVE_ATTESTED')
+    print('CODEBRIDGE_REQUEST_SCOPE=ENROLLED_CURRENT_MAIN_POLICY_NOT_PINNED')
+"""
+
+
 LIMIT = 120000
 CONFIRM = '--confirm-owner-reviewed-universal-request-upgrade'
 
@@ -127,13 +156,24 @@ def v3_present(markers):
 
 def transaction(target, wrapper, markers, source, *, apply=False,
                 uid=0, old=OLD, new=NEW, wrapper_bytes=WRAPPER_BYTES):
-    need(source != target and source != wrapper,
+    need(source is None or (source != target and source != wrapper),
          'DISPATCHER_UPGRADE_SOURCE_INVALID')
-    candidate = snapshot(source, uid)
+    before = snapshot(target, uid, 0o755)
+    need(digest(before[0]) in (old, new), 'DISPATCHER_UPGRADE_PREDECESSOR_MISMATCH')
+    if source is None:
+        # Build only the exact pinned successor from the installed bytes.
+        # No external program, download or writable source is consulted.
+        raw = before[0]
+        if digest(raw) != new:
+            anchor = BEFORE.encode('utf-8')
+            need(raw.count(anchor) == 1, 'DISPATCHER_UPGRADE_PATCH_ANCHOR_MISMATCH')
+            raw = raw.replace(anchor, AFTER.encode('utf-8'))
+        candidate = (raw, None)
+    else:
+        candidate = snapshot(source, uid)
     need(digest(candidate[0]) == new, 'DISPATCHER_UPGRADE_SUCCESSOR_MISMATCH')
     # Parse syntax without importing or executing any candidate code.
     compile(candidate[0], '<reviewed-dispatcher>', 'exec')
-    before = snapshot(target, uid, 0o755)
     launcher = snapshot(wrapper, uid, 0o755)
     need(launcher[0] == wrapper_bytes, 'DISPATCHER_UPGRADE_WRAPPER_MISMATCH')
     need(v3_present(markers), 'DISPATCHER_UPGRADE_V3_FENCE_REQUIRED')
@@ -162,7 +202,8 @@ def transaction(target, wrapper, markers, source, *, apply=False,
                  'DISPATCHER_UPGRADE_DIRECTORY_CHANGED')
             need(snapshot(target, uid, 0o755) == before and
                  snapshot(wrapper, uid, 0o755) == launcher and
-                 snapshot(source, uid) == candidate and v3_present(markers),
+                 (source is None or snapshot(source, uid) == candidate) and
+                 v3_present(markers),
                  'DISPATCHER_UPGRADE_BASELINE_CHANGED')
 
         guard()
@@ -195,7 +236,8 @@ def transaction(target, wrapper, markers, source, *, apply=False,
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--reviewed-local-source', required=True, type=Path)
+    parser.add_argument('--reviewed-local-source', type=Path,
+                        help='optional exact successor; default builds from pinned installed predecessor')
     parser.add_argument('--apply', action='store_true')
     parser.add_argument(CONFIRM, action='store_true')
     args = parser.parse_args(argv)
