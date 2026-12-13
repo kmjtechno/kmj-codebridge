@@ -131,13 +131,16 @@ function receiptFiles(data, directory) {
 
 // Minimal fixed-scope PNG decoder. Unsupported color/bit-depth/interlace
 // is reported as incomparable, never interpreted as identical pixels.
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
+  let value = index;
+  for (let i = 0; i < 8; i++)
+    value = value & 1 ? (value >>> 1) ^ 0xedb88320 : value >>> 1;
+  return value >>> 0;
+});
 function crc32(bytes) {
   let crc = 0xffffffff;
-  for (const value of bytes) {
-    crc ^= value;
-    for (let i = 0; i < 8; i++)
-      crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
-  }
+  for (const value of bytes)
+    crc = CRC_TABLE[(crc ^ value) & 255] ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;
 }
 

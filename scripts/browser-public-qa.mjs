@@ -500,14 +500,19 @@ export async function publicBrowserQa(
           await send("Target.closeTarget", { targetId });
           continue;
         }
-        const observedStyle = await send(
-          "Runtime.evaluate",
-          { expression: OBSERVED_STYLE_EXPRESSION, returnByValue: true },
-          sessionId,
-        );
-        const observedStyleHashes = observedStyle.exceptionDetails
-          ? null
-          : compactStyleHashes(observedStyle.result?.value);
+        let observedStyleHashes = null;
+        try {
+          const styleSample = await send(
+            "Runtime.evaluate",
+            { expression: OBSERVED_STYLE_EXPRESSION, returnByValue: true },
+            sessionId,
+          );
+          if (!styleSample.exceptionDetails)
+            observedStyleHashes = compactStyleHashes(styleSample.result?.value);
+        } catch {
+          // Optional style observations do not turn a healthy visual QA
+          // run into FAIL; the receipt explicitly marks them unverified.
+        }
         const snap = await send(
           "Page.captureScreenshot",
           {

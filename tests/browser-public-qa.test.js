@@ -14,6 +14,8 @@ import {
   measureAfterTextReady,
   measureAfterImagesReady,
   IMAGE_SETTLE_EXPRESSION,
+  OBSERVED_STYLE_EXPRESSION,
+  compactStyleHashes,
 } from "../scripts/browser-public-qa.mjs";
 
 test("browser test destinations and viewports are fixed", () => {
@@ -425,4 +427,36 @@ test("unsettled mobile images remain FAIL once retry budget expires", async () =
   assert.equal(pending.brokenImages, 27);
   assert.equal(checks, 4);
   assert.equal(now, 600);
+});
+
+
+test("fixed public style observations are hashed and never expose CSS values", () => {
+  const style = {
+    color: "rgb(1, 2, 3)",
+    backgroundColor: "rgba(0, 0, 0, 0)",
+    fontSize: "16px",
+  };
+  const observed = vm.runInNewContext(OBSERVED_STYLE_EXPRESSION, {
+    document: { documentElement: {}, body: {} },
+    getComputedStyle: () => style,
+  });
+  const hashes = compactStyleHashes(observed);
+  assert.deepEqual(Object.keys(hashes).sort(), [
+    "bodyBackground",
+    "bodyColor",
+    "bodyFontSize",
+    "rootBackground",
+    "rootColor",
+    "rootFontSize",
+  ]);
+  assert.ok(
+    Object.values(hashes).every((value) => /^[a-f0-9]{64}$/.test(value)),
+  );
+  assert.doesNotMatch(JSON.stringify(hashes), /rgb|16px|private/);
+  assert.equal(compactStyleHashes({ ...observed, extra: "private" }), null);
+  assert.equal(compactStyleHashes({ ...observed, bodyColor: "" }), null);
+  assert.equal(
+    compactStyleHashes({ ...observed, bodyColor: "private\\nvalue" }),
+    null,
+  );
 });
