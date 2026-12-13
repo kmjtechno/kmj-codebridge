@@ -8,6 +8,8 @@ import {
   extractLexicalSymbols,
   findIdentifierLocations,
   GraphMetadataCache,
+  graphQueryTerms,
+  graphTermScore,
   languageForExtension,
   prioritizeGraphContext,
   REPO_INTELLIGENCE_ADAPTER,
@@ -352,4 +354,54 @@ test("repository graph reports partial coverage and keeps readable neighbors", (
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("multi-word context preserves a delta while surfacing strongly relevant metadata", () => {
+  const map = {
+    files: [
+      { path: "src/unrelated.js", symbols: [] },
+      {
+        path: "src/mission-worker.js",
+        symbols: [{ name: "recoverTaskLease" }],
+      },
+      { path: "src/other.js", symbols: [{ name: "task" }] },
+    ],
+  };
+  const changes = ["first.js", "second.js", "third.js"];
+  const query = "mission task lease recovery";
+  const terms = graphQueryTerms(query);
+  assert.ok(graphTermScore(map.files[1], terms) > 0);
+  assert.equal(graphTermScore(map.files[2], terms), 0);
+  assert.deepEqual(prioritizeGraphContext(map, changes, query), [
+    "first.js",
+    "src/mission-worker.js",
+    "second.js",
+    "third.js",
+    "src/unrelated.js",
+    "src/other.js",
+  ]);
+  assert.deepEqual(
+    prioritizeGraphContext(map, changes, "nothing matches here"),
+    [...changes, ...map.files.map((file) => file.path)],
+  );
+  assert.deepEqual(graphQueryTerms("task TASK lease"), ["task", "lease"]);
+});
+
+test("multi-word repository ranking finds a relevant file outside the initial alphabetical rank", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-query-rank-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, "aaa.js"), "function unrelated() {}\n");
+  fs.writeFileSync(
+    path.join(root, "z-mission.js"),
+    "function recoverTaskLease() {}\n",
+  );
+  const result = new ProjectFiles(root).repoMap(
+    "mission task lease recovery",
+    1,
+    8,
+  );
+  assert.deepEqual(
+    result.files.map((file) => file.path),
+    ["z-mission.js"],
+  );
 });
