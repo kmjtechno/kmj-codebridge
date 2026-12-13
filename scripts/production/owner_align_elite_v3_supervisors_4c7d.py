@@ -139,11 +139,23 @@ def content():
 
 def inventory(unit, aligned=False):
     folder = Path("/etc/systemd/system") / (unit + ".d")
+    # Original dev installer makes direct units without a service.d folder.
+    # Only that exact baseline may have an absent directory.
+    parent = os.lstat(folder.parent)
+    need(stat.S_ISDIR(parent.st_mode) and parent.st_uid == 0
+         and not parent.st_mode & 0o022,
+         "V3_DROPIN_PARENT_NOT_ROOT_TRUSTED")
+    exists = os.path.lexists(folder)
+    if not exists:
+        need(unit == "kmj-codebridge-dev-supervisor.service" and not aligned,
+             "V3_DROPIN_DIRECTORY_MISSING")
+        return folder
     a = os.lstat(folder)
     need(stat.S_ISDIR(a.st_mode) and a.st_uid == 0 and not a.st_mode & 0o022,
          "V3_DROPIN_FOLDER_NOT_ROOT_TRUSTED")
     files = sorted(x for x in os.listdir(folder) if x.endswith(".conf"))
-    need(0 < len(files) < 100
+    need(len(files) < 100
+         and (files or unit == "kmj-codebridge-dev-supervisor.service")
          and all(re.fullmatch(r"[A-Za-z0-9_.-]+\.conf", x) for x in files),
          "V3_DROPIN_INVENTORY_UNEXPECTED")
     for x in files:
@@ -153,7 +165,7 @@ def inventory(unit, aligned=False):
         need(root_read(folder / DROP, 16384) == content(),
              "V3_NEW_DROPIN_CHANGED")
     else:
-        need(DROP not in files and files[-1] < DROP,
+        need(DROP not in files and (not files or files[-1] < DROP),
              "V3_OLD_DROPIN_ORDER_NOT_SAFE")
     return folder
 
@@ -267,10 +279,17 @@ def main(args):
         print("V3_SUPERVISORS=DRY_RUN_NO_CHANGES")
         return 0
     applied = []
+    created_dirs = []
     try:
         unchanged(before, preflight())
         for role in before:
-            target = before[role]["folder"] / DROP
+            folder = before[role]["folder"]
+            if not os.path.lexists(folder):
+                need(role == "DEVELOPMENT", "V3_UNEXPECTED_DROPIN_DIRECTORY_CREATE")
+                os.mkdir(folder, 0o755)
+                created_dirs.append(folder)
+                fsync_dir(folder.parent)
+            target = folder / DROP
             # Include the path before the first write so an interrupted sync
             # remains eligible for exact-byte conservative rollback.
             applied.append(target)
@@ -289,6 +308,9 @@ def main(args):
                 for target in reversed(applied):
                     if os.path.lexists(target):
                         remove_ours(target, data)
+                for folder in reversed(created_dirs):
+                    os.rmdir(folder)  # preserves unexpected foreign files
+                    fsync_dir(folder.parent)
                 systemctl(["daemon-reload"])
                 unchanged(before, preflight())
                 recovered = True

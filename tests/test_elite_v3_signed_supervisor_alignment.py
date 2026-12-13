@@ -31,6 +31,25 @@ class AlignmentTest(unittest.TestCase):
             with self.assertRaisesRegex(m.Blocked, "EXPLICIT_ARGUMENTS_REQUIRED"):
                 m.main(args)
 
+    def test_dev_absent_dropin_directory_is_normal_signed_baseline(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        import stat
+        folder = Path("/etc/systemd/system/kmj-codebridge-dev-supervisor.service.d")
+        original = m.os.lstat
+        def read_stat(p):
+            if p == folder.parent:
+                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+            return original(p)
+        with patch.object(m.os, "lstat", side_effect=read_stat):
+            with patch.object(m.os.path, "lexists", return_value=False):
+                self.assertEqual(
+                    m.inventory("kmj-codebridge-dev-supervisor.service"), folder)
+                with self.assertRaisesRegex(m.Blocked, "DROPIN_DIRECTORY_MISSING"):
+                    m.inventory("kmj-codebridge-dev-supervisor.service", aligned=True)
+                with self.assertRaisesRegex(m.Blocked, "DROPIN_DIRECTORY_MISSING"):
+                    m.inventory("kmj-codebridge-supervisor.service")
+
     def test_protected_policy_and_process_changes_are_not_silent(self):
         a = {"PRODUCTION": {"unit": {k: "safe" for k in m.FROZEN}
              | {"ActiveState": "inactive", "MainPID": "0"}, "socket": {"s":"ok"}}}
