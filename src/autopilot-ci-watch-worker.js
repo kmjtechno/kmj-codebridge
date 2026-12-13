@@ -289,10 +289,16 @@ export class GitHubCiWatchWorker {
         const previousNow = this.lastObservedTime.get(project.id);
         this.lastObservedTime.set(project.id, observedNow);
         if (previousNow !== undefined && observedNow < previousNow) {
-          // A host wall-clock rollback must not freeze polling until the old
-          // future deadline, or cause an immediate retry burst. Rebase the
-          // cooldown and require one full interval before contacting GitHub.
-          this.nextCheck.set(project.id, observedNow + interval);
+          // Rebase the deadline on a backward wall-clock adjustment without
+          // shortening any outstanding provider-imposed rate-limit cooldown.
+          // At least a full configured interval must elapse before retrying.
+          const remaining =
+            (this.nextCheck.get(project.id) ?? previousNow) - previousNow;
+          const cooldown = Math.max(interval, remaining);
+          this.nextCheck.set(
+            project.id,
+            Math.min(Number.MAX_SAFE_INTEGER, observedNow + cooldown),
+          );
           continue;
         }
         if (observedNow < (this.nextCheck.get(project.id) ?? 0)) continue;
