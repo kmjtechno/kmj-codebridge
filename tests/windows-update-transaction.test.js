@@ -1123,3 +1123,57 @@ test("legacy runtime-only path refuses signed native pair baseline", async () =>
   );
   assert.deepEqual(calls, ["withExclusiveLock", "readProtectedBaseline"]);
 });
+
+test("current signed revision requires a fresh exact health observation after feed I/O", async () => {
+  const { adapter, calls } = fixture({
+    inspectSignedFeed: async () => ({
+      ...baseline,
+      state: "CURRENT_ACCEPTED_REVISION",
+    }),
+  });
+  const result = await runWindowsUpdateTransaction(adapter);
+  assert.equal(result.state, "CURRENT_HEALTH_VERIFIED");
+  assert.deepEqual(calls, [
+    "withExclusiveLock",
+    "readProtectedBaseline",
+    "readHealth",
+    "inspectSignedFeed",
+    "readHealth",
+  ]);
+});
+
+test("current feed cannot report health after process or admission changes", async () => {
+  for (const mismatch of [
+    { revision: plan.revision },
+    { freshObservationVerified: false },
+    { processIdentityVerified: false },
+    { admissionOpen: false },
+    { admissionClosed: true },
+  ]) {
+    let reads = 0;
+    const { adapter, calls } = fixture({
+      inspectSignedFeed: async () => ({
+        ...baseline,
+        state: "CURRENT_ACCEPTED_REVISION",
+      }),
+      readHealth: async () => ({
+        ...baseline,
+        authenticated: true,
+        processIdentityVerified: true,
+        catalogVerified: true,
+        freshObservationVerified: true,
+        admissionOpen: true,
+        admissionClosed: false,
+        activeJobs: 0,
+        queuedJobs: 0,
+        ...(++reads === 2 ? mismatch : {}),
+      }),
+    });
+    await assert.rejects(
+      runWindowsUpdateTransaction(adapter),
+      /WINDOWS_UPDATE_CURRENT_HEALTH_UNVERIFIED/,
+    );
+    assert.equal(calls.includes("prepareVerifiedCandidate"), false);
+    assert.equal(calls.includes("activatePreparedCandidate"), false);
+  }
+});
