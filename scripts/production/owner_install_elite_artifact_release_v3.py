@@ -36,7 +36,7 @@ FILES = {
     "scripts/production/elite-artifact-local-ancestry-v3.mjs": "27842d7918853569c10068b20bc94bb1eeb0c32bc7d6447789fa26cc730a729e",
     "scripts/production/elite-artifact-publication-v3.mjs": "aded0134fef489e4ec3fd6f361292737c31ed29bfe3b6a80f32531d72c4049ba",
     "scripts/production/elite-artifact-spool-v3.mjs": "e312f84b842410808d36e351a07bb5e4fedb6e9b1e3fc6cec6b826accc8c8e29",
-    "scripts/production/elite-auto-sign-artifact-v3.mjs": "f2ddf9c7aaa2f87e2a75a86d4c4f146b0cc006caaf26867909f1b55b7c14459f",
+    "scripts/production/elite-auto-sign-artifact-v3.mjs": "a14227b7d5a6dda6b9c5197816e52a284127ddf82fc21a20438d0cc4e6433fec",
     "scripts/production/elite-onehost-release-v2.mjs": "3f86748f560427f7d6cc70cc049d1180506d79f0349c2d11e45a3e86535bbec3",
     "scripts/production/elite-onehost-release.mjs": "880a8d807910097f298603b2bb71a62bb72efa2a33c62833812d2c4c85aee59c",
     "scripts/production/elite-release-sequence-ledger-v3.mjs": "00ca33c236035ef36e72f87f8677610be33fefd252e569b9ff7725f67fd52cb8",
