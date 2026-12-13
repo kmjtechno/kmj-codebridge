@@ -50,12 +50,12 @@ const CONFIGS = {
 // profile. Default/Main Platform routing stays unchanged on every other host.
 const CLOUDOS_SUPERVISOR_PROFILE = "cloudos";
 const ELITE_CLOUDOS_SUPERVISOR_PROFILE = "cloudos-elite";
-// Separate from the Main Platform and CloudOS privileges: allow only
-// status/device/disk and one strictly pinned, standing-policy-gated exact V3
-// request for the enrolled kmjdev development agent. Nothing generic or shell.
+// The Elite dev Supervisor remains strictly nonroot/read-only. Root V3
+// requests must travel through the already enrolled privileged Main Platform
+// root Supervisor with an independent project-scoped execute grant.
 const ELITE_DEV_SUPERVISOR_PROFILE = "codebridge-dev-elite";
-// This opt-in exact-source operation is confined to the existing ELITE dev
-// Supervisor. The reviewed installed V3 Python controller remains the only
+// This opt-in exact-source operation is confined to the existing ELITE
+// Main Platform ROOT Supervisor. The reviewed installed V3 Python controller remains the only
 // signer/publisher/cutover authority; no shell, caller paths or new publisher.
 const V3_REQUEST_CONTROLLER =
   "/usr/local/lib/kmj-codebridge-release-v3/scripts/production/owner_elite_artifact_release_v3.py";
@@ -1614,6 +1614,12 @@ export function createSupervisorHandler({
   restart = defaultRestart,
   startV3ExactRequest = startReviewedV3ExactRequest,
   readV3Bytes = (file) => fs.readFileSync(file),
+  checkV3RootHost = () =>
+    process.platform === "linux" &&
+    typeof process.geteuid === "function" &&
+    process.geteuid() === 0 &&
+    os.hostname().split(".")[0].toLowerCase() === "kmj-elite",
+  attestV3Source = null,
   readFile = (file) => fs.readFileSync(file, "utf8"),
   readStageGatewayConfig = readTrustedStageGatewayConfig,
   readLog = readBoundedPrivateCiLog,
@@ -1819,8 +1825,7 @@ export function createSupervisorHandler({
       !ELITE_CLOUDOS_READONLY_OPERATIONS.has(request.op) &&
       !(
         profile === ELITE_DEV_SUPERVISOR_PROFILE &&
-        (request.op === "update_status" ||
-          request.op === "artifact_v3_exact_request")
+        request.op === "update_status"
       )
     )
       fail("SUPERVISOR_OPERATION_NOT_ALLOWED");
@@ -1837,14 +1842,22 @@ export function createSupervisorHandler({
     if (request.op === "artifact_v3_exact_request") {
       exactKeys(request, ["op", "revision", "confirmation"]);
       if (
-        profile !== ELITE_DEV_SUPERVISOR_PROFILE ||
+        profile !== "default" ||
         request.confirmation !== V3_REQUEST_CONFIRM ||
         typeof request.revision !== "string" ||
         !V3_REQUEST_SHA.test(request.revision)
       )
         fail("SUPERVISOR_V3_REQUEST_NOT_APPROVED");
+      // The signed dev Supervisor is kmjdev and NoNewPrivileges=yes.
+      // Never issue an ACK from that unprivileged process for a root request.
+      if (!checkV3RootHost()) fail("SUPERVISOR_V3_ROOT_AUTHORITY_NOT_VERIFIED");
       const trusted = () =>
-        attestInstalledV3ExactController({ lstat, readBytes: readV3Bytes });
+        typeof attestV3Source === "function"
+          ? attestV3Source()
+          : attestInstalledV3ExactController({
+              lstat,
+              readBytes: readV3Bytes,
+            });
       if (!trusted()) fail("SUPERVISOR_V3_EXACT_CONTROLLER_NOT_INSTALLED");
       const revision = request.revision;
       return {
@@ -1856,7 +1869,7 @@ export function createSupervisorHandler({
         },
         afterSend: () => {
           // No TOCTOU downgrade to any unpinned interpreter/source.
-          if (trusted()) startV3ExactRequest(revision);
+          if (checkV3RootHost() && trusted()) startV3ExactRequest(revision);
         },
       };
     }
