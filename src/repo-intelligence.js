@@ -282,29 +282,40 @@ export function graphQueryTerms(query) {
 export function graphContentMatch(content, terms) {
   if (terms.length < 2) return null;
   let best = null;
+  const phrase = terms.join(" ");
   const lines = content.split("\n");
   for (let index = 0; index < lines.length; index++) {
     const lower = lines[index].toLowerCase();
     if (terms.filter((term) => lower.includes(term)).length < 2) continue;
     const words = new Set(graphWords(lines[index]));
     const matchedTerms = terms.filter((term) => words.has(term)).length;
-    if (matchedTerms >= 2 && (!best || matchedTerms > best.matchedTerms)) {
+    if (matchedTerms < 2) continue;
+    // A normalized identifier is stronger than a prose co-occurrence.
+    // Keep searching past a prose match for the actual registry key.
+    if (
+      matchedTerms === terms.length &&
+      (lines[index].match(/[\p{L}\p{N}_-]+/gu) ?? []).some(
+        (word) => graphWords(word).join(" ") === phrase,
+      )
+    )
+      return { matchedTerms, line: index + 1, identifierMatch: true };
+    if (!best || matchedTerms > best.matchedTerms)
       best = { matchedTerms, line: index + 1 };
-      if (matchedTerms === terms.length) break;
-    }
   }
   return best;
 }
 
 export function graphTermScore(file, terms) {
   if (terms.length < 2) return 0;
-  const lowerPath = file.path.toLowerCase();
-  const symbols = file.symbols.map((symbol) => symbol.name.toLowerCase());
+  const pathWords = new Set(graphWords(file.path));
+  const symbolWords = new Set(
+    file.symbols.flatMap((symbol) => graphWords(symbol.name)),
+  );
   let matched = 0;
   let score = 0;
   for (const term of terms) {
-    const inPath = lowerPath.includes(term);
-    const inSymbol = symbols.some((name) => name.includes(term));
+    const inPath = pathWords.has(term);
+    const inSymbol = symbolWords.has(term);
     if (inPath || inSymbol) {
       matched++;
       score += (inPath ? 24 : 0) + (inSymbol ? 18 : 0);
@@ -313,7 +324,29 @@ export function graphTermScore(file, terms) {
   const metadataScore = matched >= 2 ? score : 0;
   const contentScore =
     file.queryMatch?.matchedTerms >= 2 ? file.queryMatch.matchedTerms * 16 : 0;
-  return metadataScore + contentScore;
+  return (
+    metadataScore +
+    contentScore +
+    (file.queryMatch?.identifierMatch === true ? 96 : 0)
+  );
+}
+
+// Reserve space for a known relevant file after the first unrelated delta.
+// The caller still performs fresh policy-scoped reads and UTF-8 byte caps.
+export function graphMicroExcerptLimit(remaining, first, relative, target) {
+  return first && target && relative !== target
+    ? Math.floor(remaining / 2)
+    : remaining;
+}
+
+export function graphFileMatches(file, query, terms = graphQueryTerms(query)) {
+  const q = query.trim().toLowerCase();
+  return (
+    q !== "" &&
+    (file.path.toLowerCase().includes(q) ||
+      file.symbols.some((symbol) => symbol.name.toLowerCase().includes(q)) ||
+      graphTermScore(file, terms) > 0)
+  );
 }
 
 // Keep the first delta visible. With a strong multi-word metadata match,

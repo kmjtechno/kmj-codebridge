@@ -9,6 +9,8 @@ import {
   findIdentifierLocations,
   GraphMetadataCache,
   graphContentMatch,
+  graphFileMatches,
+  graphMicroExcerptLimit,
   graphQueryTerms,
   graphTermScore,
   languageForExtension,
@@ -420,7 +422,39 @@ test("normalized identifier queries find content-only registry keys", (t) => {
   assert.equal(graphContentMatch("context\npack", terms), null);
   assert.deepEqual(
     graphContentMatch("unrelated\n  context_pack: { enabled: true }", terms),
-    { matchedTerms: 2, line: 2 },
+    { matchedTerms: 2, line: 2, identifierMatch: true },
+  );
+  assert.deepEqual(
+    graphContentMatch("context pack in prose\ncontext_pack: true", terms),
+    { matchedTerms: 2, line: 2, identifierMatch: true },
+  );
+  const prose = {
+    path: "README.md",
+    symbols: [],
+    queryMatch: graphContentMatch("context pack in prose", terms),
+  };
+  const code = {
+    path: "src/tools.js",
+    symbols: [],
+    queryMatch: graphContentMatch("context_pack: true", terms),
+  };
+  assert.ok(graphTermScore(code, terms) > graphTermScore(prose, terms));
+  assert.equal(
+    graphTermScore({ path: "contextual-packaging.js", symbols: [] }, terms),
+    0,
+  );
+  assert.equal(graphFileMatches(code, "contextPack"), true);
+  assert.equal(
+    graphMicroExcerptLimit(4096, true, "delta.js", "src/tools.js"),
+    2048,
+  );
+  assert.equal(
+    graphMicroExcerptLimit(2048, false, "src/tools.js", "src/tools.js"),
+    2048,
+  );
+  assert.equal(
+    graphMicroExcerptLimit(4096, true, "delta.js", undefined),
+    4096,
   );
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-content-rank-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -431,7 +465,11 @@ test("normalized identifier queries find content-only registry keys", (t) => {
   );
   const map = new ProjectFiles(root).repoMap("contextPack", 1, 4);
   assert.equal(map.files[0].path, "z-registry.js");
-  assert.deepEqual(map.files[0].queryMatch, { matchedTerms: 2, line: 61 });
+  assert.deepEqual(map.files[0].queryMatch, {
+    matchedTerms: 2,
+    line: 61,
+    identifierMatch: true,
+  });
   assert.deepEqual(
     prioritizeGraphContext(map, ["first.js", "second.js"], "contextPack"),
     ["first.js", "z-registry.js", "second.js"],

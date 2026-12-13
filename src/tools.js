@@ -1,6 +1,11 @@
 import { hyperIndexOperation } from "./hyperindex-service.js";
 import { batchHyperSearch } from "./hyperindex-batch.js";
-import { prioritizeGraphContext } from "./repo-intelligence.js";
+import {
+  graphFileMatches,
+  graphMicroExcerptLimit,
+  graphQueryTerms,
+  prioritizeGraphContext,
+} from "./repo-intelligence.js";
 import { CLOUDOS_N2_READINESS_PYTHON } from "./cloudos-n2-readiness.js";
 import { verifiedFastReceipt } from "./browser-fast-receipt.js";
 import { browserRuntimeStatus } from "./browser-runtime.js";
@@ -3721,6 +3726,14 @@ export function createDispatcher(
       const map = p.files.repoMap(a.query, budget.mapFiles, budget.symbols);
       const mapByPath = new Map(map.files.map((file) => [file.path, file]));
       const candidates = prioritizeGraphContext(map, changedFiles, a.query);
+      const terms = graphQueryTerms(a.query);
+      const relevantTarget =
+        a.budget === "micro"
+          ? candidates.find((relative) => {
+              const entry = mapByPath.get(relative);
+              return entry && graphFileMatches(entry, a.query, terms);
+            })
+          : undefined;
 
       const excerpts = [];
       let bytes = 0;
@@ -3738,7 +3751,10 @@ export function createDispatcher(
         const matchLine = matchingSymbol?.line ?? mapEntry?.queryMatch?.line;
         const startLine = Math.max(
           1,
-          matchLine ? matchLine - Math.floor(budget.maxLines / 4) : 1,
+          matchLine
+            ? matchLine -
+                (a.budget === "micro" ? 0 : Math.floor(budget.maxLines / 4))
+            : 1,
         );
 
         let file;
@@ -3750,7 +3766,12 @@ export function createDispatcher(
         const redactedContent = redact(file.content);
         const wasRedacted = redactedContent !== file.content;
         let text = redactedContent;
-        const remaining = budget.maxBytes - bytes;
+        const remaining = graphMicroExcerptLimit(
+          budget.maxBytes - bytes,
+          excerpts.length === 0 && a.budget === "micro",
+          relative,
+          relevantTarget,
+        );
         let excerptTruncated = false;
         if (Buffer.byteLength(text, "utf8") > remaining) {
           const buffer = Buffer.from(text, "utf8");
