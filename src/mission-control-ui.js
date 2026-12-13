@@ -399,6 +399,18 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
     <dt>Capacity</dt><dd id="capacityEvidence">Not reported</dd>
     <dt>Commercial release</dt><dd>NOT EVALUATED · independent gates required</dd>
   </dl>
+  <section class="workspace-editor" aria-label="Exact-source release intent receipt">
+    <h2 class="sectiontitle">Release intent receipt</h2>
+    <p class="note">Read an existing owner-scoped request by key. A recorded intent is not a signature, approval, deployment or LIVE receipt.</p>
+    <label for="releaseReceiptKey">Request key</label>
+    <input id="releaseReceiptKey" maxlength="96" autocomplete="off" spellcheck="false" disabled>
+    <button type="button" id="releaseReceiptRead" disabled>Read release receipt</button>
+    <p class="note" id="releaseReceiptStatus" role="status">Select an enrolled release project.</p>
+    <dl class="detail">
+      <dt>Exact source revision</dt><dd id="releaseReceiptRevision">Not verified</dd>
+      <dt>Deployment</dt><dd>UNVERIFIED · independent gates required</dd>
+    </dl>
+  </section>
   <p class="note">No automatic polling, command execution, source upload or paid-model inference is performed by this view.</p>
 </section>
 <section class="panel" id="panel-workspace" role="tabpanel" aria-labelledby="tab-workspace" hidden>
@@ -889,6 +901,76 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      "Authorized job submitted; inspect its receipt to verify completion.");
    qaButtons();return true;
  }
+ // Release receipt controls: the host retains all owner and scope checks.
+ var releaseReceiptSerial=0,releaseReceiptPending=null;
+ function releaseReceiptScope(){
+   if(!latest)return null;
+   if(latest.device==="kmj-codebridge-elite"&&latest.project==="kmj-codebridge")return "codebridge";
+   if(latest.device==="kmj-elite-main-platform"&&latest.project==="kmj-main-platform")return "main-platform";
+   return null;
+ }
+ function releaseReceiptKeyValid(key){
+   return typeof key==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/.test(key);
+ }
+ function releaseReceiptControls(){
+   var key=document.getElementById("releaseReceiptKey");
+   key.disabled=!initialized||!releaseReceiptScope()||!!releaseReceiptPending;
+   document.getElementById("releaseReceiptRead").disabled=key.disabled||!releaseReceiptKeyValid(key.value);
+ }
+ function resetReleaseReceipt(){
+   releaseReceiptPending=null;
+   document.getElementById("releaseReceiptKey").value="";
+   text("releaseReceiptRevision","Not verified");
+   text("releaseReceiptStatus",releaseReceiptScope()?
+     "Enter an existing request key. No deployment is inferred.":
+     "Release intent lookup is not supported for this project.");
+   releaseReceiptControls();
+ }
+ function readReleaseReceipt(){
+   var projectId=releaseReceiptScope(),requestKey=document.getElementById("releaseReceiptKey").value;
+   if(!initialized||!projectId||releaseReceiptPending||!releaseReceiptKeyValid(requestKey))return;
+   var id="release-receipt-"+(++releaseReceiptSerial);
+   releaseReceiptPending={id:id,projectId:projectId,requestKey:requestKey};
+   text("releaseReceiptRevision","Not verified");
+   text("releaseReceiptStatus","Reading owner-scoped request...");
+   releaseReceiptControls();
+   window.parent.postMessage({jsonrpc:"2.0",id:id,method:"tools/call",params:{
+     name:"release_status",arguments:{projectId:projectId,requestKey:requestKey}
+   }},"*");
+ }
+ function receiveReleaseReceipt(message){
+   if(!releaseReceiptPending||message.id!==releaseReceiptPending.id)return false;
+   var request=releaseReceiptPending;releaseReceiptPending=null;
+   releaseReceiptControls();
+   text("releaseReceiptRevision","Not verified");
+   if(releaseReceiptScope()!==request.projectId)return true;
+   var data=!message.error&&message.result&&!message.result.isError?message.result.structuredContent:null;
+   if(!data||data.authorization!=="NONE"||data.execution!=="NOT_PERFORMED"||data.liveStatus!=="UNVERIFIED"){
+     text("releaseReceiptStatus","Receipt unavailable, denied or invalid. Deployment unverified.");
+     return true;
+   }
+   if(data.state==="REQUEST_NOT_FOUND"){
+     text("releaseReceiptStatus","No matching scoped request found. Deployment unverified.");
+     return true;
+   }
+   var intent=data.intent;
+   if(data.state!=="REQUEST_RECORDED"||!intent||intent.projectId!==request.projectId||
+      intent.requestKey!==request.requestKey||typeof intent.revision!=="string"||
+      !/^[a-f0-9]{40}$/.test(intent.revision)){
+     text("releaseReceiptStatus","Receipt not correlated. Deployment unverified.");
+     return true;
+   }
+   text("releaseReceiptRevision",intent.revision);
+   text("releaseReceiptStatus","Exact-source intent recorded. Approval, execution and LIVE unverified.");
+   return true;
+ }
+ document.getElementById("releaseReceiptRead").addEventListener("click",readReleaseReceipt);
+ document.getElementById("releaseReceiptKey").addEventListener("input",function(){
+   text("releaseReceiptRevision","Not verified");
+   text("releaseReceiptStatus","Enter an existing request key. No deployment is inferred.");
+   releaseReceiptControls();
+ });
+ // End release receipt controls.
  var receiptItems=[],receiptEpoch=0,receiptSerial=0,receiptPending=null;
  var receiptStates=["queued","running","succeeded","failed","cancelled","timed_out","interrupted"];
  var terminalReceiptStates=["succeeded","failed","cancelled","timed_out","interrupted"];
@@ -1729,6 +1811,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
      text("progressRefreshNotice","Newer snapshot received; previous refresh retired.");
    }
    latest=data;
+   resetReleaseReceipt();
    document.getElementById("signalPill").classList.add("has-data");
    text("signalText","SNAPSHOT RECEIVED");
    var project=safeName(data.project),device=safeName(data.device);
@@ -1773,7 +1856,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    if(message.id===initializeId){
      if(!initialized&&message.result&&message.result.protocolVersion){
        initialized=true;
-       editorControls();receiptControls();showTestTreePage();qaButtons();
+       editorControls();receiptControls();showTestTreePage();qaButtons();releaseReceiptControls();
        window.parent.postMessage({
          jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}
        },"*");
@@ -1783,6 +1866,7 @@ nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
    if(qaReceiveRun(message))return;
    if(qaReceiveProfiles(message))return;
    if(receiveTestTreeReply(message))return;
+   if(receiveReleaseReceipt(message))return;
    if(receiveReceiptReply(message))return;
    if(receiveBatchReply(message))return;
    if(receiveEditorReply(message))return;
