@@ -898,3 +898,60 @@ test("provider Retry-After extends configured poll interval without repair", asy
   assert.equal(calls, 2);
   assert.equal(f.journal.state.tasks.length, 0);
 });
+
+test("clock rollback preserves a longer provider cooldown across repeated adjustments", async (t) => {
+  const f = fixture(t);
+  let calls = 0;
+  f.worker.fetchImpl = async () => {
+    calls++;
+    return new Response("", {
+      status: 429,
+      headers: { "retry-after": "3600" },
+    });
+  };
+  await f.worker.tick();
+  assert.equal(calls, 1);
+
+  f.rewind(400000);
+  await f.worker.tick();
+  f.advance(600000);
+  await f.worker.tick();
+  assert.equal(calls, 1);
+
+  // A second rollback carries the remaining provider cooldown rather than
+  // replacing it with the shorter ordinary interval.
+  f.rewind(200000);
+  await f.worker.tick();
+  f.advance(2999999);
+  await f.worker.tick();
+  assert.equal(calls, 1);
+  f.advance(1);
+  await f.worker.tick();
+  assert.equal(calls, 2);
+  assert.equal(f.journal.state.tasks.length, 0);
+});
+
+test("rate-limit reset cooldown survives a backward wall-clock adjustment", async (t) => {
+  const f = fixture(t);
+  let calls = 0;
+  f.worker.fetchImpl = async () => {
+    calls++;
+    return new Response("", {
+      status: 403,
+      headers: {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": "4600",
+      },
+    });
+  };
+  await f.worker.tick();
+  f.rewind(300000);
+  await f.worker.tick();
+  f.advance(3599999);
+  await f.worker.tick();
+  assert.equal(calls, 1);
+  f.advance(1);
+  await f.worker.tick();
+  assert.equal(calls, 2);
+  assert.equal(f.journal.state.tasks.length, 0);
+});
