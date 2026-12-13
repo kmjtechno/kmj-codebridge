@@ -38,14 +38,17 @@ export function diagnoseReleaseChecks(response, revision) {
     !/^[a-f0-9]{40}$/.test(revision ?? "")
   )
     return result;
-  const runs = response.check_runs.filter((run) => run?.name !== "signed_release");
+  const runs = response.check_runs.filter(
+    (run) => run?.name !== "signed_release",
+  );
   result.missing = REQUIRED_RELEASE_CHECKS.filter(
     (name) => !runs.some((run) => run?.name === name),
   );
   for (const run of runs) {
     const trusted =
       run?.head_sha === revision && run?.app?.slug === "github-actions";
-    if (trusted && run.status === "completed" && run.conclusion === "success") continue;
+    if (trusted && run.status === "completed" && run.conclusion === "success")
+      continue;
     result.blockers.push({
       id: Number.isSafeInteger(run?.id) && run.id > 0 ? run.id : null,
       name: REQUIRED_RELEASE_CHECKS.includes(run?.name) ? run.name : "other",
@@ -76,7 +79,10 @@ async function main() {
   if (!result.ready) process.exitCode = 2;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
   try {
     await main();
   } catch {
