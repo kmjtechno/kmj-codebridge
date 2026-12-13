@@ -156,3 +156,25 @@ test("preflight never treats unknown dependency impact as a targeted pass", () =
     /MISSION_PREFLIGHT_PATHS_INVALID/,
   );
 });
+
+test("independent patches cannot produce a nonportable candidate tree", () => {
+  for (const allowedPaths of [
+    ["src/A.js", "src/a.js"],
+    ["src/Lib/a.js", "src/lib/b.js"],
+    ["src/module.js", "src/module.js/child.js"],
+  ]) {
+    const patches = allowedPaths.map((file) => patch(file));
+    for (const order of [patches, [...patches].reverse()]) {
+      assert.throws(
+        () => planMissionIntegration({ ...input(order), allowedPaths }),
+        /MISSION_INTEGRATION_PATH_COLLISION/,
+      );
+    }
+  }
+  const allowedPaths = ["src/lib/a.js", "src/lib/b.js"];
+  const patches = allowedPaths.map((file) => patch(file));
+  assert.equal(
+    planMissionIntegration({ ...input(patches), allowedPaths }).files.length,
+    2,
+  );
+});
