@@ -57,8 +57,12 @@ function receiptFiles(data, directory) {
       !Array.isArray(item.failures) ||
       item.failures.length ||
       item.httpStatus !== 200 ||
+      !Number.isInteger(item.overflowPx) ||
+      item.overflowPx < 0 ||
       item.overflowPx > 2 ||
       item.brokenImages !== 0 ||
+      item.pendingImages !== 0 ||
+      item.failedImages !== 0 ||
       item.exceptions !== 0 ||
       !Number.isInteger(item.bytes) ||
       item.bytes < 64 ||
