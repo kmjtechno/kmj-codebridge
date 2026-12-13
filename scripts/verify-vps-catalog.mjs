@@ -60,22 +60,36 @@ export async function probeVpsDeployedCommit(
   }
 }
 
-export async function verifyVpsPublicMcp() {
-  const catalog = await probeWithWarmup(
-    ENDPOINTS.production,
-    fetch,
-    undefined,
-    { withSchemas: true },
-  );
+// Never credit a catalog captured before the expected gateway revision
+// was observed. Require the same exact revision after schema validation,
+// without retrying a post-catalog revision change into a false PASS.
+export async function verifyRevisionBracket(
+  expected,
+  {
+    probe = () => probeServerCommit(ENDPOINTS.production),
+    pause,
+    readCatalog = () =>
+      probeWithWarmup(ENDPOINTS.production, fetch, undefined, {
+        withSchemas: true,
+      }),
+    verifySchemas = verifyCriticalToolSchemas,
+  } = {},
+) {
+  const commit = await probeVpsDeployedCommit(expected, { probe, pause });
+  const catalog = await readCatalog();
   if (!(catalog?.names instanceof Set) || catalog.names.size < 100) {
     throw new Error("VPS_CATALOG_INCOMPLETE");
   }
   if (REQUIRED_TOOLS.some((name) => !catalog.names.has(name))) {
     throw new Error("VPS_REQUIRED_TOOL_MISSING");
   }
-  verifyCriticalToolSchemas(catalog);
+  verifySchemas(catalog);
+  assertVpsDeployedCommit(await probe(), commit);
+  return { catalog, commit };
+}
 
-  const commit = await probeVpsDeployedCommit(
+export async function verifyVpsPublicMcp() {
+  const { catalog, commit } = await verifyRevisionBracket(
     process.env.EXPECT_DEPLOYED_COMMIT ?? "",
   );
   const pushed = process.env.GITHUB_SHA ?? "";
