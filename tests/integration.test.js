@@ -1364,6 +1364,60 @@ test("context pack is delta-first, bounded and deterministic", async (t) => {
   assert.ok(changed.changedFiles.includes("src/billing.ts"));
 });
 
+test("micro context centers content-only tool keys after the first delta", async (t) => {
+  const { client, root } = await setup(t);
+  const { execFileSync } = await import("node:child_process");
+  fs.writeFileSync(
+    path.join(root, "a.js"),
+    "const a = 1;\n" + ("// " + "x".repeat(300) + "\n").repeat(35),
+  );
+  fs.writeFileSync(path.join(root, "b.js"), "const b = 1;\n");
+  fs.writeFileSync(
+    path.join(root, "z-registry.js"),
+    ("// " + "y".repeat(500) + "\n").repeat(60) +
+      "const registry = { context_pack: true };\n",
+  );
+  execFileSync("git", ["init"], { cwd: root, stdio: "pipe" });
+  execFileSync("git", ["add", "a.js", "b.js", "z-registry.js"], {
+    cwd: root,
+    stdio: "pipe",
+  });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-m",
+      "baseline",
+    ],
+    { cwd: root, stdio: "pipe" },
+  );
+  fs.appendFileSync(path.join(root, "a.js"), "// changed\n");
+  fs.appendFileSync(path.join(root, "b.js"), "// changed\n");
+  const result = content(
+    await client.callTool({
+      name: "context_pack",
+      arguments: {
+        device: "d1",
+        project: "p1",
+        query: "contextPack",
+        budget: "micro",
+      },
+    }),
+  );
+  assert.equal(result.files[0].path, "a.js");
+  assert.ok(result.files[0].bytes <= 2048);
+  assert.equal(result.files[0].hasMore, true);
+  assert.equal(result.files[1].path, "z-registry.js");
+  assert.ok(result.files[1].content.includes("context_pack: true"));
+  assert.ok(result.files[1].startLine > 1);
+  assert.ok(result.changedFiles.includes("b.js"));
+  assert.ok(result.bytes <= result.budgetBytes);
+});
+
 test("batch reads return multiple bounded files in one MCP call", async (t) => {
   const { client, root } = await setup(t);
   fs.writeFileSync(path.join(root, "a.txt"), "a1\na2\na3\n");

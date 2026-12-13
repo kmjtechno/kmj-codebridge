@@ -1,8 +1,14 @@
 import { hyperIndexOperation } from "./hyperindex-service.js";
 import { batchHyperSearch } from "./hyperindex-batch.js";
-import { prioritizeGraphContext } from "./repo-intelligence.js";
+import {
+  graphFileMatches,
+  graphMicroExcerptLimit,
+  graphQueryTerms,
+  prioritizeGraphContext,
+} from "./repo-intelligence.js";
 import { CLOUDOS_N2_READINESS_PYTHON } from "./cloudos-n2-readiness.js";
 import { verifiedFastReceipt } from "./browser-fast-receipt.js";
+import { compareVisualReceipts } from "./browser-visual-baseline.js";
 import { browserRuntimeStatus } from "./browser-runtime.js";
 import { browserAgenticReadiness } from "./browser-agentic.js";
 import { buildChatWorkspaceOpen } from "./chat-workspace-open.js";
@@ -1525,7 +1531,7 @@ export const definitions = {
   browser_qa_receipt: {
     title: "Browser QA evidence receipt",
     description:
-      "Read a finished private browser QA receipt from a known job: fixed public routes, viewport result codes and screenshot hashes or bounded semantic diagnostics. An optional earlier semantic job returns only measured count deltas. No image bytes, page text, browser cookies or credentials.",
+      "Read a finished private browser QA receipt from a known job: fixed public routes, viewport result codes and screenshot hashes or bounded semantic diagnostics. An optional earlier same-engine job returns same-route semantic count deltas or bounded PNG pixel-difference evidence. No image bytes, page text, browser cookies or credentials.",
     input: { ...scoped, job: identifier, baselineJob: identifier.optional() },
     access: "read",
   },
@@ -3721,6 +3727,14 @@ export function createDispatcher(
       const map = p.files.repoMap(a.query, budget.mapFiles, budget.symbols);
       const mapByPath = new Map(map.files.map((file) => [file.path, file]));
       const candidates = prioritizeGraphContext(map, changedFiles, a.query);
+      const terms = graphQueryTerms(a.query);
+      const relevantTarget =
+        a.budget === "micro"
+          ? candidates.find((relative) => {
+              const entry = mapByPath.get(relative);
+              return entry && graphFileMatches(entry, a.query, terms);
+            })
+          : undefined;
 
       const excerpts = [];
       let bytes = 0;
@@ -3735,10 +3749,12 @@ export function createDispatcher(
                 symbol.name.toLowerCase().includes(query),
               )
             : null;
+        const matchLine = matchingSymbol?.line ?? mapEntry?.queryMatch?.line;
         const startLine = Math.max(
           1,
-          matchingSymbol
-            ? matchingSymbol.line - Math.floor(budget.maxLines / 4)
+          matchLine
+            ? matchLine -
+                (a.budget === "micro" ? 0 : Math.floor(budget.maxLines / 4))
             : 1,
         );
 
@@ -3751,7 +3767,12 @@ export function createDispatcher(
         const redactedContent = redact(file.content);
         const wasRedacted = redactedContent !== file.content;
         let text = redactedContent;
-        const remaining = budget.maxBytes - bytes;
+        const remaining = graphMicroExcerptLimit(
+          budget.maxBytes - bytes,
+          excerpts.length === 0 && a.budget === "micro",
+          relative,
+          relevantTarget,
+        );
         let excerptTruncated = false;
         if (Buffer.byteLength(text, "utf8") > remaining) {
           const buffer = Buffer.from(text, "utf8");
@@ -6497,8 +6518,6 @@ export function createDispatcher(
         .update(p.id + ":" + internalJob.key)
         .digest("hex");
       const semantic = job.gate === "browser-semantic:kmj-public";
-      if (a.baselineJob !== undefined && !semantic)
-        fail("BROWSER_SEMANTIC_BASELINE_INVALID");
       const reportPath = path.join(
         laneStateDir,
         semantic ? "browser-semantic" : "browser-qa",
@@ -6569,6 +6588,50 @@ export function createDispatcher(
           };
         } catch {
           fail("BROWSER_SEMANTIC_BASELINE_INVALID");
+        }
+      }
+      if (a.baselineJob !== undefined) {
+        if (a.baselineJob === a.job || job.state !== "succeeded")
+          fail("BROWSER_VISUAL_BASELINE_INVALID");
+        const baseline = runner.get(a.baselineJob, p.id);
+        const baselineInternal =
+          runner.jobs.get(a.baselineJob) ?? runner.archive.get(a.baselineJob);
+        if (
+          baseline?.gate !== "browser-qa:kmj-public" ||
+          baseline.state !== "succeeded" ||
+          typeof baselineInternal?.key !== "string"
+        )
+          fail("BROWSER_VISUAL_BASELINE_INVALID");
+        const key = createHash("sha256")
+          .update(p.id + ":" + baselineInternal.key)
+          .digest("hex");
+        const baselineDirectory = path.join(laneStateDir, "browser-qa", key);
+        const priorPath = path.join(baselineDirectory, "receipt.json");
+        let prior;
+        try {
+          const stat = fs.lstatSync(priorPath);
+          if (
+            !stat.isFile() ||
+            stat.isSymbolicLink() ||
+            stat.nlink !== 1 ||
+            stat.size < 2 ||
+            stat.size > 32768
+          )
+            fail("BROWSER_VISUAL_BASELINE_INVALID");
+          prior = JSON.parse(fs.readFileSync(priorPath, "utf8"));
+          return {
+            job: a.job,
+            state: job.state,
+            baselineJob: a.baselineJob,
+            ...compareVisualReceipts(
+              prior,
+              data,
+              baselineDirectory,
+              path.dirname(reportPath),
+            ),
+          };
+        } catch {
+          fail("BROWSER_VISUAL_BASELINE_INVALID");
         }
       }
       if (

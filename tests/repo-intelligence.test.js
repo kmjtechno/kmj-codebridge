@@ -8,6 +8,9 @@ import {
   extractLexicalSymbols,
   findIdentifierLocations,
   GraphMetadataCache,
+  graphContentMatch,
+  graphFileMatches,
+  graphMicroExcerptLimit,
   graphQueryTerms,
   graphTermScore,
   languageForExtension,
@@ -403,5 +406,69 @@ test("multi-word repository ranking finds a relevant file outside the initial al
   assert.deepEqual(
     result.files.map((file) => file.path),
     ["z-mission.js"],
+  );
+});
+
+test("normalized identifier queries find content-only registry keys", (t) => {
+  const terms = graphQueryTerms("contextPack");
+  assert.deepEqual(terms, ["context", "pack"]);
+  assert.deepEqual(graphQueryTerms("HTTP-status / context_pack"), [
+    "http",
+    "status",
+    "context",
+    "pack",
+  ]);
+  assert.equal(graphContentMatch("contextual packaging", terms), null);
+  assert.equal(graphContentMatch("context\npack", terms), null);
+  assert.deepEqual(
+    graphContentMatch("unrelated\n  context_pack: { enabled: true }", terms),
+    { matchedTerms: 2, line: 2, identifierMatch: true },
+  );
+  assert.deepEqual(
+    graphContentMatch("context pack in prose\ncontext_pack: true", terms),
+    { matchedTerms: 2, line: 2, identifierMatch: true },
+  );
+  const prose = {
+    path: "README.md",
+    symbols: [],
+    queryMatch: graphContentMatch("context pack in prose", terms),
+  };
+  const code = {
+    path: "src/tools.js",
+    symbols: [],
+    queryMatch: graphContentMatch("context_pack: true", terms),
+  };
+  assert.ok(graphTermScore(code, terms) > graphTermScore(prose, terms));
+  assert.equal(
+    graphTermScore({ path: "contextual-packaging.js", symbols: [] }, terms),
+    0,
+  );
+  assert.equal(graphFileMatches(code, "contextPack"), true);
+  assert.equal(
+    graphMicroExcerptLimit(4096, true, "delta.js", "src/tools.js"),
+    2048,
+  );
+  assert.equal(
+    graphMicroExcerptLimit(2048, false, "src/tools.js", "src/tools.js"),
+    2048,
+  );
+  assert.equal(graphMicroExcerptLimit(4096, true, "delta.js", undefined), 4096);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-content-rank-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, "aaa.js"), "function unrelated() {}\n");
+  fs.writeFileSync(
+    path.join(root, "z-registry.js"),
+    "// unrelated\n".repeat(60) + "const registry = { context_pack: true };\n",
+  );
+  const map = new ProjectFiles(root).repoMap("contextPack", 1, 4);
+  assert.equal(map.files[0].path, "z-registry.js");
+  assert.deepEqual(map.files[0].queryMatch, {
+    matchedTerms: 2,
+    line: 61,
+    identifierMatch: true,
+  });
+  assert.deepEqual(
+    prioritizeGraphContext(map, ["first.js", "second.js"], "contextPack"),
+    ["first.js", "z-registry.js", "second.js"],
   );
 });

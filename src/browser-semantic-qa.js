@@ -290,6 +290,18 @@ export function compareSemanticReceipts(previous, current) {
     record("brokenImages", prior.brokenImages, sample.brokenImages);
     record("exceptions", prior.exceptions, sample.exceptions);
     record("controls", prior.layout.controls, sample.layout.controls);
+    record("layoutScanned", prior.layout.scanned, sample.layout.scanned);
+    record(
+      "accessibilityScanned",
+      prior.accessibility.scanned,
+      sample.accessibility.scanned,
+    );
+    for (const role of roles)
+      record(
+        "role:" + role,
+        prior.accessibility.roleCounts[role] ?? 0,
+        sample.accessibility.roleCounts[role] ?? 0,
+      );
     record(
       "unnamed",
       prior.accessibility.unnamed,
