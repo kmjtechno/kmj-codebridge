@@ -452,10 +452,7 @@ test("normalized identifier queries find content-only registry keys", (t) => {
     graphMicroExcerptLimit(2048, false, "src/tools.js", "src/tools.js"),
     2048,
   );
-  assert.equal(
-    graphMicroExcerptLimit(4096, true, "delta.js", undefined),
-    4096,
-  );
+  assert.equal(graphMicroExcerptLimit(4096, true, "delta.js", undefined), 4096);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-content-rank-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, "aaa.js"), "function unrelated() {}\n");

@@ -270,10 +270,9 @@ function graphWords(value) {
 }
 
 export function graphQueryTerms(query) {
-  return [...new Set(graphWords(query).filter((term) => term.length >= 3))].slice(
-    0,
-    8,
-  );
+  return [
+    ...new Set(graphWords(query).filter((term) => term.length >= 3)),
+  ].slice(0, 8);
 }
 
 // Use only the already policy-read, bounded source. A same-line lexical
