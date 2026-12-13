@@ -73,7 +73,10 @@ test("receipt lookup uses only a scoped read and displays exact SHA, not LIVE", 
   assert.equal(f.messages.length, 1);
   assert.equal(reply(f, message.id, recorded()), true);
   assert.equal(f.element("releaseReceiptRevision").textContent, "a".repeat(40));
-  assert.match(f.element("releaseReceiptStatus").textContent, /LIVE unverified/);
+  assert.match(
+    f.element("releaseReceiptStatus").textContent,
+    /LIVE unverified/,
+  );
 });
 
 test("invalid scope, key, stale response and mismatched receipt fail closed", () => {
