@@ -147,12 +147,8 @@ export async function executeArtifactSigningTransaction(
   const publicKey = publicKeyObject(publicKeyBytes, expectedSpki);
   const observed = await adapter.observeMain();
   need(SHA.test(observed?.revision ?? ""), "V3_CURRENT_MAIN_UNVERIFIED");
-  const ciAdmission = assessReleaseChecks(observed.checks, observed.revision);
-  if (!ciAdmission.ready)
-    return result("DEFERRED", {
-      reason: "V3_EXACT_MAIN_CI_REQUIRED",
-      ciReason: ciAdmission.reason,
-    });
+  if (!assessReleaseChecks(observed.checks, observed.revision).ready)
+    return result("DEFERRED", { reason: "V3_EXACT_MAIN_CI_REQUIRED" });
 
   return adapter.withFence(async (fence) => {
     let durableMutationStarted = false;
