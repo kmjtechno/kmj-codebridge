@@ -668,6 +668,9 @@ export class LocalFirstCodingWorker {
           const cloud =
             config.inferenceRoute === "verified-free-cloud-only" ||
             config.inferenceRoute === "native-verified-free-cloud-only";
+          // Bind the asynchronous status result to the exact approved route.
+          // An in-place configuration change must not reuse a different model.
+          const routeFingerprint = codingApprovalFingerprint(config);
           const model = cloud ? this.cloudModel?.(project) : this.localModel();
           if (!model) continue;
           const status = await model.status();
@@ -692,6 +695,7 @@ export class LocalFirstCodingWorker {
               project.autopilotCodingWorker === config &&
               // Do not claim work from a recipe catalog replaced while status() awaited.
               config.recipes === recipes &&
+              codingApprovalFingerprint(config) === routeFingerprint &&
               JSON.stringify(config.nativeDevicePilot) === pilotFingerprint &&
               config.enabled === true &&
               codingRouteApproved(config) &&

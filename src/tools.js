@@ -2816,7 +2816,14 @@ export function createDispatcher(
             : observeSupervisorSocket({
                 configured: Boolean(config.supervisorSocket),
                 fixedProfile:
-                  doctorProbe.op === "device_status" ? "mail" : "default",
+                  doctorProbe.op === "device_status"
+                    ? "mail"
+                    : process.platform === "linux" &&
+                        config.id === "kmj-codebridge-elite" &&
+                        p.id === "kmj-codebridge" &&
+                        config.supervisorSocket === ELITE_DEV_SUPERVISOR_SOCKET
+                      ? "elite-dev"
+                      : "default",
               });
       let doctorSupervisorVerified = false;
       let doctorWindowsSupervisorStatus = null;

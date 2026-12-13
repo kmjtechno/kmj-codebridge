@@ -178,3 +178,31 @@ test("independent patches cannot produce a nonportable candidate tree", () => {
     2,
   );
 });
+
+test("Windows aliases and reserved devices cannot enter an integrated candidate", () => {
+  for (const file of [
+    "src/app.js.",
+    "src/lib./app.js",
+    "src/CON.js",
+    "src/aux/child.js",
+    "src/LPT1.txt",
+    "src/.Git/config",
+  ]) {
+    assert.throws(
+      () =>
+        planMissionIntegration({
+          ...input([patch(file)]),
+          allowedPaths: [file],
+        }),
+      /MISSION_INTEGRATION_INPUT_INVALID/,
+    );
+    assert.throws(
+      () => missionLocalPreflight([file]),
+      /MISSION_PREFLIGHT_PATHS_INVALID/,
+    );
+  }
+  assert.equal(
+    planMissionIntegration(input([patch("src/a.js")])).files.length,
+    1,
+  );
+});
