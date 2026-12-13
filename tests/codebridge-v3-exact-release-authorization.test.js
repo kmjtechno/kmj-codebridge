@@ -89,10 +89,7 @@ test("Nonroot ELITE dev cannot launch fixed root V3 request", async () => {
     confirmation: "RELEASE_CURRENT_HEAD_V3_EXACT",
   };
   // The fake source is NOT the production-pinned successor; fail closed.
-  await assert.rejects(
-    () => h(payload),
-    /SUPERVISOR_OPERATION_NOT_ALLOWED/,
-  );
+  await assert.rejects(() => h(payload), /SUPERVISOR_OPERATION_NOT_ALLOWED/);
   await assert.rejects(
     () => h({ ...payload, revision: "../etc/passwd" }),
     /SUPERVISOR_OPERATION_NOT_ALLOWED/,
