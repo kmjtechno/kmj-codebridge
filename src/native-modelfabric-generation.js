@@ -138,23 +138,25 @@ export function createNativeModelFabricGeneration({
         const decoder = new TextDecoder("utf-8", { fatal: true });
         let bytes = 0;
         let raw = "";
+        let finished = false;
         try {
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
             bytes += value.byteLength;
-            if (bytes > MAX_BODY || !approved()) {
-              // A hung stream cancellation must not retain prompt-worker
-              // custody after an oversized response or revoked approval.
-              try {
-                void reader.cancel().catch(() => {});
-              } catch {}
-              deny();
-            }
+            if (bytes > MAX_BODY || !approved()) deny();
             raw += decoder.decode(value, { stream: true });
           }
           raw += decoder.decode();
+          finished = true;
         } finally {
+          // All incomplete reads, including decoding or transport failures,
+          // must abandon the body without waiting for remote cancellation.
+          if (!finished) {
+            try {
+              void reader.cancel().catch(() => {});
+            } catch {}
+          }
           reader.releaseLock();
         }
         const payload = JSON.parse(raw);
