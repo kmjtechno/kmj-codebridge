@@ -1994,11 +1994,9 @@ export async function startGateway(
             }
             if (
               releaseIngress &&
-              (
-                name === "release_request" ||
+              (name === "release_request" ||
                 name === "release_status" ||
-                name === "release_one_click"
-              )
+                name === "release_one_click")
             ) {
               const result =
                 name === "release_status"

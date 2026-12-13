@@ -57,8 +57,10 @@ const ELITE_DEV_SUPERVISOR_PROFILE = "codebridge-dev-elite";
 // This opt-in exact-source operation is confined to the existing ELITE dev
 // Supervisor. The reviewed installed V3 Python controller remains the only
 // signer/publisher/cutover authority; no shell, caller paths or new publisher.
-const V3_REQUEST_CONTROLLER = "/usr/local/lib/kmj-codebridge-release-v3/scripts/production/owner_elite_artifact_release_v3.py";
-const V3_REQUEST_CONTROLLER_SHA256 = "7444025fb6b98b459d6d9aa3d6ef4963fb764a2b59a60d129b2f036c74597ec3";
+const V3_REQUEST_CONTROLLER =
+  "/usr/local/lib/kmj-codebridge-release-v3/scripts/production/owner_elite_artifact_release_v3.py";
+const V3_REQUEST_CONTROLLER_SHA256 =
+  "7444025fb6b98b459d6d9aa3d6ef4963fb764a2b59a60d129b2f036c74597ec3";
 const V3_REQUEST_PARENTS = [
   "/usr",
   "/usr/local",
@@ -124,7 +126,6 @@ function startReviewedV3ExactRequest(revision) {
   });
   child.unref();
 }
-
 
 // Mail's separate socket must NEVER inherit the Main Platform root RPCs.
 // The user-signed host installer must provision and authorize it independently.

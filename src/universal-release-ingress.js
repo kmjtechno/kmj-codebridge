@@ -168,7 +168,10 @@ export function createReleaseIntentIngress({
   }
 
   requestRelease.startOneClick = async (user, input) => {
-    if (settings.enableExactDispatch !== true || typeof dispatchExact !== "function")
+    if (
+      settings.enableExactDispatch !== true ||
+      typeof dispatchExact !== "function"
+    )
       fail("RELEASE_EXACT_DISPATCH_NOT_ENROLLED");
     const parsed = requestSchema.safeParse(input);
     if (
@@ -181,10 +184,7 @@ export function createReleaseIntentIngress({
     const scope = scopes.codebridge;
     contextFor(user, "codebridge");
     const executor = authorize(user, scope, "execute");
-    if (
-      executor?.id !== scope.device ||
-      executor.tenant !== settings.tenant
-    )
+    if (executor?.id !== scope.device || executor.tenant !== settings.tenant)
       fail("RELEASE_EXACT_EXECUTE_SCOPE_DENIED");
     const recorded = await requestRelease(user, parsed.data);
     // The authenticated execute grant must still hold after the asynchronous

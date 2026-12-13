@@ -233,10 +233,16 @@ test("One-click remains off by default and requires separate exact execute scope
     return f.agent;
   };
   const enrolled = createReleaseIntentIngress(f.options);
-  await assert.rejects(enrolled.startOneClick(f.user, f.request), /ACCESS_DENIED/);
+  await assert.rejects(
+    enrolled.startOneClick(f.user, f.request),
+    /ACCESS_DENIED/,
+  );
   assert.equal(f.calls.includes("persist"), false);
   await assert.rejects(
-    withFlag.startOneClick(f.user, { ...f.request, projectId: "main-platform" }),
+    withFlag.startOneClick(f.user, {
+      ...f.request,
+      projectId: "main-platform",
+    }),
     /RELEASE_EXACT_REQUEST_UNSUPPORTED/,
   );
 });
@@ -261,7 +267,12 @@ test("One-click exact request preserves durable intent and never claims LIVE", a
     assert.equal(_user, f.user);
     assert.equal(revision, REV);
     f.calls.push("dispatch");
-    return { accepted: true, revision, execution: "REQUEST_ACK_ONLY", liveStatus: "UNVERIFIED" };
+    return {
+      accepted: true,
+      revision,
+      execution: "REQUEST_ACK_ONLY",
+      liveStatus: "UNVERIFIED",
+    };
   };
   const ingress = createReleaseIntentIngress(f.options);
   const receipt = await ingress.startOneClick(f.user, f.request);
@@ -269,5 +280,17 @@ test("One-click exact request preserves durable intent and never claims LIVE", a
   assert.equal(receipt.dispatch, "ACKNOWLEDGED_NOT_LIVE");
   assert.equal(receipt.liveStatus, "UNVERIFIED");
   assert.equal(receipt.execution, "REQUEST_SENT_NOT_VERIFIED");
-  assert.deepEqual(f.calls, ["read", "write", "execute", "read", "write", "observe", "read", "write", "persist", "execute", "dispatch"]);
+  assert.deepEqual(f.calls, [
+    "read",
+    "write",
+    "execute",
+    "read",
+    "write",
+    "observe",
+    "read",
+    "write",
+    "persist",
+    "execute",
+    "dispatch",
+  ]);
 });

@@ -20,7 +20,7 @@ directory and exact installed controller SHA-256. It re-checks controller
 identity immediately before starting the fixed Python V3 controller with
 `--request-sha` and no shell; the controller checks the current GitHub main,
 standing owner policy, full CI, private signing ledger, signed artifact,
-rollback and gateway runtime independently. A request ACK is *not* a
+rollback and gateway runtime independently. A request ACK is _not_ a
 successful signing, publication, installation or LIVE attestation.
 
 Enabling this requires protected signed runtime rollout, independent review
