@@ -949,11 +949,15 @@ export async function startWindowsSupervisor({
       try {
         if (newline !== received.length - 1) fail("SUPERVISOR_UNAUTHENTICATED");
         const envelope = JSON.parse(
-          received.subarray(0, newline).toString("utf8"),
+          new TextDecoder("utf-8", { fatal: true }).decode(
+            received.subarray(0, newline),
+          ),
         );
         if (
           !envelope ||
           typeof envelope.request !== "object" ||
+          envelope.request === null ||
+          Array.isArray(envelope.request) ||
           typeof envelope.mac !== "string" ||
           !/^[a-f0-9]{64}$/.test(envelope.mac)
         )
