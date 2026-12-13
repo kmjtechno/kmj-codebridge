@@ -214,7 +214,7 @@ test("baseline API must bind both jobs to fixed project and verified output", ()
     "utf8",
   );
   assert.match(src, /compareVisualReceipts/);
-  assert.match(src, /baseline\.gate !== "browser-qa:kmj-public"/);
+  assert.match(src, /baseline\?\.gate !== "browser-qa:kmj-public"/);
   assert.match(src, /baseline\.state !== "succeeded"/);
   assert.match(src, /BROWSER_VISUAL_BASELINE_INVALID/);
 });
