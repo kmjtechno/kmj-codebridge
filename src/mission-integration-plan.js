@@ -48,6 +48,7 @@ export function planMissionIntegration({
   );
   const scope = new Set(allowedPaths);
   const seen = new Set();
+  const portablePaths = new Map();
   const files = [];
   for (const patch of patches) {
     need(
@@ -69,6 +70,21 @@ export function planMissionIntegration({
     // No last-writer-wins, even when duplicate changes look identical.
     need(!seen.has(patch.path), "MISSION_INTEGRATION_CONFLICT");
     seen.add(patch.path);
+    // A candidate must form one portable tree. Distinct tasks may each be
+    // valid against the base yet collide as a file/directory pair or through
+    // a case-insensitive Windows directory alias.
+    const segments = patch.path.split("/");
+    for (let index = 0; index < segments.length; index++) {
+      const prefix = segments.slice(0, index + 1).join("/");
+      const folded = prefix.toLowerCase();
+      const kind = index === segments.length - 1 ? "file" : "directory";
+      const previous = portablePaths.get(folded);
+      need(
+        !previous || (previous.prefix === prefix && previous.kind === kind),
+        "MISSION_INTEGRATION_PATH_COLLISION",
+      );
+      portablePaths.set(folded, { prefix, kind });
+    }
     files.push({
       path: patch.path,
       mode: patch.mode,

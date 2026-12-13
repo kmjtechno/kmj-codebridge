@@ -290,7 +290,37 @@ test("One-click exact request preserves durable intent and never claims LIVE", a
     "read",
     "write",
     "persist",
+    "read",
+    "write",
     "execute",
     "dispatch",
   ]);
+});
+
+test("One-click refuses dispatch when owner scope is revoked during persistence", async () => {
+  for (const revoke of [
+    (f) => (f.user.grantedScopes = ["codebridge:read"]),
+    (f) => (f.user.memberships[0].devices[device] = []),
+    (f) => (f.user.subject = "different-owner"),
+  ]) {
+    const f = fixture();
+    f.options.config.enableExactDispatch = true;
+    const persist = f.options.persist;
+    f.options.persist = async (...args) => {
+      const intent = await persist(...args);
+      revoke(f);
+      return { intent };
+    };
+    f.options.dispatchExact = async () => {
+      f.calls.push("dispatch");
+      throw Error("UNAUTHORIZED_DISPATCH");
+    };
+    const ingress = createReleaseIntentIngress(f.options);
+    await assert.rejects(
+      ingress.startOneClick(f.user, f.request),
+      /RELEASE_INGRESS_SCOPE_DENIED/,
+    );
+    assert.ok(f.calls.includes("persist"));
+    assert.equal(f.calls.includes("dispatch"), false);
+  }
 });
