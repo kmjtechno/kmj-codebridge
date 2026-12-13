@@ -60,6 +60,8 @@ function fixture(base, timestamp, picture = png(2, 2, [1, 2, 3, 255])) {
         screenshot: name,
         httpStatus: 200,
         brokenImages: 0,
+        pendingImages: 0,
+        failedImages: 0,
         overflowPx: 0,
         exceptions: 0,
         failures: [],
