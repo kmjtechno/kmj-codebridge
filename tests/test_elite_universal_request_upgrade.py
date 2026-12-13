@@ -93,6 +93,24 @@ class DispatcherUpgradeTests(unittest.TestCase):
         self.assertEqual(self.run_transaction(True), 'ALREADY_INSTALLED')
         self.assertEqual(len(self.backups()), 1)
 
+    def test_single_command_generates_only_exact_installed_successor(self):
+        raw = (SCRIPTS / 'elite_fast_release_v2.py').read_bytes()
+        self.target.write_bytes(raw)
+        self.source.unlink()
+        args = (self.target, self.wrapper, (self.marker,), None)
+        kwargs = dict(uid=os.geteuid(), wrapper_bytes=self.launcher)
+        self.assertEqual(upgrade.transaction(*args, **kwargs), 'DRY_RUN_UNCHANGED')
+        self.assertEqual(self.target.read_bytes(), raw)
+        self.assertEqual(self.backups(), [])
+        self.assertEqual(upgrade.transaction(*args, apply=True, **kwargs),
+                         'UPGRADED_BACKUP_PRESERVED')
+        self.assertEqual(upgrade.digest(self.target.read_bytes()), upgrade.NEW)
+        self.assertEqual(self.backups()[0].read_bytes(), raw)
+        self.assertEqual(upgrade.transaction(*args, apply=True, **kwargs),
+                         'ALREADY_INSTALLED')
+        self.assertEqual(len(self.backups()), 1)
+        self.assertFalse(self.source.exists())
+
     def test_denies_wrong_source_predecessor_wrapper_or_missing_fence(self):
         cases = [
             (self.source, b'bad candidate', 'SUCCESSOR_MISMATCH'),
