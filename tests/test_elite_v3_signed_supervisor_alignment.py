@@ -81,5 +81,48 @@ class AlignmentTest(unittest.TestCase):
         with self.assertRaisesRegex(m.Blocked, "PROCESS_OR_SOCKET_CHANGED"):
             m.unchanged(a, b)
 
+
+    def test_explicit_rollback_requires_fresh_readback_before_success(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        revision = "a2e1831aecfc" + "0" * 28
+        source = m.RELEASES / ("0.3.2-" + revision[:12])
+        data = m.content(source)
+        prior = {
+            role: {"source": source, "folder": Path("/fixture") / role,
+                   "unit": {k: "safe" for k in m.FROZEN}
+                   | {"ActiveState": "inactive", "MainPID": "0"},
+                   "socket": {"state": "active"}}
+            for role in ("PRODUCTION", "DEVELOPMENT")
+        }
+        for fail in (False, True):
+            output = StringIO()
+            def root_read(path, cap):
+                if path.name == ".codebridge-release.json":
+                    return ('{"revision":"' + revision + '"}').encode()
+                return data
+            postflight = m.Blocked("V3_RESTORE_UNVERIFIED") if fail else prior
+            with patch.object(m, "preflight", side_effect=[prior, prior, postflight]) as pre, \
+                 patch.object(m, "root_read", side_effect=root_read), \
+                 patch.object(m, "remove_ours") as remove, \
+                 patch.object(m, "systemctl") as reload, redirect_stdout(output):
+                if fail:
+                    with self.assertRaisesRegex(m.Blocked, "RESTORE_UNVERIFIED"):
+                        m.main(["--rollback", m.UNDO])
+                else:
+                    self.assertEqual(m.main(["--rollback", m.UNDO]), 0)
+            self.assertEqual(pre.call_count, 3)
+            self.assertEqual(pre.call_args.kwargs, {"expected_revision": revision})
+            self.assertEqual(remove.call_count, 2)
+            reload.assert_called_once_with(["daemon-reload"])
+            if fail:
+                self.assertIn("V3_SUPERVISOR_ROLLBACK=REVIEW_REQUIRED", output.getvalue())
+                self.assertNotIn("KNOWN_CONFIG_ROLLBACK", output.getvalue())
+            else:
+                self.assertIn("V3_SUPERVISOR_ROLLBACK_READBACK=PASS", output.getvalue())
+                self.assertIn("V3_SUPERVISOR_PROCESS_RPC=NOT_ATTESTED", output.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

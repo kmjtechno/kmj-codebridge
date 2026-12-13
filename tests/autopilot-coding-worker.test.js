@@ -531,6 +531,18 @@ test("authorization revoked during asynchronous model status cannot claim or gen
       },
     ],
     [
+      "token budget changed during model status",
+      (f) => {
+        f.project.autopilotCodingWorker.maxTokens = 512;
+      },
+    ],
+    [
+      "inference timeout changed during model status",
+      (f) => {
+        f.project.autopilotCodingWorker.timeoutSeconds = 20;
+      },
+    ],
+    [
       "recipe catalog replaced with an empty catalog",
       (f) => {
         f.project.autopilotCodingWorker.recipes = {};
