@@ -180,7 +180,11 @@ export async function challengeResponseRequest({
       if (newline < 0) return;
       let body;
       try {
-        body = JSON.parse(received.subarray(0, newline).toString("utf8"));
+        body = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(
+            received.subarray(0, newline),
+          ),
+        );
       } catch {
         done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE"));
         return;
@@ -232,6 +236,8 @@ export async function challengeResponseRequest({
       }
       try {
         body = JSON.parse(body.payload);
+        if (typeof body?.ok !== "boolean")
+          throw new Error("INVALID_SUPERVISOR_FRAME");
       } catch {
         done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE"));
         return;
