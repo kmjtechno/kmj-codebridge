@@ -187,8 +187,11 @@ export function createReleaseIntentIngress({
     if (executor?.id !== scope.device || executor.tenant !== settings.tenant)
       fail("RELEASE_EXACT_EXECUTE_SCOPE_DENIED");
     const recorded = await requestRelease(user, parsed.data);
-    // The authenticated execute grant must still hold after the asynchronous
+    // The complete owner scope must still hold after the asynchronous
     // source observation and durable write, immediately before dispatch.
+    // A retained execute grant alone cannot replace revoked owner read/write
+    // or explicit project membership.
+    contextFor(user, "codebridge");
     const refreshed = authorize(user, scope, "execute");
     if (
       refreshed !== executor ||
