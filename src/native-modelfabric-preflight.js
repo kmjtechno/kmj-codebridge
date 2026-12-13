@@ -58,8 +58,7 @@ export function createNativeModelFabricPreflight({
             const { done, value } = await reader.read();
             if (done) break;
             bytes += value.byteLength;
-            if (bytes > MAX_RESPONSE || !approved())
-              return unavailable();
+            if (bytes > MAX_RESPONSE || !approved()) return unavailable();
             raw += decoder.decode(value, { stream: true });
           }
           raw += decoder.decode();
