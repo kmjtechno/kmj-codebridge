@@ -6518,7 +6518,7 @@ export function createDispatcher(
         .update(p.id + ":" + internalJob.key)
         .digest("hex");
       const semantic = job.gate === "browser-semantic:kmj-public";
-       const reportPath = path.join(
+      const reportPath = path.join(
         laneStateDir,
         semantic ? "browser-semantic" : "browser-qa",
         receiptKey,

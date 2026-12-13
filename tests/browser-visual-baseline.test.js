@@ -207,7 +207,10 @@ test("hashed style observations detect per-route drift without exposing CSS valu
 });
 
 test("baseline API must bind both jobs to fixed project and verified output", () => {
-  const src = fs.readFileSync(new URL("../src/tools.js", import.meta.url), "utf8");
+  const src = fs.readFileSync(
+    new URL("../src/tools.js", import.meta.url),
+    "utf8",
+  );
   assert.match(src, /compareVisualReceipts/);
   assert.match(src, /baseline\.gate !== "browser-qa:kmj-public"/);
   assert.match(src, /baseline\.state !== "succeeded"/);

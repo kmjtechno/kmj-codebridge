@@ -139,8 +139,7 @@ const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
 });
 function crc32(bytes) {
   let crc = 0xffffffff;
-  for (const value of bytes)
-    crc = CRC_TABLE[(crc ^ value) & 255] ^ (crc >>> 8);
+  for (const value of bytes) crc = CRC_TABLE[(crc ^ value) & 255] ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;
 }
 
@@ -236,8 +235,7 @@ function decodePng(bytes) {
         const da = Math.abs(p - left);
         const db = Math.abs(p - above);
         const dc = Math.abs(p - upperLeft);
-        predictor =
-          da <= db && da <= dc ? left : db <= dc ? above : upperLeft;
+        predictor = da <= db && da <= dc ? left : db <= dc ? above : upperLeft;
       }
       decoded[out + x] = (compressed[line + 1 + x] + predictor) & 255;
     }
@@ -301,8 +299,7 @@ export function compareVisualReceipts(
       const now = current.samples.get(key);
       if (!old || !now) fail();
       const styleComparable =
-        old.observedStyles !== undefined &&
-        now.observedStyles !== undefined;
+        old.observedStyles !== undefined && now.observedStyles !== undefined;
       if (!styleComparable) styleUnverified++;
       const changedStyleKeys = styleComparable
         ? STYLE_KEYS.filter(
@@ -324,7 +321,10 @@ export function compareVisualReceipts(
         changes.push({
           viewport,
           path: route,
-          ...(result ?? { state: "IDENTICAL_SCREENSHOT_BYTES", changedPixels: 0 }),
+          ...(result ?? {
+            state: "IDENTICAL_SCREENSHOT_BYTES",
+            changedPixels: 0,
+          }),
           changedStyleKeys,
           styleCompared: styleComparable,
         });

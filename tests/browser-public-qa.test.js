@@ -429,7 +429,6 @@ test("unsettled mobile images remain FAIL once retry budget expires", async () =
   assert.equal(now, 600);
 });
 
-
 test("fixed public style observations are hashed and never expose CSS values", () => {
   const style = {
     color: "rgb(1, 2, 3)",
@@ -456,7 +455,7 @@ test("fixed public style observations are hashed and never expose CSS values", (
   assert.equal(compactStyleHashes({ ...observed, extra: "private" }), null);
   assert.equal(compactStyleHashes({ ...observed, bodyColor: "" }), null);
   assert.equal(
-    compactStyleHashes({ ...observed, bodyColor: "private\\nvalue" }),
+    compactStyleHashes({ ...observed, bodyColor: "private\nvalue" }),
     null,
   );
 });
