@@ -6,6 +6,7 @@ import {
   buildRelativeDependencyGraph,
   extractLexicalSymbols,
   GraphMetadataCache,
+  graphContentMatch,
   graphQueryTerms,
   graphTermScore,
   findIdentifierLocations,
@@ -1231,7 +1232,7 @@ export class ProjectFiles {
       "tsconfig.json",
     ]);
     const q = query.trim().toLowerCase();
-    const terms = graphQueryTerms(q);
+    const terms = graphQueryTerms(query);
     const candidates = [];
     let visited = 0;
     let scannedBytes = 0;
@@ -1299,12 +1300,13 @@ export class ProjectFiles {
 
         let score = manifest ? 40 : 10;
         const lowerPath = rel.toLowerCase();
+        const queryMatch = graphContentMatch(file.content, terms);
         if (q) {
           if (lowerPath.includes(q)) score += 120;
           if (symbols.some((symbol) => symbol.name.toLowerCase().includes(q)))
             score += 90;
           if (file.content.toLowerCase().includes(q)) score += 25;
-          score += graphTermScore({ path: rel, symbols }, terms);
+          score += graphTermScore({ path: rel, symbols, queryMatch }, terms);
         }
         if (/^(src|app|lib|packages|apps)\//.test(rel)) score += 10;
         candidates.push({
@@ -1315,6 +1317,7 @@ export class ProjectFiles {
           symbols,
           dependencyHints,
           score,
+          ...(queryMatch ? { queryMatch } : {}),
           // Used only to reject stale cross-page inventories, not exposed
           // in ordinary file cards. Hash is read from stable file bytes.
           sourceSha256: file.sha256,

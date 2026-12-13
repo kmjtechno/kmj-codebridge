@@ -260,16 +260,40 @@ export function buildRelativeDependencyGraph(files, candidates = files) {
 
 // Multi-word task queries should match bounded lexical metadata, not require
 // the entire natural-language phrase to occur in a path or identifier.
+function graphWords(value) {
+  return value
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
 export function graphQueryTerms(query) {
-  return [
-    ...new Set(
-      query
-        .trim()
-        .toLowerCase()
-        .split(/\s+/)
-        .filter((term) => term.length >= 3),
-    ),
-  ].slice(0, 8);
+  return [...new Set(graphWords(query).filter((term) => term.length >= 3))].slice(
+    0,
+    8,
+  );
+}
+
+// Use only the already policy-read, bounded source. A same-line lexical
+// match avoids inflating unrelated files whose words occur far apart. Return
+// only counts and a line number; never retain or expose additional source.
+export function graphContentMatch(content, terms) {
+  if (terms.length < 2) return null;
+  let best = null;
+  const lines = content.split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const lower = lines[index].toLowerCase();
+    if (terms.filter((term) => lower.includes(term)).length < 2) continue;
+    const words = new Set(graphWords(lines[index]));
+    const matchedTerms = terms.filter((term) => words.has(term)).length;
+    if (matchedTerms >= 2 && (!best || matchedTerms > best.matchedTerms)) {
+      best = { matchedTerms, line: index + 1 };
+      if (matchedTerms === terms.length) break;
+    }
+  }
+  return best;
 }
 
 export function graphTermScore(file, terms) {
@@ -286,7 +310,10 @@ export function graphTermScore(file, terms) {
       score += (inPath ? 24 : 0) + (inSymbol ? 18 : 0);
     }
   }
-  return matched >= 2 ? score : 0;
+  const metadataScore = matched >= 2 ? score : 0;
+  const contentScore =
+    file.queryMatch?.matchedTerms >= 2 ? file.queryMatch.matchedTerms * 16 : 0;
+  return metadataScore + contentScore;
 }
 
 // Keep the first delta visible. With a strong multi-word metadata match,
@@ -294,18 +321,13 @@ export function graphTermScore(file, terms) {
 // include a task-relevant file. No candidate is discarded by this ordering.
 export function prioritizeGraphContext(map, changedFiles, query) {
   const q = query.trim().toLowerCase();
-  const terms = graphQueryTerms(q);
+  const terms = graphQueryTerms(query);
   const strong = map.files
     .map((file) => ({ file, score: graphTermScore(file, terms) }))
     .filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 4)
     .map(({ file }) => file);
-  const ordered = new Set(
-    strong.length ? changedFiles.slice(0, 1) : changedFiles,
-  );
-  for (const file of strong) ordered.add(file.path);
-  for (const relative of changedFiles) ordered.add(relative);
   const matches = q
     ? map.files
         .filter(
@@ -317,7 +339,12 @@ export function prioritizeGraphContext(map, changedFiles, query) {
         )
         .slice(0, 4)
     : [];
+  const ordered = new Set(
+    strong.length || matches.length ? changedFiles.slice(0, 1) : changedFiles,
+  );
   for (const file of matches) ordered.add(file.path);
+  for (const file of strong) ordered.add(file.path);
+  for (const relative of changedFiles) ordered.add(relative);
   const anchors = new Set([
     ...changedFiles.slice(0, 4),
     ...matches.map((file) => file.path),

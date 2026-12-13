@@ -3735,11 +3735,10 @@ export function createDispatcher(
                 symbol.name.toLowerCase().includes(query),
               )
             : null;
+        const matchLine = matchingSymbol?.line ?? mapEntry?.queryMatch?.line;
         const startLine = Math.max(
           1,
-          matchingSymbol
-            ? matchingSymbol.line - Math.floor(budget.maxLines / 4)
-            : 1,
+          matchLine ? matchLine - Math.floor(budget.maxLines / 4) : 1,
         );
 
         let file;

@@ -8,6 +8,7 @@ import {
   extractLexicalSymbols,
   findIdentifierLocations,
   GraphMetadataCache,
+  graphContentMatch,
   graphQueryTerms,
   graphTermScore,
   languageForExtension,
@@ -403,5 +404,36 @@ test("multi-word repository ranking finds a relevant file outside the initial al
   assert.deepEqual(
     result.files.map((file) => file.path),
     ["z-mission.js"],
+  );
+});
+
+test("normalized identifier queries find content-only registry keys", (t) => {
+  const terms = graphQueryTerms("contextPack");
+  assert.deepEqual(terms, ["context", "pack"]);
+  assert.deepEqual(graphQueryTerms("HTTP-status / context_pack"), [
+    "http",
+    "status",
+    "context",
+    "pack",
+  ]);
+  assert.equal(graphContentMatch("contextual packaging", terms), null);
+  assert.equal(graphContentMatch("context\npack", terms), null);
+  assert.deepEqual(
+    graphContentMatch("unrelated\n  context_pack: { enabled: true }", terms),
+    { matchedTerms: 2, line: 2 },
+  );
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-content-rank-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, "aaa.js"), "function unrelated() {}\n");
+  fs.writeFileSync(
+    path.join(root, "z-registry.js"),
+    "// unrelated\n".repeat(60) + "const registry = { context_pack: true };\n",
+  );
+  const map = new ProjectFiles(root).repoMap("contextPack", 1, 4);
+  assert.equal(map.files[0].path, "z-registry.js");
+  assert.deepEqual(map.files[0].queryMatch, { matchedTerms: 2, line: 61 });
+  assert.deepEqual(
+    prioritizeGraphContext(map, ["first.js", "second.js"], "contextPack"),
+    ["first.js", "z-registry.js", "second.js"],
   );
 });
