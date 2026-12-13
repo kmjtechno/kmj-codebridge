@@ -6,6 +6,8 @@ import {
   buildRelativeDependencyGraph,
   extractLexicalSymbols,
   GraphMetadataCache,
+  graphQueryTerms,
+  graphTermScore,
   findIdentifierLocations,
   languageForExtension,
   REPO_INTELLIGENCE_ADAPTER,
@@ -1229,6 +1231,7 @@ export class ProjectFiles {
       "tsconfig.json",
     ]);
     const q = query.trim().toLowerCase();
+    const terms = graphQueryTerms(q);
     const candidates = [];
     let visited = 0;
     let scannedBytes = 0;
@@ -1301,6 +1304,7 @@ export class ProjectFiles {
           if (symbols.some((symbol) => symbol.name.toLowerCase().includes(q)))
             score += 90;
           if (file.content.toLowerCase().includes(q)) score += 25;
+          score += graphTermScore({ path: rel, symbols }, terms);
         }
         if (/^(src|app|lib|packages|apps)\//.test(rel)) score += 10;
         candidates.push({
