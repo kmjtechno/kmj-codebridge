@@ -213,3 +213,84 @@ test("Scoped status uses only read permission, without network or request writes
   );
   assert.deepEqual(f.calls, ["read", "lookup"]);
 });
+
+test("One-click remains off by default and requires separate exact execute scope", async () => {
+  const f = fixture();
+  f.options.dispatchExact = async () => {
+    throw Error("MUST_NOT_REACH_PRIVILEGED_DISPATCH");
+  };
+  const ingress = createReleaseIntentIngress(f.options);
+  await assert.rejects(
+    ingress.startOneClick(f.user, f.request),
+    /RELEASE_EXACT_DISPATCH_NOT_ENROLLED/,
+  );
+  assert.deepEqual(f.calls, []);
+  f.options.config.enableExactDispatch = true;
+  const withFlag = createReleaseIntentIngress(f.options);
+  f.options.authorize = (_user, _scope, access) => {
+    f.calls.push(access);
+    if (access === "execute") throw Error("ACCESS_DENIED");
+    return f.agent;
+  };
+  const enrolled = createReleaseIntentIngress(f.options);
+  await assert.rejects(
+    enrolled.startOneClick(f.user, f.request),
+    /ACCESS_DENIED/,
+  );
+  assert.equal(f.calls.includes("persist"), false);
+  await assert.rejects(
+    withFlag.startOneClick(f.user, {
+      ...f.request,
+      projectId: "main-platform",
+    }),
+    /RELEASE_EXACT_REQUEST_UNSUPPORTED/,
+  );
+});
+
+test("One-click exact request preserves durable intent and never claims LIVE", async () => {
+  const f = fixture();
+  f.options.config.enableExactDispatch = true;
+  f.options.authorize = (_user, scope, permission) => {
+    assert.deepEqual(scope, { device, project });
+    f.calls.push(permission);
+    return f.agent;
+  };
+  const persist = f.options.persist;
+  f.options.persist = async (...args) => ({
+    id: "bounded-fixture",
+    intent: await persist(...args),
+    state: "REQUEST_RECORDED",
+    authorization: "NONE",
+    execution: "NOT_PERFORMED",
+  });
+  f.options.dispatchExact = async (_user, revision) => {
+    assert.equal(_user, f.user);
+    assert.equal(revision, REV);
+    f.calls.push("dispatch");
+    return {
+      accepted: true,
+      revision,
+      execution: "REQUEST_ACK_ONLY",
+      liveStatus: "UNVERIFIED",
+    };
+  };
+  const ingress = createReleaseIntentIngress(f.options);
+  const receipt = await ingress.startOneClick(f.user, f.request);
+  assert.equal(receipt.intent.revision, REV);
+  assert.equal(receipt.dispatch, "ACKNOWLEDGED_NOT_LIVE");
+  assert.equal(receipt.liveStatus, "UNVERIFIED");
+  assert.equal(receipt.execution, "REQUEST_SENT_NOT_VERIFIED");
+  assert.deepEqual(f.calls, [
+    "read",
+    "write",
+    "execute",
+    "read",
+    "write",
+    "observe",
+    "read",
+    "write",
+    "persist",
+    "execute",
+    "dispatch",
+  ]);
+});

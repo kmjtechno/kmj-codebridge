@@ -669,7 +669,8 @@ function toolRisk(name, definition) {
   if (definition.access === "read") return "READ";
   if (
     name === "supervisor_main_platform_production_activate" ||
-    name === "supervisor_main_platform_staging_deploy"
+    name === "supervisor_main_platform_staging_deploy" ||
+    name === "supervisor_codebridge_v3_exact_request"
   )
     return "DEPLOY";
   if (
@@ -2508,6 +2509,17 @@ export const definitions = {
     description:
       "Request rollback only to the updater-recorded previous healthy release. No version, path or command can be supplied.",
     input: scoped,
+    access: "execute",
+  },
+  supervisor_codebridge_v3_exact_request: {
+    title: "Request reviewed exact-source V3 release",
+    description:
+      "Start only the owner-enrolled, SHA-pinned existing V3 controller on KMJ-elite for the current main SHA. Requires project-scoped execute grant and explicit confirmation. This is a request, not verified LIVE; no arbitrary executable, unit, path, policy or bypass.",
+    input: {
+      ...scoped,
+      revision: z.string().regex(/^[a-f0-9]{40}$/),
+      confirmation: z.literal("RELEASE_CURRENT_HEAD_V3_EXACT"),
+    },
     access: "execute",
   },
   supervisor_update_now: {
@@ -4739,6 +4751,18 @@ export function createDispatcher(
       return await supervisor.request({ op: "release_history" });
     if (name === "supervisor_update_rollback")
       return await supervisor.request({ op: "update_rollback" });
+    if (name === "supervisor_codebridge_v3_exact_request") {
+      if (
+        config.id !== "kmj-codebridge-elite" ||
+        a.project !== "kmj-codebridge"
+      )
+        fail("ACCESS_DENIED");
+      return await supervisor.request({
+        op: "artifact_v3_exact_request",
+        revision: a.revision,
+        confirmation: a.confirmation,
+      });
+    }
     if (name === "supervisor_update_now")
       return await supervisor.request({ op: "update_now" });
     if (name === "supervisor_restart")

@@ -37,6 +37,7 @@ export const releaseIntentIngressSchema = z.strictObject({
   tenant: id,
   ownerSubject: z.string().min(1).max(256),
   stateDir: z.string().min(1).max(512),
+  enableExactDispatch: z.boolean().optional().default(false),
   allowedTargets: z
     .array(target)
     .min(1)
@@ -50,6 +51,13 @@ export const releaseRequestDefinitions = Object.freeze({
     description:
       "Owner-enrolled CodeBridge release-intent pilot. Record a durable request for an authorized project using the server-observed exact source revision. Does not sign, deploy, schedule a worker or report a release as live. The existing owner-controlled release adapter must independently authorize and execute it.",
     access: "write",
+    input: requestInput,
+  },
+  release_one_click: {
+    title: "One-click owner-reviewed exact V3 release",
+    description:
+      "For an explicitly enrolled owner tenant only: record a server-observed current-main SHA and request the fixed, pinned ELITE V3 controller. Requires the owner's explicit project-scoped execute grant and nonprivileged ledger. Accepted does not mean signed, published or LIVE. No direct root shell or caller-selected target.",
+    access: "execute",
     input: requestInput,
   },
   release_status: {
@@ -85,6 +93,7 @@ export function createReleaseIntentIngress({
   observeSource,
   persist = recordIntent,
   lookup = lookupIntent,
+  dispatchExact = null,
   now = Date.now,
 }) {
   const settings = releaseIntentIngressSchema.parse(config);
@@ -157,6 +166,60 @@ export function createReleaseIntentIngress({
       fail("RELEASE_REQUEST_STORAGE_UNVERIFIED");
     }
   }
+
+  requestRelease.startOneClick = async (user, input) => {
+    if (
+      settings.enableExactDispatch !== true ||
+      typeof dispatchExact !== "function"
+    )
+      fail("RELEASE_EXACT_DISPATCH_NOT_ENROLLED");
+    const parsed = requestSchema.safeParse(input);
+    if (
+      !parsed.success ||
+      parsed.data.projectId !== "codebridge" ||
+      parsed.data.mode !== "one-click" ||
+      parsed.data.notBefore !== null
+    )
+      fail("RELEASE_EXACT_REQUEST_UNSUPPORTED");
+    const scope = scopes.codebridge;
+    contextFor(user, "codebridge");
+    const executor = authorize(user, scope, "execute");
+    if (executor?.id !== scope.device || executor.tenant !== settings.tenant)
+      fail("RELEASE_EXACT_EXECUTE_SCOPE_DENIED");
+    const recorded = await requestRelease(user, parsed.data);
+    // The authenticated execute grant must still hold after the asynchronous
+    // source observation and durable write, immediately before dispatch.
+    const refreshed = authorize(user, scope, "execute");
+    if (
+      refreshed !== executor ||
+      refreshed?.id !== scope.device ||
+      refreshed.tenant !== settings.tenant
+    )
+      fail("RELEASE_EXACT_EXECUTE_SCOPE_DENIED");
+    const revision = recorded?.intent?.revision;
+    if (typeof revision !== "string" || !/^[a-f0-9]{40}$/.test(revision))
+      fail("RELEASE_EXACT_SOURCE_UNVERIFIED");
+    let outcome;
+    try {
+      outcome = await dispatchExact(user, revision);
+    } catch {
+      fail("RELEASE_EXACT_DISPATCH_UNVERIFIED");
+    }
+    if (
+      outcome?.accepted !== true ||
+      outcome.revision !== revision ||
+      outcome.execution !== "REQUEST_ACK_ONLY" ||
+      outcome.liveStatus !== "UNVERIFIED"
+    )
+      fail("RELEASE_EXACT_DISPATCH_UNVERIFIED");
+    return {
+      ...recorded,
+      dispatch: "ACKNOWLEDGED_NOT_LIVE",
+      authorization: "EXISTING_PROTECTED_POLICY_REQUIRED",
+      execution: "REQUEST_SENT_NOT_VERIFIED",
+      liveStatus: "UNVERIFIED",
+    };
+  };
 
   requestRelease.readStatus = async (user, input) => {
     const parsed = statusSchema.safeParse(input);

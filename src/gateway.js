@@ -86,6 +86,8 @@ const CRITICAL_CLOSED_TOOLS = new Set([
   "autopilot_complete",
   "release_request",
   "release_status",
+  "release_one_click",
+  "supervisor_codebridge_v3_exact_request",
 ]);
 // Each HTTP request creates a stateless MCP server. A known single call
 // needs only its own registration, not every unrelated tool handler. Keep
@@ -357,6 +359,21 @@ export async function startGateway(
         config: config.releaseIntentIngress,
         authorize,
         observeSource: githubDispatch.observeReleaseSource,
+        dispatchExact: async (user, revision) => {
+          const envelope = await forward(
+            user,
+            "supervisor_codebridge_v3_exact_request",
+            {
+              device: "kmj-codebridge-elite",
+              project: "kmj-codebridge",
+              revision,
+              confirmation: "RELEASE_CURRENT_HEAD_V3_EXACT",
+            },
+          );
+          const decoded = decodeForwardedResult(envelope);
+          if (!decoded.ok) fail("RELEASE_EXACT_DISPATCH_UNVERIFIED");
+          return decoded.value;
+        },
       })
     : null;
   const enabledGitHubDefinitions = config.github?.publicReadOnly
@@ -370,7 +387,15 @@ export async function startGateway(
     ...definitions,
     ...(githubDispatch ? enabledGitHubDefinitions : {}),
     ...(ciDispatch ? ciFailureDefinitions : {}),
-    ...(releaseIngress ? releaseRequestDefinitions : {}),
+    ...(releaseIngress
+      ? Object.fromEntries(
+          Object.entries(releaseRequestDefinitions).filter(
+            ([name]) =>
+              name !== "release_one_click" ||
+              config.releaseIntentIngress?.enableExactDispatch === true,
+          ),
+        )
+      : {}),
   };
   const precomputedTools = Object.entries(allDefinitions).map(([name, d]) => {
     const contract = toolInputContract(name, d);
@@ -1969,12 +1994,16 @@ export async function startGateway(
             }
             if (
               releaseIngress &&
-              (name === "release_request" || name === "release_status")
+              (name === "release_request" ||
+                name === "release_status" ||
+                name === "release_one_click")
             ) {
               const result =
                 name === "release_status"
                   ? await releaseIngress.readStatus(user, args)
-                  : await releaseIngress(user, args);
+                  : name === "release_one_click"
+                    ? await releaseIngress.startOneClick(user, args)
+                    : await releaseIngress(user, args);
               return {
                 content: [{ type: "text", text: JSON.stringify(result) }],
                 structuredContent: result,

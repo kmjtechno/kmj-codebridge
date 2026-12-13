@@ -51,8 +51,82 @@ const CONFIGS = {
 const CLOUDOS_SUPERVISOR_PROFILE = "cloudos";
 const ELITE_CLOUDOS_SUPERVISOR_PROFILE = "cloudos-elite";
 // Separate from the Main Platform and CloudOS privileges: allow only
-// status/device/disk for the enrolled kmjdev development agent.
+// status/device/disk and one strictly pinned, standing-policy-gated exact V3
+// request for the enrolled kmjdev development agent. Nothing generic or shell.
 const ELITE_DEV_SUPERVISOR_PROFILE = "codebridge-dev-elite";
+// This opt-in exact-source operation is confined to the existing ELITE dev
+// Supervisor. The reviewed installed V3 Python controller remains the only
+// signer/publisher/cutover authority; no shell, caller paths or new publisher.
+const V3_REQUEST_CONTROLLER =
+  "/usr/local/lib/kmj-codebridge-release-v3/scripts/production/owner_elite_artifact_release_v3.py";
+const V3_REQUEST_CONTROLLER_SHA256 =
+  "7444025fb6b98b459d6d9aa3d6ef4963fb764a2b59a60d129b2f036c74597ec3";
+const V3_REQUEST_PARENTS = [
+  "/usr",
+  "/usr/local",
+  "/usr/local/lib",
+  "/usr/local/lib/kmj-codebridge-release-v3",
+  "/usr/local/lib/kmj-codebridge-release-v3/scripts",
+  "/usr/local/lib/kmj-codebridge-release-v3/scripts/production",
+];
+const V3_REQUEST_SHA = /^[a-f0-9]{40}$/;
+const V3_REQUEST_CONFIRM = "RELEASE_CURRENT_HEAD_V3_EXACT";
+
+export function attestInstalledV3ExactController({
+  lstat,
+  readBytes,
+  expectedSha256 = V3_REQUEST_CONTROLLER_SHA256,
+}) {
+  try {
+    for (const directory of V3_REQUEST_PARENTS) {
+      const info = lstat(directory);
+      if (
+        !info.isDirectory() ||
+        info.isSymbolicLink() ||
+        info.uid !== 0 ||
+        (info.mode & 0o022) !== 0
+      )
+        return false;
+    }
+    const file = lstat(V3_REQUEST_CONTROLLER);
+    if (
+      !file.isFile() ||
+      file.isSymbolicLink() ||
+      file.uid !== 0 ||
+      file.nlink !== 1 ||
+      (file.mode & 0o022) !== 0 ||
+      file.size < 1000 ||
+      file.size > 1_048_576
+    )
+      return false;
+    const raw = readBytes(V3_REQUEST_CONTROLLER);
+    if (!Buffer.isBuffer(raw) || raw.length !== file.size) return false;
+    return createHash("sha256").update(raw).digest("hex") === expectedSha256;
+  } catch {
+    return false;
+  }
+}
+
+// The child receives only two fixed arguments plus a prevalidated full SHA.
+// Its own standing owner policy, exact GitHub CI, signer fence, V3 flock,
+// rollback and gateway LIVE checks independently admit every transaction.
+function startReviewedV3ExactRequest(revision) {
+  const child = spawn(
+    "/usr/bin/python3",
+    ["-I", "-B", V3_REQUEST_CONTROLLER, "--request-sha", revision],
+    {
+      cwd: "/",
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+      stdio: ["ignore", "inherit", "inherit"],
+      detached: true,
+    },
+  );
+  child.on("error", () => {
+    // The ACK is only a request, never execution or LIVE attestation.
+  });
+  child.unref();
+}
+
 // Mail's separate socket must NEVER inherit the Main Platform root RPCs.
 // The user-signed host installer must provision and authorize it independently.
 const ELITE_MAIL_SUPERVISOR_PROFILE = "mail-elite";
@@ -1538,6 +1612,8 @@ export function createSupervisorHandler({
   run = defaultRun,
   start = defaultStart,
   restart = defaultRestart,
+  startV3ExactRequest = startReviewedV3ExactRequest,
+  readV3Bytes = (file) => fs.readFileSync(file),
   readFile = (file) => fs.readFileSync(file, "utf8"),
   readStageGatewayConfig = readTrustedStageGatewayConfig,
   readLog = readBoundedPrivateCiLog,
@@ -1722,6 +1798,7 @@ export function createSupervisorHandler({
       "approvedSha",
       "expectedCurrentRelease",
       "expectedCurrentSha",
+      "revision",
       "confirmation",
     ]);
     if (typeof request.op !== "string") fail("INVALID_SUPERVISOR_REQUEST");
@@ -1742,7 +1819,8 @@ export function createSupervisorHandler({
       !ELITE_CLOUDOS_READONLY_OPERATIONS.has(request.op) &&
       !(
         profile === ELITE_DEV_SUPERVISOR_PROFILE &&
-        request.op === "update_status"
+        (request.op === "update_status" ||
+          request.op === "artifact_v3_exact_request")
       )
     )
       fail("SUPERVISOR_OPERATION_NOT_ALLOWED");
@@ -1755,6 +1833,33 @@ export function createSupervisorHandler({
       !ELITE_MAIL_READONLY_OPERATIONS.has(request.op)
     )
       fail("SUPERVISOR_OPERATION_NOT_ALLOWED");
+
+    if (request.op === "artifact_v3_exact_request") {
+      exactKeys(request, ["op", "revision", "confirmation"]);
+      if (
+        profile !== ELITE_DEV_SUPERVISOR_PROFILE ||
+        request.confirmation !== V3_REQUEST_CONFIRM ||
+        typeof request.revision !== "string" ||
+        !V3_REQUEST_SHA.test(request.revision)
+      )
+        fail("SUPERVISOR_V3_REQUEST_NOT_APPROVED");
+      const trusted = () =>
+        attestInstalledV3ExactController({ lstat, readBytes: readV3Bytes });
+      if (!trusted()) fail("SUPERVISOR_V3_EXACT_CONTROLLER_NOT_INSTALLED");
+      const revision = request.revision;
+      return {
+        response: {
+          accepted: true,
+          revision,
+          execution: "REQUEST_ACK_ONLY",
+          liveStatus: "UNVERIFIED",
+        },
+        afterSend: () => {
+          // No TOCTOU downgrade to any unpinned interpreter/source.
+          if (trusted()) startV3ExactRequest(revision);
+        },
+      };
+    }
 
     // The dedicated Elite development socket may observe only the common
     // signed updater's fixed unit states. It cannot start it or read any
