@@ -93,6 +93,7 @@ test("same-route private baseline verifies identical screenshot bytes", (t) => {
   assert.equal(proof.designBaselineVerified, false);
   assert.equal(proof.visualApprovalGranted, false);
   assert.equal(proof.pixelComparisonVerified, true);
+  assert.equal(proof.observedStyleUnverifiedRoutes, 9);
   assert.equal(JSON.stringify(proof).includes("sha256"), false);
 });
 
@@ -161,6 +162,48 @@ test("different dimensions and unsupported PNG are explicitly incomparable", (t)
   const unsupported = compareVisualReceipts(before, after, oldDir, newDir);
   assert.equal(unsupported.changes[0].state, "UNSUPPORTED_PNG");
   assert.equal(unsupported.reviewSuggested, true);
+});
+
+test("hashed style observations detect per-route drift without exposing CSS values", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-visual-styles-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const oldDir = path.join(root, "old");
+  const newDir = path.join(root, "new");
+  const before = fixture(oldDir, "2026-12-13T10:00:00.000Z");
+  const after = fixture(newDir, "2026-12-13T10:01:00.000Z");
+  const keys = [
+    "rootColor",
+    "rootBackground",
+    "rootFontSize",
+    "bodyColor",
+    "bodyBackground",
+    "bodyFontSize",
+  ];
+  for (const [index, sample] of before.samples.entries()) {
+    sample.observedStyleHashes = Object.fromEntries(
+      keys.map((key) => [key, hash(Buffer.from(key + index))]),
+    );
+    after.samples[index].observedStyleHashes = {
+      ...sample.observedStyleHashes,
+    };
+  }
+  const stable = compareVisualReceipts(before, after, oldDir, newDir);
+  assert.equal(stable.observedStyleComparedRoutes, 9);
+  assert.equal(stable.changedStyleRoutes, 0);
+  after.samples[0].observedStyleHashes.rootColor = hash("changed color");
+  const change = compareVisualReceipts(before, after, oldDir, newDir);
+  assert.equal(change.changedByteRoutes, 0);
+  assert.equal(change.changedStyleRoutes, 1);
+  assert.deepEqual(change.changes[0].changedStyleKeys, ["rootColor"]);
+  assert.equal(change.changes[0].state, "IDENTICAL_SCREENSHOT_BYTES");
+  assert.equal(change.reviewSuggested, true);
+  assert.equal(change.designBaselineVerified, false);
+  assert.doesNotMatch(JSON.stringify(change), /changed color/);
+  after.samples[0].observedStyleHashes = { rootColor: hash("incomplete") };
+  assert.throws(
+    () => compareVisualReceipts(before, after, oldDir, newDir),
+    /BROWSER_VISUAL_BASELINE_INVALID/,
+  );
 });
 
 test("baseline API must bind both jobs to fixed project and verified output", () => {

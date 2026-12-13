@@ -53,6 +53,48 @@ export function assess(sample) {
   return failures;
 }
 const digest = (buf) => createHash("sha256").update(buf).digest("hex");
+// Fixed public CSS observations, not private page text or form values.
+// Persist only SHA-256 digests of six bounded computed style properties.
+export const OBSERVED_STYLE_EXPRESSION = String.raw`(()=>{
+  const root=getComputedStyle(document.documentElement);
+  const body=getComputedStyle(document.body);
+  return {
+    rootColor:root.color,rootBackground:root.backgroundColor,
+    rootFontSize:root.fontSize,bodyColor:body.color,
+    bodyBackground:body.backgroundColor,bodyFontSize:body.fontSize
+  };
+})()`;
+const OBSERVED_STYLE_KEYS = Object.freeze([
+  "rootColor",
+  "rootBackground",
+  "rootFontSize",
+  "bodyColor",
+  "bodyBackground",
+  "bodyFontSize",
+]);
+export function compactStyleHashes(observed) {
+  if (
+    !observed ||
+    typeof observed !== "object" ||
+    Array.isArray(observed) ||
+    Object.keys(observed).sort().join(",") !==
+      [...OBSERVED_STYLE_KEYS].sort().join(",") ||
+    OBSERVED_STYLE_KEYS.some(
+      (key) =>
+        typeof observed[key] !== "string" ||
+        observed[key].length < 1 ||
+        observed[key].length > 80 ||
+        /[\r\n]/.test(observed[key]),
+    )
+  )
+    return null;
+  return Object.fromEntries(
+    OBSERVED_STYLE_KEYS.map((key) => [
+      key,
+      digest(Buffer.from(observed[key], "utf8")),
+    ]),
+  );
+}
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Fixed browser-internal QA expression. Chromium may not request below-fold
@@ -458,6 +500,14 @@ export async function publicBrowserQa(
           await send("Target.closeTarget", { targetId });
           continue;
         }
+        const observedStyle = await send(
+          "Runtime.evaluate",
+          { expression: OBSERVED_STYLE_EXPRESSION, returnByValue: true },
+          sessionId,
+        );
+        const observedStyleHashes = observedStyle.exceptionDetails
+          ? null
+          : compactStyleHashes(observedStyle.result?.value);
         const snap = await send(
           "Page.captureScreenshot",
           {
@@ -490,6 +540,9 @@ export async function publicBrowserQa(
           exceptions: sample.exceptions,
           failures,
           screenshot: filename,
+          ...(observedStyleHashes
+            ? { observedStyleHashes }
+            : { styleObservationsUnavailable: true }),
           sha256: digest(bytes),
           bytes: bytes.length,
         });

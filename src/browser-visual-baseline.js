@@ -11,6 +11,14 @@ const SHA = /^[a-f0-9]{64}$/;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_PIXELS = 8 * 1024 * 1024;
 const SIGNATURE = Buffer.from("89504e470d0a1a0a", "hex");
+const STYLE_KEYS = [
+  "rootColor",
+  "rootBackground",
+  "rootFontSize",
+  "bodyColor",
+  "bodyBackground",
+  "bodyFontSize",
+];
 
 function fail() {
   throw Error("BROWSER_VISUAL_BASELINE_INVALID");
@@ -92,11 +100,29 @@ function receiptFiles(data, directory) {
       fail();
     }
     if (checksum(screenshot) !== item.sha256) fail();
+    const observedStyles = item.observedStyleHashes;
+    if (
+      observedStyles !== undefined &&
+      (observedStyles === null ||
+        typeof observedStyles !== "object" ||
+        Array.isArray(observedStyles) ||
+        Object.keys(observedStyles).sort().join(",") !==
+          [...STYLE_KEYS].sort().join(",") ||
+        STYLE_KEYS.some((key) => !SHA.test(observedStyles[key])))
+    )
+      fail();
+    if (
+      observedStyles === undefined &&
+      item.styleObservationsUnavailable !== undefined &&
+      item.styleObservationsUnavailable !== true
+    )
+      fail();
     samples.set(name, {
       viewport: item.viewport,
       route: item.path,
       bytes: screenshot,
       sha: item.sha256,
+      observedStyles,
     });
   }
   if (samples.size !== 9) fail();
@@ -262,6 +288,8 @@ export function compareVisualReceipts(
   let pixelsCompared = 0;
   let changedPixels = 0;
   let incomparable = 0;
+  let styleUnverified = 0;
+  let changedStyleRoutes = 0;
   for (const viewport of VIEWPORTS) {
     for (const route of ROUTES) {
       const key =
@@ -269,18 +297,34 @@ export function compareVisualReceipts(
       const old = prior.samples.get(key);
       const now = current.samples.get(key);
       if (!old || !now) fail();
-      if (old.sha === now.sha) continue;
-      byteChanged++;
-      const result = pixelDistance(
-        decodePng(old.bytes),
-        decodePng(now.bytes),
-      );
-      if (result.changedPixels === null) incomparable++;
-      else {
-        pixelsCompared += result.comparedPixels;
-        changedPixels += result.changedPixels;
+      const styleComparable =
+        old.observedStyles !== undefined &&
+        now.observedStyles !== undefined;
+      if (!styleComparable) styleUnverified++;
+      const changedStyleKeys = styleComparable
+        ? STYLE_KEYS.filter(
+            (key) => old.observedStyles[key] !== now.observedStyles[key],
+          )
+        : [];
+      if (changedStyleKeys.length) changedStyleRoutes++;
+      let result;
+      if (old.sha !== now.sha) {
+        byteChanged++;
+        result = pixelDistance(decodePng(old.bytes), decodePng(now.bytes));
+        if (result.changedPixels === null) incomparable++;
+        else {
+          pixelsCompared += result.comparedPixels;
+          changedPixels += result.changedPixels;
+        }
       }
-      changes.push({ viewport, path: route, ...result });
+      if (result || changedStyleKeys.length)
+        changes.push({
+          viewport,
+          path: route,
+          ...(result ?? { state: "IDENTICAL_SCREENSHOT_BYTES", changedPixels: 0 }),
+          changedStyleKeys,
+          styleCompared: styleComparable,
+        });
     }
   }
   return {
@@ -293,11 +337,15 @@ export function compareVisualReceipts(
     changedPixels,
     pixelsCompared,
     incomparableRoutes: incomparable,
+    observedStyleComparedRoutes: 9 - styleUnverified,
+    observedStyleUnverifiedRoutes: styleUnverified,
+    changedStyleRoutes,
     changes,
     // The baseline is a prior observation, not a designer-approved image.
     pixelComparisonVerified: incomparable === 0,
     designBaselineVerified: false,
     visualApprovalGranted: false,
-    reviewSuggested: changedPixels > 0 || incomparable > 0,
+    reviewSuggested:
+      changedPixels > 0 || incomparable > 0 || changedStyleRoutes > 0,
   };
 }
