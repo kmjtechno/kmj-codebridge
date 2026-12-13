@@ -44,7 +44,10 @@ function quotaResetMs(headers, key, nowMs) {
         sum + Number(value) * { h: 3600000, m: 60000, s: 1000 }[unit],
       0,
     );
-    return nowMs + Math.min(MAX_RETRY_MS, Math.max(1000, duration));
+    // A provider quota window is not a retry delay. Never shorten a daily
+    // or longer reset to the one-hour transport backoff ceiling.
+    const reset = nowMs + Math.max(1000, Math.ceil(duration));
+    return Number.isSafeInteger(reset) ? reset : null;
   }
   return null;
 }
@@ -144,7 +147,7 @@ export class ModelFailoverPolicy {
         cooldownUntil:
           Number.isSafeInteger(prior.cooldownUntil) &&
           prior.cooldownUntil > nowMs &&
-          prior.cooldownUntil < nowMs + MAX_RETRY_MS
+          prior.cooldownUntil <= nowMs + MAX_RETRY_MS
             ? prior.cooldownUntil
             : 0,
       });
@@ -152,7 +155,7 @@ export class ModelFailoverPolicy {
   }
 
   // Combines declared limits, own request counters and provider headers.
-  capacity(m, status) {
+  capacity(m, status, requiredTokens = 0) {
     const nowMs = this.now();
     const today = new Date(nowMs).toISOString().slice(0, 10);
     if (status.dayKey !== today) {
@@ -177,9 +180,13 @@ export class ModelFailoverPolicy {
         limit: status.limitRequests,
       });
     const exhausted = parts.some((x) => x.left < 1);
-    const low = parts.some((x) =>
-      x.limit ? x.left / x.limit <= this.headroom : x.left <= 2,
-    );
+    const low =
+      parts.some((x) =>
+        x.limit ? x.left / x.limit <= this.headroom : x.left <= 2,
+      ) ||
+      (requiredTokens > 0 &&
+        status.remainingTokens !== null &&
+        status.remainingTokens - requiredTokens < requiredTokens);
     const ratios = parts
       .filter((x) => x.limit)
       .map((x) => Math.max(0, x.left) / x.limit);
@@ -252,8 +259,8 @@ export class ModelFailoverPolicy {
       .sort((a, b) => {
         // Local-first even when cloud quota/latency would look more attractive.
         if (a.kind !== b.kind) return a.kind === "local" ? -1 : 1;
-        const ac = this.capacity(a, this.runtime.get(a.id));
-        const bc = this.capacity(b, this.runtime.get(b.id));
+        const ac = this.capacity(a, this.runtime.get(a.id), required);
+        const bc = this.capacity(b, this.runtime.get(b.id), required);
         // Healthy before low-headroom: switch away before the limit is hit.
         if (ac.low !== bc.low) return ac.low ? 1 : -1;
         const aq = this.runtime.get(a.id).remainingRequests !== null;
@@ -268,8 +275,11 @@ export class ModelFailoverPolicy {
           modelId: eligible[0].id,
           provider: eligible[0].provider,
           kind: eligible[0].kind,
-          headroom: this.capacity(eligible[0], this.runtime.get(eligible[0].id))
-            .low
+          headroom: this.capacity(
+            eligible[0],
+            this.runtime.get(eligible[0].id),
+            required,
+          ).low
             ? "low"
             : "ok",
         }
@@ -301,6 +311,8 @@ export class ModelFailoverPolicy {
     if (state.hits.length > 1000)
       state.hits.splice(0, state.hits.length - 1000);
     if (requestRemaining !== null) state.remainingRequests = requestRemaining;
+    else if (state.remainingRequests !== null)
+      state.remainingRequests = Math.max(0, state.remainingRequests - 1);
     if (tokenRemaining !== null) state.remainingTokens = tokenRemaining;
     const requestReset = quotaResetMs(
       headers,
@@ -350,7 +362,10 @@ export class ModelFailoverPolicy {
   snapshot() {
     // Store this safe metadata via host-owned atomic persistence; never API keys.
     return Object.fromEntries(
-      [...this.runtime].map(([id, value]) => [id, { ...value }]),
+      [...this.runtime].map(([id, value]) => [
+        id,
+        { ...value, hits: [...value.hits] },
+      ]),
     );
   }
 }
