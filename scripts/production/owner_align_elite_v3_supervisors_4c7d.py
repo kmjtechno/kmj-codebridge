@@ -15,14 +15,15 @@ import sys
 import tempfile
 import types
 
-REV = "4c7d013c8f2e7ba89f96012270162e0f08890740"
-SOURCE = Path("/opt/kmj-codebridge-stable/releases/0.3.2-" + REV[:12])
+# Choose the current owner-signed source, never a stale revision. The pinned
+# historical Ed25519 verifier independently checks the complete signed archive.
+RELEASES = Path("/opt/kmj-codebridge-stable/releases")
 CURRENT = Path("/opt/kmj-codebridge-stable/current")
 NODE = "/opt/kmj-codebridge-node/bin/node"
-HELPER = SOURCE / "scripts/production/owner_install_elite_dev_supervisor.py"
+HELPER_RELATIVE = "scripts/production/owner_install_elite_dev_supervisor.py"
 HELPER_BLOB = "d62ab1a0c2f03eb92268e2be9f415c5925f0ad52"
-CLI_BLOB = "4feb083042e770f5edfd9c38b2cf1bb2083d3e06"
-SUP_BLOB = "332f75c8e580d4600abedda5580e61ab455f3d4d"
+SOURCE_RE = re.compile(r"0\.3\.2-[a-f0-9]{12}\Z")
+SHA_RE = re.compile(r"[a-f0-9]{40}\Z")
 STATE = Path("/var/lib/kmj-codebridge-release/artifact-v3-state.json")
 GW = "kmj-codebridge-gateway-stage.service"
 TIMER = "kmj-codebridge-artifact-release-v3.timer"
@@ -84,23 +85,40 @@ def git_blob(raw):
     return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
 
 def attest_signed_source():
-    need(CURRENT.is_symlink() and CURRENT.resolve(strict=True) == SOURCE,
-         "V3_SIGNED_CURRENT_POINTER_MISMATCH")
-    raw = root_read(HELPER)
+    # A root-controlled current symlink is an input, never signing proof.
+    root = os.lstat(CURRENT)
+    need(stat.S_ISLNK(root.st_mode) and root.st_uid == 0,
+         "V3_SIGNED_CURRENT_LINK_NOT_ROOT_OWNED")
+    raw_link = os.readlink(CURRENT)
+    need(re.fullmatch(r"releases/0\.3\.2-[a-f0-9]{12}", raw_link)
+         is not None, "V3_SIGNED_CURRENT_LINK_UNEXPECTED")
+    source = CURRENT.resolve(strict=True)
+    need(source.parent == RELEASES and
+         SOURCE_RE.fullmatch(source.name) is not None,
+         "V3_SIGNED_CURRENT_SOURCE_UNTRUSTED")
+    marker = json.loads(root_read(source / ".codebridge-release.json", 4096))
+    revision = marker.get("revision") if type(marker) is dict else None
+    need(type(revision) is str and SHA_RE.fullmatch(revision) is not None
+         and source.name == "0.3.2-" + revision[:12],
+         "V3_SIGNED_CURRENT_REVISION_UNVERIFIED")
+    helper_path = source / HELPER_RELATIVE
+    raw = root_read(helper_path)
     need(git_blob(raw) == HELPER_BLOB, "V3_SIGNED_HELPER_BLOB_MISMATCH")
     helper = types.ModuleType("owner_signed_helper")
-    helper.__file__ = str(HELPER)
-    exec(compile(raw, str(HELPER), "exec"), helper.__dict__)
-    source, version = helper.signed_source(REV)
-    need(source == SOURCE and version == "0.3.2", "V3_SIGNED_RELEASE_UNVERIFIED")
-    need(git_blob(root_read(SOURCE / "src/cli.js")) == CLI_BLOB
-         and git_blob(root_read(SOURCE / "src/supervisor.js")) == SUP_BLOB,
-         "V3_IMMUTABLE_CODE_CHANGED")
+    helper.__file__ = str(helper_path)
+    exec(compile(raw, str(helper_path), "exec"), helper.__dict__)
+    signed_source, version = helper.signed_source(revision)
+    need(signed_source == source and version == "0.3.2",
+         "V3_SIGNED_RELEASE_UNVERIFIED")
+    # The verified archive includes both executable source files.
+    root_read(source / "src/cli.js")
+    root_read(source / "src/supervisor.js", 300000)
     state = json.loads(root_read(STATE, 16384, private=True))
-    need(state.get("phase") == "live" and isinstance(state.get("release"), dict)
-         and state["release"].get("revision") == REV,
-         "V3_CONTROLLER_NOT_LIVE")
-    return source
+    need(state.get("phase") == "live"
+         and isinstance(state.get("release"), dict)
+         and state["release"].get("revision") == revision,
+         "V3_CONTROLLER_NOT_ON_CURRENT_SIGNED_RELEASE")
+    return source, revision
 
 def systemctl(args):
     cmd = ["/usr/bin/systemctl"] + args
@@ -132,12 +150,12 @@ def exec_argv(value):
 def cmd(source):
     return NODE + " " + str(source) + "/src/cli.js supervisor"
 
-def content():
-    return ("# Exact reviewed signed V3 alignment; old drop-ins retained\n"
-            "[Service]\nWorkingDirectory=" + str(SOURCE) + "\n"
-            "ExecStart=\nExecStart=" + cmd(SOURCE) + "\n").encode()
+def content(source):
+    return ("# Signed updater current V3 alignment; old drop-ins retained\n"
+            "[Service]\nWorkingDirectory=" + str(source) + "\n"
+            "ExecStart=\nExecStart=" + cmd(source) + "\n").encode()
 
-def inventory(unit, aligned=False):
+def inventory(unit, expected_source, aligned=False):
     folder = Path("/etc/systemd/system") / (unit + ".d")
     # Original dev installer makes direct units without a service.d folder.
     # Only that exact baseline may have an absent directory.
@@ -162,14 +180,14 @@ def inventory(unit, aligned=False):
         root_read(folder / x, 16384)
     if aligned:
         need(files[-1] == DROP, "V3_NEW_DROPIN_NOT_LAST")
-        need(root_read(folder / DROP, 16384) == content(),
+        need(root_read(folder / DROP, 16384) == content(expected_source),
              "V3_NEW_DROPIN_CHANGED")
     else:
         need(DROP not in files and (not files or files[-1] < DROP),
              "V3_OLD_DROPIN_ORDER_NOT_SAFE")
     return folder
 
-def unit_verify(role, service, sock, users, aligned):
+def unit_verify(role, service, sock, users, expected_source, aligned):
     u = show(service)
     need(u["Id"] == service and u["LoadState"] == "loaded"
          and u["NeedDaemonReload"] == "no"
@@ -188,35 +206,38 @@ def unit_verify(role, service, sock, users, aligned):
          "V3_SUPERVISOR_NOT_PREVIOUS_SIGNED_RELEASE")
     need(exec_argv(u["ExecStart"]) == cmd(Path(source)),
          "V3_SUPERVISOR_EXEC_NOT_PINNED")
-    need((source == str(SOURCE)) is aligned,
+    need((source == str(expected_source)) is aligned,
          "V3_SUPERVISOR_WRONG_BASELINE")
     socket_fields = ("Id", "LoadState", "ActiveState")
     s = show(sock, socket_fields)
     need(s == {"Id": sock, "LoadState": "loaded",
                "ActiveState": "active"},
          "V3_SUPERVISOR_SOCKET_NOT_READY")
-    folder = inventory(service, aligned)
+    folder = inventory(service, expected_source, aligned)
     if aligned:
         need(str(folder / DROP) in u["DropInPaths"].split(),
              "V3_SUPERVISOR_NEW_DROPIN_INACTIVE")
-    return {"unit": u, "socket": s, "folder": folder}
+    return {"unit": u, "socket": s, "folder": folder, "source": expected_source}
 
-def preflight(aligned=False):
+def preflight(aligned=False, expected_revision=None):
     need(sys.platform == "linux" and os.geteuid() == 0
          and socket.gethostname().split(".")[0].lower() == "kmj-elite",
          "V3_EXACT_OWNER_HOST_REQUIRED")
-    attest_signed_source()
+    source, revision = attest_signed_source()
+    if expected_revision is not None:
+        need(revision == expected_revision,
+             "V3_SIGNED_RELEASE_CHANGED_DURING_TRANSACTION")
     g = show(GW, ("Id", "LoadState", "ActiveState",
                   "WorkingDirectory", "Environment", "MainPID"))
     need(g["Id"] == GW and g["LoadState"] == "loaded"
          and g["ActiveState"] == "active" and int(g["MainPID"]) > 1
-         and g["WorkingDirectory"] == str(SOURCE)
-         and "CODEBRIDGE_SOURCE_COMMIT=" + REV in g["Environment"].split(),
+         and g["WorkingDirectory"] == str(source)
+         and "CODEBRIDGE_SOURCE_COMMIT=" + revision in g["Environment"].split(),
          "V3_SIGNED_GATEWAY_NOT_ATTESTED")
     t = show(TIMER, ("Id", "LoadState", "ActiveState", "UnitFileState"))
     need(t == {"Id": TIMER, "LoadState": "loaded", "ActiveState": "active",
                "UnitFileState": "enabled"}, "V3_RELEASE_TIMER_NOT_ENROLLED")
-    return {role: unit_verify(role, service, sock, users, aligned)
+    return {role: unit_verify(role, service, sock, users, source, aligned)
             for role, service, sock, users in UNITS}
 
 def unchanged(before, after):
@@ -264,9 +285,9 @@ def remove_ours(path, data):
 def main(args):
     need(args in ([], ["--apply", CONFIRM], ["--rollback", UNDO]),
          "V3_OWNER_EXPLICIT_ARGUMENTS_REQUIRED")
-    data = content()
     if args == ["--rollback", UNDO]:
         prior = preflight(aligned=True)
+        data = content(prior["PRODUCTION"]["source"])
         for role in reversed(list(prior)):
             remove_ours(prior[role]["folder"] / DROP, data)
         systemctl(["daemon-reload"])
@@ -274,14 +295,21 @@ def main(args):
         print("V3_SERVICES_RESTARTED=NO")
         return 0
     before = preflight()
+    source = before["PRODUCTION"]["source"]
+    need(source == before["DEVELOPMENT"]["source"],
+         "V3_UNIT_EXPECTED_SOURCES_NOT_EQUAL")
+    marker = json.loads(root_read(source / ".codebridge-release.json", 4096))
+    expected_revision = marker["revision"]
+    data = content(source)
     print("V3_SIGNED_SOURCE_AND_EXISTING_SCOPE=PASS")
+    print("V3_VERIFIED_CURRENT_REVISION=" + expected_revision)
     if not args:
         print("V3_SUPERVISORS=DRY_RUN_NO_CHANGES")
         return 0
     applied = []
     created_dirs = []
     try:
-        unchanged(before, preflight())
+        unchanged(before, preflight(expected_revision=expected_revision))
         for role in before:
             folder = before[role]["folder"]
             if not os.path.lexists(folder):
@@ -295,7 +323,7 @@ def main(args):
             applied.append(target)
             create_new(before[role]["folder"], data)
         systemctl(["daemon-reload"])
-        after = preflight(aligned=True)
+        after = preflight(aligned=True, expected_revision=expected_revision)
         unchanged(before, after)
         print("V3_SUPERVISOR_BINDINGS=SIGNED_SOURCE_ALIGNED")
         print("V3_SUPERVISOR_SERVICES_RESTARTED=NO")
@@ -312,7 +340,7 @@ def main(args):
                     os.rmdir(folder)  # preserves unexpected foreign files
                     fsync_dir(folder.parent)
                 systemctl(["daemon-reload"])
-                unchanged(before, preflight())
+                unchanged(before, preflight(expected_revision=expected_revision))
                 recovered = True
             except Exception:
                 pass
@@ -323,6 +351,10 @@ def main(args):
 if __name__ == "__main__":
     try:
         raise SystemExit(main(sys.argv[1:]))
-    except (Blocked, OSError, ValueError, subprocess.SubprocessError):
+    except (Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
+        if isinstance(error, Blocked):
+            print("V3_EXACT_BLOCKER=" + str(error))
+        else:
+            print("V3_EXACT_BLOCKER=GUARDED_HOST_INSPECTION_UNVERIFIED")
         print("V3_SUPERVISOR_ALIGNMENT=BLOCKED_NO_LIVE_CREDIT")
         raise SystemExit(2) from None

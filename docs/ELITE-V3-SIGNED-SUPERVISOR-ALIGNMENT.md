@@ -27,3 +27,7 @@ unit alignment nor signed source nor MCP request ACK proves actual LIVE.
 Default: python3 -I -B scripts/production/owner_align_elite_v3_supervisors_4c7d.py
 Apply: add --apply --confirm-owner-reviewed-v3-supervisor-alignment
 Rollback: add --rollback --confirm-owner-reviewed-v3-supervisor-rollback
+
+## Signed updater pointer drift / 13-12-2026
+
+The initial 4c7d preflight failed with V3_SIGNED_CURRENT_POINTER_MISMATCH after the signed updater independently activated 0.3.2-a2e1831aecfc at 15:03:56 IST. Never roll the signed updater pointer backwards to satisfy an old installer. Instead this reviewed operation selects only the root-owned current symlink and independently verifies the original Ed25519 signed manifest and full archive using the pinned installed helper blob. It also requires the V3 live state and gateway service to match the exact same revision. If the signed updater advances ahead of the V3 gateway, it stops with V3_CONTROLLER_NOT_ON_CURRENT_SIGNED_RELEASE and never mutates units. An in-transaction pointer/revision change also fails closed with known-byte rollback. Historic filename 4c7d is provenance, not a caller-selected revision.

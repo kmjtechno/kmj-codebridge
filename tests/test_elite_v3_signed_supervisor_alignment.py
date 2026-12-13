@@ -10,17 +10,18 @@ spec.loader.exec_module(m)
 
 class AlignmentTest(unittest.TestCase):
     def test_exact_immutable_scope(self):
-        self.assertEqual(m.REV, "4c7d013c8f2e7ba89f96012270162e0f08890740")
+        self.assertEqual(m.HELPER_BLOB, "d62ab1a0c2f03eb92268e2be9f415c5925f0ad52")
+        self.assertTrue(m.SOURCE_RE.fullmatch("0.3.2-a2e1831aecfc"))
+        self.assertFalse(m.SOURCE_RE.fullmatch("0.3.2-invalid"))
         self.assertEqual([r[0] for r in m.UNITS], ["PRODUCTION", "DEVELOPMENT"])
         self.assertEqual(m.UNITS[1][-1], ("kmjdev",))
         self.assertEqual(len(m.HELPER_BLOB), 40)
-        self.assertEqual(len(m.CLI_BLOB), 40)
-        self.assertEqual(len(m.SUP_BLOB), 40)
 
     def test_no_permission_bypass_in_unit(self):
-        unit = m.content().decode()
-        self.assertIn("WorkingDirectory=" + str(m.SOURCE), unit)
-        self.assertIn("ExecStart=\nExecStart=" + m.cmd(m.SOURCE), unit)
+        source = m.RELEASES / "0.3.2-a2e1831aecfc"
+        unit = m.content(source).decode()
+        self.assertIn("WorkingDirectory=" + str(source), unit)
+        self.assertIn("ExecStart=\nExecStart=" + m.cmd(source), unit)
         for item in ("User=", "Group=", "Environment=", "CapabilityBoundingSet",
                      "SocketMode=", "NoNewPrivileges="):
             self.assertNotIn(item, unit)
