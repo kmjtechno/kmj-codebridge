@@ -88,8 +88,7 @@ export function createNativeModelFabricWorkerModel({
           const { done, value } = await reader.read();
           if (done) break;
           bytes += value.byteLength;
-          if (bytes > MAX_BYTES || !approved())
-            return null;
+          if (bytes > MAX_BYTES || !approved()) return null;
           raw += decoder.decode(value, { stream: true });
         }
         raw += decoder.decode();
