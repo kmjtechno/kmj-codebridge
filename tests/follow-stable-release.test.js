@@ -4,10 +4,13 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 const SCRIPT = "scripts/production/follow_stable_release.py";
+// Use the native Windows Python executable, not the WindowsApps python3 alias.
+// Keep the same isolated Python decision tests on every platform.
+const PYTHON = process.platform === "win32" ? "python" : "python3";
 const decide = (unit, info, target, age, running, busy) =>
   JSON.parse(
     execFileSync(
-      "python3",
+      PYTHON,
       [
         "-I",
         "-c",
