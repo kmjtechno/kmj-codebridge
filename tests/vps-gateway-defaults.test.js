@@ -5,7 +5,9 @@ import { generatedDrift } from "../scripts/generate-product-artifacts.js";
 import {
   assertVpsDeployedCommit,
   probeVpsDeployedCommit,
+  verifyRevisionBracket,
 } from "../scripts/verify-vps-catalog.mjs";
+import { REQUIRED_TOOLS } from "../scripts/verify-public-mcp-catalog.mjs";
 
 const origin = "https://kmjtechno.com";
 const read = (name) => fs.readFileSync(name, "utf8");
@@ -208,4 +210,87 @@ test("malformed VPS identity and invalid expected commit never enter the retry l
     );
   }
   assert.equal(calls, 3);
+});
+
+function fixtureCatalog() {
+  return {
+    names: new Set([
+      ...REQUIRED_TOOLS,
+      ...Array.from({ length: 100 }, (_, i) => "fixture_" + i),
+    ]),
+  };
+}
+
+test("gateway catalog is captured only after exact target and bracketed by a fresh revision", async () => {
+  const live = "a".repeat(40);
+  const old = "b".repeat(40);
+  const commits = [old, live, live, live];
+  const events = [];
+  const catalog = fixtureCatalog();
+  const result = await verifyRevisionBracket(live, {
+    probe: async () => {
+      events.push("commit");
+      return commits.shift();
+    },
+    pause: async () => events.push("pause"),
+    readCatalog: async () => {
+      events.push("catalog");
+      return catalog;
+    },
+    verifySchemas: (value) => {
+      assert.equal(value, catalog);
+      events.push("schemas");
+    },
+  });
+  assert.equal(result.commit, live);
+  assert.deepEqual(events, [
+    "commit",
+    "pause",
+    "commit",
+    "pause",
+    "commit",
+    "catalog",
+    "schemas",
+    "commit",
+  ]);
+});
+
+test("revision drift after catalog is never retried into a false pass", async () => {
+  const live = "a".repeat(40);
+  const old = "b".repeat(40);
+  const commits = [live, old, live];
+  await assert.rejects(
+    verifyRevisionBracket(live, {
+      probe: async () => commits.shift(),
+      pause: async () => {
+        throw Error("NO_RETRY_EXPECTED");
+      },
+      readCatalog: async () => fixtureCatalog(),
+      verifySchemas: () => {},
+    }),
+    /VPS_COMMIT_MISMATCH/,
+  );
+  assert.deepEqual(commits, [live]);
+});
+
+test("invalid catalog and schema never become a matching revision receipt", async () => {
+  const live = "a".repeat(40);
+  for (const invalidCatalog of [true, false]) {
+    let probes = 0;
+    await assert.rejects(
+      verifyRevisionBracket(live, {
+        probe: async () => {
+          probes++;
+          return live;
+        },
+        readCatalog: async () =>
+          invalidCatalog ? { names: new Set() } : fixtureCatalog(),
+        verifySchemas: () => {
+          throw Error("MCP_CRITICAL_SCHEMA_INVALID");
+        },
+      }),
+      invalidCatalog ? /VPS_CATALOG_INCOMPLETE/ : /MCP_CRITICAL_SCHEMA_INVALID/,
+    );
+    assert.equal(probes, 1);
+  }
 });
