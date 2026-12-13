@@ -1255,8 +1255,7 @@ test("authenticated Windows client rejects invalid UTF-8 and nonboolean replies"
           socket.end(
             Buffer.concat([
               Buffer.from(
-                JSON.stringify({ payload, mac }).slice(0, -1) +
-                  ',"ignored":"',
+                JSON.stringify({ payload, mac }).slice(0, -1) + ',"ignored":"',
               ),
               Buffer.from([0xff]),
               Buffer.from('"}\n'),
