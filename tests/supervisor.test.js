@@ -2219,26 +2219,30 @@ test("PR419 CI exposes bounded TypeScript codes without private compiler output"
   );
 });
 
-test("Unix Supervisor client rejects malformed and truncated frames promptly", async (t) => {
-  const frames = [
-    Buffer.from('{"ok":true,"result":1}\n{"ok":true,"result":2}\n'),
-    Buffer.from('{"ok":"true","result":1}\n'),
-    Buffer.from([0xff, 10]),
-    Buffer.from('{"ok":true'),
-  ];
-  for (const frame of frames) {
-    const peer = new EventEmitter();
-    peer.write = () => {};
-    peer.destroy = () => {};
-    const stub = t.mock.method(net, "createConnection", () => peer);
-    try {
-      const result = supervisorRequest(SUPERVISOR_SOCKET, { op: "status" });
-      peer.emit("connect");
-      peer.emit("data", frame);
-      peer.emit("end");
-      await assert.rejects(result, /SUPERVISOR_INVALID_RESPONSE/);
-    } finally {
-      stub.mock.restore();
+test(
+  "Unix Supervisor client rejects malformed and truncated frames promptly",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const frames = [
+      Buffer.from('{"ok":true,"result":1}\n{"ok":true,"result":2}\n'),
+      Buffer.from('{"ok":"true","result":1}\n'),
+      Buffer.from([0xff, 10]),
+      Buffer.from('{"ok":true'),
+    ];
+    for (const frame of frames) {
+      const peer = new EventEmitter();
+      peer.write = () => {};
+      peer.destroy = () => {};
+      const stub = t.mock.method(net, "createConnection", () => peer);
+      try {
+        const result = supervisorRequest(SUPERVISOR_SOCKET, { op: "status" });
+        peer.emit("connect");
+        peer.emit("data", frame);
+        peer.emit("end");
+        await assert.rejects(result, /SUPERVISOR_INVALID_RESPONSE/);
+      } finally {
+        stub.mock.restore();
+      }
     }
-  }
-});
+  },
+);
