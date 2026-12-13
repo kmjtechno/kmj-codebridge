@@ -308,7 +308,14 @@ export function compareVisualReceipts(
         : [];
       if (changedStyleKeys.length) changedStyleRoutes++;
       let result;
-      if (old.sha !== now.sha) {
+      if (old.sha === now.sha) {
+        // A matching digest proves identical bytes, not a valid PNG.
+        // Decode once to reject forged or unsupported identical images.
+        if (decodePng(old.bytes).kind !== "RGB_PIXELS") {
+          incomparable++;
+          result = { state: "UNSUPPORTED_PNG", changedPixels: null };
+        }
+      } else {
         byteChanged++;
         result = pixelDistance(decodePng(old.bytes), decodePng(now.bytes));
         if (result.changedPixels === null) incomparable++;

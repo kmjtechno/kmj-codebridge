@@ -143,6 +143,29 @@ test("baseline rejects mutated screenshots, swapped route, and invalid time orde
   reject();
 });
 
+test("identical screenshot hashes cannot falsely verify malformed PNG bytes", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-visual-forged-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const oldDir = path.join(root, "old");
+  const newDir = path.join(root, "new");
+  const before = fixture(oldDir, "2026-12-13T10:00:00.000Z");
+  const after = fixture(newDir, "2026-12-13T10:01:00.000Z");
+  const forged = Buffer.alloc(96, 0);
+  for (const [directory, receipt] of [
+    [oldDir, before],
+    [newDir, after],
+  ]) {
+    const sample = receipt.samples[0];
+    fs.writeFileSync(path.join(directory, sample.screenshot), forged);
+    sample.sha256 = hash(forged);
+    sample.bytes = forged.length;
+  }
+  assert.throws(
+    () => compareVisualReceipts(before, after, oldDir, newDir),
+    /BROWSER_VISUAL_BASELINE_INVALID/,
+  );
+});
+
 test("different dimensions and unsupported PNG are explicitly incomparable", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-visual-format-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
