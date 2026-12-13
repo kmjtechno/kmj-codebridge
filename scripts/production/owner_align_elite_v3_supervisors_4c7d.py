@@ -287,12 +287,32 @@ def main(args):
          "V3_OWNER_EXPLICIT_ARGUMENTS_REQUIRED")
     if args == ["--rollback", UNDO]:
         prior = preflight(aligned=True)
-        data = content(prior["PRODUCTION"]["source"])
-        for role in reversed(list(prior)):
-            remove_ours(prior[role]["folder"] / DROP, data)
-        systemctl(["daemon-reload"])
+        source = prior["PRODUCTION"]["source"]
+        need(source == prior["DEVELOPMENT"]["source"],
+             "V3_UNIT_EXPECTED_SOURCES_NOT_EQUAL")
+        marker = json.loads(root_read(source / ".codebridge-release.json", 4096))
+        expected_revision = marker["revision"]
+        data = content(source)
+        unchanged(prior, preflight(aligned=True,
+                                   expected_revision=expected_revision))
+        # Check both exact drop-ins before deleting either. A partial rollback
+        # is never reported as success and must be reconciled by the owner.
+        for role in prior:
+            need(root_read(prior[role]["folder"] / DROP, 16384) == data,
+                 "V3_DROPIN_ROLLBACK_UNCERTAIN")
+        try:
+            for role in reversed(list(prior)):
+                remove_ours(prior[role]["folder"] / DROP, data)
+            systemctl(["daemon-reload"])
+            restored = preflight(expected_revision=expected_revision)
+            unchanged(prior, restored)
+        except BaseException:
+            print("V3_SUPERVISOR_ROLLBACK=REVIEW_REQUIRED")
+            raise
         print("V3_SUPERVISORS=KNOWN_CONFIG_ROLLBACK")
+        print("V3_SUPERVISOR_ROLLBACK_READBACK=PASS")
         print("V3_SERVICES_RESTARTED=NO")
+        print("V3_SUPERVISOR_PROCESS_RPC=NOT_ATTESTED")
         return 0
     before = preflight()
     source = before["PRODUCTION"]["source"]
