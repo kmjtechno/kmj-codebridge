@@ -1084,3 +1084,24 @@ test("Mail-only socket preflight observes its own fixed path, never arbitrary cl
   assert.equal(absent.authenticated, false);
   assert.equal(absent.noServiceMutation, true);
 });
+
+test("Elite development doctor probes only its fixed private socket", () => {
+  const paths = [];
+  const observed = observeSupervisorSocket({
+    platform: "linux",
+    configured: true,
+    fixedProfile: "elite-dev",
+    lstat: (socketPath) => {
+      paths.push(socketPath);
+      return { isSocket: () => true, isSymbolicLink: () => false };
+    },
+  });
+  assert.deepEqual(paths, ["/run/kmj-codebridge-dev/supervisor.sock"]);
+  assert.equal(observed.state, "SOCKET_PRESENT_UNVERIFIED");
+  assert.equal(observed.authenticated, false);
+  assert.equal(observed.noServiceMutation, true);
+  assert.throws(
+    () => observeSupervisorSocket({ fixedProfile: "/tmp/arbitrary.sock" }),
+    /SUPERVISOR_PROBE_INPUT_INVALID/,
+  );
+});

@@ -4,11 +4,21 @@ const SHA = /^[a-f0-9]{40}$/;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const PATH = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/;
 const MODES = new Set(["100644", "100755"]);
+// Windows normalizes trailing dots and reserves DOS device names even with
+// extensions. Reject these before building a cross-platform candidate tree.
+const RESERVED_WINDOWS_NAME = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
 const validPath = (value) =>
   typeof value === "string" &&
   value.length <= 240 &&
   PATH.test(value) &&
-  value.split("/").every((part) => part !== "." && part !== "..");
+  value
+    .split("/")
+    .every(
+      (part) =>
+        !part.endsWith(".") &&
+        part.toLowerCase() !== ".git" &&
+        !RESERVED_WINDOWS_NAME.test(part),
+    );
 
 function need(condition, reason) {
   if (!condition) throw new Error(reason);
