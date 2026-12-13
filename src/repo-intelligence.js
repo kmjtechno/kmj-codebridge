@@ -258,12 +258,54 @@ export function buildRelativeDependencyGraph(files, candidates = files) {
   };
 }
 
-// Keep the existing delta-first guarantee. A small number of strong query
-// matches and their direct neighbors precede unrelated files, without
-// another repository scan. All excerpts are still reread by ProjectFiles.
+// Multi-word task queries should match bounded lexical metadata, not require
+// the entire natural-language phrase to occur in a path or identifier.
+export function graphQueryTerms(query) {
+  return [
+    ...new Set(
+      query
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((term) => term.length >= 3),
+    ),
+  ].slice(0, 8);
+}
+
+export function graphTermScore(file, terms) {
+  if (terms.length < 2) return 0;
+  const lowerPath = file.path.toLowerCase();
+  const symbols = file.symbols.map((symbol) => symbol.name.toLowerCase());
+  let matched = 0;
+  let score = 0;
+  for (const term of terms) {
+    const inPath = lowerPath.includes(term);
+    const inSymbol = symbols.some((name) => name.includes(term));
+    if (inPath || inSymbol) {
+      matched++;
+      score += (inPath ? 24 : 0) + (inSymbol ? 18 : 0);
+    }
+  }
+  return matched >= 2 ? score : 0;
+}
+
+// Keep the first delta visible. With a strong multi-word metadata match,
+// rank relevant files before further unrelated changes so micro-context can
+// include a task-relevant file. No candidate is discarded by this ordering.
 export function prioritizeGraphContext(map, changedFiles, query) {
-  const ordered = new Set(changedFiles);
   const q = query.trim().toLowerCase();
+  const terms = graphQueryTerms(q);
+  const strong = map.files
+    .map((file) => ({ file, score: graphTermScore(file, terms) }))
+    .filter(({ score }) => score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4)
+    .map(({ file }) => file);
+  const ordered = new Set(
+    strong.length ? changedFiles.slice(0, 1) : changedFiles,
+  );
+  for (const file of strong) ordered.add(file.path);
+  for (const relative of changedFiles) ordered.add(relative);
   const matches = q
     ? map.files
         .filter(
@@ -279,6 +321,7 @@ export function prioritizeGraphContext(map, changedFiles, query) {
   const anchors = new Set([
     ...changedFiles.slice(0, 4),
     ...matches.map((file) => file.path),
+    ...strong.map((file) => file.path),
   ]);
   const adjacent = new Set();
   for (const edge of map.dependencyGraph?.edges ?? []) {
