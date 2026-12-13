@@ -410,3 +410,38 @@ test("cached free admission cannot survive invalid or regressed clocks", async (
   assert.equal((await model.status()).available, true);
   assert.equal(gets, 4);
 });
+
+test("interrupted admission streams cancel without retaining the reader", async () => {
+  for (const malformed of [true, false]) {
+    let cancels = 0;
+    let releases = 0;
+    const client = createNativeModelFabricWorkerModel({
+      token,
+      authorized: () => true,
+      now,
+      request: async () => ({
+        ok: true,
+        body: {
+          getReader: () => ({
+            read: async () => {
+              if (!malformed) throw new Error("fixture transport failure");
+              return { done: false, value: new Uint8Array([0xff]) };
+            },
+            cancel: () => {
+              cancels++;
+              return new Promise(() => {});
+            },
+            releaseLock: () => {
+              releases++;
+            },
+          }),
+        },
+      }),
+    });
+    const result = await client.status();
+    assert.equal(result.available, false);
+    assert.equal(result.activeRequest, false);
+    assert.equal(cancels, 1);
+    assert.equal(releases, 1);
+  }
+});
