@@ -82,23 +82,24 @@ export function createNativeModelFabricWorkerModel({
       const decoder = new TextDecoder("utf-8", { fatal: true });
       let bytes = 0;
       let raw = "";
+      let finished = false;
       try {
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
           bytes += value.byteLength;
-          if (bytes > MAX_BYTES || !approved()) {
-            // Untrusted streams may never settle a cancel promise. Abort
-            // admission immediately; do not pin the worker in BUSY forever.
-            try {
-              void reader.cancel().catch(() => {});
-            } catch {}
-            return null;
-          }
+          if (bytes > MAX_BYTES || !approved()) return null;
           raw += decoder.decode(value, { stream: true });
         }
         raw += decoder.decode();
+        finished = true;
       } finally {
+        if (!finished) {
+          // Never wait for cancellation from an untrusted response stream.
+          try {
+            void reader.cancel().catch(() => {});
+          } catch {}
+        }
         reader.releaseLock();
       }
       const payload = JSON.parse(raw);
