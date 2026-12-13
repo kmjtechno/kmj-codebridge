@@ -10,8 +10,8 @@ tenant and exact CodeBridge device/project. It requires the owner's dynamic
 read, write **and execute** grants. No caller-defined SHA, route, service,
 path or shell is accepted. The gateway obtains the current main SHA from
 its fixed read-only source observer and durably writes the immutable intent
-before dispatching the exact value through the already authorized CodeBridge
-agent. A failed or interrupted dispatch never claims LIVE.
+before dispatching the exact value through the independently authorized existing Elite Main Platform root
+agent, not the unprivileged development agent. A failed or interrupted dispatch never claims LIVE.
 
 The ELITE development Supervisor, previously read-only, exposes exactly one
 new opt-in operation: `artifact_v3_exact_request`. It validates the
@@ -29,3 +29,5 @@ controller migration, and an owner-approved gateway configuration change.
 Do not enable in an unverified host, or use a legacy/root shell fallback.
 Status must be corroborated independently by signed gateway plus Supervisor
 live health readback; there is no automatic root privilege escalation.
+
+Root broker rule: both CodeBridge owner execute and Main Platform owner execute must be granted. The ELITE dev Supervisor is nonroot and never receives this root operation. The root Supervisor must be independently pinned to the same signed release, on Linux KMJ-elite with verified UID=0; root entrypoint is fixed to the same SHA-pinned V3 controller. ACK is not live proof.

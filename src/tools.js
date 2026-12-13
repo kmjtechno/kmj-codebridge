@@ -2514,7 +2514,7 @@ export const definitions = {
   supervisor_codebridge_v3_exact_request: {
     title: "Request reviewed exact-source V3 release",
     description:
-      "Start only the owner-enrolled, SHA-pinned existing V3 controller on KMJ-elite for the current main SHA. Requires project-scoped execute grant and explicit confirmation. This is a request, not verified LIVE; no arbitrary executable, unit, path, policy or bypass.",
+      "Start only the SHA-pinned existing V3 controller through the separately enrolled ELITE Main Platform ROOT Supervisor after the owner's CodeBridge and Main Platform project-scoped execute grants. The unprivileged development Supervisor cannot execute root V3. Request ACK never proves LIVE; no arbitrary executable, unit, path, policy or bypass.",
     input: {
       ...scoped,
       revision: z.string().regex(/^[a-f0-9]{40}$/),
@@ -4753,8 +4753,8 @@ export function createDispatcher(
       return await supervisor.request({ op: "update_rollback" });
     if (name === "supervisor_codebridge_v3_exact_request") {
       if (
-        config.id !== "kmj-codebridge-elite" ||
-        a.project !== "kmj-codebridge"
+        config.id !== "kmj-elite-main-platform" ||
+        a.project !== "kmj-main-platform"
       )
         fail("ACCESS_DENIED");
       return await supervisor.request({

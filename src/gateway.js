@@ -364,8 +364,8 @@ export async function startGateway(
             user,
             "supervisor_codebridge_v3_exact_request",
             {
-              device: "kmj-codebridge-elite",
-              project: "kmj-codebridge",
+              device: "kmj-elite-main-platform",
+              project: "kmj-main-platform",
               revision,
               confirmation: "RELEASE_CURRENT_HEAD_V3_EXACT",
             },
