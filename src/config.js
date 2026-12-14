@@ -838,7 +838,8 @@ export const agentSchema = z.object({
                 "CI watch needs a writable project and enabled repair recipe",
             });
           if (project.autopilotGateWorker?.existingLaneReuse) {
-            for (const gateId of project.autopilotGateWorker.existingLaneReuse.gates) {
+            for (const gateId of project.autopilotGateWorker.existingLaneReuse
+              .gates) {
               if (
                 !Object.hasOwn(project.gates, gateId) ||
                 project.gates[gateId]?.autopilotExistingLaneSafe !== true ||
