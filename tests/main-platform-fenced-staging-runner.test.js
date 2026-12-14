@@ -17,7 +17,7 @@ test("fenced runner is a fixed, independently pinned staging-only candidate", ()
     .digest("hex");
   assert.ok(runner.includes("FENCE_SHA256=" + digest + "\n"));
   assert.match(runner, /\[\[ "\$#" -eq 0 \]\] \|\| block ARGUMENTS/);
-  assert.ok(runner.includes('for path in (prod, stage):'));
+  assert.ok(runner.includes("for path in (prod, stage):"));
   assert.ok(runner.includes('ns["consume_root"](record)'));
   assert.ok(
     runner.indexOf('ns["consume_root"](record)') <
