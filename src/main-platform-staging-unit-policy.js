@@ -246,6 +246,8 @@ export function attestMainPlatformStaging({
     approvedSha: approval?.approvedSha ?? null,
     expectedCurrentSha: approval?.expectedCurrentSha ?? null,
     currentSha: stageSha,
+    expectedProductionRelease: approval?.expectedProductionRelease ?? null,
+    currentProductionRelease: prodRelease,
     productionUnchanged: Boolean(
       approval && prodRelease === approval.expectedProductionRelease,
     ),
