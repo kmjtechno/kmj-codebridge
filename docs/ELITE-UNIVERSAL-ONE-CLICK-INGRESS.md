@@ -1,5 +1,12 @@
 # Owner-scoped one-click to existing V3
 
+> [!IMPORTANT]
+> **Release routing and current evidence rules:** start at the
+> [official KMJ Universal Release guide](RELEASE-START-HERE.md).
+> This page describes one component/phase; its source, legacy examples or
+> historical host observations do not by themselves establish a new LIVE
+> signed release or override the installed owner-controlled V3 authority.
+
 The historic `release_request` and `release_status` remain read/write
 **request-only** records. They never sign, execute or assert live.
 
