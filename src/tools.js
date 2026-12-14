@@ -2966,7 +2966,9 @@ export function createDispatcher(
                 workerConfiguration: {
                   gate: p.autopilotGateWorker?.enabled === true,
                   repair: p.autopilotRepairWorker?.enabled === true,
-                  githubCiWatch: p.autopilotCiWatch?.enabled === true,
+                  githubCiWatch:
+                    p.autopilotCiWatch?.enabled === true ||
+                    p.ownerCiObserve?.enabled === true,
                   localDraft: p.autopilotLocalWorker?.enabled === true,
                   coding: codingRouteApproved(p.autopilotCodingWorker),
                 },
@@ -4244,7 +4246,9 @@ export function createDispatcher(
             loopStarted: observed("repair"),
           },
           githubCiWatch: {
-            configured: p.autopilotCiWatch?.enabled === true,
+            configured:
+              p.autopilotCiWatch?.enabled === true ||
+              p.ownerCiObserve?.enabled === true,
             loopStarted: observed("githubCiWatch"),
           },
           localDraft: {
