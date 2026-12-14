@@ -45,7 +45,7 @@ test("release entry never conflates source, requests, signing or live proof", ()
     assert.ok(doc.includes(required), `missing release boundary: ${required}`);
   }
   assert.match(doc, /owner-controlled Artifact Release V3/i);
-  assert.match(doc, /independent.*review/i);
+  assert.match(doc, /independent\s+review/i);
 });
 
 test("release guide local Markdown links all resolve inside repository", () => {
