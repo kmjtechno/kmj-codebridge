@@ -147,9 +147,10 @@ export function collectIndependentReviewSource({
   const seen = new Set();
   let total = 0;
   for (let i = 0; i < parts.length; i += 2) {
-    const header = /^:(000000|100644) (100644) ([a-f0-9]{40}) ([a-f0-9]{40}) ([AM])$/.exec(
-      parts[i],
-    );
+    const header =
+      /^:(000000|100644) (100644) ([a-f0-9]{40}) ([a-f0-9]{40}) ([AM])$/.exec(
+        parts[i],
+      );
     const file = parts[i + 1];
     need(
       header &&

@@ -7,7 +7,9 @@ import { execFileSync } from "node:child_process";
 import { collectIndependentReviewSource } from "../src/independent-review-source.js";
 
 function fixture(t) {
-  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "review-")));
+  const repo = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "review-")),
+  );
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   const git = (...args) =>
     execFileSync(
