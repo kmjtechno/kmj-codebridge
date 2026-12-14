@@ -580,8 +580,11 @@ export const agentSchema = z.object({
               enabled: z.boolean().default(false),
               repository: z
                 .string()
-                .regex(/^kmjtechno\/[A-Za-z0-9_.-]{1,100}$/),
-              tokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/).optional(),
+                .regex(/^kmjtechno\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/),
+              tokenEnv: z
+                .string()
+                .regex(/^[A-Z][A-Z0-9_]{2,63}$/)
+                .optional(),
               publicReadOnly: z.boolean().default(false),
               intervalSeconds: z.number().int().min(600).max(3600).default(900),
               targets: z
@@ -613,9 +616,12 @@ export const agentSchema = z.object({
             .superRefine((watch, ctx) => {
               if (
                 Boolean(watch.tokenEnv) === watch.publicReadOnly ||
-                new Set(watch.targets.map((t) => JSON.stringify([t.number, t.workflow]))).size !==
-                  watch.targets.length ||
-                watch.targets.some((t) => t.branch.includes("..") || t.branch.includes("//"))
+                new Set(
+                  watch.targets.map((t) => JSON.stringify([t.number, t.workflow])),
+                ).size !== watch.targets.length ||
+                watch.targets.some(
+                  (t) => t.branch.includes("..") || t.branch.includes("//"),
+                )
               )
                 ctx.addIssue({
                   code: z.ZodIssueCode.custom,
