@@ -175,7 +175,9 @@ export class GitHubCiWatchWorker {
         p.autopilotRepairWorker?.enabled === true &&
         p.autopilotCiWatch?.enabled === true,
     );
-    this.ownerProjects = projects.filter((p) => p.ownerCiObserve?.enabled === true);
+    this.ownerProjects = projects.filter(
+      (p) => p.ownerCiObserve?.enabled === true,
+    );
     this.ownerTargets = this.ownerProjects.flatMap((project) =>
       project.ownerCiObserve.targets.map((target) => ({ project, target })),
     );
@@ -307,7 +309,10 @@ export class GitHubCiWatchWorker {
       for (const [key, deadline] of this.ownerNext)
         this.ownerNext.set(
           key,
-          Math.min(Number.MAX_SAFE_INTEGER, at + Math.max(600000, deadline - prior)),
+          Math.min(
+            Number.MAX_SAFE_INTEGER,
+            at + Math.max(600000, deadline - prior),
+          ),
         );
     }
     this.ownerLastTime = at;
@@ -316,7 +321,12 @@ export class GitHubCiWatchWorker {
       const index = this.ownerCursor++ % this.ownerTargets.length;
       const { project, target } = this.ownerTargets[index];
       const cfg = project.ownerCiObserve;
-      const key = JSON.stringify([project.id, cfg.repository, target.number, target.workflow]);
+      const key = JSON.stringify([
+        project.id,
+        cfg.repository,
+        target.number,
+        target.workflow,
+      ]);
       if (at < (this.ownerNext.get(key) ?? 0)) continue;
       const interval = cfg.intervalSeconds * 1000;
       if (!Number.isSafeInteger(at + interval)) return;
@@ -339,15 +349,27 @@ export class GitHubCiWatchWorker {
         });
         const runUrl = `${prefix}/actions/runs?${params}`;
         const pr = await this.get(prUrl, token);
-        if (!this.ownerAdmitted() || !exactPullRequest(pr, config, actual)) return;
-        const runs = await this.completeCollection(runUrl, token, "workflow_runs", MAX_RUNS);
+        if (!this.ownerAdmitted() || !exactPullRequest(pr, config, actual))
+          return;
+        const runs = await this.completeCollection(
+          runUrl,
+          token,
+          "workflow_runs",
+          MAX_RUNS,
+        );
         if (!this.ownerAdmitted()) return;
         const run = newestMatchingRun(runs, config, actual, pr);
         if (!run) return;
-        const freshRuns = await this.completeCollection(runUrl, token, "workflow_runs", MAX_RUNS);
+        const freshRuns = await this.completeCollection(
+          runUrl,
+          token,
+          "workflow_runs",
+          MAX_RUNS,
+        );
         if (!this.ownerAdmitted()) return;
         const freshPr = await this.get(prUrl, token);
-        if (!this.ownerAdmitted() || !exactPullRequest(freshPr, config, actual)) return;
+        if (!this.ownerAdmitted() || !exactPullRequest(freshPr, config, actual))
+          return;
         const fresh = newestMatchingRun(freshRuns, config, actual, freshPr);
         if (
           fresh?.id !== run.id ||
@@ -358,16 +380,45 @@ export class GitHubCiWatchWorker {
           return;
         // Only fixed enums and numeric identifiers enter the mailbox. No
         // remote log, branch text, workflow text, token, or release authority.
-        const pending = ["queued", "in_progress", "waiting", "requested", "pending"];
-        const terminal = ["success", "failure", "cancelled", "skipped", "neutral",
-          "timed_out", "action_required", "stale", "startup_failure"];
-        if (fresh.status === "completed" ?
-          !terminal.includes(fresh.conclusion) :
-          !pending.includes(fresh.status) || fresh.conclusion !== null) return;
-        const fingerprint = createHash("sha256").update(JSON.stringify([
-          config.repository, target.number, target.headSha, target.baseSha, target.workflow,
-          fresh.id, fresh.run_attempt, fresh.status, fresh.conclusion,
-        ])).digest("hex");
+        const pending = [
+          "queued",
+          "in_progress",
+          "waiting",
+          "requested",
+          "pending",
+        ];
+        const terminal = [
+          "success",
+          "failure",
+          "cancelled",
+          "skipped",
+          "neutral",
+          "timed_out",
+          "action_required",
+          "stale",
+          "startup_failure",
+        ];
+        if (
+          fresh.status === "completed"
+            ? !terminal.includes(fresh.conclusion)
+            : !pending.includes(fresh.status) || fresh.conclusion !== null
+        )
+          return;
+        const fingerprint = createHash("sha256")
+          .update(
+            JSON.stringify([
+              config.repository,
+              target.number,
+              target.headSha,
+              target.baseSha,
+              target.workflow,
+              fresh.id,
+              fresh.run_attempt,
+              fresh.status,
+              fresh.conclusion,
+            ]),
+          )
+          .digest("hex");
         if (!this.ownerAdmitted()) return;
         this.postOwnerObservation(project.id, {
           actor: "owner-ci-observer",
@@ -378,8 +429,14 @@ export class GitHubCiWatchWorker {
           note: `Pinned PR #${target.number}; workflow run ${fresh.id} attempt ${fresh.run_attempt}: ${fresh.status}/${fresh.conclusion ?? "none"}. Single workflow observation only; not all-check, merge, review or release authority. Candidate base ${target.baseSha}.`,
         });
       } catch (error) {
-        if (Number.isSafeInteger(error?.retryMs) && error.retryMs > 0)
-          this.ownerCooldown = Math.min(Number.MAX_SAFE_INTEGER, at + Math.max(interval, error.retryMs));
+        if (Number.isSafeInteger(error?.retryMs) && error.retryMs > 0) {
+          const after = this.now();
+          const from = Number.isSafeInteger(after) && after >= at ? after : at;
+          this.ownerCooldown = Math.min(
+            Number.MAX_SAFE_INTEGER,
+            from + Math.max(interval, error.retryMs),
+          );
+        }
       }
       return;
     }
@@ -638,7 +695,9 @@ export function startGitHubCiWatchWorker(options, { intervalMs = 30000 } = {}) {
   return {
     isIdle: () => !worker.busy,
     enabledProjects: [
-      ...new Set([...worker.projects, ...worker.ownerProjects].map((project) => project.id)),
+      ...new Set(
+        [...worker.projects, ...worker.ownerProjects].map((project) => project.id),
+      ),
     ],
     close: async () => {
       controller.abort();
