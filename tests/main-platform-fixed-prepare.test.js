@@ -169,7 +169,10 @@ test("accepted staging only, exact fixed args", async () => {
     },
     f.calls[0][1],
   ]);
-  assert.equal(f.calls[0][1].expectedLiveRelease, f.request.expectedLiveRelease);
+  assert.equal(
+    f.calls[0][1].expectedLiveRelease,
+    f.request.expectedLiveRelease,
+  );
 });
 
 test("unknown outcome retains reconciliation requirement", async () => {
