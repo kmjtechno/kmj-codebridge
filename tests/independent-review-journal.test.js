@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   reserveIndependentReview,
+  claimIndependentReviewDispatch,
   recordIndependentReviewReadback,
 } from "../src/independent-review-journal.js";
 
@@ -69,6 +70,8 @@ test(
     const { dir, binding, receipt } = fixture(t);
     assert.throws(() => recordIndependentReviewReadback(dir, binding, receipt));
     reserveIndependentReview(dir, binding);
+    assert.throws(() => recordIndependentReviewReadback(dir, binding, receipt));
+    claimIndependentReviewDispatch(dir, binding);
     for (const change of [
       { reviewerId: 9 },
       { commit: "f".repeat(40) },
@@ -107,5 +110,29 @@ test(
       "EXISTING_RECONCILE_NO_REPLAY",
     );
     assert.throws(() => recordIndependentReviewReadback(dir, binding, receipt));
+  },
+);
+
+test(
+  "dispatch fence is durable and refuses changed or repeated transactions",
+  { skip: !supported },
+  (t) => {
+    const { dir, binding } = fixture(t);
+    assert.throws(() => claimIndependentReviewDispatch(dir, binding));
+    const reservation = reserveIndependentReview(dir, binding);
+    assert.throws(() =>
+      claimIndependentReviewDispatch(dir, {
+        ...binding,
+        outputDigest: "f".repeat(64),
+      }),
+    );
+    assert.deepEqual(claimIndependentReviewDispatch(dir, binding), {
+      id: reservation.id,
+      state: "DISPATCH_CLAIMED",
+    });
+    assert.equal(
+      claimIndependentReviewDispatch(dir, binding).state,
+      "EXISTING_RECONCILE_NO_REPLAY",
+    );
   },
 );

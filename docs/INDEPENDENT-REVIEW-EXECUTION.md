@@ -1,7 +1,7 @@
 # Independent source review: execution and enrollment contract
 
-Status: **default off; execution and enrollment are not implemented by this
-contract**. No independent automated reviewer account, eligible CODEOWNER,
+Status: **default off; protected worker source exists, live enrollment
+is not verified**. No independent automated reviewer account, eligible CODEOWNER,
 review executor, or standing review policy is attested by the source files or
 their tests. A merged implementation, an available model, and a connected
 GitHub account are separate facts.
@@ -187,6 +187,28 @@ reviewing, pending CI, findings requiring changes, policy revoked, uncertain
 submission, and an exact verified submission. None implies a merge or a live
 release. These are requirements for a future execution adapter, not claims
 that those runtime states are already implemented.
+
+## Consolidated protected worker integration
+
+The immutable source collector, signed policy verifier, execution module,
+journal and dedicated GitHub transport now have an integrated worker
+entrypoint, `runEnrolledIndependentReview`. It is not a general MCP tool.
+A separate protected host must supply the actual repository, state directory,
+fresh authenticated observation, owner trust anchor and credential callbacks,
+and approved independent semantic executor. The worker rechecks policy,
+source, exact-head producer-bound CI and conflicting reviews immediately
+before consuming a create-only durable dispatch fence. A separate GET must
+verify the exact remote review receipt; a lost response or interrupted intent
+does not authorize another POST. The reviewer credential is pinned for the
+transport lifetime and cannot change after identity verification.
+
+Do not enroll a source-writing identity as an independent reviewer. Do not
+turn on a model provider that transfers private source against the signed
+policy or lacks actual zero-cost admission. The existing cloud coding route
+is not interchangeable with this reviewer. Until the required identity,
+semantic executor and protected evidence adapter are installed and qualified,
+keep the feature disabled. No changes to branch rules or owner keys are
+required to test the source package using synthetic credentials.
 
 ## Acceptance before enabling
 

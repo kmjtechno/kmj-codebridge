@@ -136,12 +136,27 @@ export function reserveIndependentReview(directory, value) {
   };
 }
 
+// Claim the actual dispatch separately from intent reservation. The protected
+// worker can consume this fence once, even across processes and restarts.
+// A crash after consumption is deliberately not automatically retryable.
+export function claimIndependentReviewDispatch(directory, value) {
+  const b = binding(value);
+  const id = keyFor(b);
+  readExact(directory, id + ".intent", b);
+  const created = createOnly(directory, id + ".dispatch", b);
+  return {
+    id,
+    state: created ? "DISPATCH_CLAIMED" : "EXISTING_RECONCILE_NO_REPLAY",
+  };
+}
+
 // Call only with independently fetched exact GitHub readback, not the
 // submission response. A mismatched or uncertain receipt never clears intent.
 export function recordIndependentReviewReadback(directory, value, receipt) {
   const b = binding(value);
   const id = keyFor(b);
   readExact(directory, id + ".intent", b);
+  readExact(directory, id + ".dispatch", b);
   need(
     receipt &&
       Object.getPrototypeOf(receipt) === Object.prototype &&

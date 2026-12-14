@@ -54,6 +54,8 @@ export function createIndependentReviewTransport({
   );
 
   const attempted = new Set();
+  let pinnedCredential;
+
 
   function policy() {
     return verifyOwnerStandingReviewPolicy(enrollment());
@@ -64,8 +66,10 @@ export function createIndependentReviewTransport({
     try {
       need(policy().digest === p.digest, "REVIEW_TRANSPORT_POLICY_DRIFT");
       const token = credential();
+      if (pinnedCredential === undefined) pinnedCredential = token;
       need(
-        typeof token === "string" &&
+        token === pinnedCredential &&
+          typeof token === "string" &&
           token.length >= 20 &&
           token.length <= 256 &&
           match(/^[A-Za-z0-9_]+$/, token),
@@ -91,7 +95,10 @@ export function createIndependentReviewTransport({
         "REVIEW_TRANSPORT_RESPONSE",
       );
       const result = await readJsonLimited(response.body, 256 * 1024);
-      need(policy().digest === p.digest, "REVIEW_TRANSPORT_POLICY_DRIFT");
+      need(
+        policy().digest === p.digest && credential() === pinnedCredential,
+        "REVIEW_TRANSPORT_POLICY_OR_CREDENTIAL_DRIFT",
+      );
       return result;
     } catch {
       try {
@@ -131,7 +138,11 @@ export function createIndependentReviewTransport({
     );
     const permission = await call(
       p,
-      "/repos/" + p.repository + "/collaborators/" + p.reviewerLogin + "/permission",
+      "/repos/" +
+        p.repository +
+        "/collaborators/" +
+        p.reviewerLogin +
+        "/permission",
     );
     need(
       ["write", "maintain", "admin"].includes(permission?.permission) &&
@@ -226,22 +237,28 @@ export function createIndependentReviewTransport({
     async submit(input) {
       const p = policy();
       need(active === null, "REVIEW_TRANSPORT_BUSY");
-      const observed = await inspect(p, input.number);
-      await admitted(p, input, observed);
+      const immutableInput = structuredClone(input);
+      const observed = await inspect(p, immutableInput.number);
+      await admitted(p, immutableInput, observed);
       need(
         active === null &&
           attempted.size < 4096 &&
-          !attempted.has(input.transactionId),
+          !attempted.has(immutableInput.transactionId),
         "REVIEW_TRANSPORT_NO_REPLAY",
       );
-      attempted.add(input.transactionId);
-      active = { input: structuredClone(input), policyDigest: p.digest };
-      const row = await call(p, route(p, input.number) + "/reviews", "POST", {
-        event: "APPROVE",
-        commit_id: input.commitId,
-        body: marker(input),
-      });
-      const ack = receipt(p, input, row);
+      attempted.add(immutableInput.transactionId);
+      active = { input: immutableInput, policyDigest: p.digest };
+      const row = await call(
+        p,
+        route(p, immutableInput.number) + "/reviews",
+        "POST",
+        {
+          event: "APPROVE",
+          commit_id: immutableInput.commitId,
+          body: marker(immutableInput),
+        },
+      );
+      const ack = receipt(p, immutableInput, row);
       active.reviewId = ack.reviewId;
       return { reviewId: ack.reviewId };
     },

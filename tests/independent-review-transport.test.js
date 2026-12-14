@@ -71,7 +71,8 @@ function fixture() {
   const calls = [];
   const adapter = createIndependentReviewTransport({
     enrollment: () => enrollment,
-    credential: () => "fixture_" + "x".repeat(32),
+    credential: () =>
+      "fixture_" + (mode === "credential-drift" ? "y" : "x").repeat(32),
     authorize: async (binding) => ({
       ...binding,
       authorized: mode !== "denied",
@@ -172,4 +173,12 @@ test("mismatched independent readback cannot complete transaction", async () => 
   await assert.rejects(f.adapter.readback(12), /RECEIPT/);
   await assert.rejects(f.adapter.submit(f.input), /BUSY/);
   assert.equal(f.calls.filter((c) => c[1] === "POST").length, 1);
+});
+
+test("credential changes after identity verification cannot reach approval", async () => {
+  const f = fixture();
+  await f.adapter.inspect(1);
+  f.setMode("credential-drift");
+  await assert.rejects(f.adapter.submit(f.input));
+  assert.equal(f.calls.filter((c) => c[1] === "POST").length, 0);
 });

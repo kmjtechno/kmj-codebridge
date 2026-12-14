@@ -9,8 +9,10 @@ import {
 import { collectIndependentReviewSource } from "./independent-review-source.js";
 import {
   reserveIndependentReview,
+  claimIndependentReviewDispatch,
   recordIndependentReviewReadback,
 } from "./independent-review-journal.js";
+import { createIndependentReviewTransport } from "./independent-review-transport.js";
 
 const DIGEST = /^[a-f0-9]{64}$/;
 const positive = (v) => Number.isSafeInteger(v) && v > 0;
@@ -231,7 +233,7 @@ export async function runIndependentReview({
   try {
     // The enrolled independent transport must bind the authenticated reviewer
     // and exact commit ID; never use an author or generic gateway credential.
-    const ack = await submit({
+    const approval = {
       repositoryId: binding.repositoryId,
       number: binding.number,
       reviewerId: binding.reviewerId,
@@ -239,7 +241,33 @@ export async function runIndependentReview({
       event: "APPROVE",
       transactionId: reserved.id,
       outputDigest,
-    });
+    };
+    const authorize = async (observed) => {
+      const snapshot = await observe();
+      const current = load(snapshot, repositoryPath);
+      need(
+        same(original, identity(current)) &&
+          snapshot.reviewConflictsClear === true &&
+          checks(snapshot, original.head, snapshot.enrollment.now) &&
+          observed?.repositoryId === binding.repositoryId &&
+          observed?.number === binding.number &&
+          observed?.reviewerId === binding.reviewerId &&
+          observed?.head === binding.head &&
+          observed?.base === binding.base &&
+          observed?.authorId === current.observation.pr.authorId &&
+          observed?.policyDigest === binding.policyDigest &&
+          observed?.transactionId === reserved.id &&
+          observed?.outputDigest === outputDigest,
+        "REVIEW_DISPATCH_FRESH_ADMISSION_REQUIRED",
+      );
+      const claim = claimIndependentReviewDispatch(journalDirectory, binding);
+      need(
+        claim.id === reserved.id && claim.state === "DISPATCH_CLAIMED",
+        "REVIEW_DISPATCH_ALREADY_CONSUMED",
+      );
+      return { ...observed, authorized: true, journalReserved: true };
+    };
+    const ack = await submit(approval, authorize);
     need(positive(ack?.reviewId), "REVIEW_SUBMISSION_ACK_UNVERIFIED");
     const receipt = await readback(ack.reviewId);
     need(receipt?.reviewId === ack.reviewId, "REVIEW_READBACK_ID");
@@ -268,6 +296,39 @@ export async function runIndependentReview({
   return outcome("REVIEW_EXACT_READBACK_RECORDED", {
     transactionId: reserved.id,
     head: binding.head,
+  });
+}
+
+// Integrated protected worker entrypoint. No external caller supplies a
+// precomputed approval authorization; the actual orchestration consumes
+// the matching durable dispatch fence after a fresh evidence read.
+export async function runEnrolledIndependentReview({
+  repositoryPath,
+  journalDirectory,
+  observe,
+  execute,
+  enrollment,
+  credential,
+  request,
+}) {
+  let transport;
+  return runIndependentReview({
+    repositoryPath,
+    journalDirectory,
+    observe,
+    execute,
+    async submit(input, authorize) {
+      transport = createIndependentReviewTransport({
+        enrollment,
+        credential,
+        authorize,
+        request,
+      });
+      return transport.submit(input);
+    },
+    async readback(reviewId) {
+      return transport.readback(reviewId);
+    },
   });
 }
 
