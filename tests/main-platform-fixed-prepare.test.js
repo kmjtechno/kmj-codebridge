@@ -43,8 +43,8 @@ function fixture() {
       calls.push(["reserve", v]);
       return true;
     },
-    deployApprovedStaging: async (v) => {
-      calls.push(["deploy", v]);
+    deployApprovedStaging: async (v, reservation) => {
+      calls.push(["deploy", v, reservation]);
       return { accepted: true };
     },
   };
@@ -109,11 +109,8 @@ test("already staged is not admission", async () => {
 test("arbitrary input refused", () => {
   const f = fixture();
   assert.equal(
-    prepareDecision(
-      { ...f.request, command: "anything" },
-      f.evidence,
-      f.now,
-    ).reason,
+    prepareDecision({ ...f.request, command: "anything" }, f.evidence, f.now)
+      .reason,
     "INVALID_EXACT_REQUEST",
   );
 });
@@ -170,7 +167,9 @@ test("accepted staging only, exact fixed args", async () => {
       expectedCurrentSha: f.evidence.staging.currentSha,
       confirmation: "DEPLOY_APPROVED_STAGING_RELEASE",
     },
+    f.calls[0][1],
   ]);
+  assert.equal(f.calls[0][1].expectedLiveRelease, f.request.expectedLiveRelease);
 });
 
 test("unknown outcome retains reconciliation requirement", async () => {
