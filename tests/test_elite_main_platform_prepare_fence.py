@@ -112,5 +112,57 @@ class PrepareFenceTests(unittest.TestCase):
         self.assertEqual(target.read_text(), "unchanged")
 
 
+    def runner_locks(self):
+        paths = [Path(self.tmp.name) / name for name in ("prod.lock", "stage.lock")]
+        fds = []
+        for path in paths:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+            fds.append(fd)
+            self.addCleanup(os.close, fd)
+        return fds, paths
+
+    def test_locked_claim_consumes_only_once(self):
+        self.assertTrue(FENCE._reserve(self.fd, self.record, self.uid))
+        fds, paths = self.runner_locks()
+        self.assertTrue(FENCE._claim_locked(self.fd, self.record, self.uid, *fds, *paths))
+        self.assertFalse(FENCE._claim_locked(self.fd, self.record, self.uid, *fds, *paths))
+
+    def test_locked_claim_rejects_substituted_descriptor(self):
+        self.assertTrue(FENCE._reserve(self.fd, self.record, self.uid))
+        fds, paths = self.runner_locks()
+        with self.assertRaisesRegex(ValueError, "IDENTITY_DRIFT"):
+            FENCE._claim_locked(self.fd, self.record, self.uid, fds[1], fds[0], *paths)
+        self.assertFalse((Path(self.tmp.name) / FENCE.CONSUMED).exists())
+
+    def test_locked_claim_refuses_busy_production(self):
+        import fcntl
+        self.assertTrue(FENCE._reserve(self.fd, self.record, self.uid))
+        fds, paths = self.runner_locks()
+        busy = os.open(paths[0], os.O_RDWR)
+        self.addCleanup(os.close, busy)
+        fcntl.flock(busy, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with self.assertRaises(BlockingIOError):
+            FENCE._claim_locked(self.fd, self.record, self.uid, *fds, *paths)
+        self.assertFalse((Path(self.tmp.name) / FENCE.CONSUMED).exists())
+
+    def test_locked_claim_refuses_replaced_inode(self):
+        self.assertTrue(FENCE._reserve(self.fd, self.record, self.uid))
+        fds, paths = self.runner_locks()
+        paths[1].unlink()
+        paths[1].touch(mode=0o600)
+        with self.assertRaisesRegex(ValueError, "UNTRUSTED_PREPARE_LOCK|IDENTITY_DRIFT"):
+            FENCE._claim_locked(self.fd, self.record, self.uid, *fds, *paths)
+        self.assertFalse((Path(self.tmp.name) / FENCE.CONSUMED).exists())
+
+    def test_locked_claim_refuses_symlink_lock(self):
+        self.assertTrue(FENCE._reserve(self.fd, self.record, self.uid))
+        fds, paths = self.runner_locks()
+        paths[1].unlink()
+        paths[1].symlink_to(paths[0])
+        with self.assertRaisesRegex(ValueError, "UNTRUSTED_PREPARE_LOCK"):
+            FENCE._claim_locked(self.fd, self.record, self.uid, *fds, *paths)
+        self.assertFalse((Path(self.tmp.name) / FENCE.CONSUMED).exists())
+
+
 if __name__ == "__main__":
     unittest.main()
