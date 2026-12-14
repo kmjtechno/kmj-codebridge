@@ -60,4 +60,17 @@ test("Linux fenced staging runner parses and POSIX reservation tests pass", (t) 
   assert.equal(fixture.status, 0, fixture.stdout + fixture.stderr);
   assert.match(fixture.stderr, /Ran 17 tests/);
   assert.match(fixture.stderr, /\bOK\b/);
+  const integration = spawnSync(
+    "python3",
+    ["-I", "-B", "tests/test_elite_fenced_staging_runner.py"],
+    { encoding: "utf8", timeout: 120000 },
+  );
+  assert.ifError(integration.error);
+  assert.equal(
+    integration.status,
+    0,
+    integration.stdout + integration.stderr,
+  );
+  assert.match(integration.stderr, /Ran 6 tests/);
+  assert.match(integration.stderr, /\bOK\b/);
 });
