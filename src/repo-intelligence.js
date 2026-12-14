@@ -183,15 +183,38 @@ function dependencyResolver(candidates) {
 // Without a strong match, preserve the existing map order exactly.
 export function selectGraphFiles(candidates, query, maxFiles) {
   if (!query) return candidates.slice(0, maxFiles);
-  const anchors = candidates
-    .filter(
-      (file) =>
-        file.path.toLowerCase().includes(query) ||
-        file.symbols.some((symbol) =>
-          symbol.name.toLowerCase().includes(query),
-        ),
+  // Exact normalized registry identifiers outrank prose mentions or a
+  // partial symbol collision. The policy-bounded candidate set is unchanged.
+  const maxAnchors = Math.min(4, maxFiles);
+  const sourceWeight = (file) =>
+    /^(src|app|lib|packages|apps)\//.test(file.path)
+      ? 2
+      : file.manifest
+        ? 0
+        : 1;
+  const exact = candidates
+    .filter((file) => file.queryMatch?.identifierMatch === true)
+    .sort(
+      (a, b) =>
+        sourceWeight(b) - sourceWeight(a) ||
+        b.score - a.score ||
+        a.path.localeCompare(b.path),
     )
-    .slice(0, Math.min(4, maxFiles));
+    .slice(0, maxAnchors);
+  const exactPaths = new Set(exact.map((file) => file.path));
+  const anchors = [
+    ...exact,
+    ...candidates
+      .filter(
+        (file) =>
+          !exactPaths.has(file.path) &&
+          (file.path.toLowerCase().includes(query) ||
+            file.symbols.some((symbol) =>
+              symbol.name.toLowerCase().includes(query),
+            )),
+      )
+      .slice(0, maxAnchors - exact.length),
+  ];
   if (!anchors.length) return candidates.slice(0, maxFiles);
   const anchorPaths = new Set(anchors.map((file) => file.path));
   const adjacent = new Set();
@@ -271,7 +294,11 @@ function graphWords(value) {
 
 export function graphQueryTerms(query) {
   return [
-    ...new Set(graphWords(query).filter((term) => term.length >= 3)),
+    ...new Set(
+      graphWords(query).filter(
+        (term) => term.length >= 3 || /^[a-z]\d{1,3}$/.test(term),
+      ),
+    ),
   ].slice(0, 8);
 }
 
