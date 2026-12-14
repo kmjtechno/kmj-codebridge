@@ -374,6 +374,8 @@ rollback_or_block() {
   current="$(readlink -- "$SITE")" || block ROLLBACK_UNVERIFIED
   if [[ "$current" == "$new_target" ]]; then
     dual_locks_match || block ROLLBACK_LOCK_UNVERIFIED
+    [[ -d "$old_target" && ! -L "$old_target" ]] || block ROLLBACK_TARGET_UNVERIFIED
+    [[ "$(realpath -e -- "$old_target")" == "$old_target" ]] || block ROLLBACK_TARGET_UNVERIFIED
     ln -s "$old_target" "$tmp" || block ROLLBACK_UNVERIFIED
     mv -T -- "$tmp" "$SITE" || block ROLLBACK_UNVERIFIED
   elif [[ "$current" != "$old_target" ]]; then
