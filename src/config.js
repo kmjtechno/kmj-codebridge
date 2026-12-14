@@ -617,7 +617,9 @@ export const agentSchema = z.object({
               if (
                 Boolean(watch.tokenEnv) === watch.publicReadOnly ||
                 new Set(
-                  watch.targets.map((t) => JSON.stringify([t.number, t.workflow])),
+                  watch.targets.map((t) =>
+                    JSON.stringify([t.number, t.workflow]),
+                  ),
                 ).size !== watch.targets.length ||
                 watch.targets.some(
                   (t) => t.branch.includes("..") || t.branch.includes("//"),
@@ -625,7 +627,8 @@ export const agentSchema = z.object({
               )
                 ctx.addIssue({
                   code: z.ZodIssueCode.custom,
-                  message: "Owner observation requires explicit unique pins and one read credential mode",
+                  message:
+                    "Owner observation requires explicit unique pins and one read credential mode",
                 });
             })
             .optional(),
