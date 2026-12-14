@@ -1,5 +1,12 @@
 # KMJ Elite Fast Release — one root CLI, reviewed adapters
 
+> [!IMPORTANT]
+> **Release routing and current evidence rules:** start at the
+> [official KMJ Universal Release guide](RELEASE-START-HERE.md).
+> This page describes one component/phase; its source, legacy examples or
+> historical host observations do not by themselves establish a new LIVE
+> signed release or override the installed owner-controlled V3 authority.
+
 **Status:** Source only until independent GitHub security review, exact-head CI,
 immutable SHA verification and explicit owner installation on **KMJ-elite**.
 No root installation, signing, release, staging, migrations, activation or

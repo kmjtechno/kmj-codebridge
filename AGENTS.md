@@ -2,6 +2,30 @@
 
 This file is for coding agents and IDEs that support `AGENTS.md`. Keep `CLAUDE.md` compatibility, but use the latest explicit owner task and authenticated runtime evidence when older handoffs mention offline devices or superseded dates.
 
+## Mandatory Universal Release routing
+
+For any request involving `release`, `deploy`, `sign`, `staging`,
+`one-click`, `automatic update` or rollback, **read
+[the official Universal Release start-here guide](docs/RELEASE-START-HERE.md)
+first**. It is the cross-client navigation and evidence contract; the
+installed owner-controlled Elite V3 controller and separately enrolled
+project adapters remain the actual release authorities. In particular:
+
+- A protected GitHub merge, green CI, a staging receipt or a default-off
+  `release_request` is **SOURCE/REQUEST/STAGED**, never `LIVE_VERIFIED`.
+- V3 automatic release is the reviewed signer and publisher path, not a
+  general-purpose root shell, and must preserve current-head CI, independent
+  approval, owner signing policy, signed sequence and live/rollback receipts.
+- `release_one_click` is a **separately enrolled default-off** ingress; an ACK
+  is not a signed deployment. The Release OS plan is read-only.
+- No generic route exists for products without an independently enrolled
+  adapter. Never replace an absent owner grant with a V1/V2 fallback, another
+  VPS, manual signature, mutable URL or disabled test.
+- Every update must distinguish `SOURCE_ONLY`, `REQUEST_ONLY`,
+  `STAGED_ONLY`, `SIGNED`, `PUBLISHED`, `LIVE_VERIFIED` and `BLOCKED`,
+  citing an exact SHA and current independent receipts. Never say new GitHub
+  code is installed before the signed host release is verified.
+
 ## One-call resume, then scoped execution
 
 1. Identify authorized devices/projects with `list_devices`, or use `fleet_overview` once for multi-repository work. A connected device and available job slot are **not** a running coding worker.

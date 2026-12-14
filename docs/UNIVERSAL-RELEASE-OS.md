@@ -1,5 +1,12 @@
 # KMJ Universal Release OS — phase 1 source implementation
 
+> [!IMPORTANT]
+> **Release routing and current evidence rules:** start at the
+> [official KMJ Universal Release guide](RELEASE-START-HERE.md).
+> This page describes one component/phase; its source, legacy examples or
+> historical host observations do not by themselves establish a new LIVE
+> signed release or override the installed owner-controlled V3 authority.
+
 The existing owner-controlled Elite V3 release controller and Main Platform
 staged activation remain the production authorities. This phase adds a shared,
 read-only, deterministic release-planning contract. It does not enroll a
