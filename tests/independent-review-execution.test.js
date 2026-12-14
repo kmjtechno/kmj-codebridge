@@ -64,5 +64,8 @@ test("no unverified enrollment may invoke execution or approval", async () => {
 });
 
 test("missing independent host callbacks fail closed", async () => {
-  await assert.rejects(runIndependentReview({}), /REVIEW_HOST_ADAPTER_REQUIRED/);
+  await assert.rejects(
+    runIndependentReview({}),
+    /REVIEW_HOST_ADAPTER_REQUIRED/,
+  );
 });

@@ -171,7 +171,9 @@ export async function runIndependentReview({
   readback,
 }) {
   need(
-    [observe, execute, submit, readback].every((fn) => typeof fn === "function"),
+    [observe, execute, submit, readback].every(
+      (fn) => typeof fn === "function",
+    ),
     "REVIEW_HOST_ADAPTER_REQUIRED",
   );
   let first;
