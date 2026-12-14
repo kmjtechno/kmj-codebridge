@@ -454,10 +454,10 @@ test("internal owner fleet selects all active projects on enrolled device", asyn
     true,
     [
       "project1",
-      { id: "project2", status: "active" },
+      { id: "project2", status: "active", permissions: ["read"] },
       { id: "paused", status: "paused" },
     ],
-    ["read"],
+    ["read", "write"],
     200,
     false,
     null,
