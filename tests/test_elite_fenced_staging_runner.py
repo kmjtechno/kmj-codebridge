@@ -248,5 +248,15 @@ class FencedRunnerFixture(unittest.TestCase):
         self.assertEqual(os.readlink(self.site), str(self.releases / "unknown"))
 
 
+    def test_missing_rollback_target_preserves_current_pointer(self):
+        self.reserve()
+        self.inject_after_swap('mv -- "$old_target" "$old_target.missing"; printf tampered > "$new_target/artisan"')
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("KMJ_STAGE_ACTIVATE=BLOCKED_ROLLBACK_TARGET_UNVERIFIED", result.stdout)
+        self.assertNotIn("KMJ_STAGE_ROLLBACK=VERIFIED", result.stdout)
+        self.assertEqual(os.readlink(self.site), str(self.new_target))
+
+
 if __name__ == "__main__":
     unittest.main()
