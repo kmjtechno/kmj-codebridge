@@ -71,6 +71,6 @@ test("Linux fenced staging runner parses and POSIX reservation tests pass", (t) 
     0,
     integration.stdout + integration.stderr,
   );
-  assert.match(integration.stderr, /Ran 6 tests/);
+  assert.match(integration.stderr, /Ran 7 tests/);
   assert.match(integration.stderr, /\bOK\b/);
 });
