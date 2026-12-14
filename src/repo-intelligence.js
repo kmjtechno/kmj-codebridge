@@ -292,6 +292,21 @@ function graphWords(value) {
     .filter(Boolean);
 }
 
+// This is source provenance only, not owner-signature verification.
+// A dirty or stale checkout must never masquerade as the installed runtime.
+export function contextSourceParity(gitAvailable, head, dirty, runtime) {
+  if (!gitAvailable) return "GIT_UNAVAILABLE";
+  if (
+    runtime?.source !== "release-marker" ||
+    typeof runtime.commit !== "string" ||
+    !/^[a-f0-9]{40}$/.test(runtime.commit)
+  )
+    return "RUNTIME_MARKER_UNVERIFIED";
+  return head === runtime.commit && dirty === false
+    ? "CLEAN_RUNTIME_MARKER_MATCH"
+    : "CHECKOUT_NOT_RUNTIME_MARKER";
+}
+
 export function graphQueryTerms(query) {
   return [
     ...new Set(

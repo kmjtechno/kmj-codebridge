@@ -8,6 +8,7 @@ import {
   extractLexicalSymbols,
   findIdentifierLocations,
   GraphMetadataCache,
+  contextSourceParity,
   graphContentMatch,
   graphFileMatches,
   graphMicroExcerptLimit,
@@ -546,5 +547,37 @@ test("exact identifier anchors retain source before docs and preserve other anch
   assert.deepEqual(
     selectGraphFiles(candidates, "", 2).map((file) => file.path),
     ["README.md", "src/tools.js"],
+  );
+});
+
+test("context provenance rejects stale or dirty unsigned checkout as exact runtime", () => {
+  const revision = "a".repeat(40);
+  const signedMarker = { commit: revision, source: "release-marker" };
+  assert.equal(
+    contextSourceParity(true, revision, false, signedMarker),
+    "CLEAN_RUNTIME_MARKER_MATCH",
+  );
+  assert.equal(
+    contextSourceParity(true, revision, true, signedMarker),
+    "CHECKOUT_NOT_RUNTIME_MARKER",
+  );
+  assert.equal(
+    contextSourceParity(true, "b".repeat(40), false, signedMarker),
+    "CHECKOUT_NOT_RUNTIME_MARKER",
+  );
+  assert.equal(
+    contextSourceParity(true, revision, false, {
+      commit: revision,
+      source: "git-branch",
+    }),
+    "RUNTIME_MARKER_UNVERIFIED",
+  );
+  assert.equal(
+    contextSourceParity(true, revision, false, {}),
+    "RUNTIME_MARKER_UNVERIFIED",
+  );
+  assert.equal(
+    contextSourceParity(false, null, true, signedMarker),
+    "GIT_UNAVAILABLE",
   );
 });
