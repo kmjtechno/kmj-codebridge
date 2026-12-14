@@ -88,7 +88,6 @@ test("is idempotent and refuses conflicting or unsafe existing config", () => {
   assert.match(enable(coding).err, /^CONFLICT|UNEXPECTED_WORKER/);
 });
 
-
 test("exact opt-in only enrolls existing non-writing fast_check and keeps owner controls", () => {
   const r = enable(BASE, true);
   assert.equal(r.changed, true);
@@ -99,7 +98,10 @@ test("exact opt-in only enrolls existing non-writing fast_check and keeps owner 
     gates: ["fast_check"],
     isolatedWorktree: false,
   });
-  assert.equal(p.gates.fast_check.command, p.root + "/node_modules/.bin/prettier");
+  assert.equal(
+    p.gates.fast_check.command,
+    p.root + "/node_modules/.bin/prettier",
+  );
   assert.equal(p.gates.fast_check.args[0], "--check");
   assert.equal(p.gates.format_src.args[0], "--write");
   assert.equal(p.autopilotCiWatch.publicReadOnly, true);
@@ -114,7 +116,11 @@ test("gate opt-in rejects conflicting scope, destructive gates and autonomous in
   for (const disallowed of [
     { enabled: true, gates: ["format_src"], isolatedWorktree: false },
     { enabled: true, gates: ["fast_check"], isolatedWorktree: true },
-    { enabled: true, gates: ["fast_check", "format_src"], isolatedWorktree: false },
+    {
+      enabled: true,
+      gates: ["fast_check", "format_src"],
+      isolatedWorktree: false,
+    },
     { enabled: false, gates: ["fast_check"], isolatedWorktree: false },
   ]) {
     const cfg = structuredClone(BASE);
@@ -129,10 +135,16 @@ test("gate opt-in rejects conflicting scope, destructive gates and autonomous in
   assert.equal(enable(modified, true).err, "GATE_CONFLICT:fast_check");
   const coding = structuredClone(BASE);
   coding.projects[0].autopilotCodingWorker = { enabled: true };
-  assert.equal(enable(coding, true).err, "UNEXPECTED_WORKER:autopilotCodingWorker");
+  assert.equal(
+    enable(coding, true).err,
+    "UNEXPECTED_WORKER:autopilotCodingWorker",
+  );
   const local = structuredClone(BASE);
   local.projects[0].autopilotLocalWorker = { enabled: true };
-  assert.equal(enable(local, true).err, "UNEXPECTED_WORKER:autopilotLocalWorker");
+  assert.equal(
+    enable(local, true).err,
+    "UNEXPECTED_WORKER:autopilotLocalWorker",
+  );
 });
 
 test("gate enrollment requires separate explicit owner confirmation, and remains dry-run first", () => {
