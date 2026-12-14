@@ -441,7 +441,6 @@ test("dirty isolated worktree remains reviewable and never runs a gate", (t) => 
   );
 });
 
-
 test("explicit existing-lane task reuses a saturated clean pool without touching owner work", (t) => {
   const f = fixture(t, { isolatedWorktree: true });
   const lanes = new WorktreeLanes(f.journal.dir);
@@ -460,12 +459,18 @@ test("explicit existing-lane task reuses a saturated clean pool without touching
   assert.equal(f.count(), 1);
   assert.equal(f.lastRun().cwd, selected.path);
   assert.equal(lanes.status("repo", f.root).lanes.length, 4);
-  assert.equal(fs.readFileSync(original, "utf8"), "precious uncommitted changes");
+  assert.equal(
+    fs.readFileSync(original, "utf8"),
+    "precious uncommitted changes",
+  );
   f.jobs.get("job-1").state = "succeeded";
   f.jobs.get("job-1").exitCode = 0;
   f.worker.tick();
   assert.equal(f.journal.get(task.id, "repo").state, "succeeded");
-  assert.equal(fs.readFileSync(original, "utf8"), "precious uncommitted changes");
+  assert.equal(
+    fs.readFileSync(original, "utf8"),
+    "precious uncommitted changes",
+  );
 });
 
 test("reused lane changes during a successful gate require review rather than false PASS", (t) => {
@@ -532,7 +537,10 @@ test("existing-lane task refuses a wrong SHA or dirty dedicated worktree without
     "ISOLATED_GATE_EXISTING_LANE_UNVERIFIED",
   );
   assert.equal(f.count(), 0);
-  assert.equal(fs.readFileSync(artifact, "utf8"), "preserve existing lane data");
+  assert.equal(
+    fs.readFileSync(artifact, "utf8"),
+    "preserve existing lane data",
+  );
 });
 
 test("existing-lane task rejects unapproved gate, lane and path trick before execution", (t) => {
