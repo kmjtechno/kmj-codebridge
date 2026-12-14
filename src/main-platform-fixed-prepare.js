@@ -97,8 +97,7 @@ export async function runFixedPrepareStep(request, trusted) {
   });
   let phase = "preflight";
   try {
-    if (!exactRequest(request))
-      return result("BLOCKED", "INVALID_EXACT_REQUEST");
+    if (!exactRequest(request)) return result("BLOCKED", "INVALID_EXACT_REQUEST");
     const pinned = Object.freeze({
       candidateSha: request.candidateSha,
       expectedLiveRelease: request.expectedLiveRelease,
@@ -149,7 +148,10 @@ export async function runFixedPrepareStep(request, trusted) {
       );
     if (!(await allowed()))
       return result("FENCED_RECONCILE_REQUIRED", "OWNER_SCOPE_CHANGED");
-    const ack = await trusted.deployApprovedStaging(fixed);
+    // The fixed root adapter must atomically check the reservation and its
+    // expected live predecessor at admission, not merely repeat an earlier
+    // gateway read. The existing unbound receipt-refresh RPCs are not used.
+    const ack = await trusted.deployApprovedStaging(fixed, reservation);
     if (ack?.accepted !== true)
       return result("FENCED_RECONCILE_REQUIRED", "STAGING_ACK_UNVERIFIED");
     return result(
@@ -161,7 +163,9 @@ export async function runFixedPrepareStep(request, trusted) {
       return result("BLOCKED", "PREPARE_EVIDENCE_UNAVAILABLE");
     return result(
       "FENCED_RECONCILE_REQUIRED",
-      phase === "reservation" ? "FENCE_OUTCOME_UNKNOWN" : "STAGING_OUTCOME_UNKNOWN",
+      phase === "reservation"
+        ? "FENCE_OUTCOME_UNKNOWN"
+        : "STAGING_OUTCOME_UNKNOWN",
     );
   }
 }
