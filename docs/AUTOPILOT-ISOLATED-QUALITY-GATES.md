@@ -116,7 +116,7 @@ recommendation or owner consent):
 }
 ```
 
-The gate and the lane must *both* appear in the explicit existing-lane
+The gate and the lane must _both_ appear in the explicit existing-lane
 allowlist, and `isolatedWorktree` must be true. Agent schema validation and
 runtime dispatch separately reject missing/false attestations. Ordinary
 `execute` rights and `autopilotCodingSafe` do not imply this permission.
