@@ -423,8 +423,14 @@ test("Mail source observation uses its fixed allowlisted repository", async (t) 
     repositories: ["kmjtechno/kmj-mail-engine"],
     cacheSeconds: 300,
   });
-  assert.equal((await bridge.observeReleaseSource("mail-engine")).revision, REV);
-  assert.equal((await bridge.observeReleaseSource("mail-engine")).revision, REV);
+  assert.equal(
+    (await bridge.observeReleaseSource("mail-engine")).revision,
+    REV,
+  );
+  assert.equal(
+    (await bridge.observeReleaseSource("mail-engine")).revision,
+    REV,
+  );
   assert.deepEqual(calls, [
     "https://api.github.com/repos/kmjtechno/kmj-mail-engine/git/ref/heads/main",
     "https://api.github.com/repos/kmjtechno/kmj-mail-engine/git/ref/heads/main",
