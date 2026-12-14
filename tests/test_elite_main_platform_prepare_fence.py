@@ -74,5 +74,43 @@ class PrepareFenceTests(unittest.TestCase):
             os.chmod(self.tmp.name, 0o700)
 
 
+    def test_consume_requires_matching_pending(self):
+        self.assertFalse(FENCE._consume(self.fd, self.record, self.uid))
+        self.assertTrue(FENCE._reserve(self.fd, self.record, self.uid))
+        other = dict(self.record, expectedLiveRelease="platform-" + "d" * 12)
+        self.assertFalse(FENCE._consume(self.fd, other, self.uid))
+        self.assertTrue(FENCE._consume(self.fd, self.record, self.uid))
+        self.assertFalse(FENCE._consume(self.fd, self.record, self.uid))
+        self.assertTrue(FENCE._matches(self.fd, self.record, self.uid))
+
+    def test_concurrent_consumption_single_winner(self):
+        self.assertTrue(FENCE._reserve(self.fd, self.record, self.uid))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = list(pool.map(lambda _: FENCE._consume(self.fd, self.record, self.uid), range(16)))
+        self.assertEqual(outcomes.count(True), 1)
+
+    def test_uncertain_consumption_remains_sticky(self):
+        self.assertTrue(FENCE._reserve(self.fd, self.record, self.uid))
+        with patch.object(FENCE.os, "fsync", side_effect=OSError("fixture")):
+            with self.assertRaises(OSError):
+                FENCE._consume(self.fd, self.record, self.uid)
+        self.assertFalse(FENCE._consume(self.fd, self.record, self.uid))
+
+    def test_consumed_marker_blocks_missing_pending_replay(self):
+        self.assertTrue(FENCE._reserve(self.fd, self.record, self.uid))
+        self.assertTrue(FENCE._consume(self.fd, self.record, self.uid))
+        (Path(self.tmp.name) / FENCE.NAME).unlink()
+        self.assertFalse(FENCE._reserve(self.fd, self.record, self.uid))
+        self.assertFalse(FENCE._consume(self.fd, self.record, self.uid))
+
+    def test_consumed_symlink_never_followed(self):
+        self.assertTrue(FENCE._reserve(self.fd, self.record, self.uid))
+        target = Path(self.tmp.name) / "target"
+        target.write_text("unchanged")
+        (Path(self.tmp.name) / FENCE.CONSUMED).symlink_to(target)
+        self.assertFalse(FENCE._consume(self.fd, self.record, self.uid))
+        self.assertEqual(target.read_text(), "unchanged")
+
+
 if __name__ == "__main__":
     unittest.main()
