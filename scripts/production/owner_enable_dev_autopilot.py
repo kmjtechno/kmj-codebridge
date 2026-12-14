@@ -7,12 +7,17 @@ Adds ONLY to the dev agent's own config (never the Main Platform agent):
   * autopilotRepairWorker recipe "format" (paths allowlist; patch stops at
     VERIFIED_PATCH_AWAITING_REVIEW, nothing is pushed, merged or deployed)
   * autopilotCiWatch on public kmjtechno/kmj-codebridge main (read-only, 15 min)
+  * optional --enable-fast-check-gate: only the already-pinned read-only fast_check
+    gate, no isolated checkout allocation or force-cleaning (clean HEAD required)
 and installs a non-root timer that fast-forwards the dev checkout to origin/main
 only when it is on main and completely clean.
 No coding/inference worker, no model, no secrets, no new permissions.
 
   python3 -I owner_enable_dev_autopilot.py                  # dry run
   python3 -I owner_enable_dev_autopilot.py --apply --confirm-restart-dev-agent
+  python3 -I owner_enable_dev_autopilot.py --enable-fast-check-gate  # dry run
+  python3 -I owner_enable_dev_autopilot.py --enable-fast-check-gate --apply \
+    --confirm-restart-dev-agent --confirm-enable-reviewed-fast-check-gate
 """
 import copy
 import json
@@ -71,7 +76,7 @@ def desired(root):
     }
 
 
-def enable(cfg):
+def enable(cfg, *, enable_gate=False):
     """Pure: return (new_cfg, changed). Refuses anything it would have to overwrite."""
     new = copy.deepcopy(cfg)
     projects = new.get("projects")
@@ -98,9 +103,21 @@ def enable(cfg):
         if key not in proj:
             proj[key] = want[key]
             changed = True
-    for forbidden in ("autopilotCodingWorker", "autopilotLocalWorker", "autopilotGateWorker"):
+    # Explicit owner opt-in. Never silently enable the autonomous executor or
+    # transform format_src (--write) into an unattended verification gate.
+    for forbidden in ("autopilotCodingWorker", "autopilotLocalWorker"):
         if proj.get(forbidden, {}).get("enabled"):
             raise ValueError("UNEXPECTED_WORKER:" + forbidden)
+    gate_worker = proj.get("autopilotGateWorker")
+    if enable_gate:
+        reviewed = {"enabled": True, "gates": ["fast_check"], "isolatedWorktree": False}
+        if gate_worker is not None and gate_worker != reviewed:
+            raise ValueError("GATE_WORKER_CONFLICT")
+        if gate_worker is None:
+            proj["autopilotGateWorker"] = reviewed
+            changed = True
+    elif isinstance(gate_worker, dict) and gate_worker.get("enabled"):
+        raise ValueError("UNEXPECTED_WORKER:autopilotGateWorker")
     return new, changed
 
 
@@ -145,14 +162,22 @@ def validate_live(cfg):
 def main(argv):
     apply = False
     rest = list(argv)
+    enable_gate = "--enable-fast-check-gate" in rest
+    if enable_gate:
+        rest.remove("--enable-fast-check-gate")
+    gate_confirmed = "--confirm-enable-reviewed-fast-check-gate" in rest
+    if gate_confirmed:
+        rest.remove("--confirm-enable-reviewed-fast-check-gate")
     if "--apply" in rest:
         apply = True
         rest.remove("--apply")
     confirmed = "--confirm-restart-dev-agent" in rest
     if confirmed:
         rest.remove("--confirm-restart-dev-agent")
-    if rest or (apply and not confirmed):
-        die("USAGE", "Usage: [--apply --confirm-restart-dev-agent]")
+    if (rest or (apply and not confirmed)
+            or (gate_confirmed and not enable_gate)
+            or (apply and enable_gate and not gate_confirmed)):
+        die("USAGE", "Usage: [--enable-fast-check-gate [--apply --confirm-restart-dev-agent --confirm-enable-reviewed-fast-check-gate]]")
     print("MODE=" + ("APPLY" if apply else "DRY_RUN"))
     if getattr(os, "geteuid", lambda: 1)() != 0:
         die("NOT_ROOT", "Run as root.")
@@ -167,7 +192,7 @@ def main(argv):
         die("CONFIG_MODE_UNSAFE", "agent.json must be a regular 0600 file")
     cfg = json.load(open(cfg_path))
     try:
-        new, changed = enable(cfg)
+        new, changed = enable(cfg, enable_gate=enable_gate)
     except ValueError as e:
         die(str(e), None)
     root = [p for p in new["projects"] if p["id"] == PROJECT_ID][0]["root"]
@@ -176,6 +201,9 @@ def main(argv):
             die("PRETTIER_MISSING", "run node_deps/locked in the dev checkout first")
     validate_live(new)
     print("CONFIG_CHANGE=" + ("WOULD_ADD" if changed else "ALREADY_PRESENT") + " gates=format_src,fast_check recipe=format ciWatch=15min")
+    if enable_gate:
+        print("GATE_WORKER=EXACT_FAST_CHECK_ONLY_CLEAN_HEAD_REQUIRED")
+        print("GATE_WORKER_EXECUTION=NOT_CLAIMED")
     svc, tmr = sync_units(root)
     sp, tp = "/etc/systemd/system/%s.service" % SYNC, "/etc/systemd/system/%s.timer" % SYNC
     have_units = os.path.exists(sp) and os.path.exists(tp)
