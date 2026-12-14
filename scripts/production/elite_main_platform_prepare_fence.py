@@ -12,6 +12,7 @@ import stat
 
 DIRECTORY = ("var", "lib", "kmj-main-platform-prepare-fence")
 NAME = "pending.json"
+CONSUMED = "dispatch-consumed.json"
 KEYS = {"project", "action", "candidateSha", "expectedStagingSha",
         "expectedLiveRelease"}
 
@@ -55,25 +56,40 @@ def _open_root_directory():
         raise
 
 
-def _reserve(fd, record, uid):
-    raw = canonical(record)
-    _trusted_directory(fd, uid, True)
+def _exists(fd, name):
     try:
-        out = os.open(NAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        os.stat(name, dir_fd=fd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def _write_once(fd, name, raw, uid):
+    try:
+        out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
                       | os.O_CLOEXEC, 0o600, dir_fd=fd)
     except FileExistsError:
         return False
-    # Keep even a partial reservation on write/fsync failure. Never unlink or
-    # automatically clear a fence; an unknown outcome requires reconciliation.
+    # Keep even a partial marker on write/fsync failure. Never unlink it.
     with os.fdopen(out, "wb") as stream:
         st = os.fstat(stream.fileno())
-        if st.st_uid != uid or st.st_nlink != 1 or stat.S_IMODE(st.st_mode) != 0o600:
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != uid or st.st_nlink != 1
+                or stat.S_IMODE(st.st_mode) != 0o600):
             raise ValueError("UNTRUSTED_PREPARE_FENCE_FILE")
         stream.write(raw)
         stream.flush()
         os.fsync(stream.fileno())
     os.fsync(fd)
     return True
+
+
+def _reserve(fd, record, uid):
+    raw = canonical(record)
+    _trusted_directory(fd, uid, True)
+    # A lost pending file cannot silently resurrect a consumed attempt.
+    if _exists(fd, CONSUMED):
+        return False
+    return _write_once(fd, NAME, raw, uid)
 
 
 def _matches(fd, record, uid):
@@ -115,5 +131,29 @@ def matches_root(record):
     fd = _open_root_directory()
     try:
         return _matches(fd, record, 0)
+    finally:
+        os.close(fd)
+
+def _consume(fd, record, uid):
+    """Single durable claim, not authorization or proof of staging success.
+
+    Caller must already hold the reviewed release exclusion lock, verify all
+    protected source and staging gates, and recheck both predecessor pointers.
+    On any uncertainty keep both markers and require owner reconciliation.
+    """
+    raw = canonical(record)
+    _trusted_directory(fd, uid, True)
+    if not _matches(fd, record, uid):
+        return False
+    if not _write_once(fd, CONSUMED, raw, uid):
+        return False
+    # If protected state unexpectedly changed during the claim, fail closed.
+    return _matches(fd, record, uid)
+
+
+def consume_root(record):
+    fd = _open_root_directory()
+    try:
+        return _consume(fd, record, 0)
     finally:
         os.close(fd)
