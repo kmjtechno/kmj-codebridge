@@ -354,6 +354,10 @@ export const agentSchema = z.object({
                 // Default-deny: opt in only a reviewed, non-destructive test gate.
                 // This is not the generic execute permission for project gates.
                 autopilotCodingSafe: z.boolean().default(false),
+                // Separate owner-attested, non-modifying QA gate for reuse of
+                // an already occupied isolated worktree. Never inherited
+                // from autopilotCodingSafe or ordinary execute permission.
+                autopilotExistingLaneSafe: z.boolean().default(false),
               }),
             )
             .default({}),
@@ -833,6 +837,22 @@ export const agentSchema = z.object({
               message:
                 "CI watch needs a writable project and enabled repair recipe",
             });
+          if (project.autopilotGateWorker?.existingLaneReuse) {
+            for (const gateId of project.autopilotGateWorker.existingLaneReuse
+              .gates) {
+              if (
+                !Object.hasOwn(project.gates, gateId) ||
+                project.gates[gateId]?.autopilotExistingLaneSafe !== true ||
+                !project.autopilotGateWorker.gates.includes(gateId)
+              )
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["autopilotGateWorker", "existingLaneReuse", "gates"],
+                  message:
+                    "Existing-lane reuse requires a separately approved non-modifying gate in the worker allowlist",
+                });
+            }
+          }
           if (project.autopilotCodingWorker?.enabled) {
             if (!project.writable) {
               ctx.addIssue({

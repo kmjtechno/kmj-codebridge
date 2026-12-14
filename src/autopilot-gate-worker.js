@@ -303,6 +303,14 @@ export class AutopilotGateWorker {
             pause("ISOLATED_GATE_EXISTING_LANE_NOT_APPROVED");
             continue;
           }
+          // Lane reuse deliberately has a separate owner attestation from
+          // general gate execute rights and coding-verification rights.
+          // The command is an administrator-controlled immutable profile;
+          // no caller-provided shell, path or mutating recipe is accepted.
+          if (gate.autopilotExistingLaneSafe !== true) {
+            pause("ISOLATED_GATE_EXISTING_LANE_UNSAFE_COMMAND");
+            continue;
+          }
           // WorktreeLanes.status verifies each private lane's Git linkage,
           // project root, head and dirty status before returning a path.
           // Unlike prepare(), no source checkout HEAD match is demanded:

@@ -449,6 +449,7 @@ test("explicit existing-lane task reuses a saturated clean pool without touching
     lanes.prepare("repo", f.root, name, f.head);
   const original = path.join(f.root, "owner-work.txt");
   fs.writeFileSync(original, "precious uncommitted changes");
+  f.p.gates.fast.autopilotExistingLaneSafe = true;
   f.p.autopilotGateWorker.existingLaneReuse = {
     laneIds: ["dedicated_gate"],
     gates: ["fast"],
@@ -477,6 +478,7 @@ test("reused lane changes during a successful gate require review rather than fa
   const f = fixture(t, { isolatedWorktree: true });
   const lanes = new WorktreeLanes(f.journal.dir);
   const selected = lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  f.p.gates.fast.autopilotExistingLaneSafe = true;
   f.p.autopilotGateWorker.existingLaneReuse = {
     laneIds: ["dedicated_gate"],
     gates: ["fast"],
@@ -498,6 +500,28 @@ test("reused lane changes during a successful gate require review rather than fa
   assert.equal(f.count(), 1);
 });
 
+test("existing-lane task refuses an unreviewed modifying gate even if the lane is allowlisted", (t) => {
+  const f = fixture(t, { isolatedWorktree: true });
+  const lanes = new WorktreeLanes(f.journal.dir);
+  const lane = lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  f.p.gates.fast.command = "node";
+  f.p.gates.fast.args = ["--version"];
+  f.p.autopilotGateWorker.existingLaneReuse = {
+    laneIds: ["dedicated_gate"],
+    gates: ["fast"],
+  };
+  const task = f.enqueue(`auto-gate:fast:${f.head}:dedicated_gate`);
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "waiting");
+  assert.equal(
+    f.journal.get(task.id, "repo").lastReason,
+    "ISOLATED_GATE_EXISTING_LANE_UNSAFE_COMMAND",
+  );
+  assert.equal(f.count(), 0);
+  assert.equal(lanes.status("repo", f.root).lanes[0].path, lane.path);
+  assert.equal(verifyCleanGateCheckout(lane.path, f.head), true);
+});
+
 test("existing-lane task requires separately enabled isolated mode and exact owner allowlist", (t) => {
   const f = fixture(t);
   const lanes = new WorktreeLanes(f.journal.dir);
@@ -516,6 +540,7 @@ test("existing-lane task refuses a wrong SHA or dirty dedicated worktree without
   const f = fixture(t, { isolatedWorktree: true });
   const lanes = new WorktreeLanes(f.journal.dir);
   const selected = lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  f.p.gates.fast.autopilotExistingLaneSafe = true;
   f.p.autopilotGateWorker.existingLaneReuse = {
     laneIds: ["dedicated_gate"],
     gates: ["fast"],
