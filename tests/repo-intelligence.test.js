@@ -478,7 +478,13 @@ test("normalized identifier queries find content-only registry keys", (t) => {
 test("versioned registry-key query selects exact source over README, not partial V2", (t) => {
   const query = "supervisor_codebridge_v3_exact_request";
   const terms = graphQueryTerms(query);
-  assert.deepEqual(terms, ["supervisor", "codebridge", "v3", "exact", "request"]);
+  assert.deepEqual(terms, [
+    "supervisor",
+    "codebridge",
+    "v3",
+    "exact",
+    "request",
+  ]);
   assert.deepEqual(
     graphContentMatch("  supervisor_codebridge_v3_exact_request: {}", terms),
     { matchedTerms: 5, line: 1, identifierMatch: true },
@@ -504,7 +510,10 @@ test("versioned registry-key query selects exact source over README, not partial
     "const tools = { supervisor_codebridge_v2_exact_request: {} };\n",
   );
   const map = new ProjectFiles(root).repoMap(query, 1, 8);
-  assert.deepEqual(map.files.map((file) => file.path), ["src/tools.js"]);
+  assert.deepEqual(
+    map.files.map((file) => file.path),
+    ["src/tools.js"],
+  );
   assert.deepEqual(map.files[0].queryMatch, {
     matchedTerms: 5,
     line: 1,
@@ -540,8 +549,11 @@ test("exact identifier anchors retain source before docs and preserve other anch
     },
   ];
   assert.deepEqual(
-    selectGraphFiles(candidates, "supervisor_codebridge_v3_exact_request", 2)
-      .map((file) => file.path),
+    selectGraphFiles(
+      candidates,
+      "supervisor_codebridge_v3_exact_request",
+      2,
+    ).map((file) => file.path),
     ["src/tools.js", "README.md"],
   );
   assert.deepEqual(
