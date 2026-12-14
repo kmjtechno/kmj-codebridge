@@ -70,6 +70,8 @@ export function prepareDecision(request, evidence, now) {
   if (
     staging.approvedSha !== candidate ||
     staging.expectedCurrentSha !== staging.currentSha ||
+    staging.expectedProductionRelease !== request.expectedLiveRelease ||
+    staging.currentProductionRelease !== request.expectedLiveRelease ||
     staging.productionUnchanged !== true ||
     staging.unitInstalled !== true ||
     staging.ready !== true ||
