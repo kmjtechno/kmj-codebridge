@@ -511,12 +511,10 @@ test("internal owner cannot reach a foreign tenant", async (t) => {
 });
 
 test("customer continues to see only explicit projects", async (t) => {
-  const result = await gatewayGrants(
-    t,
-    { device1: ["project1"] },
-    true,
-    ["project1", "project2"],
-  );
+  const result = await gatewayGrants(t, { device1: ["project1"] }, true, [
+    "project1",
+    "project2",
+  ]);
   assert.deepEqual(result.devices, [
     { id: "device1", projects: ["project1"], online: true },
   ]);
