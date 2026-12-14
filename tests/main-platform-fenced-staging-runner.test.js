@@ -23,7 +23,11 @@ test("fenced runner is a fixed, independently pinned staging-only candidate", ()
     runner.indexOf('ns["consume_root"](record)') <
       runner.indexOf('mv -T -- "$tmp" "$SITE" || {'),
   );
-  assert.ok(runner.includes("rollback; block DUAL_LOCK_CHANGED"));
+  assert.ok(runner.includes("rollback_or_block DUAL_LOCK_CHANGED"));
+  assert.ok(runner.includes("rollback_or_block APPROVAL_CHANGED"));
+  assert.ok(runner.includes("ROLLBACK_POINTER_UNEXPECTED"));
+  assert.ok(runner.includes("KMJ_STAGE_ROLLBACK=VERIFIED"));
+  assert.ok(runner.includes('tmp="$SITE.new.$"'));
   assert.match(unit, /ProtectSystem=strict/);
   assert.match(unit, /NoNewPrivileges=yes/);
   assert.match(unit, /RuntimeDirectoryPreserve=yes/);
