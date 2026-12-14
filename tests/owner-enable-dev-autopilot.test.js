@@ -157,6 +157,12 @@ test("gate enrollment requires separate explicit owner confirmation, and remains
 
 test("schema admits only explicit bounded existing-lane opt-in with isolated worktree", () => {
   const config = structuredClone(BASE);
+  config.projects[0].gates.fast_check = {
+    command: config.projects[0].root + "/node_modules/.bin/prettier",
+    args: ["--check", "src"],
+    timeoutMs: 120000,
+    autopilotExistingLaneSafe: true,
+  };
   config.projects[0].autopilotGateWorker = {
     enabled: true,
     gates: ["fast_check"],
@@ -167,6 +173,18 @@ test("schema admits only explicit bounded existing-lane opt-in with isolated wor
     },
   };
   assert.ok(agentSchema.safeParse(config).success);
+  const noOwnerGateAttestation = structuredClone(config);
+  delete noOwnerGateAttestation.projects[0].gates.fast_check
+    .autopilotExistingLaneSafe;
+  assert.equal(agentSchema.safeParse(noOwnerGateAttestation).success, false);
+  const modifyingGate = structuredClone(config);
+  modifyingGate.projects[0].autopilotGateWorker.existingLaneReuse.gates = [
+    "format_src",
+  ];
+  assert.equal(agentSchema.safeParse(modifyingGate).success, false);
+  const unlistedGate = structuredClone(config);
+  unlistedGate.projects[0].autopilotGateWorker.gates = ["other_gate"];
+  assert.equal(agentSchema.safeParse(unlistedGate).success, false);
   const rootMode = structuredClone(config);
   rootMode.projects[0].autopilotGateWorker.isolatedWorktree = false;
   assert.equal(agentSchema.safeParse(rootMode).success, false);
