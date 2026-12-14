@@ -160,11 +160,39 @@ export class AutopilotGateWorker {
           try {
             if (!ownsLease()) continue;
             if (result.state === "succeeded" && result.exitCode === 0) {
-              this.journal.complete(current.taskId, project.id, {
-                state: "succeeded",
-                result: "ADMIN_APPROVED_GATE_SUCCEEDED",
-                leaseToken: current.leaseToken,
-              });
+              let existingLaneStillVerified = true;
+              if (current.existingLaneId) {
+                // Exit 0 is not enough if a concurrently owned worktree was
+                // changed while the check ran. Revalidate exact lane, path,
+                // immutable SHA and cleanliness before claiming a PASS.
+                try {
+                  const row = this.lanes
+                    .status(project.id, project.root)
+                    .lanes.find((item) => item.laneId === current.existingLaneId);
+                  existingLaneStillVerified =
+                    Boolean(row) &&
+                    row.path === current.checkout &&
+                    row.head === current.expectedHead &&
+                    !row.dirty &&
+                    this.checkoutClean(row.path, current.expectedHead);
+                } catch {
+                  existingLaneStillVerified = false;
+                }
+              }
+              if (existingLaneStillVerified) {
+                this.journal.complete(current.taskId, project.id, {
+                  state: "succeeded",
+                  result: "ADMIN_APPROVED_GATE_SUCCEEDED",
+                  leaseToken: current.leaseToken,
+                });
+              } else {
+                this.journal.wait(
+                  current.taskId,
+                  project.id,
+                  "ISOLATED_GATE_EXISTING_LANE_CHANGED_REVIEW_REQUIRED",
+                  current.leaseToken,
+                );
+              }
             } else {
               // No false success or unbounded retry. An administrator may
               // explicitly map this failed gate to one deterministic isolated
@@ -334,6 +362,8 @@ export class AutopilotGateWorker {
           gate: spec.gate,
           expectedHead: spec.expectedHead,
           leaseToken: claimed.leaseToken,
+          checkout,
+          existingLaneId: spec.existingLaneId ?? null,
         });
         this.journal.checkpoint(claimed.id, project.id, {
           summary: "APPROVED_GATE_DISPATCHED",
