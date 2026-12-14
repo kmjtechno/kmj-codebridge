@@ -121,10 +121,7 @@ test("owner observer covers concurrent PRs without repair or checkout access", a
   assert.equal(f.observations[0].evidenceSha, head);
   assert.equal(f.observations[0].reportedGate, "unknown");
   assert.match(f.observations[0].note, /not all-check/);
-  assert.notEqual(
-    f.observations[0].requestKey,
-    f.observations[1].requestKey,
-  );
+  assert.notEqual(f.observations[0].requestKey, f.observations[1].requestKey);
   await f.worker.tick();
   assert.equal(f.calls.length, 8);
   f.advance(900000);
