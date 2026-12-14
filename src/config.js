@@ -673,8 +673,21 @@ export const agentSchema = z.object({
               // Explicit opt-in: run approved gate from a pinned clean detached
               // worktree even when Claude/main checkout has uncommitted work.
               isolatedWorktree: z.boolean().default(false),
+              // Admin-owned allowlist only. Task keys contain lane IDs, never
+              // arbitrary paths or refs. This does not increase lane capacity.
+              existingLaneReuse: z
+                .object({
+                  laneIds: z.array(id).min(1).max(8),
+                  gates: z.array(id).min(1).max(8),
+                })
+                .strict()
+                .optional(),
             })
             .strict()
+            .refine(
+              (value) => !value.existingLaneReuse || value.isolatedWorktree,
+              { message: "Existing lane reuse requires isolatedWorktree" },
+            )
             .optional(),
           // Explicit opt-in consumer for Main Platform workspace tool requests.
           // Disabled by default; the server can never add tools, gates or paths.
