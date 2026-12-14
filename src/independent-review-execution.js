@@ -91,7 +91,10 @@ function load(snapshot, repositoryPath) {
     o.evidence?.mergeBase === source.mergeBase &&
       o.evidence?.immutableInputDigest === source.inputDigest &&
       o.evidence?.sourceObjectsVerified === true &&
-      o.evidence?.confidentialRouteVerified === true,
+      o.evidence?.confidentialRouteVerified === true &&
+      o.evidence?.isolatedVerification?.passed === true &&
+      o.evidence?.isolatedVerification?.head === source.head &&
+      o.evidence?.isolatedVerification?.inputDigest === source.inputDigest,
     "REVIEW_SOURCE_ATTESTATION_REQUIRED",
   );
   const result = planOwnerStandingReview({
