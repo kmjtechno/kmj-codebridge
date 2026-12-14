@@ -21,8 +21,7 @@ const KEYS = [
 ];
 
 const sha = (value) => typeof value === "string" && SHA.test(value);
-const release = (value) =>
-  typeof value === "string" && RELEASE.test(value);
+const release = (value) => typeof value === "string" && RELEASE.test(value);
 const verdict = (value) => ["pass", "fail", "unknown"].includes(value);
 
 export function diagnoseMainPlatformAdmission(report, now = Date.now()) {
