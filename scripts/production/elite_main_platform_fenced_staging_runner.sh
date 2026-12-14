@@ -161,11 +161,16 @@ ok = (v["schema"] == "kmj.main-platform.staging-approval.v1"
       and isinstance(v["unitSha256"], str) and dig.match(v["unitSha256"])
       and all(v[k] is True for k in ("backupVerified","rollbackVerified","storageVerified","zeroAdditionalCostVerified")))
 if not ok: die("APPROVAL_VALUES")
-print("OK", v["approvedSha"], v["expectedCurrentSha"], v["expectedProductionRelease"], v["runnerSha256"], v["unitSha256"])
+print("OK", v["approvedSha"], v["expectedCurrentSha"], v["expectedProductionRelease"], v["runnerSha256"], v["unitSha256"], hashlib.sha256(raw).hexdigest())
 PY
 )"
-read -r status approved expected_stage expected_prod runner_sha unit_sha <<<"$fields"
+read -r status approved expected_stage expected_prod runner_sha unit_sha approval_sha <<<"$fields"
 [[ "$status" == OK ]] || block "${fields#ERR }"
+approval_matches() {
+  protected_dir_chain "$(dirname -- "$APPROVAL")" && protected_file "$APPROVAL" &&
+    [[ "$(sha256sum -- "$APPROVAL" | cut -d' ' -f1)" == "$approval_sha" ]]
+}
+approval_matches || block APPROVAL_DRIFT
 [[ "$(sha256sum -- "${BASH_SOURCE[0]}" | cut -d' ' -f1)" == "$runner_sha" ]] || block RUNNER_DIGEST
 
 # Installed unit must be exactly the approved bytes at ACTUATION time (not just schema-valid in the approval).
@@ -325,6 +330,7 @@ verify_candidate
 dual_locks_match || block DUAL_LOCK
 prod_target_matches || block PRODUCTION_DRIFT
 [[ "$(readlink -- "$SITE")" == "$old_target" ]] || block STAGING_BASELINE_DRIFT
+approval_matches || block APPROVAL_DRIFT
 # The fixed module is part of the independently pinned owner installation.
 # Load only verified bytes, not an import from a mutable project checkout.
 protected_dir_chain "$(dirname -- "$FENCE_MODULE")" || block FENCE_CHAIN
@@ -358,8 +364,9 @@ fi
 dual_locks_match || block DUAL_LOCK
 prod_target_matches || block PRODUCTION_DRIFT
 [[ "$(readlink -- "$SITE")" == "$old_target" ]] || block STAGING_BASELINE_DRIFT
+approval_matches || block APPROVAL_DRIFT
 
-tmp="$SITE.new.$$"
+tmp="$SITE.new.$"
 rollback() { ln -sfn "$old_target" "$tmp" && mv -T -- "$tmp" "$SITE" || true; }
 ln -s "$new_target" "$tmp" || block SWAP
 mv -T -- "$tmp" "$SITE" || { rm -f -- "$tmp"; block SWAP; }
@@ -370,4 +377,5 @@ if [[ "$(realpath -e -- "$SITE")" != "$new_target" ]]; then rollback; block READ
 if ! candidate_checks; then rollback; block CANDIDATE_CHANGED; fi
 if ! prod_target_matches; then rollback; block PRODUCTION_CHANGED; fi
 if ! dual_locks_match; then rollback; block DUAL_LOCK_CHANGED; fi
+if ! approval_matches; then rollback; block APPROVAL_CHANGED; fi
 echo "KMJ_STAGE_ACTIVATE=ACTIVATED sha=$approved previous=$expected_stage"
