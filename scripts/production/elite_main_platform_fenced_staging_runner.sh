@@ -366,16 +366,33 @@ prod_target_matches || block PRODUCTION_DRIFT
 [[ "$(readlink -- "$SITE")" == "$old_target" ]] || block STAGING_BASELINE_DRIFT
 approval_matches || block APPROVAL_DRIFT
 
-tmp="$SITE.new.$"
-rollback() { ln -sfn "$old_target" "$tmp" && mv -T -- "$tmp" "$SITE" || true; }
+# Never overwrite an unexplained third pointer or claim rollback succeeded
+# when the restoration itself failed. The consumed fence stays on disk.
+tmp="$SITE.new.$$"
+rollback_or_block() {
+  local reason="$1" current
+  current="$(readlink -- "$SITE")" || block ROLLBACK_UNVERIFIED
+  if [[ "$current" == "$new_target" ]]; then
+    dual_locks_match || block ROLLBACK_LOCK_UNVERIFIED
+    ln -s "$old_target" "$tmp" || block ROLLBACK_UNVERIFIED
+    mv -T -- "$tmp" "$SITE" || block ROLLBACK_UNVERIFIED
+  elif [[ "$current" != "$old_target" ]]; then
+    block ROLLBACK_POINTER_UNEXPECTED
+  fi
+  [[ "$(readlink -- "$SITE")" == "$old_target" ]] || block ROLLBACK_UNVERIFIED
+  [[ "$(realpath -e -- "$SITE")" == "$old_target" ]] || block ROLLBACK_UNVERIFIED
+  echo "KMJ_STAGE_ROLLBACK=VERIFIED"
+  block "$reason"
+}
+[[ "$(realpath -e -- "$SITE")" == "$old_target" ]] || block STAGING_BASELINE_DRIFT
 ln -s "$new_target" "$tmp" || block SWAP
 mv -T -- "$tmp" "$SITE" || { rm -f -- "$tmp"; block SWAP; }
-# Post-swap: pointer, the whole chain it resolves through, the candidate itself and production are re-verified;
-# any failure restores the previous staging target.
-if [[ "$(readlink -- "$SITE")" != "$new_target" ]]; then rollback; block READBACK; fi
-if [[ "$(realpath -e -- "$SITE")" != "$new_target" ]]; then rollback; block READBACK_PATH; fi
-if ! candidate_checks; then rollback; block CANDIDATE_CHANGED; fi
-if ! prod_target_matches; then rollback; block PRODUCTION_CHANGED; fi
-if ! dual_locks_match; then rollback; block DUAL_LOCK_CHANGED; fi
-if ! approval_matches; then rollback; block APPROVAL_CHANGED; fi
+# Post-swap: pointer, the whole chain it resolves through, the candidate itself,
+# production and approval are re-verified. A failed restoration is explicit.
+[[ "$(readlink -- "$SITE")" == "$new_target" ]] || rollback_or_block READBACK
+[[ "$(realpath -e -- "$SITE")" == "$new_target" ]] || rollback_or_block READBACK_PATH
+candidate_checks || rollback_or_block CANDIDATE_CHANGED
+prod_target_matches || rollback_or_block PRODUCTION_CHANGED
+dual_locks_match || rollback_or_block DUAL_LOCK_CHANGED
+approval_matches || rollback_or_block APPROVAL_CHANGED
 echo "KMJ_STAGE_ACTIVATE=ACTIVATED sha=$approved previous=$expected_stage"
