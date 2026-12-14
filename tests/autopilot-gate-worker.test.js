@@ -468,6 +468,31 @@ test("explicit existing-lane task reuses a saturated clean pool without touching
   assert.equal(fs.readFileSync(original, "utf8"), "precious uncommitted changes");
 });
 
+test("reused lane changes during a successful gate require review rather than false PASS", (t) => {
+  const f = fixture(t, { isolatedWorktree: true });
+  const lanes = new WorktreeLanes(f.journal.dir);
+  const selected = lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  f.p.autopilotGateWorker.existingLaneReuse = {
+    laneIds: ["dedicated_gate"],
+    gates: ["fast"],
+  };
+  const task = f.enqueue(`auto-gate:fast:${f.head}:dedicated_gate`);
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "running");
+  const otherOwner = path.join(selected.path, "owner-new-work.txt");
+  fs.writeFileSync(otherOwner, "must not be discarded");
+  f.jobs.get("job-1").state = "succeeded";
+  f.jobs.get("job-1").exitCode = 0;
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "waiting");
+  assert.equal(
+    f.journal.get(task.id, "repo").lastReason,
+    "ISOLATED_GATE_EXISTING_LANE_CHANGED_REVIEW_REQUIRED",
+  );
+  assert.equal(fs.readFileSync(otherOwner, "utf8"), "must not be discarded");
+  assert.equal(f.count(), 1);
+});
+
 test("existing-lane task requires separately enabled isolated mode and exact owner allowlist", (t) => {
   const f = fixture(t);
   const lanes = new WorktreeLanes(f.journal.dir);
