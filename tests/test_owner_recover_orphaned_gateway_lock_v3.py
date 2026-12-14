@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import runpy
 from pathlib import Path
 import stat
 import tempfile
@@ -183,8 +184,6 @@ class ControllerSafetyTests(unittest.TestCase):
             m.run(['--apply','OTHER_CONFIRM'])
 
 
-if __name__ == '__main__':
-    unittest.main()
 
 class OwnerApplySequenceTests(unittest.TestCase):
     def test_apply_archives_before_resuming_timer_and_never_restarts_gateway(self):
@@ -257,3 +256,29 @@ class FailClosedAfterUncertainArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(m.Blocked,'ARCHIVE_UNCERTAIN'):
                 m.run(['--apply',m.CONFIRM])
         self.assertEqual(actions,['stop'])
+
+
+class UniversalControllerPinTests(unittest.TestCase):
+    def test_exact_source_derived_successor_is_pinned(self):
+        root = Path(__file__).resolve().parents[1]
+        candidate = runpy.run_path(str(root / 'scripts/production/elite_universal_exact_request_candidate.py'))
+        repository = (root / 'scripts/production/owner_elite_artifact_release_v3.py').read_bytes()
+        observer = candidate['build_installed_observer_fixture'](repository)
+        expected = candidate['replace_exact'](observer, candidate['CONTROLLER_PATCHES'])
+        self.assertEqual(hashlib.sha256(expected).hexdigest(), candidate['CONTROLLER_NEW'])
+        self.assertEqual(m.CONTROLLER_SHA, candidate['CONTROLLER_NEW'])
+        signer = (root / candidate['SIGNER_PATH']).read_bytes()
+        self.assertEqual(hashlib.sha256(signer).hexdigest(), candidate['SIGNER_OLD'])
+        successor_signer = candidate['replace_exact'](signer, candidate['SIGNER_PATCHES'])
+        self.assertEqual(hashlib.sha256(successor_signer).hexdigest(), candidate['SIGNER_NEW'])
+        self.assertEqual(m.RELEASE_SHA, hashlib.sha256(
+            (root / 'scripts/production/owner_elite_release.py').read_bytes()).hexdigest())
+
+    def test_only_exact_installed_controller_bytes_are_admitted(self):
+        with patch.object(m, 'stable_file', return_value=(b'altered-controller', None)):
+            with self.assertRaisesRegex(m.Blocked, 'RECOVERY_INSTALLED_SOURCE_MISMATCH'):
+                m.module_from_pinned(m.CONTROLLER, m.CONTROLLER_SHA)
+
+
+if __name__ == '__main__':
+    unittest.main()
