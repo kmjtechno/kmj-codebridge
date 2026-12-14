@@ -487,9 +487,16 @@ export async function startGateway(
       // Dynamic agent grants remain the project boundary, including pauses.
       // Static agents have no independently attested project inventory and
       // therefore continue to require their exact explicit project ACL.
-      if (user.dynamic === true && membership.ownerFleet === true && agent.dynamic === true)
+      if (
+        user.dynamic === true &&
+        membership.ownerFleet === true &&
+        agent.dynamic === true &&
+        granted.length > 0
+      )
         return (agent.projects ?? []).filter((project) =>
-          agent.projectGrants?.some((grant) => grant.id === project && grant.status === "active"),
+          agent.projectGrants?.some(
+            (grant) => grant.id === project && grant.status === "active",
+          ),
         );
       return agent.dynamic
         ? granted.filter((project) => agent.projects?.includes(project))
