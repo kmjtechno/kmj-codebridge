@@ -27,7 +27,7 @@ test("fenced runner is a fixed, independently pinned staging-only candidate", ()
   assert.ok(runner.includes("rollback_or_block APPROVAL_CHANGED"));
   assert.ok(runner.includes("ROLLBACK_POINTER_UNEXPECTED"));
   assert.ok(runner.includes("KMJ_STAGE_ROLLBACK=VERIFIED"));
-  assert.ok(runner.includes('tmp="$SITE.new.$"'));
+  assert.ok(runner.includes('tmp="$SITE.new.$$"'));
   assert.match(unit, /ProtectSystem=strict/);
   assert.match(unit, /NoNewPrivileges=yes/);
   assert.match(unit, /RuntimeDirectoryPreserve=yes/);
@@ -66,11 +66,7 @@ test("Linux fenced staging runner parses and POSIX reservation tests pass", (t) 
     { encoding: "utf8", timeout: 120000 },
   );
   assert.ifError(integration.error);
-  assert.equal(
-    integration.status,
-    0,
-    integration.stdout + integration.stderr,
-  );
+  assert.equal(integration.status, 0, integration.stdout + integration.stderr);
   assert.match(integration.stderr, /Ran 7 tests/);
   assert.match(integration.stderr, /\bOK\b/);
 });
