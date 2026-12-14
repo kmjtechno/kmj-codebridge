@@ -39,10 +39,10 @@ const BASE = {
   license: { mode: "free" },
 };
 
-function enable(cfg) {
+function enable(cfg, enableGate = false) {
   return py(`
 try:
-    n, c = m.enable(json.loads(${JSON.stringify(JSON.stringify(cfg))}))
+    n, c = m.enable(json.loads(${JSON.stringify(JSON.stringify(cfg))}), enable_gate=${enableGate ? "True" : "False"})
     print(json.dumps({"cfg": n, "changed": c}))
 except ValueError as e:
     print(json.dumps({"err": e.args[0]}))`);
@@ -86,6 +86,73 @@ test("is idempotent and refuses conflicting or unsafe existing config", () => {
   const coding = structuredClone(BASE);
   coding.projects[0].autopilotCodingWorker = { enabled: true };
   assert.match(enable(coding).err, /^CONFLICT|UNEXPECTED_WORKER/);
+});
+
+test("exact opt-in only enrolls existing non-writing fast_check and keeps owner controls", () => {
+  const r = enable(BASE, true);
+  assert.equal(r.changed, true);
+  assert.ok(agentSchema.safeParse(r.cfg).success);
+  const p = r.cfg.projects[0];
+  assert.deepEqual(p.autopilotGateWorker, {
+    enabled: true,
+    gates: ["fast_check"],
+    isolatedWorktree: false,
+  });
+  assert.equal(
+    p.gates.fast_check.command,
+    p.root + "/node_modules/.bin/prettier",
+  );
+  assert.equal(p.gates.fast_check.args[0], "--check");
+  assert.equal(p.gates.format_src.args[0], "--write");
+  assert.equal(p.autopilotCiWatch.publicReadOnly, true);
+  assert.equal(p.autopilotCodingWorker, undefined);
+  assert.equal(p.autopilotLocalWorker, undefined);
+  assert.equal(r.cfg.token, BASE.token, "credentials untouched");
+  assert.equal(enable(r.cfg, true).changed, false);
+  assert.equal(enable(r.cfg).err, "UNEXPECTED_WORKER:autopilotGateWorker");
+});
+
+test("gate opt-in rejects conflicting scope, destructive gates and autonomous inference", () => {
+  for (const disallowed of [
+    { enabled: true, gates: ["format_src"], isolatedWorktree: false },
+    { enabled: true, gates: ["fast_check"], isolatedWorktree: true },
+    {
+      enabled: true,
+      gates: ["fast_check", "format_src"],
+      isolatedWorktree: false,
+    },
+    { enabled: false, gates: ["fast_check"], isolatedWorktree: false },
+  ]) {
+    const cfg = structuredClone(BASE);
+    cfg.projects[0].autopilotGateWorker = disallowed;
+    assert.equal(enable(cfg, true).err, "GATE_WORKER_CONFLICT");
+  }
+  const modified = structuredClone(BASE);
+  modified.projects[0].gates.fast_check = {
+    command: "/usr/bin/sh",
+    args: ["-c", "rm -rf /"],
+  };
+  assert.equal(enable(modified, true).err, "GATE_CONFLICT:fast_check");
+  const coding = structuredClone(BASE);
+  coding.projects[0].autopilotCodingWorker = { enabled: true };
+  assert.equal(
+    enable(coding, true).err,
+    "UNEXPECTED_WORKER:autopilotCodingWorker",
+  );
+  const local = structuredClone(BASE);
+  local.projects[0].autopilotLocalWorker = { enabled: true };
+  assert.equal(
+    enable(local, true).err,
+    "UNEXPECTED_WORKER:autopilotLocalWorker",
+  );
+});
+
+test("gate enrollment requires separate explicit owner confirmation, and remains dry-run first", () => {
+  assert.match(script, /--enable-fast-check-gate/);
+  assert.match(script, /--confirm-enable-reviewed-fast-check-gate/);
+  assert.match(script, /apply and enable_gate and not gate_confirmed/);
+  assert.match(script, /GATE_WORKER_EXECUTION=NOT_CLAIMED/);
+  assert.match(script, /RESULT=DRY_RUN_UNCHANGED/);
 });
 
 test("the sync timer only fast-forwards a clean main checkout as the unprivileged user", () => {
