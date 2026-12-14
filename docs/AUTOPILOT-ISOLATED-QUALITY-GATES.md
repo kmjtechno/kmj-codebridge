@@ -98,6 +98,33 @@ missing, dirty or mismatched lane results in WAITING and not execution.
 The worker rechecks the same lane after a successful job before crediting
 PASS; concurrent lane changes are REVIEW_REQUIRED, not a false success.
 
+**Additional required gate review (default deny):** The same project must
+separately mark the exact non-modifying gate with
+`autopilotExistingLaneSafe: true`. Example gate stanza (not a command
+recommendation or owner consent):
+
+```json
+{
+  "gates": {
+    "fast_check": {
+      "command": "/approved/pinned/prettier",
+      "args": ["--check", "src"],
+      "timeoutMs": 120000,
+      "autopilotExistingLaneSafe": true
+    }
+  }
+}
+```
+
+The gate and the lane must *both* appear in the explicit existing-lane
+allowlist, and `isolatedWorktree` must be true. Agent schema validation and
+runtime dispatch separately reject missing/false attestations. Ordinary
+`execute` rights and `autopilotCodingSafe` do not imply this permission.
+A flag reflects administrator review of the **actual installed pinned
+command, arguments and all dependencies**; it is not a technical proof that
+a program cannot change a file. Never attest formatters in write mode,
+package installers, test commands that mutate shared paths, or deploy scripts.
+
 **Limit:** This is not an OS-level exclusive lock on another agent's lane.
 Choose a lane only after verifying no parallel writer is using it; a
 non-destructive command is an owner-maintained invariant, not guaranteed by
