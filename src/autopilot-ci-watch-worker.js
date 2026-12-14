@@ -696,7 +696,9 @@ export function startGitHubCiWatchWorker(options, { intervalMs = 30000 } = {}) {
     isIdle: () => !worker.busy,
     enabledProjects: [
       ...new Set(
-        [...worker.projects, ...worker.ownerProjects].map((project) => project.id),
+        [...worker.projects, ...worker.ownerProjects].map(
+          (project) => project.id,
+        ),
       ),
     ],
     close: async () => {
