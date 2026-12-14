@@ -573,6 +573,56 @@ export const agentSchema = z.object({
               }
             })
             .optional(),
+          // Internal owner observation is independent of checkout and repair.
+          // Each target is an explicit repository/PR/head/base/workflow pin.
+          ownerCiObserve: z
+            .object({
+              enabled: z.boolean().default(false),
+              repository: z
+                .string()
+                .regex(/^kmjtechno\/[A-Za-z0-9_.-]{1,100}$/),
+              tokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/).optional(),
+              publicReadOnly: z.boolean().default(false),
+              intervalSeconds: z.number().int().min(600).max(3600).default(900),
+              targets: z
+                .array(
+                  z
+                    .object({
+                      number: z
+                        .number()
+                        .int()
+                        .positive()
+                        .max(Number.MAX_SAFE_INTEGER),
+                      branch: z
+                        .string()
+                        .regex(/^[A-Za-z0-9_-][A-Za-z0-9._/-]{0,159}$/),
+                      headSha: z.string().regex(/^[a-f0-9]{40}$/),
+                      baseSha: z.string().regex(/^[a-f0-9]{40}$/),
+                      workflow: z
+                        .string()
+                        .min(1)
+                        .max(120)
+                        .regex(/^[\x20-\x7e]+$/),
+                    })
+                    .strict(),
+                )
+                .min(1)
+                .max(32),
+            })
+            .strict()
+            .superRefine((watch, ctx) => {
+              if (
+                Boolean(watch.tokenEnv) === watch.publicReadOnly ||
+                new Set(watch.targets.map((t) => JSON.stringify([t.number, t.workflow]))).size !==
+                  watch.targets.length ||
+                watch.targets.some((t) => t.branch.includes("..") || t.branch.includes("//"))
+              )
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  message: "Owner observation requires explicit unique pins and one read credential mode",
+                });
+            })
+            .optional(),
           autopilotCiWatch: z
             .object({
               enabled: z.boolean().default(false),
