@@ -438,3 +438,34 @@ test("post-ACK simultaneous approval and production drift cannot start unit", as
   ack.afterSend();
   assert.deepEqual(x.started, []);
 });
+
+test("post-ACK same tuple approval replacement cannot start unit", async () => {
+  const x = setup();
+  const ack = await x.handle(request);
+  x.files[manifest] = JSON.stringify(x.approval, null, 2);
+  const fresh = (await x.handle({ op: "main_platform_staging_status" }))
+    .response;
+  assert.equal(fresh.ready, true);
+  ack.afterSend();
+  assert.deepEqual(x.started, []);
+});
+
+test("approval field types cannot be coerced into valid digests", async () => {
+  for (const key of [
+    "approvedSha",
+    "expectedCurrentSha",
+    "expectedProductionRelease",
+    "runnerSha256",
+    "unitSha256",
+  ]) {
+    const x = setup();
+    x.approval[key] = [x.approval[key]];
+    x.files[manifest] = JSON.stringify(x.approval);
+    const status = (await x.handle({ op: "main_platform_staging_status" }))
+      .response;
+    assert.equal(status.ready, false);
+    assert.ok(status.blockers.includes("PROTECTED_STAGING_APPROVAL_INVALID"));
+    await assert.rejects(x.handle(request), /SUPERVISOR_STAGING_NOT_READY/);
+    assert.deepEqual(x.started, []);
+  }
+});
