@@ -2339,6 +2339,7 @@ export function createSupervisorHandler({
             fresh.approvedSha === state.approvedSha &&
             fresh.expectedCurrentSha === state.expectedCurrentSha &&
             fresh.currentSha === state.currentSha &&
+            fresh.approvalDigest === state.approvalDigest &&
             fresh.expectedProductionRelease ===
               state.expectedProductionRelease &&
             fresh.currentProductionRelease === state.currentProductionRelease
