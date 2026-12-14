@@ -168,7 +168,9 @@ export class AutopilotGateWorker {
                 try {
                   const row = this.lanes
                     .status(project.id, project.root)
-                    .lanes.find((item) => item.laneId === current.existingLaneId);
+                    .lanes.find(
+                      (item) => item.laneId === current.existingLaneId,
+                    );
                   existingLaneStillVerified =
                     Boolean(row) &&
                     row.path === current.checkout &&
