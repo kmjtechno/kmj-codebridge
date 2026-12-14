@@ -97,7 +97,8 @@ export async function runFixedPrepareStep(request, trusted) {
   });
   let phase = "preflight";
   try {
-    if (!exactRequest(request)) return result("BLOCKED", "INVALID_EXACT_REQUEST");
+    if (!exactRequest(request))
+      return result("BLOCKED", "INVALID_EXACT_REQUEST");
     const pinned = Object.freeze({
       candidateSha: request.candidateSha,
       expectedLiveRelease: request.expectedLiveRelease,
