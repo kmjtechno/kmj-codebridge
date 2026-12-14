@@ -2336,9 +2336,11 @@ export function createSupervisorHandler({
           });
           if (
             fresh.ready &&
-            fresh.approvedSha === request.approvedSha &&
-            fresh.expectedCurrentSha === request.expectedCurrentSha &&
-            fresh.currentSha === request.expectedCurrentSha
+            fresh.approvedSha === state.approvedSha &&
+            fresh.expectedCurrentSha === state.expectedCurrentSha &&
+            fresh.currentSha === state.currentSha &&
+            fresh.expectedProductionRelease === state.expectedProductionRelease &&
+            fresh.currentProductionRelease === state.currentProductionRelease
           )
             start(STAGING_DEPLOY_UNIT);
         },
