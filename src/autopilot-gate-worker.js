@@ -2,7 +2,8 @@ import { gitChildEnvironment } from "./git-child-env.js";
 import { execFileSync } from "node:child_process";
 import { waitForTaskChange } from "./autopilot-continuation.js";
 
-const GATE_TASK = /^auto-gate:([A-Za-z0-9_-]{1,64}):([a-f0-9]{40})$/;
+const GATE_TASK =
+  /^auto-gate:([A-Za-z0-9_-]{1,64}):([a-f0-9]{40})(?::([A-Za-z0-9][A-Za-z0-9_-]{0,47}))?$/;
 const TERMINAL = new Set([
   "succeeded",
   "failed",
@@ -44,7 +45,11 @@ export function canQueueMissionTasks(tasks, permissions) {
 export function parseAutopilotGateTask(key, allowedGates) {
   const match = typeof key === "string" ? GATE_TASK.exec(key) : null;
   return match && allowedGates.includes(match[1])
-    ? { gate: match[1], expectedHead: match[2] }
+    ? {
+        gate: match[1],
+        expectedHead: match[2],
+        ...(match[3] ? { existingLaneId: match[3] } : {}),
+      }
     : null;
 }
 
@@ -253,10 +258,40 @@ export class AutopilotGateWorker {
 
       try {
         let checkout = project.root;
-        if (project.autopilotGateWorker.isolatedWorktree === true) {
-          // Never fall back to the dirty main checkout when isolated mode is
-          // explicitly selected. WorktreeLanes validates source HEAD, limits
-          // lanes to four, rejects path tricks and never force-cleans changes.
+        if (spec.existingLaneId) {
+          // Reuse is a distinct administrator-approved execution scope. The
+          // task key never supplies a path, Git ref, gate command or grant.
+          // A populated lane pool is not permission to select someone else's
+          // worktree. No create, cleanup, checkout or force is attempted.
+          const reuse = project.autopilotGateWorker.existingLaneReuse;
+          if (
+            project.autopilotGateWorker.isolatedWorktree !== true ||
+            !this.lanes ||
+            !reuse?.laneIds.includes(spec.existingLaneId) ||
+            !reuse.gates.includes(spec.gate)
+          ) {
+            pause("ISOLATED_GATE_EXISTING_LANE_NOT_APPROVED");
+            continue;
+          }
+          // WorktreeLanes.status verifies each private lane's Git linkage,
+          // project root, head and dirty status before returning a path.
+          // Unlike prepare(), no source checkout HEAD match is demanded:
+          // the verified approved detached lane is the explicit SHA witness.
+          const rows = this.lanes.status(project.id, project.root).lanes;
+          const lane = rows.find((row) => row.laneId === spec.existingLaneId);
+          if (
+            !lane ||
+            lane.head !== spec.expectedHead ||
+            lane.dirty ||
+            !this.checkoutClean(lane.path, spec.expectedHead)
+          ) {
+            pause("ISOLATED_GATE_EXISTING_LANE_UNVERIFIED");
+            continue;
+          }
+          checkout = lane.path;
+        } else if (project.autopilotGateWorker.isolatedWorktree === true) {
+          // Default isolated mode retains exact source HEAD and bounded new
+          // lane creation with all existing worktree and quota protections.
           if (!this.lanes) {
             pause("ISOLATED_GATE_WORKTREE_UNAVAILABLE");
             continue;
