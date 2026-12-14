@@ -172,6 +172,10 @@ test("Internal GitHub source witness is fixed, allowlisted and never cached", as
   );
   await assert.rejects(
     bridge.observeReleaseSource("mail-engine"),
+    /GITHUB_REPOSITORY_DENIED/,
+  );
+  await assert.rejects(
+    bridge.observeReleaseSource("cloudos"),
     /RELEASE_INTENT_SOURCE_UNAVAILABLE/,
   );
   assert.equal(calls.length, 2);
@@ -323,4 +327,112 @@ test("One-click refuses dispatch when owner scope is revoked during persistence"
     assert.ok(f.calls.includes("persist"));
     assert.equal(f.calls.includes("dispatch"), false);
   }
+});
+
+function mailFixture() {
+  const f = fixture();
+  const mailDevice = "kmj-mail-engine-kmj-elite";
+  const mailProject = "kmj-mail-engine";
+  f.settings.allowedTargets = ["mail-engine"];
+  f.agent.id = mailDevice;
+  f.user.memberships[0].devices = { [mailDevice]: [mailProject] };
+  f.request.projectId = "mail-engine";
+  f.options.authorize = (_user, scope, access) => {
+    assert.equal(_user, f.user);
+    assert.deepEqual(scope, { device: mailDevice, project: mailProject });
+    f.calls.push(access);
+    return f.agent;
+  };
+  f.options.observeSource = async (projectId) => {
+    assert.equal(projectId, "mail-engine");
+    f.calls.push("observe");
+    return {
+      repository: "kmjtechno/kmj-mail-engine",
+      branch: "main",
+      revision: REV,
+      observedAt: NOW,
+    };
+  };
+  return f;
+}
+
+test("Explicit Mail owner enrollment records an exact intent but never dispatches", async () => {
+  const f = mailFixture();
+  f.settings.enableExactDispatch = true;
+  f.options.dispatchExact = async () => {
+    throw Error("MAIL_MUST_NOT_DISPATCH");
+  };
+  const ingress = createReleaseIntentIngress(f.options);
+  const intent = await ingress(f.user, f.request);
+  assert.equal(intent.projectId, "mail-engine");
+  assert.equal(intent.adapter, null);
+  assert.equal(intent.revision, REV);
+  assert.equal(intent.authorization, "NONE");
+  assert.equal(intent.execution, "NOT_PERFORMED");
+  assert.deepEqual(f.calls, [
+    "read",
+    "write",
+    "observe",
+    "read",
+    "write",
+    "persist",
+  ]);
+  f.calls.length = 0;
+  await assert.rejects(
+    ingress.startOneClick(f.user, f.request),
+    /RELEASE_EXACT_REQUEST_UNSUPPORTED/,
+  );
+  assert.deepEqual(f.calls, []);
+});
+
+test("Mail intent requires explicit target and device grant; no scheduled execution", async () => {
+  for (const mutate of [
+    (f) => (f.settings.allowedTargets = ["codebridge"]),
+    (f) => (f.user.memberships[0].devices = { [device]: [project] }),
+    (f) => (f.user.subject = "different-owner"),
+    (f) => (f.request.mode = "automatic"),
+    (f) => {
+      f.request.mode = "scheduled";
+      f.request.notBefore = NOW + 1000;
+    },
+  ]) {
+    const f = mailFixture();
+    mutate(f);
+    await assert.rejects(
+      createReleaseIntentIngress(f.options)(f.user, f.request),
+      /RELEASE_(INGRESS_SCOPE_DENIED|INTENT_ADAPTER_UNAVAILABLE)/,
+    );
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test("Mail source observation uses its fixed allowlisted repository", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push(String(url));
+    assert.equal(init.method, "GET");
+    assert.equal(init.redirect, "error");
+    return Response.json({
+      ref: "refs/heads/main",
+      object: { type: "commit", sha: REV },
+    });
+  });
+  const bridge = createGitHubBridge({
+    apiBase: "https://api.github.com/",
+    publicReadOnly: true,
+    repositories: ["kmjtechno/kmj-mail-engine"],
+    cacheSeconds: 300,
+  });
+  assert.equal(
+    (await bridge.observeReleaseSource("mail-engine")).revision,
+    REV,
+  );
+  assert.equal(
+    (await bridge.observeReleaseSource("mail-engine")).revision,
+    REV,
+  );
+  assert.deepEqual(calls, [
+    "https://api.github.com/repos/kmjtechno/kmj-mail-engine/git/ref/heads/main",
+    "https://api.github.com/repos/kmjtechno/kmj-mail-engine/git/ref/heads/main",
+  ]);
 });

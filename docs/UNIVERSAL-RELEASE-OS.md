@@ -124,8 +124,12 @@ remain separate acceptance gates.
 
 The optional gateway `releaseIntentIngress` configuration enables a single
 `release_request` tool for an explicitly enrolled owner subject and tenant.
-The pilot supports only the existing CodeBridge and Main Platform adapters
-and their fixed Elite device/project bindings. It requires OAuth with dynamic
+The pilot supports the existing CodeBridge and Main Platform adapters and
+an explicitly allowed Mail Engine **request-only** target. Mail requests
+bind the fixed Elite Mail device/project and exact GitHub main SHA, record
+`adapter: null`, and cannot dispatch, schedule or authorize deployment.
+The owner must explicitly add `mail-engine` to `allowedTargets`; default
+installations are unchanged. It requires OAuth with dynamic
 user introspection, explicit per-device project grants, both read and write
 scope, the gateway's existing authorization checks, and an allowlisted fixed
 GitHub origin. The gateway obtains the exact current branch ref without its
