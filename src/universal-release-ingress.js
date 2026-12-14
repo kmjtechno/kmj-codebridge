@@ -6,7 +6,7 @@ import { z } from "zod";
 import { fail, CodeBridgeError } from "./errors.js";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
-const target = z.enum(["codebridge", "main-platform"]);
+const target = z.enum(["codebridge", "main-platform", "mail-engine"]);
 const requestInput = {
   requestKey: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/),
   projectId: target,
@@ -31,6 +31,10 @@ const scopes = Object.freeze({
     device: "kmj-elite-main-platform",
     project: "kmj-main-platform",
   }),
+  "mail-engine": Object.freeze({
+    device: "kmj-mail-engine-kmj-elite",
+    project: "kmj-mail-engine",
+  }),
 });
 
 export const releaseIntentIngressSchema = z.strictObject({
@@ -41,7 +45,7 @@ export const releaseIntentIngressSchema = z.strictObject({
   allowedTargets: z
     .array(target)
     .min(1)
-    .max(2)
+    .max(3)
     .refine((items) => new Set(items).size === items.length),
 });
 
@@ -148,6 +152,10 @@ export function createReleaseIntentIngress({
     const parsed = requestSchema.safeParse(input);
     if (!parsed.success) fail("RELEASE_INTENT_REQUEST_INVALID");
     const request = parsed.data;
+    // Mail has an intent-only binding, not an enrolled deployment adapter.
+    // Do not accept a standing-policy or scheduled Mail release request.
+    if (request.projectId === "mail-engine" && request.mode !== "one-click")
+      fail("RELEASE_INTENT_ADAPTER_UNAVAILABLE");
     contextFor(user, request.projectId);
     const observation = await observeSource(request.projectId);
     const context = contextFor(user, request.projectId);

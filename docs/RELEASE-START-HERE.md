@@ -66,7 +66,9 @@ The listed adapter names are not evidence of installation or authorisation.
   `execution: NOT_PERFORMED` even for all-pass reports. Its scheduled mode
   does not create a live timer. [Planner contract](UNIVERSAL-RELEASE-OS.md).
 - **`release_request`:** default-off owner-scoped release **intent
-  recording** only. It never signs, executes or claims LIVE.
+  recording** only. It never signs, executes or claims LIVE. Mail Engine can
+  be explicitly enrolled for a request-only intent (`adapter: null`), not
+  for a deployment adapter. `release_one_click` remains CodeBridge-only.
 - **`release_status`:** read-only receipt for that intent, not a deployed
   runtime status. `liveStatus: UNVERIFIED` means exactly that.
 - **`release_one_click`:** a separate **default-off** fixed, owner-scoped
