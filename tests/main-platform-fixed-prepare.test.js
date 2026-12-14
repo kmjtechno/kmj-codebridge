@@ -27,6 +27,8 @@ function fixture() {
       currentSha: old,
       approvedSha: candidateSha,
       expectedCurrentSha: old,
+      expectedProductionRelease: expectedLiveRelease,
+      currentProductionRelease: expectedLiveRelease,
       productionUnchanged: true,
       unitInstalled: true,
       ready: true,
@@ -245,4 +247,19 @@ test("evidence read failure is redacted and blocked", async () => {
     "PREPARE_EVIDENCE_UNAVAILABLE",
   );
   assert.deepEqual(f.calls, []);
+});
+
+test("staging approval must bind the same production predecessor", async () => {
+  for (const field of [
+    "expectedProductionRelease",
+    "currentProductionRelease",
+  ]) {
+    const f = fixture();
+    f.evidence.staging[field] = "platform-" + "d".repeat(12);
+    assert.equal(
+      (await runFixedPrepareStep(f.request, f.trusted)).reason,
+      "FIXED_STAGING_ADMISSION_REQUIRED",
+    );
+    assert.deepEqual(f.calls, []);
+  }
 });
