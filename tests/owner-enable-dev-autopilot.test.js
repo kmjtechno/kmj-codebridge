@@ -155,6 +155,33 @@ test("gate enrollment requires separate explicit owner confirmation, and remains
   assert.match(script, /RESULT=DRY_RUN_UNCHANGED/);
 });
 
+test("schema admits only explicit bounded existing-lane opt-in with isolated worktree", () => {
+  const config = structuredClone(BASE);
+  config.projects[0].autopilotGateWorker = {
+    enabled: true,
+    gates: ["fast_check"],
+    isolatedWorktree: true,
+    existingLaneReuse: {
+      laneIds: ["one-pass-main-bd4b8fa5"],
+      gates: ["fast_check"],
+    },
+  };
+  assert.ok(agentSchema.safeParse(config).success);
+  const rootMode = structuredClone(config);
+  rootMode.projects[0].autopilotGateWorker.isolatedWorktree = false;
+  assert.equal(agentSchema.safeParse(rootMode).success, false);
+  const arbitraryPath = structuredClone(config);
+  arbitraryPath.projects[0].autopilotGateWorker.existingLaneReuse.laneIds = [
+    "../other-project",
+  ];
+  assert.equal(agentSchema.safeParse(arbitraryPath).success, false);
+  const wideScope = structuredClone(config);
+  wideScope.projects[0].autopilotGateWorker.existingLaneReuse.laneIds =
+    Array.from({ length: 9 }, (_, i) => "lane_" + i);
+  assert.equal(agentSchema.safeParse(wideScope).success, false);
+  assert.equal(config.token, BASE.token);
+});
+
 test("the sync timer only fast-forwards a clean main checkout as the unprivileged user", () => {
   const r = py(
     `s,t = m.sync_units("/srv/x/y"); print(json.dumps({"s": s, "t": t}))`,
