@@ -87,6 +87,20 @@ current permission evidence. Do not alter CODEOWNERS, required checks, review
 counts, stale-review rules, administrator enforcement, or bypass lists to
 make automated review succeed.
 
+## Signed standing-policy source admission
+
+The source module `src/owner-standing-review-policy.js` verifies an
+Ed25519-signed, canonical bounded enrollment record against a separately
+trusted owner public key. It defaults off and requires the protected adapter
+to supply the kill switch, clock, stable repository/reviewer account IDs,
+complete authoring provenance and independently authorized zero-cost executor.
+Only explicitly named Markdown paths under `docs/` are eligible, for at most
+30 days. It preserves the existing independent review planner and CODEOWNER
+checks. No credentials, owner impersonation, approval submission, merge or
+deployment authority are provided. Synthetic keys in tests are not owner
+enrollment evidence. Actual protected policy installation, fresh source
+collection, review execution and a submission adapter remain required.
+
 ## Trusted source evidence
 
 Collect evidence directly from fixed, allowlisted sources using the enrolled
