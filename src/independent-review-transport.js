@@ -56,7 +56,6 @@ export function createIndependentReviewTransport({
   const attempted = new Set();
   let pinnedCredential;
 
-
   function policy() {
     return verifyOwnerStandingReviewPolicy(enrollment());
   }
