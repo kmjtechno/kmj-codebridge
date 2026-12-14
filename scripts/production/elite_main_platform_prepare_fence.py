@@ -151,9 +151,59 @@ def _consume(fd, record, uid):
     return _matches(fd, record, uid)
 
 
+PRODUCTION_LOCK = "/run/lock/kmj-main-platform-production-release.lock"
+STAGING_LOCK = "/run/kmj-main-platform-staging/deploy.lock"
+
+
+def _lock_identity(fd, path, uid):
+    before = os.fstat(fd)
+    current = os.stat(path, follow_symlinks=False)
+    for item in (before, current):
+        if (not stat.S_ISREG(item.st_mode) or item.st_uid != uid
+                or item.st_nlink != 1 or stat.S_IMODE(item.st_mode) != 0o600):
+            raise ValueError("UNTRUSTED_PREPARE_LOCK")
+    if (before.st_dev, before.st_ino) != (current.st_dev, current.st_ino):
+        raise ValueError("PREPARE_LOCK_IDENTITY_DRIFT")
+    return before.st_dev, before.st_ino
+
+
+def _claim_locked(fd, record, uid, production_fd, staging_fd, production_path, staging_path):
+    """Internal runner-only primitive, with both locks inherited from the runner.
+
+    Never open a second lock descriptor here or start a systemd job while
+    holding the staging lock. The enrolled runner owns both open file
+    descriptions and must retain them through its guarded pointer swap and
+    readback. Acquiring on the inherited descriptor keeps the lock on that
+    shared open file description until the runner releases it.
+    """
+    import fcntl
+
+    prod = _lock_identity(production_fd, production_path, uid)
+    stage = _lock_identity(staging_fd, staging_path, uid)
+    if prod == stage:
+        raise ValueError("PREPARE_LOCK_ALIAS")
+    # Fixed acquisition order: production then staging. Never block or retry.
+    fcntl.flock(production_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    fcntl.flock(staging_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if (_lock_identity(production_fd, production_path, uid) != prod
+            or _lock_identity(staging_fd, staging_path, uid) != stage):
+        raise ValueError("PREPARE_LOCK_IDENTITY_DRIFT")
+    accepted = _consume(fd, record, uid)
+    if (_lock_identity(production_fd, production_path, uid) != prod
+            or _lock_identity(staging_fd, staging_path, uid) != stage):
+        raise ValueError("PREPARE_LOCK_IDENTITY_DRIFT")
+    return accepted
+
+
 def consume_root(record):
+    """Requires enrolled runner's inherited fd 8 (production) and 9 (staging).
+
+    This does not grant permission to start the runner, attest CI, change
+    approval or perform a swap. Caller must independently revalidate the
+    exact protected approval and predecessor under the same locks.
+    """
     fd = _open_root_directory()
     try:
-        return _consume(fd, record, 0)
+        return _claim_locked(fd, record, 0, 8, 9, PRODUCTION_LOCK, STAGING_LOCK)
     finally:
         os.close(fd)
