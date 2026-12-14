@@ -483,6 +483,14 @@ export async function startGateway(
     if (membership.devices !== undefined) {
       if (!Object.hasOwn(membership.devices, agent.id)) return undefined;
       const granted = membership.devices[agent.id];
+      // Fleet authority is server-introspected and device-enrollment scoped.
+      // Dynamic agent grants remain the project boundary, including pauses.
+      // Static agents have no independently attested project inventory and
+      // therefore continue to require their exact explicit project ACL.
+      if (user.dynamic === true && membership.ownerFleet === true && agent.dynamic === true)
+        return (agent.projects ?? []).filter((project) =>
+          agent.projectGrants?.some((grant) => grant.id === project && grant.status === "active"),
+        );
       return agent.dynamic
         ? granted.filter((project) => agent.projects?.includes(project))
         : granted;
@@ -1814,6 +1822,9 @@ export async function startGateway(
               ).map((membership) => ({
                 tenant: membership.tenant,
                 permissions: [...(membership.permissions ?? [])].sort(),
+                ...(user.dynamic === true && membership.ownerFleet === true
+                  ? { ownerFleet: true }
+                  : {}),
                 devices:
                   membership.devices === undefined
                     ? null
