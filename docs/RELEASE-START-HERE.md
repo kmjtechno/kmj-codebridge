@@ -2,7 +2,7 @@
 
 > [!IMPORTANT]
 > **Start here for every KMJ release.** This page distinguishes the universal
-> *interface* from the separate trusted systems that can actually deploy.
+> _interface_ from the separate trusted systems that can actually deploy.
 > GitHub merge, green CI, a queued release request, staging, a published
 > signature and a LIVE deployment are **different states**. Never substitute
 > one for another. Follow the existing enrolled owner policy and stop on any
@@ -61,7 +61,7 @@ The listed adapter names are not evidence of installation or authorisation.
   staging environment, a signing instruction or LIVE proof.
   [Release Center staging contract](ONECLICK-RELEASE-CENTER.md).
 - **`universal-release-plan.mjs` and Release OS
-  `one-click`/`automatic`/`scheduled` modes:** read-only *planning*
+  `one-click`/`automatic`/`scheduled` modes:** read-only _planning_
   labels. The planner returns `authorization: NONE` and
   `execution: NOT_PERFORMED` even for all-pass reports. Its scheduled mode
   does not create a live timer. [Planner contract](UNIVERSAL-RELEASE-OS.md).
