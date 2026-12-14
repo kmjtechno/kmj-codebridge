@@ -2339,7 +2339,8 @@ export function createSupervisorHandler({
             fresh.approvedSha === state.approvedSha &&
             fresh.expectedCurrentSha === state.expectedCurrentSha &&
             fresh.currentSha === state.currentSha &&
-            fresh.expectedProductionRelease === state.expectedProductionRelease &&
+            fresh.expectedProductionRelease ===
+              state.expectedProductionRelease &&
             fresh.currentProductionRelease === state.currentProductionRelease
           )
             start(STAGING_DEPLOY_UNIT);
