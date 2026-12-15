@@ -85,7 +85,12 @@ export async function readEliteAutoOps(device, project) {
     return null;
   try {
     const [timer, service] = await Promise.all([
-      read(TIMER, ["LoadState", "FragmentPath", "ActiveState", "UnitFileState"]),
+      read(TIMER, [
+        "LoadState",
+        "FragmentPath",
+        "ActiveState",
+        "UnitFileState",
+      ]),
       read(SERVICE, [
         "LoadState",
         "FragmentPath",
