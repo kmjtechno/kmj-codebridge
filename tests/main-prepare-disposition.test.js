@@ -12,7 +12,17 @@ for (const [pattern, count] of [
     () => {
       const run = spawnSync(
         "python3",
-        ["-B", "-m", "unittest", "discover", "-s", "tests", "-p", pattern, "-v"],
+        [
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests",
+          "-p",
+          pattern,
+          "-v",
+        ],
         { encoding: "utf8", timeout: 30000 },
       );
       assert.equal(run.status, 0, String(run.stderr || run.error).slice(-4000));
