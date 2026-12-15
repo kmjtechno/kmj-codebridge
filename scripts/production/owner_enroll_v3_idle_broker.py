@@ -134,7 +134,7 @@ def read_exact_unit(unit, names):
         "show", "--all", "--no-pager",
         *["--property=" + name for name in names], unit,
     ])
-    need(len(raw) <= 8192 and "\\r" not in raw and "\\x00" not in raw,
+    need(len(raw) <= 8192 and "\r" not in raw and "\x00" not in raw,
          "V3_BROKER_UNIT_PROPERTIES_INVALID")
     values = {}
     for line in raw.splitlines():
