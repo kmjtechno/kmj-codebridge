@@ -8,6 +8,7 @@ import {
 } from "../src/universal-release-plan.js";
 
 import { planUniversalCi } from "../src/universal-release-ci-plan.js";
+import { diagnoseMainPlatformAdmission } from "../src/main-platform-release-preflight.js";
 
 const MAX_INPUT = 128 * 1024;
 
@@ -25,7 +26,10 @@ async function main() {
     );
     return;
   }
-  if (args.length !== 1 || !["--plan", "--ci-plan"].includes(args[0]))
+  if (
+    args.length !== 1 ||
+    !["--plan", "--ci-plan", "--main-platform-admission"].includes(args[0])
+  )
     throw Error("RELEASE_CLI_ARGUMENTS_INVALID");
   const chunks = [];
   let size = 0;
@@ -39,7 +43,9 @@ async function main() {
     JSON.stringify(
       args[0] === "--ci-plan"
         ? planUniversalCi(request)
-        : planUniversalRelease(request),
+        : args[0] === "--main-platform-admission"
+          ? diagnoseMainPlatformAdmission(request)
+          : planUniversalRelease(request),
     ),
   );
 }
