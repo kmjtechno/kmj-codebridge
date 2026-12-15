@@ -39,9 +39,10 @@ export function parseAutoOpsFixedReceipt(stdout, exitCode) {
       arbitraryRootAuthorized: false,
     };
   }
-  const blocked = /^\{"status":"BLOCKED","reason":"([A-Z_]+)","lastRunSucceeded":false\}\n$/.exec(
-    stdout,
-  );
+  const blocked =
+    /^\{"status":"BLOCKED","reason":"([A-Z_]+)","lastRunSucceeded":false\}\n$/.exec(
+      stdout,
+    );
   if (exitCode === 2 && blocked && ALLOWED_BLOCKERS.has(blocked[1])) {
     return { status: "BLOCKED", reason: blocked[1], lastRunSucceeded: false };
   }
@@ -52,7 +53,12 @@ export function parseAutoOpsFixedReceipt(stdout, exitCode) {
 // All host escalation authority remains in the independently pinned socket.
 export async function requestAutoOpsFixedMaintenance(
   { device, project, confirmation },
-  { run = exec, platform = process.platform, host = hostname(), user = null } = {},
+  {
+    run = exec,
+    platform = process.platform,
+    host = hostname(),
+    user = null,
+  } = {},
 ) {
   if (
     device !== "kmj-codebridge-elite" ||
