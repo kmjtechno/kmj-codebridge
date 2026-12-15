@@ -129,7 +129,57 @@ def run_systemctl(args, timeout=20):
     return p.stdout.strip()
 
 
+def read_exact_unit(unit, names):
+    raw = run_systemctl([
+        "show", "--all", "--no-pager",
+        *["--property=" + name for name in names], unit,
+    ])
+    need(len(raw) <= 8192 and "\\r" not in raw and "\\x00" not in raw,
+         "V3_BROKER_UNIT_PROPERTIES_INVALID")
+    values = {}
+    for line in raw.splitlines():
+        key, sep, value = line.partition("=")
+        need(sep and key in names and key not in values,
+             "V3_BROKER_UNIT_PROPERTIES_INVALID")
+        values[key] = value
+    need(set(values) == set(names), "V3_BROKER_UNIT_PROPERTIES_INCOMPLETE")
+    return values
+
+
+def effective_unit_check():
+    common = ("LoadState", "FragmentPath", "DropInPaths",
+              "NeedDaemonReload")
+    s = read_exact_unit(
+        SOCKET, common + ("Accept", "Listen", "SocketUser", "SocketGroup",
+                          "SocketMode"))
+    # A probe instance reads the installed, immutable template without
+    # executing it. Never start a socket worker just to inspect its policy.
+    t = read_exact_unit(
+        "kmj-v3-idle-rollover-request@identity-probe.service",
+        common + ("User", "Group", "StandardInput", "StandardOutput",
+                  "NoNewPrivileges", "ProtectSystem"))
+    for unit, row in ((SOCKET, s), (TEMPLATE, t)):
+        need(row["LoadState"] == "loaded"
+             and row["FragmentPath"] == str(UNITS / unit)
+             and row["DropInPaths"] == ""
+             and row["NeedDaemonReload"] == "no",
+             "V3_BROKER_UNIT_IDENTITY_UNVERIFIED")
+    need(s["Accept"] == "yes"
+         and s["Listen"] == str(SOCKET_PATH) + " (Stream)"
+         and s["SocketUser"] == "root"
+         and s["SocketGroup"] == "kmjdev"
+         and s["SocketMode"] == "0660",
+         "V3_BROKER_SOCKET_POLICY_UNVERIFIED")
+    need(t["User"] == "root" and t["Group"] == "root"
+         and t["StandardInput"] == "socket"
+         and t["StandardOutput"] == "socket"
+         and t["NoNewPrivileges"] == "yes"
+         and t["ProtectSystem"] == "strict",
+         "V3_BROKER_SERVICE_POLICY_UNVERIFIED")
+
+
 def inspect_existing_socket():
+    effective_unit_check()
     need(run_systemctl(["is-enabled", SOCKET]) == "enabled",
          "V3_BROKER_SOCKET_NOT_ENABLED")
     need(run_systemctl(["is-active", SOCKET]) == "active",
