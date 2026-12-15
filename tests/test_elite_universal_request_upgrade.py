@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts' / 'production'
+HISTORICAL_DISPATCHER = Path(__file__).resolve().parent / 'fixtures' / 'elite-fast-release-v2-ba82d12ce715.py.txt'
 SPEC = importlib.util.spec_from_file_location(
     'dispatcher_upgrade', SCRIPTS / 'owner_upgrade_elite_universal_request.py')
 upgrade = None
@@ -72,9 +73,12 @@ class DispatcherUpgradeTests(unittest.TestCase):
             'request_candidate', SCRIPTS / 'elite_universal_v3_request_candidate.py')
         candidate = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(candidate)
-        raw = (SCRIPTS / 'elite_fast_release_v2.py').read_bytes()
+        raw = HISTORICAL_DISPATCHER.read_bytes()
         self.assertEqual(upgrade.OLD, hashlib.sha256(raw).hexdigest())
         self.assertEqual(upgrade.NEW, hashlib.sha256(candidate.build_candidate(raw)).hexdigest())
+        # A subsequent dispatcher version must never be accepted by this historical installer.
+        with self.assertRaisesRegex(ValueError, 'PREDECESSOR_MISMATCH'):
+            candidate.build_candidate((SCRIPTS / 'elite_fast_release_v2.py').read_bytes())
 
     def test_dry_run_is_read_only_then_exact_atomic_upgrade(self):
         before = self.target.stat().st_ino
@@ -94,7 +98,7 @@ class DispatcherUpgradeTests(unittest.TestCase):
         self.assertEqual(len(self.backups()), 1)
 
     def test_single_command_generates_only_exact_installed_successor(self):
-        raw = (SCRIPTS / 'elite_fast_release_v2.py').read_bytes()
+        raw = HISTORICAL_DISPATCHER.read_bytes()
         self.target.write_bytes(raw)
         self.source.unlink()
         args = (self.target, self.wrapper, (self.marker,), None)
@@ -110,6 +114,12 @@ class DispatcherUpgradeTests(unittest.TestCase):
                          'ALREADY_INSTALLED')
         self.assertEqual(len(self.backups()), 1)
         self.assertFalse(self.source.exists())
+        current = (SCRIPTS / 'elite_fast_release_v2.py').read_bytes()
+        self.target.write_bytes(current)
+        with self.assertRaisesRegex(upgrade.Blocked, 'PREDECESSOR_MISMATCH'):
+            upgrade.transaction(*args, apply=True, **kwargs)
+        self.assertEqual(self.target.read_bytes(), current)
+        self.assertEqual(len(self.backups()), 1)
 
     def test_denies_wrong_source_predecessor_wrapper_or_missing_fence(self):
         cases = [

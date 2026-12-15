@@ -68,8 +68,24 @@ class DispatcherUpgradeTests(unittest.TestCase):
         return list(self.root.glob('.dispatcher-v3-upgrade-*/dispatcher.original.py'))
 
     def test_successor_pin_matches_exact_reviewed_dispatcher(self):
-        self.assertEqual(upgrade.NEW, hashlib.sha256(
-            (SCRIPTS / 'elite_fast_release_v2.py').read_bytes()).hexdigest())
+        # Historical V3 upgrade remains pinned to its reviewed successor.
+        # The next distinct owner upgrade must bind that exact predecessor
+        # and the current source; never repoint the old transaction authority.
+        import ast
+        source = (SCRIPTS / 'owner_upgrade_historical_disposition_controller.py').read_text()
+        constants = {}
+        for node in ast.parse(source).body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+                if name in ('PREDECESSOR', 'APP'):
+                    constants[name] = ast.literal_eval(node.value)
+                elif name == 'PINS':
+                    for key, value in zip(node.value.keys, node.value.values):
+                        if isinstance(key, ast.Name) and key.id == 'APP':
+                            constants['SUCCESSOR'] = ast.literal_eval(value)
+        self.assertEqual(upgrade.NEW, constants['PREDECESSOR'])
+        self.assertEqual(constants['SUCCESSOR'], hashlib.sha256(
+            (SCRIPTS / constants['APP']).read_bytes()).hexdigest())
         self.assertEqual(upgrade.OLD, '042189331666e0a7823c58784cb1fb1d7b81a54624b8f4e59b8004e3fec475f5')
 
     def test_known_intermediate_dispatcher_can_upgrade_without_reenrollment(self):
