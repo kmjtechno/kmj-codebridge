@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import types
+import tempfile
 
 ROOT = Path("/usr/local/libexec/kmj-autoops")
 STATE = Path("/var/lib/kmj-autoops")
@@ -19,12 +20,13 @@ policy = None
 
 SOCKET = 'kmj-autoops-request.socket'
 TEMPLATE = 'kmj-autoops-request@.service'
+SOURCE_TEMPLATE = 'kmj-autoops-request-template.service'
 SOCKET_PATH = Path('/run/kmj-autoops-request.sock')
 FILES = {
     'autoops_fixed_dispatch.py': (ROOT / 'fixed_dispatch.py', '31948c7e4dc51d635d1c255ea36601d1bb351425f8f05845f2e8d08d21f703f2'),
     'autoops_fixed_client.py': (Path('/usr/local/libexec/kmj-autoops-client.py'), '682da797d45b8457f81962ab0f24597fc244eb1ac904d55dbaa96ab04d20b2ab'),
     SOCKET: (UNITS / SOCKET, 'df0ad6335555afc036aaa5442324cd21416dabcc034dcf4fdb29ce99837f749f'),
-    TEMPLATE: (UNITS / TEMPLATE, '1bdfb8e17f8097f5f4f2a7d3618430f560ca9c97205145f3606aa34f77df03ef'),
+    SOURCE_TEMPLATE: (UNITS / TEMPLATE, '1bdfb8e17f8097f5f4f2a7d3618430f560ca9c97205145f3606aa34f77df03ef'),
 }
 
 class EnrollmentBlocked(Exception):
@@ -125,7 +127,21 @@ def install(apply):
         env=policy.ENV, capture_output=True, text=True, timeout=15,
     )
     policy.need(unit_files_absent(listed), 'UNIT_COLLISION_OR_UNKNOWN')
-    subprocess.run(['/usr/bin/systemd-analyze','verify',str(source/SOCKET),str(source/TEMPLATE)],env=policy.ENV,check=True,timeout=30)
+    # The tracked source uses a Windows-safe name. Stage the EXACT verified
+    # bytes with the required systemd template filename only in a private
+    # ephemeral root directory for preflight; never include @ in the archive.
+    with tempfile.TemporaryDirectory(prefix='kmj-autoops-unit-check-', dir='/root') as scratch:
+        check = Path(scratch)
+        for unit in (SOCKET, TEMPLATE):
+            target = check / unit
+            raw = data[UNITS / unit]
+            with target.open('xb') as out:
+                out.write(raw)
+        subprocess.run(
+            ['/usr/bin/systemd-analyze', 'verify', str(check / SOCKET),
+             str(check / TEMPLATE)],
+            env=policy.ENV, check=True, timeout=30,
+        )
     if not apply:
         print('FIXED_DISPATCH_ENROLLMENT=READY_READ_ONLY'); return
     made = []
