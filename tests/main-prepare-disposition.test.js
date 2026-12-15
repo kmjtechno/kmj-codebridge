@@ -47,7 +47,8 @@ test("historical controller owner installer pins exact reviewed source bytes", (
     const digest = createHash("sha256")
       .update(readFileSync(new URL(name, root)))
       .digest("hex");
-    const key = name === "elite_fast_release_v2.py" ? "APP" : JSON.stringify(name);
+    const key =
+      name === "elite_fast_release_v2.py" ? "APP" : JSON.stringify(name);
     assert.ok(installer.includes(`${key}: "${digest}"`), name);
   }
 });
