@@ -1,6 +1,7 @@
 """Real OpenSSL Ed25519 fixture keys, disposable only; no production access."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -114,6 +115,51 @@ class Auth(unittest.TestCase):
         self.auth["reviewedControllerSha"]="5"*40
         with self.assertRaisesRegex(m.Denied,"DISPOSITION_CONTROLLER_DRIFT"):
             self.verify()
+
+
+    def reserve(self,dfd,signatures):
+        return m._reserve(dfd,*signatures,PLAN,self.trust,now=1100,expected_uid=os.getuid())
+
+    def test_durable_reservation_and_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dfd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                signed=self.signed()
+                result=self.reserve(dfd,signed)
+                self.assertEqual(result["reservation"],"DURABLE_RESERVED_NOT_DISPOSED")
+                p=Path(tmp)/("4"*64+".reservation")
+                raw=p.read_bytes()
+                self.assertEqual(json.loads(raw)["releaseAdmission"],"NOT_GRANTED")
+                self.assertEqual(p.stat().st_mode&0o777,0o600)
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_REPLAY"):
+                    self.reserve(dfd,signed)
+                self.assertEqual(p.read_bytes(),raw)
+            finally:
+                os.close(dfd)
+
+    def test_invalid_signature_creates_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dfd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                raw,o,r=self.signed()
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_SIGNATURE_INVALID"):
+                    self.reserve(dfd,(raw,o,bytes([r[0]^1])+r[1:]))
+                self.assertEqual(os.listdir(dfd),[])
+            finally:
+                os.close(dfd)
+
+    def test_partial_reservation_fences_different_nonce(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/("9"*64+".reservation")
+            p.touch(mode=0o600)
+            dfd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_EXISTING_RESERVATION_REVIEW_REQUIRED"):
+                    self.reserve(dfd,self.signed())
+                self.assertEqual(p.read_bytes(),b"")
+                self.assertEqual(len(os.listdir(dfd)),1)
+            finally:
+                os.close(dfd)
 
 if __name__=="__main__":
     unittest.main()
