@@ -187,3 +187,85 @@ def reserve_authorization_under_release_locks(dfd,raw,owner_sig,reviewer_sig,pla
     need(os.geteuid()==0 and socket.gethostname().split(".")[0].lower()=="kmj-elite",
          "DISPOSITION_ELITE_ROOT_REQUIRED")
     return _reserve(dfd,raw,owner_sig,reviewer_sig,plan,trust,now=now,expected_uid=0)
+
+
+def _trusted_read_at(dfd,name,uid,cap):
+    import stat
+    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=dfd)
+    with os.fdopen(fd,"rb") as stream:
+        before=os.fstat(stream.fileno())
+        need(stat.S_ISREG(before.st_mode) and before.st_uid==uid and
+             before.st_nlink==1 and stat.S_IMODE(before.st_mode)==0o600 and
+             0<before.st_size<=cap,"DISPOSITION_RECEIPT_UNTRUSTED")
+        data=stream.read(cap+1)
+        after=os.fstat(stream.fileno())
+        current=os.stat(name,dir_fd=dfd,follow_symlinks=False)
+        identity=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_mode,s.st_nlink,
+                           s.st_size,s.st_ctime_ns,s.st_mtime_ns)
+        need(len(data)==before.st_size and identity(before)==identity(after)==identity(current),
+             "DISPOSITION_RECEIPT_DRIFT")
+        return data
+
+def _reservation_bytes(raw,owner_sig,reviewer_sig,plan):
+    return canonical({"schema":"kmj.historical-disposition-reservation.v1",
+        "authorization":json.loads(raw),"plan":plan,
+        "ownerSignatureHex":owner_sig.hex(),"reviewerSignatureHex":reviewer_sig.hex(),
+        "scope":"HISTORICAL_DISPOSITION_ONLY","releaseAdmission":"NOT_GRANTED",
+        "historicalJournalMutation":"NOT_PERFORMED"})+b"\n"
+
+def _commit(dfd,raw,owner_sig,reviewer_sig,plan,trust,*,now,expected_uid):
+    """Complete only an exact signed reservation, not a prepare or activation.
+
+    Caller is the enrolled fixed controller, holding the same historical
+    prepare, production and staging exclusion locks, and has recomputed the
+    live evidence from protected storage. A partial or repeated commit is a
+    retained fence, never an automatically replayed operation.
+    """
+    import fcntl
+    import stat
+    st=os.fstat(dfd)
+    need(stat.S_ISDIR(st.st_mode) and st.st_uid==expected_uid and
+         stat.S_IMODE(st.st_mode)==0o700,"DISPOSITION_LEDGER_UNTRUSTED")
+    fcntl.flock(dfd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    try:
+        result=verify_authorization(raw,owner_sig,reviewer_sig,plan,trust,
+                                    now=now,used_nonces=())
+        name=result["nonce"]+".reservation"
+        need(set(os.listdir(dfd))=={name},"DISPOSITION_UNCERTAIN_OR_COMMITTED_LEDGER")
+        reservation=_trusted_read_at(dfd,name,expected_uid,8192)
+        need(reservation==_reservation_bytes(raw,owner_sig,reviewer_sig,plan),
+             "DISPOSITION_RESERVATION_MISMATCH")
+        # Receipt explicitly records abandonment, not successful preparation.
+        receipt=canonical({"schema":"kmj.historical-disposition-committed.v1",
+            "disposition":"ABANDONED_NOT_PREPARED","reservationSha256":digest(reservation),
+            "authorizationSha256":result["authorizationSha256"],
+            "planSha256":result["planSha256"],"nonce":result["nonce"],
+            "committedAt":now,"historicalJournalSha256":plan["historicalJournalSha256"],
+            "historicalCandidate":plan["historicalCandidate"],
+            "proposedFreshCandidate":plan["proposedFreshCandidate"],
+            "observedProduction":plan["observedProduction"],"observedStaging":plan["observedStaging"],
+            "historicalJournalMutation":"NOT_PERFORMED","freshPrepare":"REQUIRED",
+            "freshRestoreRollback":"REQUIRED","releaseAdmission":"NOT_GRANTED"})+b"\n"
+        fd=os.open("disposition.json",os.O_WRONLY|os.O_CREAT|os.O_EXCL|
+                   os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=dfd)
+        with os.fdopen(fd,"wb") as stream:
+            os.fchmod(stream.fileno(),0o600)
+            stream.write(receipt)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.fsync(dfd)
+        need(_trusted_read_at(dfd,"disposition.json",expected_uid,8192)==receipt and
+             _trusted_read_at(dfd,name,expected_uid,8192)==reservation,
+             "DISPOSITION_COMMIT_READBACK_FAILED")
+        return {"disposition":"ABANDONED_NOT_PREPARED",
+                "receiptSha256":digest(receipt),"historicalJournalMutation":"NOT_PERFORMED",
+                "freshPrepare":"REQUIRED","releaseAdmission":"NOT_GRANTED"}
+    finally:
+        fcntl.flock(dfd,fcntl.LOCK_UN)
+
+def commit_disposition_under_release_locks(dfd,raw,owner_sig,reviewer_sig,plan,trust,*,now):
+    """Internal root API, intentionally not exposed by an enrolled CLI/RPC."""
+    import socket
+    need(os.geteuid()==0 and socket.gethostname().split(".")[0].lower()=="kmj-elite",
+         "DISPOSITION_ELITE_ROOT_REQUIRED")
+    return _commit(dfd,raw,owner_sig,reviewer_sig,plan,trust,now=now,expected_uid=0)
