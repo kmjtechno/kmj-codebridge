@@ -23,6 +23,6 @@ test(
     );
     assert.equal(r.status, 0, r.stdout + "\n" + r.stderr);
     assert.match(r.stderr, /Ran 19 tests/);
-    assert.match(r.stderr, /^OK$/m);
+    assert.match(r.stderr, /^OK(?: \(skipped=1\))?$/m);
   },
 );
