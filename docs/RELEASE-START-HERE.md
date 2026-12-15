@@ -124,6 +124,27 @@ pending: it defers and checks fresh evidence on the next eligible tick. It
 **does not mean bypass CI**. A healthy timer is not proof that a candidate
 passed or went LIVE.
 
+## Main Platform admission preflight (reports only)
+
+Use `node scripts/universal-release-plan.mjs --main-platform-admission`
+with a bounded JSON report on stdin. It separates drift between exact
+`main`, `staging-approved`, the observed staging SHA, protected approval
+SHA and expected production predecessor. It also reports missing CI,
+independent review, owner policy, fixed prepare enrollment, receipts and
+activation evidence. It never contacts the server, writes an approval,
+starts a unit, or authorizes activation. A matching 12-character live
+pointer is not exact live proof.
+
+The input has exactly these fields: `observedAt` (Unix milliseconds),
+`mainSha` (40 hex), `stagingApprovedSha`, `stagingSha`, `approvedSha`
+(40 hex or null), `liveRelease`, `expectedCurrentRelease`
+(`platform-<12hex>` or null), and `exactCi`, `independentReview`,
+`ownerPolicy`, `prepareEnrolled`, `publicReceipt`, `recoveryReceipt`,
+`activationReady` (each `pass`, `fail` or `unknown`). Reports older than
+five minutes block. Use fresh, independently collected evidence for the
+exact candidate; never turn unknowns into pass. Even all-pass returns
+`REPORTED_ADMISSION_RECHECK_REQUIRED` and `authorization: NONE`.
+
 ## What every release status must show
 
 Use the following fields in operator updates, PR descriptions, Mission
