@@ -33,7 +33,8 @@ const KEYS = [
 // Tokenize only the allowed scalar grammar and reject ambiguity before using
 // any field as evidence. No generic nested or executable input is accepted.
 function parseApproval(raw) {
-  const scalar = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|true|false/y;
+  const scalar =
+    /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|true|false/y;
   const whitespace = /[ \t\r\n]*/y;
   let offset = 0;
   const skip = () => {
