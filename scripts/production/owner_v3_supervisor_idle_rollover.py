@@ -131,7 +131,9 @@ def transaction(argv, *, load=pinned_helper,
         if observe() and observe():
             # The signed helper acquires the V3 lock and repeats every process,
             # archive, live release, predecessor and drop-in guard on apply.
-            module.run([])
+            preflight = module.run([])
+            require(preflight == 0,
+                    "V3_IDLE_ROLLOVER_PREFLIGHT_UNVERIFIED")
             require(CURRENT.resolve(strict=True) == source,
                     "V3_IDLE_ROLLOVER_SIGNED_SOURCE_CHANGED")
             outcome = module.run(["--apply", module.CONFIRM])
