@@ -19,6 +19,8 @@ def load(path, name):
 
 broker = load(BROKER, "test_v3_fixed_broker")
 client = load(CLIENT, "test_v3_fixed_client")
+installer = load(ROOT / "scripts/production/owner_enroll_v3_idle_broker.py",
+                 "test_v3_fixed_broker_enrollment")
 
 
 class FakeModule:
@@ -141,6 +143,31 @@ class FixedBrokerTests(unittest.TestCase):
         ):
             with self.subTest(raw=raw[:80]), self.assertRaises(ValueError):
                 client.validate_receipt(raw)
+
+    def test_installer_requires_literal_owner_confirm(self):
+        for argv in (["--apply"], ["--force"], ["--apply", "--fake"],
+                     ["--rollback"], ["--apply", installer.CONFIRM, "--force"]):
+            with self.subTest(argv=argv):
+                with self.assertRaisesRegex(
+                        installer.EnrollmentBlocked,
+                        "EXPLICIT_OWNER_CONFIRMATION_REQUIRED"):
+                    installer.install(argv)
+
+    def test_installer_pins_every_source_and_installed_unit_identity(self):
+        for name, (_, expected) in installer.FILES.items():
+            raw = (ROOT / "scripts/production" / name).read_bytes()
+            actual = hashlib.sha1(
+                b"blob " + str(len(raw)).encode() + b"\\0" + raw
+            ).hexdigest()
+            self.assertEqual(actual, expected, name)
+        self.assertEqual(installer.SOCKET,
+                         "kmj-v3-idle-rollover-request.socket")
+        self.assertEqual(installer.TEMPLATE,
+                         "kmj-v3-idle-rollover-request@.service")
+        self.assertEqual(installer.SOCKET_PATH,
+                         client.SOCKET)
+        self.assertEqual(installer.ROLLOVER_BLOB,
+                         "66207a2aa64135a0be24104c9603cfd87089a29c")
 
     def test_client_blocked_receipt_does_not_expose_host_details(self):
         record = {"status": "BLOCKED", "reason": "/private/root/path",
