@@ -161,26 +161,47 @@ def fixed_pointer(path, prefix, suffix, pattern):
     return match.group(1)
 
 
+def incumbent_file(path, cap=131072):
+    before = path.lstat()
+    raw = protected_read(path, cap)
+    after = path.lstat()
+    need(identity(before) == identity(after), "ENROLLMENT_INCUMBENT_FILE_DRIFT")
+    return raw, {"uid": before.st_uid, "gid": before.st_gid,
+                 "mode": stat.S_IMODE(before.st_mode)}
+
+
 def snapshot(verifier):
     unit = verifier.show(UNIT_NAME, ("Id", "LoadState", "ActiveState", "MainPID",
                                     "FragmentPath", "DropInPaths", "NeedDaemonReload"))
     need(unit == {"Id": UNIT_NAME, "LoadState": "loaded", "ActiveState": "inactive",
                   "MainPID": "0", "FragmentPath": str(UNIT), "DropInPaths": "",
                   "NeedDaemonReload": "no"}, "ENROLLMENT_INCUMBENT_NOT_QUIESCENT")
-    runner = protected_read(RUNNER)
-    service = protected_read(UNIT, 16384)
-    approval = protected_read(APPROVAL, 4096)
+    runner, runner_meta = incumbent_file(RUNNER)
+    service, unit_meta = incumbent_file(UNIT, 16384)
+    approval, approval_meta = incumbent_file(APPROVAL, 4096)
     need(blob(runner) == OLD_RUNNER_BLOB and blob(service) == OLD_UNIT_BLOB,
          "ENROLLMENT_UNKNOWN_INCUMBENT_BYTES")
     parsed = strict_json(approval)
-    need(type(parsed) is dict and parsed.get("schema") == "kmj.main-platform.staging-approval.v1"
-         and parsed.get("runnerSha256") == sha(runner)
-         and parsed.get("unitSha256") == sha(service),
+    flags = {"backupVerified", "rollbackVerified", "storageVerified", "zeroAdditionalCostVerified"}
+    keys = {"schema", "approvedSha", "expectedCurrentSha", "expectedProductionRelease",
+            "runnerSha256", "unitSha256"} | flags
+    need(type(parsed) is dict and set(parsed) == keys
+         and parsed["schema"] == "kmj.main-platform.staging-approval.v1"
+         and all(type(parsed[k]) is str and re.fullmatch(r"[a-f0-9]{40}", parsed[k])
+                 for k in ("approvedSha", "expectedCurrentSha"))
+         and type(parsed["expectedProductionRelease"]) is str
+         and re.fullmatch(r"platform-[a-f0-9]{12}", parsed["expectedProductionRelease"])
+         and all(type(parsed[k]) is bool for k in flags)
+         and parsed["runnerSha256"] == sha(runner)
+         and parsed["unitSha256"] == sha(service),
          "ENROLLMENT_INCUMBENT_APPROVAL_DIGEST_DRIFT")
     staging = fixed_pointer(STAGE, "/home/kmjstage/releases/", "/apps/platform", "[a-f0-9]{40}")
     production = fixed_pointer(PROD, "/home/kmjprod/releases/", "", "platform-[a-f0-9]{12}")
     return {"old-runner.sh": runner, "old-staging.service": service,
-            "old-approval.json": approval}, staging, production
+            "old-approval.json": approval}, staging, production, {
+                "old-runner.sh": runner_meta, "old-staging.service": unit_meta,
+                "old-approval.json": approval_meta,
+            }
 
 
 def candidate_files(source):
@@ -194,16 +215,23 @@ def candidate_files(source):
     return out
 
 
-def manifest(files, revision, staging, production):
+def manifest(files, revision, staging, production, metadata):
     need(set(files) == set(PINS) | {"old-runner.sh", "old-staging.service", "old-approval.json"},
          "ENROLLMENT_BUNDLE_FILES")
     need(re.fullmatch(r"[a-f0-9]{40}", revision)
          and re.fullmatch(r"[a-f0-9]{40}", staging)
          and re.fullmatch(r"platform-[a-f0-9]{12}", production), "ENROLLMENT_BUNDLE_IDENTITY")
+    need(type(metadata) is dict and set(metadata) == {"old-runner.sh", "old-staging.service", "old-approval.json"}
+         and all(type(row) is dict and set(row) == {"uid", "gid", "mode"}
+                 and all(type(row[k]) is int for k in row)
+                 and row["uid"] == 0 and row["gid"] >= 0
+                 and 0 <= row["mode"] <= 0o777 and not row["mode"] & 0o022
+                 for row in metadata.values()), "ENROLLMENT_INCUMBENT_METADATA")
     return render({"schema": "KMJ_FENCED_STAGING_ENROLLMENT_BUNDLE_V1",
                    "signedSourceRevision": revision, "expectedStagingSha": staging,
                    "expectedProductionRelease": production,
                    "files": {k: sha(v) for k, v in files.items()},
+                   "incumbentMetadata": metadata,
                    "installation": False, "approvalMutation": False,
                    "activation": False})
 
@@ -227,6 +255,14 @@ def create_bundle(parent_fd, name, files, receipt, uid, recheck):
     parent = os.fstat(parent_fd)
     need(stat.S_ISDIR(parent.st_mode) and parent.st_uid == uid
          and not parent.st_mode & 0o7022, "ENROLLMENT_BUNDLE_PARENT")
+    need(type(files) is dict and set(files) == set(PINS) | {"old-runner.sh", "old-staging.service", "old-approval.json"}
+         and all(type(raw) is bytes and 0 < len(raw) <= 131072 for raw in files.values()),
+         "ENROLLMENT_BUNDLE_FILES")
+    doc = strict_json(receipt)
+    need(type(doc) is dict and doc.get("signedSourceRevision") == name
+         and manifest(files, name, doc.get("expectedStagingSha"), doc.get("expectedProductionRelease"),
+                      doc.get("incumbentMetadata")) == receipt,
+         "ENROLLMENT_RECEIPT_MISMATCH")
     # Existing incomplete or complete bundles are never removed or overwritten.
     os.mkdir(name, 0o700, dir_fd=parent_fd)
     os.fsync(parent_fd)
@@ -255,15 +291,15 @@ def run(argv):
     fd = lock_v3()
     try:
         verifier, source, revision = source_identity()
-        old, staging, production = snapshot(verifier)
+        old, staging, production, metadata = snapshot(verifier)
         new = candidate_files(source)
         files = {**old, **new}
-        receipt = manifest(files, revision, staging, production)
+        receipt = manifest(files, revision, staging, production, metadata)
 
         def recheck():
             checked, rev = verifier.attest_signed_source()
             return (checked == source and rev == revision
-                    and snapshot(verifier) == (old, staging, production)
+                    and snapshot(verifier) == (old, staging, production, metadata)
                     and candidate_files(source) == new)
 
         need(recheck(), "ENROLLMENT_HOST_DRIFT")
