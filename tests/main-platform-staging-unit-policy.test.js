@@ -156,6 +156,8 @@ test("root-pinned staging control ACK is not deployment verification", async () 
   assert.equal(status.ready, true);
   assert.equal(status.currentSha, old);
   assert.equal(status.approvedSha, next);
+  assert.equal(status.expectedProductionRelease, "platform-8070dad72c55");
+  assert.equal(status.currentProductionRelease, "platform-8070dad72c55");
   assert.equal(JSON.stringify(status).includes(root), false);
   const result = await x.handle(request);
   assert.equal(result.response.accepted, true);
@@ -418,6 +420,51 @@ test("ambiguous systemctl output cannot authorize guarded staging", async () => 
       (await x.handle({ op: "main_platform_staging_status" })).response.ready,
       false,
     );
+    await assert.rejects(x.handle(request), /SUPERVISOR_STAGING_NOT_READY/);
+    assert.deepEqual(x.started, []);
+  }
+});
+
+test("post-ACK simultaneous approval and production drift cannot start unit", async () => {
+  const x = setup();
+  const ack = await x.handle(request);
+  x.approval.expectedProductionRelease = "platform-574e443a2c75";
+  x.files[manifest] = JSON.stringify(x.approval);
+  x.links[prodLink] = "/home/kmjprod/releases/platform-574e443a2c75";
+  const fresh = (await x.handle({ op: "main_platform_staging_status" }))
+    .response;
+  assert.equal(fresh.ready, true);
+  assert.equal(fresh.productionUnchanged, true);
+  ack.afterSend();
+  assert.deepEqual(x.started, []);
+});
+
+test("post-ACK same tuple approval replacement cannot start unit", async () => {
+  const x = setup();
+  const ack = await x.handle(request);
+  x.files[manifest] = JSON.stringify(x.approval, null, 2);
+  const fresh = (await x.handle({ op: "main_platform_staging_status" }))
+    .response;
+  assert.equal(fresh.ready, true);
+  ack.afterSend();
+  assert.deepEqual(x.started, []);
+});
+
+test("approval field types cannot be coerced into valid digests", async () => {
+  for (const key of [
+    "approvedSha",
+    "expectedCurrentSha",
+    "expectedProductionRelease",
+    "runnerSha256",
+    "unitSha256",
+  ]) {
+    const x = setup();
+    x.approval[key] = [x.approval[key]];
+    x.files[manifest] = JSON.stringify(x.approval);
+    const status = (await x.handle({ op: "main_platform_staging_status" }))
+      .response;
+    assert.equal(status.ready, false);
+    assert.ok(status.blockers.includes("PROTECTED_STAGING_APPROVAL_INVALID"));
     await assert.rejects(x.handle(request), /SUPERVISOR_STAGING_NOT_READY/);
     assert.deepEqual(x.started, []);
   }
