@@ -30,6 +30,7 @@ The fixed root-owned directory is `/usr/local/libexec/kmj-fast-release`.
 The owner-enrolled policy file `historical-disposition-policy.json` must be
 regular, single-link, root-owned, mode 0400 or 0600, within trusted root parents.
 Its exact fields are:
+
 - schema = kmj.historical-disposition-policy.v1
 - controllerSha = independently reviewed immutable CodeBridge commit SHA
 - controllerFileSha256 = SHA-256 of installed main_prepare_reconciliation_controller.py
@@ -45,6 +46,7 @@ privileged operation, not part of the dispatcher.
 
 The owner must have the following pre-existing root-owned mode-0700
 directories with trusted parents:
+
 - `/var/lib/kmj-main-platform/release-prepare/historical-disposition-724fd3dd6681a01bf0af9c92abf8b163b654a406` (empty before first authorization)
 - `/usr/local/libexec/kmj-fast-release/historical-reconciliation-request`
 
@@ -57,6 +59,7 @@ only, with a maximum 600-second validity; signatures use the exact
 domain-separated canonical bytes. No generic signer is exposed.
 
 Once independently enrolled, the fixed owner-root dispatcher operation is:
+
 ```sh
 kmj-fast-release --project main-platform --action reconcile-historical \
   --sha 31ba7a125731ad3f042ba2b6e180b2ff240cbc6c \
