@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 from pathlib import Path
 import unittest
@@ -132,6 +133,18 @@ class IdleRolloverTest(unittest.TestCase):
                           return_value=SimpleNamespace(returncode=1, stdout="")):
             with self.assertRaisesRegex(ValueError, "SERVICE_UNVERIFIED"):
                 m.fixed_service_observation()
+
+    def test_actual_reviewed_helper_git_blob_matches_pin(self):
+        helper = FILE.parent / "owner_rollover_elite_v3_supervisors.py"
+        data = helper.read_bytes()
+        digest = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+        self.assertEqual(digest, m.HELPER_GIT_BLOB)
+
+    def test_dry_run_nonzero_is_not_success(self):
+        helper = Helper()
+        helper.run = lambda args: 2
+        with self.assertRaisesRegex(ValueError, "PREFLIGHT_UNVERIFIED"):
+            m.transaction([], load=fake_load(helper))
 
     def test_unit_names_are_immutable(self):
         self.assertEqual(m.SERVICES, (
