@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { fail, CodeBridgeError } from "./errors.js";
+import { runFixedPrepareStep } from "./main-platform-fixed-prepare.js";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const target = z.enum(["codebridge", "main-platform", "mail-engine"]);
@@ -19,6 +20,10 @@ const statusInput = {
   requestKey: requestInput.requestKey,
 };
 const statusSchema = z.strictObject(statusInput);
+const mainPlatformPrepareSchema = z.strictObject({
+  candidateSha: z.string().length(40).regex(/^[a-f0-9]{40}$/),
+  expectedLiveRelease: z.string().length(21).regex(/^platform-[a-f0-9]{12}$/),
+});
 
 // Only these known product/device bindings participate in this pilot. No
 // caller-supplied repository, device, path, command or privilege mapping.
@@ -42,6 +47,7 @@ export const releaseIntentIngressSchema = z.strictObject({
   ownerSubject: z.string().min(1).max(256),
   stateDir: z.string().min(1).max(512),
   enableExactDispatch: z.boolean().optional().default(false),
+  enableMainPlatformPrepare: z.boolean().optional().default(false),
   allowedTargets: z
     .array(target)
     .min(1)
@@ -98,6 +104,7 @@ export function createReleaseIntentIngress({
   persist = recordIntent,
   lookup = lookupIntent,
   dispatchExact = null,
+  mainPlatformPrepareAdapter = null,
   now = Date.now,
 }) {
   const settings = releaseIntentIngressSchema.parse(config);
@@ -230,6 +237,87 @@ export function createReleaseIntentIngress({
       execution: "REQUEST_SENT_NOT_VERIFIED",
       liveStatus: "UNVERIFIED",
     };
+  };
+
+  // Internal source candidate only: intentionally absent from public tool
+  // definitions and gateway routing until the fixed root adapter is enrolled.
+  // This does not widen the existing CodeBridge-only exact V3 dispatch.
+  requestRelease.prepareMainPlatform = async (user, input) => {
+    if (
+      settings.enableMainPlatformPrepare !== true ||
+      typeof mainPlatformPrepareAdapter?.readEvidence !== "function" ||
+      typeof mainPlatformPrepareAdapter?.reserve !== "function" ||
+      typeof mainPlatformPrepareAdapter?.deployApprovedStaging !== "function"
+    )
+      fail("MAIN_PLATFORM_PREPARE_NOT_ENROLLED");
+    const parsed = mainPlatformPrepareSchema.safeParse(input);
+    if (!parsed.success) fail("MAIN_PLATFORM_PREPARE_REQUEST_INVALID");
+    const request = Object.freeze(parsed.data);
+    const scope = scopes["main-platform"];
+    const requireOwner = () => {
+      contextFor(user, "main-platform");
+      const membership = user.memberships.find(
+        (entry) => entry.tenant === settings.tenant,
+      );
+      if (
+        !user.grantedScopes.includes("codebridge:execute") ||
+        !membership.permissions?.includes("execute")
+      )
+        fail("MAIN_PLATFORM_PREPARE_EXECUTE_SCOPE_DENIED");
+      const executor = authorize(user, scope, "execute");
+      if (executor?.id !== scope.device || executor.tenant !== settings.tenant)
+        fail("MAIN_PLATFORM_PREPARE_EXECUTE_SCOPE_DENIED");
+      return executor;
+    };
+    const original = requireOwner();
+    const adapter = mainPlatformPrepareAdapter;
+    let approvalDigest;
+    const result = await runFixedPrepareStep(request, {
+      authorize: async () => {
+        try {
+          return requireOwner() === original;
+        } catch {
+          return false;
+        }
+      },
+      readEvidence: async () => {
+        // Observe root-owned evidence afresh; this is never caller data.
+        const evidence = await adapter.readEvidence(scope, request);
+        const digest = evidence?.staging?.approvalDigest;
+        if (
+          typeof digest !== "string" ||
+          !/^[a-f0-9]{64}$/.test(digest) ||
+          (approvalDigest !== undefined && approvalDigest !== digest)
+        )
+          return null;
+        approvalDigest = digest;
+        return evidence;
+      },
+      now,
+      reserve: (record) => adapter.reserve(scope, record, approvalDigest),
+      deployApprovedStaging: async (fixed, record) => {
+        // The enrolled root adapter must independently check the exact
+        // digest and reservation in the fixed runner transaction. Never
+        // substitute the legacy unbound staging deploy or receipt RPC.
+        const ack = await adapter.deployApprovedStaging(
+          scope,
+          fixed,
+          record,
+          approvalDigest,
+        );
+        return {
+          accepted:
+            ack?.accepted === true &&
+            ack.approvedSha === record.candidateSha &&
+            ack.expectedStagingSha === record.expectedStagingSha &&
+            ack.expectedLiveRelease === record.expectedLiveRelease &&
+            ack.approvalDigest === approvalDigest &&
+            ack.deploymentVerified === false &&
+            ack.productionActivation === false,
+        };
+      },
+    });
+    return { ...result, liveStatus: "UNVERIFIED" };
   };
 
   requestRelease.readStatus = async (user, input) => {
