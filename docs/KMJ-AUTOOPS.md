@@ -20,7 +20,9 @@ CodeBridge development agent and signed release authorities remain unchanged.
 After independent protected review and exact-main CI, use only the verified
 installer bytes from the reviewed commit, with an independently checked SHA-256.
 The distro package ansible-core must already be installed by an authorized
-administrator. Run the installer on Elite as root without options first; apply
+administrator. The installer and service use the Ubuntu C.UTF-8 locale; the
+installer verifies the actual locale encoding before writing any files.
+Run the installer on Elite as root without options first; apply
 only after readiness. The exact invocation is:
 
 ```sh

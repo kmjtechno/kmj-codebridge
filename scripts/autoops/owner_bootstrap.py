@@ -17,7 +17,7 @@ SERVICE = "kmj-autoops.service"
 TIMER = "kmj-autoops.timer"
 ANSIBLE = Path("/usr/bin/ansible-playbook")
 SYSTEMCTL = "/usr/bin/systemctl"
-ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C",
+ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
        "HOME": str(STATE), "ANSIBLE_CONFIG": str(ROOT / "ansible.cfg")}
 
 def need(ok, code):
@@ -26,6 +26,12 @@ def need(ok, code):
 
 def run(argv):
     subprocess.run(argv, check=True, env=ENV, timeout=180)
+
+def verify_utf8_locale():
+    r = subprocess.run(["/usr/bin/locale", "charmap"], check=True,
+                       capture_output=True, text=True, env=ENV, timeout=15)
+    need(r.stdout.strip() == "UTF-8", "UTF8_LOCALE_REQUIRED")
+
 
 def assets():
     # JSON is a subset of YAML. Every command and service is fixed here.
@@ -78,7 +84,8 @@ WorkingDirectory=/usr/local/libexec/kmj-autoops
 Environment=HOME=/var/lib/kmj-autoops
 Environment=ANSIBLE_CONFIG=/usr/local/libexec/kmj-autoops/ansible.cfg
 Environment=PATH=/usr/bin:/bin
-Environment=LANG=C
+Environment=LANG=C.UTF-8
+Environment=LC_ALL=C.UTF-8
 ExecStart=/usr/bin/ansible-playbook -i localhost, -c local /usr/local/libexec/kmj-autoops/maintenance.yml
 TimeoutStartSec=180
 NoNewPrivileges=yes
@@ -164,6 +171,10 @@ def self_test():
     service = a[UNITS / SERVICE].decode()
     need("ProtectSystem=strict" in service and "IPAddressDeny=any" in service
          and "RestrictAddressFamilies=AF_UNIX" in service, "HARDENING")
+    need(ENV["LANG"] == ENV["LC_ALL"] == "C.UTF-8", "UTF8_INSTALL_ENV")
+    need("Environment=LANG=C.UTF-8\n" in service and
+         "Environment=LC_ALL=C.UTF-8\n" in service, "UTF8_SERVICE_ENV")
+    verify_utf8_locale()
     need("OnUnitActiveSec=15min" in a[UNITS / TIMER].decode(), "TIMER")
     need(a == assets(), "DETERMINISTIC")
     print("AUTOOPS_SOURCE_SELF_TEST=PASS")
@@ -188,6 +199,7 @@ def main():
     s = ANSIBLE.lstat()
     need(stat.S_ISREG(s.st_mode) and s.st_uid == 0 and not s.st_mode & 0o022,
          "UNTRUSTED_ANSIBLE")
+    verify_utf8_locale()
     data = assets()
     present = [exists(path) for path in data]
     if any(present):
