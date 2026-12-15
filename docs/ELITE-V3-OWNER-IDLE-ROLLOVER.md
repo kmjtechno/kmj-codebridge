@@ -53,3 +53,38 @@ guard behavior only. Host enrollment and authenticated Supervisor RPC health
 still require independent receipts.
 
 Current state: SOURCE_ONLY; no production execution is claimed.
+
+## Reviewed fixed-socket broker candidate (separate approval required)
+
+The companion owner enrollment and broker source is scoped to a single
+`kmj-elite` operation. Source files:
+
+- `owner_enroll_v3_idle_broker.py` validates the signed V3 release and exact
+  reviewed Git blobs, defaults to a nonmutating dry run, installs only absent
+  root-owned files under explicit owner confirmation, and verifies the
+  fixed socket after enrollment.
+- `owner_v3_supervisor_idle_broker.py` accepts one literal request from the
+  `kmjdev` UID over a root-owned, group-restricted Unix socket. It loads
+  only the SHA-pinned signed idle adapter, delegates its existing guards,
+  and returns a bounded categorical result.
+- `owner_v3_supervisor_idle_client.py` verifies the root peer, expected
+  socket identity, exact receipt schema and mandatory denial of restart
+  or LIVE claims.
+- `kmj-v3-idle-rollover-request.socket` and the service template are
+  reviewed **source templates**, not installed or enabled units.
+
+The fixed broker must be reviewed, signed and independently owner-enrolled
+before any agent may invoke it. The signed archive, immutable source,
+protected owner account, root service sandbox, fixed call profile and
+rollback must be independently qualified. A protected PR merge alone never
+authorizes broker activation. A running socket alone is not a completed
+Supervisor rollover.
+
+A successful broker receipt is **configuration-only**:
+`SIGNED_CONFIG_ALIGNED` with
+`supervisorRestarted=false`,
+`liveRpcVerified=false`, and
+`fleetActivationVerified=false`. Separate signed Supervisor process
+identity, authenticated RPC health, all fleet devices and rollback
+evidence remain mandatory for LIVE verification. Never run this broker
+through a generic AutoOps maintenance command or a user-selected shell.
