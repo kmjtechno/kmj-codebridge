@@ -45,6 +45,7 @@ Windows binaries directly or substitute unsigned artifacts for signed releases.
    creates exact root-owned protected files at:
    - `/usr/local/libexec/kmj-fast-release/elite_fast_release.py`
    - `/usr/local/libexec/kmj-fast-release/owner-release-main-platform.sh`
+   - `/usr/local/libexec/kmj-fast-release/owner-release-main-platform-recovery-v2.sh`
    - `/usr/local/sbin/kmj-fast-release`
 
    Preexisting untrusted, symlinked, different content or writable paths
@@ -64,34 +65,67 @@ execution. An existing CodeBridge Supervisor cannot install it unless a new
 reviewed, privileged fixed-operation capability is separately added and
 approved. The owner performs the one-time root installation.
 
-## Main Platform — minimal approved operation
+## Main Platform — v2 recovery preparation and separate approval
 
-The owner must inspect newest `main` exact SHA and CI first. `prepare` and
-`release` revalidate the fixed repository `main` HEAD **twice**, require
-fully successful latest GitHub Actions per workflow, and run only the
-root-owned SHA-pinned helper. Any missing/failed/in-progress CI, stale HEAD,
-missing helper, changed digest, or already-live candidate fails closed or
-returns unchanged. Root-only execution is an owner backup/rollback attestation.
+The November recovery pin is incompatible with the 15 December approved
+candidate: the candidate recovery helper now validates storage member types,
+restores the storage archive in private scratch, and compares critical
+database row counts. Do not remove the old pin or reuse an older recovery
+script for this candidate.
+
+The v2 dispatcher retains the original root helper for already-live
+post-activation migrations only. Its canonical `prepare` action uses the
+separately pinned v2 recovery helper, requires exact current main CI and
+matching main/staging-approved refs, checks persistent shared storage and
+the live predecessor, verifies all four helper bytes before executing any,
+then prepares only the candidate and local recovery witness. It never
+writes an approval or claims independent rollback. The combined legacy
+`release` action refuses; separate protected approval and activation remain
+mandatory.
+
+### Existing Elite installation upgrade (owner only)
+
+After protected merge, full exact CI and **actual signed V3 rollout**, use
+the installer from its real immutable current signed release directory.
+The installer verifies the pinned signed archive and exact revision while
+holding the V3 lock; do not run a downloaded upgrade script. Set
+`REV` to the independently verified full signed revision, not a branch name.
+Run first without apply:
 
 ```bash
-SHA=<approved-40-character-Main-Platform-main-SHA>
+SOURCE="$(readlink -f /opt/kmj-codebridge-stable/current)"
+python3 -I -B "$SOURCE/scripts/production/elite_fast_release_install.py" \
+  --reviewed-codebridge-sha "$REV" --upgrade
+```
+
+Only after `FAST_INSTALL=UPGRADE_PLAN_ONLY` and owner review, repeat with
+`--apply --confirm-elite-root-reviewed-adapters-install`. Ensure no other
+owner prepare operation is in progress. The exact known incumbent dispatcher
+is backed up privately; its original helper and wrapper are preserved. The
+new helper is installed and synchronized before the atomic dispatcher
+replacement. Unknown incumbents or conflicting backup bytes fail closed.
+This is an adapter migration, not a deployment or approval.
+
+### Prepare candidate
+
+```bash
 kmj-fast-release --project main-platform --action prepare --sha "$SHA" --confirm OWNER_APPROVES_PINNED_FAST_RELEASE
 ```
 
-For a single owner command that stages and then waits for the independent
-activation, choose `--action release` instead of `prepare`. The helper has a
-15-minute activation window and will only emit `CHAIN_EXIT=0` after migration.
-For normal fast operation, prefer `prepare` (no waiting), activate through the
-existing guarded CodeBridge Supervisor after `approvalReady: true`, then:
+`FAST_RELEASE=RECOVERY_PREPARED_NOT_APPROVED` means candidate/recovery
+preparation only. Obtain actual protected staging, backup/restore and
+rollback receipts through the separate reviewed Main Platform admission
+contract before requesting any approval or activation. Do not transplant
+an earlier approval or treat local recovery as rollback proof. Retain
+uncertain partial candidates for owner reconciliation rather than deleting
+or automatically retrying.
+
+After a separately approved, independently verified activation, the
+existing post-activation migration path still requires the exact live SHA:
 
 ```bash
 kmj-fast-release --project main-platform --action post-activation --sha "$SHA" --confirm OWNER_APPROVES_PINNED_FAST_RELEASE
 ```
-
-`post-activation` refuses any SHA other than **exactly** the currently live
-`platform-<sha12>` and never stages/approves/activates. It is allowed when
-GitHub `main` advanced after the approved live cutover. Do not manually
-rerun migrations if a previous full chain already printed `CHAIN_EXIT=0`.
 
 ## CodeBridge — signed PR, never direct unsigned LIVE
 
