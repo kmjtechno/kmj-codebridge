@@ -286,6 +286,7 @@ export function createReleaseIntentIngress({
         const digest = evidence?.staging?.approvalDigest;
         if (
           typeof digest !== "string" ||
+          digest.length !== 64 ||
           !/^[a-f0-9]{64}$/.test(digest) ||
           (approvalDigest !== undefined && approvalDigest !== digest)
         )
