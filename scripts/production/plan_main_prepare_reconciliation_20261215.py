@@ -14,9 +14,41 @@ import re
 import stat
 import sys
 
-from elite_fast_release_v2 import (Blocked, require, require_elite_root,
-    complete_main_prepare_journal, main_prepare_baseline, main_prepare_refs,
-    verify_exact_main_ci, PROJECTS, MAIN_PREPARE_STATE)
+# Fixture imports are unprivileged. CLI must bind the installed dispatcher bytes
+# even with Python isolated mode, rather than importing a checkout on sys.path.
+if __name__ != "__main__":
+    from elite_fast_release_v2 import (Blocked, require, require_elite_root,
+        complete_main_prepare_journal, main_prepare_baseline, main_prepare_refs,
+        verify_exact_main_ci, PROJECTS, MAIN_PREPARE_STATE)
+else:
+    import socket
+    import types
+    if os.geteuid()!=0 or socket.gethostname().split(".")[0].lower()!="kmj-elite":
+        sys.exit("ELITE_ROOT_REQUIRED")
+    installed=Path("/usr/local/libexec/kmj-fast-release/elite_fast_release_v2.py")
+    for p in installed.parents:
+        st=p.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid!=0 or st.st_mode&0o022:
+            sys.exit("DISPATCHER_PARENT_UNTRUSTED")
+    fd=os.open(installed,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    with os.fdopen(fd,"rb") as stream:
+        st=os.fstat(stream.fileno())
+        if not (stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_nlink==1 and
+                not st.st_mode&0o022 and 0<st.st_size<=200000):
+            sys.exit("DISPATCHER_UNTRUSTED")
+        raw=stream.read(200001)
+        end=os.fstat(stream.fileno())
+        if (len(raw)!=st.st_size or (st.st_dev,st.st_ino,st.st_mtime_ns,st.st_ctime_ns)!=
+            (end.st_dev,end.st_ino,end.st_mtime_ns,end.st_ctime_ns) or
+            hashlib.sha256(raw).hexdigest()!="ba82d12ce71542d75982ba3e4065f87b24b687ee2c2eab8ff88285a6bfc29fb1"):
+            sys.exit("DISPATCHER_PIN_MISMATCH")
+    release=types.ModuleType("kmj_pinned_release")
+    release.__file__=str(installed)
+    exec(compile(raw,str(installed),"exec"),release.__dict__)
+    for name in ("Blocked","require","require_elite_root","complete_main_prepare_journal",
+                 "main_prepare_baseline","main_prepare_refs","verify_exact_main_ci",
+                 "PROJECTS","MAIN_PREPARE_STATE"):
+        globals()[name]=getattr(release,name)
 
 OLD = "724fd3dd6681a01bf0af9c92abf8b163b654a406"
 NEXT = "31ba7a125731ad3f042ba2b6e180b2ff240cbc6c"
@@ -70,7 +102,9 @@ def ident(s):
 def checked_dir(path):
     for p in (*path.parents,path):
         st=p.lstat()
-        require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o022,
+        sticky_lock_dir=(p==Path("/run/lock") and stat.S_IMODE(st.st_mode)==0o1777)
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and
+                (not st.st_mode&0o022 or sticky_lock_dir),
                 "RECONCILIATION_DIRECTORY_UNTRUSTED")
     return os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
 
@@ -124,7 +158,7 @@ def inventory(d):
 
 def scratch_absent():
     patterns=(("/root","kmj-universal-prepare-*"),("/tmp","kmj-local-recovery.*"),
-              ("/tmp","kmj-pg18-rehearsal-*"),("/home/kmjprod/releases",".kmj-fast-stage-*"),
+              ("/tmp","kmj-pg18-rehearsal-*"),("/var/lib","kmj-preapproval-rehearsal.*"),("/home/kmjprod/releases",".kmj-fast-stage-*"),
               ("/home/kmjstage/releases",".kmj-stage-root-*"),
               ("/home/kmjstage/releases",".kmj-stage-views-*"))
     for directory,pattern in patterns:
