@@ -47,7 +47,7 @@ def assets():
                 {"name": "Report health",
                  "ansible.builtin.debug": {"msg": {
                     "development": "{{ dev.stdout_lines }}",
-                    "disk": "{{ disk.stdout_lines }}"}},
+                    "disk": "{{ disk.stdout_lines }}"}}},
                 {"name": "Recover only enabled failed nonroot development agent",
                  "ansible.builtin.systemd_service": {
                     "name": "kmj-codebridge-dev.service", "state": "started"},
