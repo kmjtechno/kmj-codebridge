@@ -131,3 +131,58 @@ def verify_authorization(raw,owner_sig,reviewer_sig,plan,trust,*,now,used_nonces
             "nonce":nonce,"expiresAt":expires,"scope":"HISTORICAL_DISPOSITION_ONLY",
             "reservation":"NOT_PERFORMED","freshPrepare":"REQUIRED",
             "releaseAdmission":"NOT_GRANTED"}
+
+
+# Internal reservation primitive: this is not wired to any production entry
+# point. An enrolled controller must hold both release locks, recompute the
+# fresh plan, and invoke the root-only wrapper. All failed/partial reservation
+# files remain fenced for independently reviewed recovery.
+def _reserve(dfd, raw, owner_sig, reviewer_sig, plan, trust, *, now, expected_uid):
+    import fcntl
+    import stat
+    st=os.fstat(dfd)
+    need(stat.S_ISDIR(st.st_mode) and st.st_uid==expected_uid and
+         stat.S_IMODE(st.st_mode)==0o700,"DISPOSITION_LEDGER_UNTRUSTED")
+    fcntl.flock(dfd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    try:
+        names=os.listdir(dfd)
+        need(len(names)<=1024,"DISPOSITION_LEDGER_LIMIT")
+        used=set()
+        for name in names:
+            need(re.fullmatch(r"[0-9a-f]{64}\.reservation",name) is not None,
+                 "DISPOSITION_LEDGER_UNKNOWN_ENTRY")
+            entry=os.stat(name,dir_fd=dfd,follow_symlinks=False)
+            need(stat.S_ISREG(entry.st_mode) and entry.st_uid==expected_uid and
+                 entry.st_nlink==1 and stat.S_IMODE(entry.st_mode)==0o600,
+                 "DISPOSITION_LEDGER_ENTRY_UNTRUSTED")
+            used.add(name[:-12])
+        result=verify_authorization(raw,owner_sig,reviewer_sig,plan,trust,now=now,used_nonces=used)
+        name=result["nonce"]+".reservation"
+        record=canonical({"schema":"kmj.historical-disposition-reservation.v1",
+            "authorization":json.loads(raw),"plan":plan,
+            "ownerSignatureHex":owner_sig.hex(),"reviewerSignatureHex":reviewer_sig.hex(),
+            "scope":"HISTORICAL_DISPOSITION_ONLY",
+            "releaseAdmission":"NOT_GRANTED","historicalJournalMutation":"NOT_PERFORMED"})+b"\n"
+        need(len(record)<=8192,"DISPOSITION_RESERVATION_TOO_LARGE")
+        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
+                   0o600,dir_fd=dfd)
+        try:
+            os.fchmod(fd,0o600)
+            with os.fdopen(fd,"wb",closefd=False) as stream:
+                stream.write(record)
+                stream.flush()
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.fsync(dfd)
+        return {**result,"reservation":"DURABLE_RESERVED_NOT_DISPOSED"}
+    finally:
+        fcntl.flock(dfd,fcntl.LOCK_UN)
+
+def reserve_authorization_under_release_locks(dfd,raw,owner_sig,reviewer_sig,plan,trust,*,now):
+    # No caller-facing path, RPC or command is added. This root-only API is
+    # intentionally unused pending signed review/enrollment of its controller.
+    import socket
+    need(os.geteuid()==0 and socket.gethostname().split(".")[0].lower()=="kmj-elite",
+         "DISPOSITION_ELITE_ROOT_REQUIRED")
+    return _reserve(dfd,raw,owner_sig,reviewer_sig,plan,trust,now=now,expected_uid=0)
