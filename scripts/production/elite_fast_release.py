@@ -24,6 +24,8 @@ ROOT = Path('/usr/local/libexec/kmj-fast-release')
 MAIN_HELPER = ROOT / 'owner-release-main-platform.sh'
 # Reviewed owner helper at kmj-main-platform 7d8cc8d9e5c5...
 MAIN_HELPER_SHA256 = '325b24d32ebcf01b42994276a7beb550ed72c69cb044f8ffab03db6f1e218cec'
+MAIN_RECOVERY_HELPER = ROOT / 'owner-release-main-platform-recovery-v2.sh'
+MAIN_RECOVERY_SHA256 = '16f0338bd83e0e1fad1ca769f49ba704138561d9333ea3819998ad71ffd68357'
 SIGNER = Path('/usr/local/libexec/kmj-codebridge-elite-signer/production/elite-onehost-release.mjs')
 # Reviewed 2026-11-23 signer CI-gate upgrade; never trust a runtime-supplied hash.
 SIGNER_SHA256 = '880a8d807910097f298603b2bb71a62bb72efa2a33c62833812d2c4c85aee59c'
@@ -213,37 +215,38 @@ def invoke_fixed(argv: list[str], timeout: int, env: dict[str, str]) -> str:
 
 
 def run_main_platform(action: str, sha: str) -> None:
-    trusted_regular_file(MAIN_HELPER, MAIN_HELPER_SHA256)
-    if action in ('prepare', 'release'):
+    # V2 prepare stops before approval. Retain the incumbent only for the
+    # exact already-live post-activation migration, never legacy preparation.
+    if action == 'release':
+        raise Blocked('USE_PREPARE_AND_SEPARATE_GUARDED_ACTIVATION')
+    if action == 'prepare':
+        trusted_regular_file(MAIN_RECOVERY_HELPER, MAIN_RECOVERY_SHA256)
         verify_exact_main_ci(PROJECTS['main-platform']['repo'], sha,
                              PROJECTS['main-platform']['required_workflows'])
         if current_main_platform() == 'platform-' + sha[:12]:
             print('FAST_RELEASE=ALREADY_LIVE_UNCHANGED')
             return
+        args = ['/bin/bash', '-p', str(MAIN_RECOVERY_HELPER), '--prepare-only', sha]
+        marker = 'RECOVERY_PREPARE_COMPLETE_OWNER_APPROVAL_REQUIRED'
     elif action == 'post-activation':
-        # CI main may have moved *after* a reviewed activation. A post-activation
-        # migration must use the exact live SHA, not the newest GitHub main.
+        trusted_regular_file(MAIN_HELPER, MAIN_HELPER_SHA256)
         require(current_main_platform() == 'platform-' + sha[:12],
                 'POST_ACTIVATION_SHA_NOT_LIVE')
-    args = ['/bin/bash', str(MAIN_HELPER)]
-    if action == 'prepare':
-        args.extend(['--prepare-only', sha])
-    elif action == 'post-activation':
-        args.extend(['--post-activation', sha])
+        args = ['/bin/bash', str(MAIN_HELPER), '--post-activation', sha]
+        marker = 'CHAIN_EXIT=0'
     else:
-        args.append(sha)
-    # Root-owned system dirs only. Ubuntu 24.04 ships runuser only in /usr/sbin and the pinned owner
-    # helper calls it by bare name; /usr/bin:/bin alone made post-activation exit 127.
+        raise Blocked('ACTION_NOT_APPROVED_FOR_PROJECT')
     receipt = invoke_fixed(args, 4500, {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/root',
                                         'LANG': 'C', 'LC_ALL': 'C'})
-    markers = {
-        'prepare': 'APPROVAL_DONE_PREPARE_ONLY_ACTIVATE_THEN_RUN_POST_ACTIVATION',
-        'release': 'CHAIN_EXIT=0',
-        'post-activation': 'CHAIN_EXIT=0',
-    }
-    if markers[action] not in receipt or 'BLOCKED' in receipt:
-        raise Blocked('OWNER_RELEASE_RECEIPT_UNVERIFIED')
-    print('FAST_RELEASE=OWNER_STEP_COMPLETE_ACTIVATION_AND_LIVE_READBACK_REQUIRED')
+    require(marker in receipt.splitlines() and 'BLOCKED' not in receipt,
+            'OWNER_RELEASE_RECEIPT_UNVERIFIED')
+    if action == 'prepare':
+        require('APPROVAL_MUTATION=NONE' in receipt.splitlines() and
+                'PRODUCTION_ACTIVATION=NOT_ATTEMPTED' in receipt.splitlines(),
+                'OWNER_RELEASE_RECEIPT_UNVERIFIED')
+        print('FAST_RELEASE=RECOVERY_PREPARED_NOT_APPROVED')
+    else:
+        print('FAST_RELEASE=OWNER_STEP_COMPLETE_ACTIVATION_AND_LIVE_READBACK_REQUIRED')
 
 
 def run_codebridge(action: str, sha: str | None) -> None:
@@ -377,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
         require(args.sha is None, 'INSPECT_SHA_NOT_ALLOWED')
         if args.project == 'main-platform':
             trusted_regular_file(MAIN_HELPER, MAIN_HELPER_SHA256)
+            trusted_regular_file(MAIN_RECOVERY_HELPER, MAIN_RECOVERY_SHA256)
             print('MAIN_PLATFORM_LIVE=' + current_main_platform())
             print('FAST_RELEASE=MAIN_PLATFORM_ADAPTER_READY_READ_ONLY')
         else:
