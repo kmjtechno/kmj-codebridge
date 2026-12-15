@@ -70,3 +70,19 @@ test("Linux fenced staging runner parses and POSIX reservation tests pass", (t) 
   assert.match(integration.stderr, /Ran 7 tests/);
   assert.match(integration.stderr, /\bOK\b/);
 });
+
+test("Linux signed enrollment bundle tests pass", (t) => {
+  if (process.platform !== "linux") {
+    t.skip("Linux-only protected enrollment filesystem contract");
+    return;
+  }
+  const result = spawnSync(
+    "python3",
+    ["-I", "-B", "tests/test_owner_prepare_fenced_staging_enrollment.py"],
+    { encoding: "utf8", timeout: 60000 },
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stderr, /Ran 10 tests/);
+  assert.match(result.stderr, /\bOK\b/);
+});
