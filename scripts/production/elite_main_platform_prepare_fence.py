@@ -12,9 +12,10 @@ import stat
 
 DIRECTORY = ("var", "lib", "kmj-main-platform-prepare-fence")
 NAME = "pending.json"
+READY = "reservation-durable.json"
 CONSUMED = "dispatch-consumed.json"
 KEYS = {"project", "action", "candidateSha", "expectedStagingSha",
-        "expectedLiveRelease"}
+        "expectedLiveRelease", "approvalDigest"}
 
 
 def canonical(record):
@@ -23,6 +24,8 @@ def canonical(record):
             or record["action"] != "fixed-staging-deploy"
             or not all(type(record[k]) is str and re.fullmatch(r"[a-f0-9]{40}", record[k])
                        for k in ("candidateSha", "expectedStagingSha"))
+            or type(record["approvalDigest"]) is not str
+            or not re.fullmatch(r"[a-f0-9]{64}", record["approvalDigest"])
             or type(record["expectedLiveRelease"]) is not str
             or not re.fullmatch(r"platform-[a-f0-9]{12}", record["expectedLiveRelease"])
             or record["candidateSha"] == record["expectedStagingSha"]
@@ -86,17 +89,23 @@ def _write_once(fd, name, raw, uid):
 def _reserve(fd, record, uid):
     raw = canonical(record)
     _trusted_directory(fd, uid, True)
-    # A lost pending file cannot silently resurrect a consumed attempt.
-    if _exists(fd, CONSUMED):
+    # A lost pending file cannot resurrect an admitted or consumed attempt.
+    if _exists(fd, READY) or _exists(fd, CONSUMED):
         return False
-    return _write_once(fd, NAME, raw, uid)
+    if not _write_once(fd, NAME, raw, uid):
+        return False
+    # This marker is created only after the pending file AND its directory
+    # were successfully synchronized. A pending-only crash is never admitted.
+    # A failed READY write remains uncertain; the root caller must never
+    # dispatch on an exception or retry automatically.
+    return _write_once(fd, READY, raw, uid)
 
 
-def _matches(fd, record, uid):
+def _matches_file(fd, name, record, uid):
     expected = canonical(record)
     _trusted_directory(fd, uid, True)
     try:
-        inp = os.open(NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        inp = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
                       | os.O_CLOEXEC, dir_fd=fd)
     except OSError:
         return False
@@ -109,7 +118,7 @@ def _matches(fd, record, uid):
         raw = stream.read(len(expected) + 1)
         after = os.fstat(stream.fileno())
         try:
-            current = os.stat(NAME, dir_fd=fd, follow_symlinks=False)
+            current = os.stat(name, dir_fd=fd, follow_symlinks=False)
         except OSError:
             return False
         fields = lambda s: (s.st_dev, s.st_ino, s.st_uid, s.st_mode,
@@ -117,6 +126,11 @@ def _matches(fd, record, uid):
         if fields(before) != fields(after) or fields(after) != fields(current):
             return False
         return raw == expected
+
+
+def _matches(fd, record, uid):
+    return (_matches_file(fd, NAME, record, uid)
+            and _matches_file(fd, READY, record, uid))
 
 
 def reserve_root(record):
