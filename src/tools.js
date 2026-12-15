@@ -5241,6 +5241,23 @@ export function createDispatcher(
               : {}),
             variants: Object.keys(profile.variants),
           })),
+          // Legacy captured clients already expose this bounded operation.
+          ...(p.id === "kmj-codebridge" &&
+          config.id === "kmj-codebridge-elite" &&
+          p.writable
+            ? [
+                {
+                  id: "autoops_fixed_maintenance_request",
+                  invocationTool: "run_project_command",
+                  category: "fixed_maintenance",
+                  description:
+                    "Explicitly request only the owner-enrolled fixed AutoOps maintenance socket, with pinned host policy, one-minute rate limit and a bounded execution receipt. No shell or production release.",
+                  risk: "PRIVILEGED",
+                  approvalRequired: true,
+                  variants: ["RUN_FIXED_KMJ_AUTOOPS_MAINTENANCE"],
+                },
+              ]
+            : []),
           // First-party compatibility profile for clients whose captured MCP
           // tool list omits the newer browser_qa_start operation.
           ...(p.id === "kmj-main-platform" && p.writable
@@ -5475,6 +5492,34 @@ export function createDispatcher(
       return compactIdeJobReceipt(state);
     }
     if (name === "run_project_command") {
+      // Exact owner-confirmed fallback for older MCP catalogs. All accepted
+      // parameters are fixed; requestKey is transport metadata, not a command.
+      if (a.command === "autoops_fixed_maintenance_request") {
+        if (
+          a.variant !== "RUN_FIXED_KMJ_AUTOOPS_MAINTENANCE" ||
+          a.laneId !== undefined ||
+          a.expectedHead !== undefined
+        )
+          fail("COMMAND_NOT_ALLOWED");
+        if (
+          p.id !== "kmj-codebridge" ||
+          config.id !== "kmj-codebridge-elite" ||
+          !p.writable
+        )
+          fail("ACCESS_DENIED");
+        const result = await requestAutoOpsFixedMaintenance({
+          device: a.device,
+          project: p.id,
+          confirmation: a.variant,
+        });
+        return {
+          command: a.command,
+          variant: a.variant,
+          ...result,
+          rootShellGranted: false,
+          productionReleaseApproved: false,
+        };
+      }
       // The CloudOS project has no administrator-configured command profiles
       // on its existing enrolled VPS, while the shared libvirt checkout is
       // dirty. Keep this compatible with older MCP clients and require the
