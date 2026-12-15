@@ -91,6 +91,11 @@ def socket_readback():
     s = SOCKET_PATH.lstat()
     policy.need(stat.S_ISSOCK(s.st_mode) and s.st_uid == 0 and s.st_gid == grp.getgrnam('kmjdev').gr_gid and stat.S_IMODE(s.st_mode) == 0o660, 'SOCKET_IDENTITY_UNVERIFIED')
 
+def unit_files_absent(result):
+    return (result.returncode in (0, 1) and not result.stdout.strip()
+            and not result.stderr.strip())
+
+
 def install(apply):
     global policy
     require(os.geteuid() == 0 and socket.gethostname().split('.')[0].lower() == 'kmj-elite', 'WRONG_HOST_OR_USER')
@@ -112,8 +117,14 @@ def install(apply):
         policy.need(all(existing), 'PARTIAL_ENROLLMENT_REVIEW_REQUIRED')
         exact_files(data); socket_readback(); print('FIXED_DISPATCH_ENROLLMENT=ALREADY_ACTIVE'); return
     policy.need(not os.path.lexists(SOCKET_PATH), 'SOCKET_PATH_COLLISION')
-    listed = policy.run(['list-unit-files','--no-legend','--no-pager',SOCKET,'kmj-autoops-request@*.service'])
-    policy.need(not listed.strip(), 'UNIT_COLLISION')
+    # systemctl returns exit 1 for an empty --no-legend unit-file listing on
+    # some supported systems. That is safe only with no stderr or stdout.
+    listed = subprocess.run(
+        ['/usr/bin/systemctl', 'list-unit-files', '--no-legend', '--no-pager',
+         SOCKET, 'kmj-autoops-request@*.service'],
+        env=policy.ENV, capture_output=True, text=True, timeout=15,
+    )
+    policy.need(unit_files_absent(listed), 'UNIT_COLLISION_OR_UNKNOWN')
     subprocess.run(['/usr/bin/systemd-analyze','verify',str(source/SOCKET),str(source/TEMPLATE)],env=policy.ENV,check=True,timeout=30)
     if not apply:
         print('FIXED_DISPATCH_ENROLLMENT=READY_READ_ONLY'); return

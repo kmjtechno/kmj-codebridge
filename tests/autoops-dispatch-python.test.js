@@ -22,7 +22,7 @@ test(
       { encoding: "utf8", timeout: 30000 },
     );
     assert.equal(r.status, 0, r.stdout + "\n" + r.stderr);
-    assert.match(r.stderr, /Ran 18 tests/);
+    assert.match(r.stderr, /Ran 19 tests/);
     assert.match(r.stderr, /^OK$/m);
   },
 );
