@@ -24,6 +24,7 @@ import { commandRequiresIsolatedLane } from "./command-presets.js";
 import { approvedPowerShellInvocation } from "./windows-powershell-profile.js";
 import { compactIdeJobReceipt } from "./ide-job-receipt.js";
 import { sampleAgentProcessMetrics } from "./agent-process-metrics.js";
+import { readEliteAutoOps } from "./autoops-readback.js";
 import { auditFreeFirst } from "./free-first.js";
 import { ProjectFiles } from "./policy.js";
 import { FileCheckpoints } from "./checkpoints.js";
@@ -4228,6 +4229,7 @@ export function createDispatcher(
         project: p.id,
         running: source?.agentRunning === true,
       });
+      const autoOps = await readEliteAutoOps(config.id, p.id);
       return {
         device: config.id,
         project: p.id,
@@ -4236,6 +4238,7 @@ export function createDispatcher(
         evidence:
           source === null ? "NOT_INSTRUMENTED" : "ACTIVE_AGENT_WORKER_HANDLES",
         ...(processMetrics ? { processMetrics } : {}),
+        ...(autoOps ? { autoOps } : {}),
         workers: {
           gate: {
             configured: p.autopilotGateWorker?.enabled === true,
