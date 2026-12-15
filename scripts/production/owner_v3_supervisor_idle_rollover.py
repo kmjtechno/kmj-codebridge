@@ -121,6 +121,7 @@ def transaction(argv, *, load=pinned_helper,
     source, module = load()
     if not argv:
         outcome = module.run([])
+        require(outcome == 0, "V3_IDLE_ROLLOVER_PREFLIGHT_UNVERIFIED")
         print("V3_IDLE_ROLLOVER=DRY_RUN_UNCHANGED")
         return outcome
     # Inspect metadata only; do not RPC, stop, kill, disable or restart sockets.
@@ -135,7 +136,7 @@ def transaction(argv, *, load=pinned_helper,
                     "V3_IDLE_ROLLOVER_SIGNED_SOURCE_CHANGED")
             outcome = module.run(["--apply", module.CONFIRM])
             require(outcome == 0, "V3_IDLE_ROLLOVER_APPLY_UNVERIFIED")
-            print("V3_IDLE_ROLLOVER=OWNER_GUARDED_CONFIG_APPLIED")
+            print("V3_IDLE_ROLLOVER=OWNER_GUARDED_CONFIG_VERIFIED")
             print("V3_IDLE_ROLLOVER_SUPERVISOR_RESTARTED=NO")
             print("V3_IDLE_ROLLOVER_LIVE_RPC=NOT_CLAIMED")
             return 0
