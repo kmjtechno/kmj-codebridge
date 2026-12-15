@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import struct
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 BROKER = ROOT / "scripts/production/owner_v3_supervisor_idle_broker.py"
@@ -168,6 +169,60 @@ class FixedBrokerTests(unittest.TestCase):
                          client.SOCKET)
         self.assertEqual(installer.ROLLOVER_BLOB,
                          "66207a2aa64135a0be24104c9603cfd87089a29c")
+
+    def test_installer_unit_properties_reject_unknown_duplicate_and_nul(self):
+        names = ("ActiveState", "MainPID")
+        for raw in (
+            "ActiveState=inactive\\nMainPID=0\\nMainPID=0",
+            "ActiveState=inactive\\nMainPID=0\\nOther=no",
+            "ActiveState=inactive\\nMainPID=0\\x00",
+            "ActiveState=inactive\\nMainPID=0\\r",
+        ):
+            with self.subTest(raw=raw), patch.object(
+                    installer, "run_systemctl", return_value=raw):
+                with self.assertRaisesRegex(
+                        installer.EnrollmentBlocked, "PROPERTIES_INVALID"):
+                    installer.read_exact_unit("sample.service", names)
+        with patch.object(installer, "run_systemctl",
+                          return_value="ActiveState=inactive"):
+            with self.assertRaisesRegex(
+                    installer.EnrollmentBlocked, "PROPERTIES_INCOMPLETE"):
+                installer.read_exact_unit("sample.service", names)
+
+    def test_installer_effective_unit_identity_fail_closed(self):
+        common = {
+            "LoadState": "loaded", "DropInPaths": "",
+            "NeedDaemonReload": "no",
+        }
+        socket_props = dict(common, FragmentPath=str(installer.UNITS /
+                            installer.SOCKET), Accept="yes",
+                            Listen=str(installer.SOCKET_PATH) + " (Stream)",
+                            SocketUser="root", SocketGroup="kmjdev",
+                            SocketMode="0660")
+        unit_props = dict(common, FragmentPath=str(installer.UNITS /
+                          installer.TEMPLATE), User="root", Group="root",
+                          StandardInput="socket", StandardOutput="socket",
+                          NoNewPrivileges="yes", ProtectSystem="strict")
+        with patch.object(installer, "read_exact_unit",
+                          side_effect=[socket_props, unit_props]):
+            installer.effective_unit_check()
+        for key, replacement in (
+            ("DropInPaths", "/etc/systemd/system/injected.conf"),
+            ("SocketMode", "0666"),
+            ("SocketGroup", "users"),
+        ):
+            bad = dict(socket_props, **{key: replacement})
+            with self.subTest(field=key), patch.object(
+                    installer, "read_exact_unit",
+                    side_effect=[bad, unit_props]):
+                with self.assertRaises(installer.EnrollmentBlocked):
+                    installer.effective_unit_check()
+        bad_service = dict(unit_props, NoNewPrivileges="no")
+        with patch.object(installer, "read_exact_unit",
+                          side_effect=[socket_props, bad_service]):
+            with self.assertRaisesRegex(
+                    installer.EnrollmentBlocked, "SERVICE_POLICY_UNVERIFIED"):
+                installer.effective_unit_check()
 
     def test_client_blocked_receipt_does_not_expose_host_details(self):
         record = {"status": "BLOCKED", "reason": "/private/root/path",
