@@ -72,10 +72,59 @@ class TestOwnerInstaller(unittest.TestCase):
 
     def test_dry_run_never_installs(self):
         with patch.object(install, 'root_elite'), \
-             patch.object(install, 'pinned_bytes', side_effect=[b'x'*200, b'y'*200]), \
+             patch.object(install, 'pinned_bytes', side_effect=[b'x'*200, b'y'*200, b'z'*200]), \
              patch.object(install, 'install_or_identical') as write:
             self.assertEqual(install.main(['--reviewed-codebridge-sha', 'a'*40]), 0)
             write.assert_not_called()
+
+    def test_recovery_helper_pin_matches_source(self):
+        self.assertEqual(hashlib.sha256((MOD.parent / 'owner-release-main-platform-recovery-v2.sh').read_bytes()).hexdigest(),
+                         install.RECOVERY_SHA256)
+
+    def test_upgrade_refuses_unknown_incumbent(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            with patch.multiple(install, ROOT=root, APP=root/'operator', MAIN=root/'legacy',
+                                RECOVERY=root/'recovery', BACKUP=root/'backup', WRAPPER=root/'wrapper',
+                                CODEBRIDGE_OPERATOR_SHA256=install.digest(b'new'),
+                                MAIN_SHA256=install.digest(b'legacy'), RECOVERY_SHA256=install.digest(b'new recovery')), \
+                 patch.object(install, 'safe_dir'), \
+                 patch.object(install, 'protected_bytes', side_effect=[b'legacy', install.WRAPPER_TEXT.encode('ascii'), b'unknown']):
+                with self.assertRaisesRegex(install.Blocked, 'UPGRADE_UNKNOWN_INCUMBENT'):
+                    install.upgrade(b'new', b'legacy', b'new recovery', False)
+                self.assertEqual(list(root.iterdir()), [])
+
+    def test_upgrade_preserves_old_bytes_and_commits_new_dispatcher_last(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            old, new, legacy, recovery = b'old dispatcher', b'new dispatcher', b'legacy helper', b'new recovery'
+            app, main, dep, backup, wrapper = [root/x for x in ('operator','legacy','recovery','backup','wrapper')]
+            for path, data in ((app, old), (main, legacy), (wrapper, install.WRAPPER_TEXT.encode('ascii'))):
+                path.write_bytes(data)
+            def read(path, limit=120000, private=False):
+                return path.read_bytes()
+            def create(path, data, executable=True):
+                if path.exists():
+                    self.assertEqual(path.read_bytes(), data)
+                else:
+                    path.write_bytes(data)
+                return 'CREATED'
+            with patch.multiple(install, ROOT=root, APP=app, MAIN=main,
+                                RECOVERY=dep, BACKUP=backup, WRAPPER=wrapper,
+                                OLD_OPERATOR_SHA256=install.digest(old),
+                                CODEBRIDGE_OPERATOR_SHA256=install.digest(new),
+                                MAIN_SHA256=install.digest(legacy), RECOVERY_SHA256=install.digest(recovery)), \
+                 patch.object(install, 'safe_dir'), patch.object(install, 'protected_bytes', side_effect=read), \
+                 patch.object(install, 'install_or_identical', side_effect=create):
+                self.assertEqual(install.upgrade(new, legacy, recovery, False), 0)
+                self.assertFalse(backup.exists())
+                self.assertEqual(app.read_bytes(), old)
+                self.assertEqual(install.upgrade(new, legacy, recovery, True), 0)
+                self.assertEqual(backup.read_bytes(), old)
+                self.assertEqual(app.read_bytes(), new)
+                self.assertEqual(main.read_bytes(), legacy)
+                self.assertEqual(dep.read_bytes(), recovery)
+                self.assertEqual(install.upgrade(new, legacy, recovery, True), 0)
 
 
 if __name__ == '__main__':
