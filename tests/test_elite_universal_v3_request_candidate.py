@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1] / "scripts" / "production"
+HISTORICAL_DISPATCHER = Path(__file__).resolve().parent / "fixtures" / "elite-fast-release-v2-ba82d12ce715.py.txt"
 spec = importlib.util.spec_from_file_location("candidate", ROOT / "elite_universal_v3_request_candidate.py")
 candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)
@@ -16,7 +17,7 @@ SHA = "a" * 40
 
 class RequestTest(unittest.TestCase):
     def setUp(self):
-        self.raw = (ROOT / "elite_fast_release_v2.py").read_bytes()
+        self.raw = HISTORICAL_DISPATCHER.read_bytes()
         self.mod = types.ModuleType("candidate_dispatcher")
         self.mod.__file__ = str(ROOT / "elite_fast_release_v2.py")
         exec(compile(candidate.build_candidate(self.raw), self.mod.__file__, "exec"), self.mod.__dict__)
@@ -24,6 +25,8 @@ class RequestTest(unittest.TestCase):
     def test_exact_predecessor_required(self):
         with self.assertRaisesRegex(ValueError, "PREDECESSOR_MISMATCH"):
             candidate.build_candidate(self.raw + b"\n")
+        with self.assertRaisesRegex(ValueError, "PREDECESSOR_MISMATCH"):
+            candidate.build_candidate((ROOT / "elite_fast_release_v2.py").read_bytes())
 
     def test_fixed_request_is_not_live_receipt(self):
         m = self.mod
