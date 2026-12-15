@@ -249,17 +249,23 @@ export class GitHubCiWatchWorker {
   // Collect only complete bounded snapshots; partial pages cannot prove
   // absence of a newer run or a duplicate exact-head job. Keep all existing
   // job/run identity checks and re-admit before every additional request.
-  async completeCollection(url, token, key, pageSize) {
+  async completeCollection(
+    url,
+    token,
+    key,
+    pageSize,
+    admit = () => this.admitted(),
+  ) {
     const items = [];
     const seen = new Set();
     let total;
     for (let page = 1; page <= MAX_CI_PAGES; page++) {
-      if (!this.admitted()) return null;
+      if (!admit()) return null;
       const data = await this.get(
         page === 1 ? url : url + "&page=" + page,
         token,
       );
-      if (!this.admitted()) return null;
+      if (!admit()) return null;
       if (
         !data ||
         !Array.isArray(data[key]) ||
@@ -356,6 +362,7 @@ export class GitHubCiWatchWorker {
           token,
           "workflow_runs",
           MAX_RUNS,
+          () => this.ownerAdmitted(),
         );
         if (!this.ownerAdmitted()) return;
         const run = newestMatchingRun(runs, config, actual, pr);
@@ -365,6 +372,7 @@ export class GitHubCiWatchWorker {
           token,
           "workflow_runs",
           MAX_RUNS,
+          () => this.ownerAdmitted(),
         );
         if (!this.ownerAdmitted()) return;
         const freshPr = await this.get(prUrl, token);
