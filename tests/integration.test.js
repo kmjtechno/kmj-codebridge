@@ -1271,6 +1271,21 @@ test("context pack is delta-first, bounded and deterministic", async (t) => {
   assert.equal(first.git.available, true);
   assert.equal(first.git.dirty, true);
   assert.match(first.git.head, /^[a-f0-9]{40}$/);
+  assert.equal(first.git.runtimeMarkerNotSignature, true);
+  assert.ok(
+    [
+      "CLEAN_RUNTIME_MARKER_MATCH",
+      "CHECKOUT_NOT_RUNTIME_MARKER",
+      "RUNTIME_MARKER_UNVERIFIED",
+      "GIT_UNAVAILABLE",
+    ].includes(first.git.sourceParity),
+  );
+  assert.equal(
+    first.git.runtimeSource === "release-marker" &&
+      first.git.runtimeCommit === first.git.head &&
+      first.git.dirty === false,
+    first.git.sourceParity === "CLEAN_RUNTIME_MARKER_MATCH",
+  );
   assert.match(first.contextKey, /^[a-f0-9]{64}$/);
   assert.equal(first.cacheable, true);
   assert.ok(first.bytes <= first.budgetBytes);

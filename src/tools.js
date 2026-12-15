@@ -1,6 +1,7 @@
 import { hyperIndexOperation } from "./hyperindex-service.js";
 import { batchHyperSearch } from "./hyperindex-batch.js";
 import {
+  contextSourceParity,
   graphFileMatches,
   graphMicroExcerptLimit,
   graphQueryTerms,
@@ -3831,6 +3832,12 @@ export function createDispatcher(
         )
         .digest("hex");
 
+      const observedRuntime = runtimeRevision();
+      const runtimeCommit =
+        typeof observedRuntime.commit === "string" &&
+        /^[a-f0-9]{40}$/.test(observedRuntime.commit)
+          ? observedRuntime.commit
+          : null;
       const response = {
         query: a.query,
         budget: a.budget,
@@ -3843,6 +3850,15 @@ export function createDispatcher(
           head,
           dirty: statusRaw.trim().length > 0,
           statusHash,
+          runtimeCommit,
+          runtimeSource: observedRuntime.source ?? null,
+          sourceParity: contextSourceParity(
+            gitAvailable,
+            head,
+            statusRaw.trim().length > 0,
+            observedRuntime,
+          ),
+          runtimeMarkerNotSignature: true,
         },
         changedFiles,
         ...(a.budget === "micro" ? { changedFilesTruncated } : {}),

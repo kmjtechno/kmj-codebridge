@@ -8,6 +8,7 @@ import {
   extractLexicalSymbols,
   findIdentifierLocations,
   GraphMetadataCache,
+  contextSourceParity,
   graphContentMatch,
   graphFileMatches,
   graphMicroExcerptLimit,
@@ -16,6 +17,7 @@ import {
   languageForExtension,
   prioritizeGraphContext,
   REPO_INTELLIGENCE_ADAPTER,
+  selectGraphFiles,
 } from "../src/repo-intelligence.js";
 
 test("lexical adapter extracts symbols and exact identifier boundaries", () => {
@@ -470,5 +472,124 @@ test("normalized identifier queries find content-only registry keys", (t) => {
   assert.deepEqual(
     prioritizeGraphContext(map, ["first.js", "second.js"], "contextPack"),
     ["first.js", "z-registry.js", "second.js"],
+  );
+});
+
+test("versioned registry-key query selects exact source over README, not partial V2", (t) => {
+  const query = "supervisor_codebridge_v3_exact_request";
+  const terms = graphQueryTerms(query);
+  assert.deepEqual(terms, [
+    "supervisor",
+    "codebridge",
+    "v3",
+    "exact",
+    "request",
+  ]);
+  assert.deepEqual(
+    graphContentMatch("  supervisor_codebridge_v3_exact_request: {}", terms),
+    { matchedTerms: 5, line: 1, identifierMatch: true },
+  );
+  assert.equal(
+    graphContentMatch("  supervisor_codebridge_v2_exact_request: {}", terms)
+      ?.identifierMatch,
+    undefined,
+  );
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-version-identifier-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, "src"));
+  fs.writeFileSync(
+    path.join(root, "README.md"),
+    "Use supervisor_codebridge_v3_exact_request for approved release.\n",
+  );
+  fs.writeFileSync(
+    path.join(root, "src", "tools.js"),
+    "const tools = { supervisor_codebridge_v3_exact_request: {} };\n",
+  );
+  fs.writeFileSync(
+    path.join(root, "src", "wrong.js"),
+    "const tools = { supervisor_codebridge_v2_exact_request: {} };\n",
+  );
+  const map = new ProjectFiles(root).repoMap(query, 1, 8);
+  assert.deepEqual(
+    map.files.map((file) => file.path),
+    ["src/tools.js"],
+  );
+  assert.deepEqual(map.files[0].queryMatch, {
+    matchedTerms: 5,
+    line: 1,
+    identifierMatch: true,
+  });
+});
+
+test("exact identifier anchors retain source before docs and preserve other anchors", () => {
+  const candidates = [
+    {
+      path: "README.md",
+      manifest: true,
+      symbols: [],
+      score: 250,
+      dependencyHints: [],
+      queryMatch: { matchedTerms: 5, line: 1, identifierMatch: true },
+    },
+    {
+      path: "src/tools.js",
+      manifest: false,
+      symbols: [],
+      score: 230,
+      dependencyHints: [],
+      queryMatch: { matchedTerms: 5, line: 1, identifierMatch: true },
+    },
+    {
+      path: "src/wrong.js",
+      manifest: false,
+      symbols: [],
+      score: 105,
+      dependencyHints: [],
+      queryMatch: { matchedTerms: 4, line: 1 },
+    },
+  ];
+  assert.deepEqual(
+    selectGraphFiles(
+      candidates,
+      "supervisor_codebridge_v3_exact_request",
+      2,
+    ).map((file) => file.path),
+    ["src/tools.js", "README.md"],
+  );
+  assert.deepEqual(
+    selectGraphFiles(candidates, "", 2).map((file) => file.path),
+    ["README.md", "src/tools.js"],
+  );
+});
+
+test("context provenance rejects stale or dirty unsigned checkout as exact runtime", () => {
+  const revision = "a".repeat(40);
+  const signedMarker = { commit: revision, source: "release-marker" };
+  assert.equal(
+    contextSourceParity(true, revision, false, signedMarker),
+    "CLEAN_RUNTIME_MARKER_MATCH",
+  );
+  assert.equal(
+    contextSourceParity(true, revision, true, signedMarker),
+    "CHECKOUT_NOT_RUNTIME_MARKER",
+  );
+  assert.equal(
+    contextSourceParity(true, "b".repeat(40), false, signedMarker),
+    "CHECKOUT_NOT_RUNTIME_MARKER",
+  );
+  assert.equal(
+    contextSourceParity(true, revision, false, {
+      commit: revision,
+      source: "git-branch",
+    }),
+    "RUNTIME_MARKER_UNVERIFIED",
+  );
+  assert.equal(
+    contextSourceParity(true, revision, false, {}),
+    "RUNTIME_MARKER_UNVERIFIED",
+  );
+  assert.equal(
+    contextSourceParity(false, null, true, signedMarker),
+    "GIT_UNAVAILABLE",
   );
 });
