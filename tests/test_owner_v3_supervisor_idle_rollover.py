@@ -84,6 +84,20 @@ class IdleRolloverTest(unittest.TestCase):
                               observe=lambda: True)
         self.assertEqual(helper.calls, [[]])
 
+    def test_apply_denies_nonzero_signed_preflight_return(self):
+        helper = Helper()
+        helper.run = lambda args: 2 if not args else self.fail(
+            "apply called after signed preflight returned nonzero"
+        )
+        with patch.object(m, "CURRENT") as current:
+            current.resolve.return_value = Path("/trusted-signed-source")
+            with self.assertRaisesRegex(ValueError, "PREFLIGHT_UNVERIFIED"):
+                m.transaction(
+                    ["--apply", m.CONFIRM],
+                    load=fake_load(helper),
+                    observe=lambda: True,
+                )
+
     def test_helper_failure_is_not_success(self):
         helper = Helper()
         def fail_apply(args):
