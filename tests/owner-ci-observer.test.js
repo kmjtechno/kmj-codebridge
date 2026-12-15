@@ -98,6 +98,16 @@ function fixture(overrides = {}) {
           { number: current.number, head: pr.head, base: pr.base },
         ],
       };
+      if (overrides.revokeAfterFirstPage) {
+        overrides.customer = true;
+        return Response.json({
+          total_count: 11,
+          workflow_runs: Array.from({ length: 10 }, (_, i) => ({
+            ...run,
+            id: run.id + i,
+          })),
+        });
+      }
       return Response.json({ total_count: 1, workflow_runs: [run] });
     },
   });
@@ -196,4 +206,13 @@ test("owner observer configuration rejects foreign repo and duplicate pins", () 
   invalid.projects[0].ownerCiObserve.repository = repo;
   invalid.projects[0].ownerCiObserve.targets.push(target());
   assert.equal(agentSchema.safeParse(invalid).success, false);
+});
+
+test("owner entitlement revocation during pagination stops the next request", async () => {
+  const f = fixture({ revokeAfterFirstPage: true });
+  await f.worker.tick();
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.observations.length, 0);
+  await f.worker.tick();
+  assert.equal(f.calls.length, 2);
 });
