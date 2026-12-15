@@ -519,7 +519,11 @@ test("staging attestation supports reordered fields and ordinary JSON whitespace
   const x = setup();
   x.files[manifest] =
     " \n" +
-    JSON.stringify(Object.fromEntries(Object.entries(x.approval).reverse()), null, 2) +
+    JSON.stringify(
+      Object.fromEntries(Object.entries(x.approval).reverse()),
+      null,
+      2,
+    ) +
     "\r\n";
   const status = (await x.handle({ op: "main_platform_staging_status" }))
     .response;
