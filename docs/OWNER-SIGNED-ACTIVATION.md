@@ -81,7 +81,14 @@ renewal to return a separately verified active, device-bound, signed
 Only then are the original configuration backup and owner-private lease
 committed. The running agent is **not** restarted.
 
-The native preflight mode omits `-Apply`. Applied mode additionally requires
+The native preflight mode omits `-Apply`. For the migrated Studio checkout, explicitly
+select `-ExpectedProjectRoot 'F:\KMJ Calibration Studio'` (the legacy D: checkout
+remains the default). This must exactly match the existing owner-private
+enrolled project root; it never changes the binding, permits an arbitrary
+directory, or replaces a root migration procedure. The selected directory
+must exist and pass the native ordinary-path check.
+
+Applied mode additionally requires
 `-Confirm OWNER_APPROVES_IDLE_SIGNED_ACTIVATION`; an independently verified
 reviewed runtime SHA and separately obtained public-key JSON digest are
 mandatory inputs. Never paste tokens, signing keys, lease JWS or private
