@@ -12,11 +12,19 @@ complete the old journal, skip fresh prepare phases, install anything or sign.
 Use one consolidated exact-head protected review and CI for the dispatcher,
 controller, authorization module, fixture tests and this contract. Before
 installation, separately verify the installed dispatcher predecessor and the
-current protected Elite installation authority. The existing upgrade installer
-may not recognize these new bytes: do not substitute an unreviewed overwrite.
-Enrollment requires a reviewed owner installer or an existing approved
-hash-pinned owner installation route with rollback; until that exists the
-source is **not enrolled**.
+current protected Elite installation authority. The consolidated owner-only source upgrade is
+`scripts/production/owner_upgrade_historical_disposition_controller.py`.
+After exact protected merge, independent review and all required CI, verify
+the installer SHA-256 against the reviewed commit on Elite. Run with
+`--reviewed-codebridge-sha <protected-merge-sha>` first without `--apply`.
+Only after read-only readiness, repeat with `--apply`
+and `--confirm-reviewed-historical-controller-upgrade`. It checks the installed
+predecessor pin, exact current main CI, all three lock identities and the three
+new source hashes. It retains a root-private predecessor copy and atomically
+replaces only the dispatcher, leaving trust enrollment default-off. It cannot
+roll back or activate a production application. Do not invoke an unreviewed
+installer or substitute caller-provided hashes. Source is **not enrolled**
+until this installation and independently approved trust enrollment are proven.
 
 The fixed root-owned directory is `/usr/local/libexec/kmj-fast-release`.
 The owner-enrolled policy file `historical-disposition-policy.json` must be
