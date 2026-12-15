@@ -157,6 +157,7 @@ def _reserve(dfd, raw, owner_sig, reviewer_sig, plan, trust, *, now, expected_ui
                  "DISPOSITION_LEDGER_ENTRY_UNTRUSTED")
             used.add(name[:-12])
         result=verify_authorization(raw,owner_sig,reviewer_sig,plan,trust,now=now,used_nonces=used)
+        need(not names,"DISPOSITION_EXISTING_RESERVATION_REVIEW_REQUIRED")
         name=result["nonce"]+".reservation"
         record=canonical({"schema":"kmj.historical-disposition-reservation.v1",
             "authorization":json.loads(raw),"plan":plan,
