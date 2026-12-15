@@ -59,6 +59,8 @@ async function gatewayGrants(
   expectedHeartbeatStatus = 200,
   staticUser = false,
   legacyStaticDevices = null,
+  ownerFleet = undefined,
+  agentTenant = "tenant-a",
 ) {
   const { generateKeyPair, exportJWK, SignJWT } = await import("jose");
   const { createHash } = await import("node:crypto");
@@ -72,14 +74,21 @@ async function gatewayGrants(
       return Response.json({
         active: true,
         user_id: "user-7",
-        memberships: [{ tenant_id: "tenant-a", permissions: scopes, devices }],
+        memberships: [
+          {
+            tenant_id: "tenant-a",
+            permissions: scopes,
+            devices,
+            owner_fleet: ownerFleet,
+          },
+        ],
       });
     }
     if (String(url) === "https://platform.example/agent") {
       return Response.json({
         active: true,
         device_id: "device1",
-        tenant_id: "tenant-a",
+        tenant_id: agentTenant,
         projects: agentProjects,
         permissions: ["read", "write", "execute"],
       });
@@ -436,4 +445,77 @@ test("connection overview detects project mismatch without permitting access", a
     arguments: { device: "device1", project: "project1", path: "README.md" },
   });
   assert.equal(JSON.parse(denied.content[0].text).error, "ACCESS_DENIED");
+});
+
+test("internal owner fleet selects all active projects on enrolled device", async (t) => {
+  const result = await gatewayGrants(
+    t,
+    { device1: ["project1"] },
+    true,
+    [
+      "project1",
+      { id: "project2", status: "active", permissions: ["read"] },
+      { id: "paused", status: "paused" },
+    ],
+    ["read", "write"],
+    200,
+    false,
+    null,
+    true,
+  );
+  assert.deepEqual(result.devices, [
+    { id: "device1", projects: ["project1", "project2"], online: true },
+  ]);
+  const denied = await result.client.callTool({
+    name: "write_file",
+    arguments: {
+      device: "device1",
+      project: "project2",
+      path: "a.txt",
+      content: "blocked",
+      expectedHash: null,
+    },
+  });
+  assert.equal(JSON.parse(denied.content[0].text).error, "ACCESS_DENIED");
+});
+
+test("internal owner cannot reach an unlisted device", async (t) => {
+  const result = await gatewayGrants(
+    t,
+    {},
+    true,
+    ["project1"],
+    ["read"],
+    200,
+    false,
+    null,
+    true,
+  );
+  assert.deepEqual(result.devices, []);
+});
+
+test("internal owner cannot reach a foreign tenant", async (t) => {
+  const result = await gatewayGrants(
+    t,
+    { device1: ["project1"] },
+    true,
+    ["project1"],
+    ["read"],
+    200,
+    false,
+    null,
+    true,
+    "tenant-b",
+  );
+  assert.deepEqual(result.devices, []);
+});
+
+test("customer continues to see only explicit projects", async (t) => {
+  const result = await gatewayGrants(t, { device1: ["project1"] }, true, [
+    "project1",
+    "project2",
+  ]);
+  assert.deepEqual(result.devices, [
+    { id: "device1", projects: ["project1"], online: true },
+  ]);
 });
