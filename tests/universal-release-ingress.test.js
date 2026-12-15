@@ -659,3 +659,15 @@ test("Main Platform prepare refuses an unbound or inflated root ACK", async () =
     assert.equal(result.liveStatus, "UNVERIFIED");
   }
 });
+
+test("Main Platform prepare rejects missing or noncanonical approval digest", async () => {
+  for (const digest of [undefined, "d".repeat(64) + "\n", "D".repeat(64)]) {
+    const f = mainPlatformPrepareFixture();
+    f.evidence.staging.approvalDigest = digest;
+    const result = await createReleaseIntentIngress(
+      f.options,
+    ).prepareMainPlatform(f.user, f.request);
+    assert.equal(result.state, "BLOCKED");
+    assert.equal(f.calls.includes("reserve-prepare"), false);
+  }
+});
