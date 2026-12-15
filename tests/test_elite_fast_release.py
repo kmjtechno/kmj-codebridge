@@ -108,14 +108,40 @@ class ReleaseTest(unittest.TestCase):
                 release.run_main_platform('prepare', SHA)
 
     def test_main_prepare_exact_fixed_invocation(self):
-        marker = 'APPROVAL_DONE_PREPARE_ONLY_ACTIVATE_THEN_RUN_POST_ACTIVATION'
+        marker = ('RECOVERY_PREPARE_COMPLETE_OWNER_APPROVAL_REQUIRED\n'
+                  'APPROVAL_MUTATION=NONE\nPRODUCTION_ACTIVATION=NOT_ATTEMPTED')
         with patch.object(release, 'trusted_regular_file'), \
              patch.object(release, 'verify_exact_main_ci'), \
              patch.object(release, 'current_main_platform', return_value='platform-' + 'a' * 12), \
              patch.object(release, 'invoke_fixed', return_value=marker) as call:
             release.run_main_platform('prepare', SHA)
             args = call.call_args.args[0]
-            self.assertEqual(args, ['/bin/bash', str(release.MAIN_HELPER), '--prepare-only', SHA])
+            self.assertEqual(args, ['/bin/bash', '-p', str(release.MAIN_RECOVERY_HELPER), '--prepare-only', SHA])
+
+    def test_recovery_pin_matches_exact_source(self):
+        helper = MODULE.parent / 'owner-release-main-platform-recovery-v2.sh'
+        self.assertEqual(hashlib.sha256(helper.read_bytes()).hexdigest(),
+                         release.MAIN_RECOVERY_SHA256)
+        source = helper.read_text()
+        self.assertIn('PIN_RECOVERY=03b5a744005e9c2bbe27052f355a122002bda3ad2d9ba7c67b52a37f1574d006', source)
+        self.assertNotIn('--attest-rollback', source)
+        self.assertNotIn('approval.py', source)
+        self.assertLess(source.index('get "$MP/prepare-main-platform-local-recovery-exact.sh"'),
+                        source.index('/bin/bash -p stage.sh'))
+
+    def test_release_requires_separate_activation(self):
+        with patch.object(release, 'invoke_fixed') as call:
+            with self.assertRaisesRegex(release.Blocked, 'USE_PREPARE_AND_SEPARATE_GUARDED_ACTIVATION'):
+                release.run_main_platform('release', SHA)
+            call.assert_not_called()
+
+    def test_prepare_requires_explicit_no_approval_receipt(self):
+        with patch.object(release, 'trusted_regular_file'), \
+             patch.object(release, 'verify_exact_main_ci'), \
+             patch.object(release, 'current_main_platform', return_value='platform-' + 'a' * 12), \
+             patch.object(release, 'invoke_fixed', return_value='RECOVERY_PREPARE_COMPLETE_OWNER_APPROVAL_REQUIRED'):
+            with self.assertRaisesRegex(release.Blocked, 'OWNER_RELEASE_RECEIPT_UNVERIFIED'):
+                release.run_main_platform('prepare', SHA)
 
     def test_main_helper_path_includes_root_sbin_for_runuser(self):
         # Ubuntu 24.04 has no /usr/bin/runuser; the pinned owner helper calls a bare `runuser`.
