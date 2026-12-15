@@ -173,10 +173,10 @@ class FixedBrokerTests(unittest.TestCase):
     def test_installer_unit_properties_reject_unknown_duplicate_and_nul(self):
         names = ("ActiveState", "MainPID")
         for raw in (
-            "ActiveState=inactive\\nMainPID=0\\nMainPID=0",
-            "ActiveState=inactive\\nMainPID=0\\nOther=no",
-            "ActiveState=inactive\\nMainPID=0\\x00",
-            "ActiveState=inactive\\nMainPID=0\\r",
+            "ActiveState=inactive\nMainPID=0\nMainPID=0",
+            "ActiveState=inactive\nMainPID=0\nOther=no",
+            "ActiveState=inactive\nMainPID=0\x00",
+            "ActiveState=inactive\nMainPID=0\r",
         ):
             with self.subTest(raw=raw), patch.object(
                     installer, "run_systemctl", return_value=raw):
