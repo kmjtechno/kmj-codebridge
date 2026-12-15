@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"/"production"))
 import main_prepare_disposition_auth as m
+import main_prepare_reconciliation_controller as controller
 
 PLAN={"schema":"kmj.historical-prepare-disposition-plan.v1",
       "disposition":"PROPOSE_ABANDONED_NOT_PREPARED","historicalCandidate":"a"*40,
@@ -235,6 +236,74 @@ class Auth(unittest.TestCase):
                 self.assertEqual(receipt.read_bytes(),b"")
             finally:
                 os.close(dfd)
+
+
+    def test_committed_consumer_verifies_both_signatures_after_expiry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                signed=self.signed()
+                self.reserve(fd,signed)
+                result=self.commit(fd,signed)
+                digest=controller.verify_receipt(fd,PLAN,m,self.trust,
+                                                now=2000,uid=os.getuid())
+                self.assertEqual(digest,result["receiptSha256"])
+            finally:
+                os.close(fd)
+
+    def test_consumer_rejects_uncommitted_reservation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                self.reserve(fd,self.signed())
+                with self.assertRaises(FileNotFoundError):
+                    controller.verify_receipt(fd,PLAN,m,self.trust,now=1100,uid=os.getuid())
+            finally:
+                os.close(fd)
+
+    def test_consumer_rejects_receipt_scope_tamper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                signed=self.signed()
+                self.reserve(fd,signed)
+                self.commit(fd,signed)
+                receipt=Path(tmp)/"disposition.json"
+                data=json.loads(receipt.read_bytes())
+                data["releaseAdmission"]="GRANTED"
+                receipt.write_bytes(m.canonical(data)+b"\n")
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_COMMITTED_RECEIPT_MISMATCH"):
+                    controller.verify_receipt(fd,PLAN,m,self.trust,now=1100,uid=os.getuid())
+            finally:
+                os.close(fd)
+
+    def test_consumer_rejects_candidate_and_time_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                signed=self.signed()
+                self.reserve(fd,signed)
+                self.commit(fd,signed)
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_PLAN_DRIFT"):
+                    controller.verify_receipt(fd,{**PLAN,"proposedFreshCandidate":"9"*40},
+                                              m,self.trust,now=1100,uid=os.getuid())
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_COMMITTED_TIME"):
+                    controller.verify_receipt(fd,PLAN,m,self.trust,now=1099,uid=os.getuid())
+            finally:
+                os.close(fd)
+
+    def test_consumer_rejects_unexpected_ledger_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                signed=self.signed()
+                self.reserve(fd,signed)
+                self.commit(fd,signed)
+                (Path(tmp)/"unexpected").touch(mode=0o600)
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_UNCERTAIN_OR_COMMITTED_LEDGER"):
+                    controller.verify_receipt(fd,PLAN,m,self.trust,now=1100,uid=os.getuid())
+            finally:
+                os.close(fd)
 
 if __name__=="__main__":
     unittest.main()
