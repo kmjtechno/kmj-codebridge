@@ -15,22 +15,22 @@ and predecessor, sockets, lock, unit scope and idle MainPID0 before apply.
 The new owner_v3_supervisor_idle_rollover.py is a bounded adapter for a
 separately reviewed and independently enrolled root-owned fixed job.
 
-* Linux KMJ-Elite root only. All ancestors and the signed current symlink
+- Linux KMJ-Elite root only. All ancestors and the signed current symlink
   must be root-owned and not writable by group/others.
-* Execute only from the same immutable signed release path. The helper is
+- Execute only from the same immutable signed release path. The helper is
   loaded by O_NOFOLLOW, root ownership and exact Git blob
   66207a2aa64135a0be24104c9603cfd87089a29c. Changed helper pins need
   separate review; never repin from an untrusted checkout.
-* Default is READ-ONLY. Apply requires the literal flags
+- Default is READ-ONLY. Apply requires the literal flags
   --apply --confirm-owner-reviewed-v3-supervisor-idle-rollover.
-* Only two fixed units are observed with systemctl show. Apply checks a
+- Only two fixed units are observed with systemctl show. Apply checks a
   bounded natural-idle window (at most 24 observations spaced five seconds),
   never sends a Supervisor RPC, kills/stops processes, disables sockets,
   edits state or waits for CI. Busy processes fail closed.
-* Once both appear idle twice, the original signed helper performs a fresh
+- Once both appear idle twice, the original signed helper performs a fresh
   full preflight and guarded config-only apply. The signed helper rechecks
   all process and source identity after any race.
-* Config-only apply and no restart are not process RPC or fleet LIVE proof.
+- Config-only apply and no restart are not process RPC or fleet LIVE proof.
 
 ## Mandatory separate owner enrollment
 
