@@ -26,7 +26,7 @@ only after readiness. The exact invocation is:
 ```sh
 python3 -I -B owner_bootstrap.py
 python3 -I -B owner_bootstrap.py --apply --confirm-owner-enrollment
-````
+```
 
 The installer refuses pre-existing differing files and ambiguous unit names.
 It checks systemd syntax and Ansible syntax before the first fixed job and timer
