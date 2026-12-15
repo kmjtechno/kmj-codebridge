@@ -216,6 +216,7 @@ def main():
     made_files = []
     made_dirs = []
     timer_attempted = False
+    first_job_attempted = False
     try:
         for directory in (ROOT, STATE, STATE / "tmp"):
             directory.mkdir(mode=0o700)
@@ -229,6 +230,7 @@ def main():
              str(ROOT / "maintenance.yml")])
         run([SYSTEMCTL, "daemon-reload"])
         # This is the first real fixed job, not a claimed health result.
+        first_job_attempted = True
         run([SYSTEMCTL, "start", SERVICE])
         timer_attempted = True
         run([SYSTEMCTL, "enable", "--now", TIMER])
@@ -238,6 +240,12 @@ def main():
     except BaseException:
         if timer_attempted:
             subprocess.run([SYSTEMCTL, "disable", "--now", TIMER], env=ENV, check=False, timeout=60)
+        if first_job_attempted:
+            # A failed/timed-out systemctl request can have reached systemd.
+            # Retain the fixed installation for review instead of deleting a
+            # possibly executing service or claiming transactional recovery.
+            print("AUTOOPS_INSTALL=FAILED_REVIEW_RETAINED_STATE")
+            raise
         for path in reversed(made_files):
             if exists(path) and path.read_bytes() == data[path]:
                 path.unlink()

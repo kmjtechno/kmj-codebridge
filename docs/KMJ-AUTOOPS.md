@@ -30,9 +30,10 @@ python3 -I -B owner_bootstrap.py --apply --confirm-owner-enrollment
 
 The installer refuses pre-existing differing files and ambiguous unit names.
 It checks systemd syntax and Ansible syntax before the first fixed job and timer
-activation. On failure it removes only its own unchanged installed files and
-retains nonempty state for inspection. It cannot undo an already accepted
-service recovery. No data deletion or changes to existing service definitions.
+activation. Before the first job, failure removes only its own unchanged installed files
+and retains nonempty state for inspection. Once a job may have reached systemd,
+any failure retains the fixed installation for independent recovery; it never
+claims to undo an already accepted service recovery. No data deletion or changes to existing service definitions.
 
 To inspect the timer and last execution, use systemctl status kmj-autoops.timer
 and journalctl -u kmj-autoops.service. Disable the timer before planned
