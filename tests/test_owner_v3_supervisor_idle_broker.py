@@ -157,7 +157,7 @@ class FixedBrokerTests(unittest.TestCase):
         for name, (_, expected) in installer.FILES.items():
             raw = (ROOT / "scripts/production" / name).read_bytes()
             actual = hashlib.sha1(
-                b"blob " + str(len(raw)).encode() + b"\\0" + raw
+                b"blob " + str(len(raw)).encode() + b"\0" + raw
             ).hexdigest()
             self.assertEqual(actual, expected, name)
         self.assertEqual(installer.SOCKET,
