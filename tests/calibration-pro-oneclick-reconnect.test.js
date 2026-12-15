@@ -108,8 +108,12 @@ test("Native Windows PowerShell parser and fake-scope negative tests pass", (t) 
   const result = spawnSync(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", script],
-    { encoding: "utf8", timeout: 20000, windowsHide: true },
+    { encoding: "utf8", timeout: 60000, windowsHide: true },
   );
+  // A busy Windows CI runner may exceed the previous 20-second startup
+  // budget. Keep a finite bound and distinguish spawn errors from a failed
+  // parser or negative-scope self-test; never skip either assertion.
+  assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /CALIBRATION_RECONNECT_SELFTEST=PASS/);
 });

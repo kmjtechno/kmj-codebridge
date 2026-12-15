@@ -162,11 +162,16 @@ export function attestMainPlatformStaging({
         Object.keys(value).length === KEYS.length &&
         Object.keys(value).every((key) => KEYS.includes(key)) &&
         value.schema === "kmj.main-platform.staging-approval.v1" &&
+        typeof value.approvedSha === "string" &&
         SHA.test(value.approvedSha) &&
+        typeof value.expectedCurrentSha === "string" &&
         SHA.test(value.expectedCurrentSha) &&
         value.approvedSha !== value.expectedCurrentSha &&
+        typeof value.expectedProductionRelease === "string" &&
         RELEASE.test(value.expectedProductionRelease) &&
+        typeof value.runnerSha256 === "string" &&
         DIGEST.test(value.runnerSha256) &&
+        typeof value.unitSha256 === "string" &&
         DIGEST.test(value.unitSha256) &&
         value.backupVerified === true &&
         value.rollbackVerified === true &&
@@ -244,8 +249,11 @@ export function attestMainPlatformStaging({
 
   return {
     approvedSha: approval?.approvedSha ?? null,
+    approvalDigest: approval ? digest(raw) : null,
     expectedCurrentSha: approval?.expectedCurrentSha ?? null,
     currentSha: stageSha,
+    expectedProductionRelease: approval?.expectedProductionRelease ?? null,
+    currentProductionRelease: prodRelease,
     productionUnchanged: Boolean(
       approval && prodRelease === approval.expectedProductionRelease,
     ),
