@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 
 for (const [pattern, count] of [
   ["test_main_prepare_reconciliation_20261215.py", 8],
-  ["test_main_prepare_disposition_auth.py", 19],
+  ["test_main_prepare_disposition_auth.py", 24],
 ]) {
   test(
     `historical prepare Linux fixtures: ${pattern}`,
