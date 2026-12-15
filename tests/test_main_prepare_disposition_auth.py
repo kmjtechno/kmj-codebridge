@@ -161,5 +161,80 @@ class Auth(unittest.TestCase):
             finally:
                 os.close(dfd)
 
+
+    def commit(self,dfd,signed,now=1100,plan=PLAN):
+        return m._commit(dfd,*signed,plan,self.trust,now=now,expected_uid=os.getuid())
+
+    def test_commit_preserves_reservation_and_denies_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dfd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                signed=self.signed()
+                self.reserve(dfd,signed)
+                reservation=Path(tmp)/("4"*64+".reservation")
+                original=reservation.read_bytes()
+                result=self.commit(dfd,signed)
+                receipt=Path(tmp)/"disposition.json"
+                raw=receipt.read_bytes()
+                self.assertEqual(result["receiptSha256"],m.digest(raw))
+                self.assertEqual(json.loads(raw)["disposition"],"ABANDONED_NOT_PREPARED")
+                self.assertEqual(json.loads(raw)["releaseAdmission"],"NOT_GRANTED")
+                self.assertEqual(reservation.read_bytes(),original)
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_UNCERTAIN_OR_COMMITTED_LEDGER"):
+                    self.commit(dfd,signed)
+                self.assertEqual(receipt.read_bytes(),raw)
+            finally:
+                os.close(dfd)
+
+    def test_missing_reservation_blocks_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dfd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_UNCERTAIN_OR_COMMITTED_LEDGER"):
+                    self.commit(dfd,self.signed())
+                self.assertEqual(os.listdir(dfd),[])
+            finally:
+                os.close(dfd)
+
+    def test_tampered_reservation_blocks_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dfd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                signed=self.signed()
+                self.reserve(dfd,signed)
+                reservation=Path(tmp)/("4"*64+".reservation")
+                reservation.write_bytes(b"tampered")
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_RESERVATION_MISMATCH"):
+                    self.commit(dfd,signed)
+                self.assertFalse((Path(tmp)/"disposition.json").exists())
+            finally:
+                os.close(dfd)
+
+    def test_expired_authority_cannot_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dfd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                signed=self.signed()
+                self.reserve(dfd,signed)
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_AUTH_EXPIRED"):
+                    self.commit(dfd,signed,now=1300)
+                self.assertFalse((Path(tmp)/"disposition.json").exists())
+            finally:
+                os.close(dfd)
+
+    def test_partial_commit_is_fenced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dfd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                signed=self.signed()
+                self.reserve(dfd,signed)
+                receipt=Path(tmp)/"disposition.json"
+                receipt.touch(mode=0o600)
+                with self.assertRaisesRegex(m.Denied,"DISPOSITION_UNCERTAIN_OR_COMMITTED_LEDGER"):
+                    self.commit(dfd,signed)
+                self.assertEqual(receipt.read_bytes(),b"")
+            finally:
+                os.close(dfd)
+
 if __name__=="__main__":
     unittest.main()
