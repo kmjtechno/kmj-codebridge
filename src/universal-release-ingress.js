@@ -21,8 +21,14 @@ const statusInput = {
 };
 const statusSchema = z.strictObject(statusInput);
 const mainPlatformPrepareSchema = z.strictObject({
-  candidateSha: z.string().length(40).regex(/^[a-f0-9]{40}$/),
-  expectedLiveRelease: z.string().length(21).regex(/^platform-[a-f0-9]{12}$/),
+  candidateSha: z
+    .string()
+    .length(40)
+    .regex(/^[a-f0-9]{40}$/),
+  expectedLiveRelease: z
+    .string()
+    .length(21)
+    .regex(/^platform-[a-f0-9]{12}$/),
 });
 
 // Only these known product/device bindings participate in this pilot. No
