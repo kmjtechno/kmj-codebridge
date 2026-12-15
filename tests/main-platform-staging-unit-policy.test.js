@@ -469,3 +469,60 @@ test("approval field types cannot be coerced into valid digests", async () => {
     assert.deepEqual(x.started, []);
   }
 });
+
+test("staging attestation rejects ambiguous JSON and control characters", async () => {
+  const edits = [
+    (x) => {
+      x.files[manifest] =
+        '{"backupVerified":false,' + x.files[manifest].slice(1);
+    },
+    (x) => {
+      x.files[manifest] =
+        '{"\\u0062ackupVerified":false,' + x.files[manifest].slice(1);
+    },
+    (x) => {
+      x.files[manifest] = x.files[manifest].replace(
+        '"backupVerified":true',
+        '"backupVerified":{"nested":true}',
+      );
+    },
+    (x) => {
+      x.files[manifest] += "{}";
+    },
+    (x) => {
+      x.approval.approvedSha += "\n";
+      x.files[manifest] = JSON.stringify(x.approval);
+    },
+    (x) => {
+      x.approval.runnerSha256 += "\n";
+      x.files[manifest] = JSON.stringify(x.approval);
+    },
+    (x) => {
+      x.links[stageLink] += "\n";
+    },
+    (x) => {
+      x.links[prodLink] += "\n";
+    },
+  ];
+  for (const edit of edits) {
+    const x = setup();
+    edit(x);
+    const status = (await x.handle({ op: "main_platform_staging_status" }))
+      .response;
+    assert.equal(status.ready, false);
+    await assert.rejects(x.handle(request), /SUPERVISOR_STAGING_NOT_READY/);
+    assert.deepEqual(x.started, []);
+  }
+});
+
+test("staging attestation supports reordered fields and ordinary JSON whitespace", async () => {
+  const x = setup();
+  x.files[manifest] =
+    " \n" +
+    JSON.stringify(Object.fromEntries(Object.entries(x.approval).reverse()), null, 2) +
+    "\r\n";
+  const status = (await x.handle({ op: "main_platform_staging_status" }))
+    .response;
+  assert.equal(status.ready, true);
+  assert.deepEqual(x.started, []);
+});
