@@ -537,13 +537,19 @@ test("Main Platform internal prepare is separately default off", async () => {
   const f = mainPlatformPrepareFixture();
   delete f.settings.enableMainPlatformPrepare;
   await assert.rejects(
-    createReleaseIntentIngress(f.options).prepareMainPlatform(f.user, f.request),
+    createReleaseIntentIngress(f.options).prepareMainPlatform(
+      f.user,
+      f.request,
+    ),
     /MAIN_PLATFORM_PREPARE_NOT_ENROLLED/,
   );
   f.settings.enableMainPlatformPrepare = true;
   delete f.options.mainPlatformPrepareAdapter;
   await assert.rejects(
-    createReleaseIntentIngress(f.options).prepareMainPlatform(f.user, f.request),
+    createReleaseIntentIngress(f.options).prepareMainPlatform(
+      f.user,
+      f.request,
+    ),
     /MAIN_PLATFORM_PREPARE_NOT_ENROLLED/,
   );
   assert.deepEqual(f.calls, []);
@@ -601,7 +607,12 @@ test("Main Platform prepare binds exact digest and returns ACK only", async () =
   assert.equal(result.approvalMutation, "NONE");
   assert.deepEqual(
     f.calls.filter((call) => call.endsWith("-prepare")),
-    ["observe-prepare", "reserve-prepare", "observe-prepare", "dispatch-prepare"],
+    [
+      "observe-prepare",
+      "reserve-prepare",
+      "observe-prepare",
+      "dispatch-prepare",
+    ],
   );
 });
 
