@@ -8,6 +8,7 @@ owner consent marker and fetches exact immutable reviewed commit source only.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import fcntl
 import os
@@ -17,6 +18,7 @@ import socket
 import stat
 import sys
 import tempfile
+import types
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -40,6 +42,11 @@ WRAPPER_TEXT = ("#!/bin/sh\nexec /usr/bin/python3 -I -B "
                 "/usr/local/libexec/kmj-fast-release/elite_fast_release.py \"$@\"\n")
 SHA = re.compile(r'^[a-f0-9]{40}$')
 CONFIRM = '--confirm-elite-root-reviewed-adapters-install'
+SIGNED_CURRENT = Path('/opt/kmj-codebridge-stable/current')
+SIGNED_LOCK = Path('/var/lib/kmj-codebridge-release/artifact-v3.lock')
+SIGNED_VERIFIER = 'scripts/production/owner_align_elite_v3_supervisors_4c7d.py'
+SIGNED_VERIFIER_BLOB = '5c8b0b386934d54b5d3f97292a35994db157d51a'
+SIGNED_SELF = 'scripts/production/elite_fast_release_install.py'
 
 
 class Blocked(Exception):
@@ -152,6 +159,61 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def sync_verified_file(path, expected, private=False):
+    require(protected_bytes(path, private=private) == expected, 'UPGRADE_DURABILITY_DRIFT')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        first = os.fstat(fd)
+        current = path.lstat()
+        require(stat.S_ISREG(first.st_mode) and first.st_uid == 0 and
+                first.st_nlink == 1 and not first.st_mode & (0o7077 if private else 0o7022) and
+                (first.st_dev, first.st_ino) == (current.st_dev, current.st_ino),
+                'UPGRADE_DURABILITY_IDENTITY')
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    require(protected_bytes(path, private=private) == expected, 'UPGRADE_DURABILITY_DRIFT')
+
+
+@contextlib.contextmanager
+def signed_upgrade(ref):
+    # Upgrade only from the currently signed immutable V3 source. The
+    # historic create-only installation flow remains separately unchanged.
+    for path in (*reversed(SIGNED_LOCK.parent.parents), SIGNED_LOCK.parent,
+                 *reversed(SIGNED_CURRENT.parent.parents), SIGNED_CURRENT.parent):
+        safe_dir(path)
+    fd = os.open(SIGNED_LOCK, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and
+                stat.S_IMODE(info.st_mode) == 0o600, 'UPGRADE_V3_LOCK_UNTRUSTED')
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        check = SIGNED_LOCK.lstat()
+        require((info.st_dev, info.st_ino) == (check.st_dev, check.st_ino), 'UPGRADE_V3_LOCK_DRIFT')
+        link = SIGNED_CURRENT.lstat()
+        require(stat.S_ISLNK(link.st_mode) and link.st_uid == 0 and
+                re.fullmatch(r'releases/0\.3\.2-[a-f0-9]{12}', os.readlink(SIGNED_CURRENT)),
+                'UPGRADE_SIGNED_CURRENT_UNTRUSTED')
+        source = SIGNED_CURRENT.resolve(strict=True)
+        require(source.parent == SIGNED_CURRENT.parent / 'releases' and
+                Path(__file__).absolute() == source / SIGNED_SELF,
+                'UPGRADE_EXACT_SIGNED_SOURCE_REQUIRED')
+        path = source / SIGNED_VERIFIER
+        for parent in (*reversed(path.parent.parents), path.parent):
+            safe_dir(parent)
+        raw = protected_bytes(path)
+        blob = hashlib.sha1(b'blob ' + str(len(raw)).encode('ascii') + b'\0' + raw).hexdigest()
+        require(blob == SIGNED_VERIFIER_BLOB, 'UPGRADE_SIGNED_VERIFIER_PIN')
+        verifier = types.ModuleType('pinned_v3_alignment')
+        verifier.__file__ = str(path)
+        exec(compile(raw, str(path), 'exec'), verifier.__dict__)
+        checked, revision = verifier.attest_signed_source()
+        require(checked == source and revision == ref, 'UPGRADE_SIGNED_REVISION_MISMATCH')
+        yield
+    finally:
+        os.close(fd)
+
+
 def upgrade(code, main, recovery, apply):
     # Existing legacy helper and wrapper remain byte-identical. Only the
     # dispatcher is atomically replaced, after a durable old-byte backup
@@ -199,6 +261,9 @@ def upgrade(code, main, recovery, apply):
                 'UPGRADE_BACKUP_READBACK')
         install_or_identical(RECOVERY, recovery)
         require(protected_bytes(RECOVERY) == recovery, 'UPGRADE_RECOVERY_READBACK')
+        sync_verified_file(BACKUP, previous, private=True)
+        sync_verified_file(RECOVERY, recovery)
+        os.fsync(directory)
         fd, tmp = tempfile.mkstemp(prefix='.dispatcher-v2-', dir=ROOT)
         try:
             with os.fdopen(fd, 'wb') as stream:
@@ -249,7 +314,8 @@ def main(argv: list[str] | None = None) -> int:
                             RECOVERY_SHA256, 120000)
     print('FAST_INSTALL_PINNED_SOURCES=PASS')
     if args.upgrade:
-        return upgrade(code, main, recovery, args.apply)
+        with signed_upgrade(ref):
+            return upgrade(code, main, recovery, args.apply)
     if not args.apply:
         print('FAST_INSTALL=DRY_RUN_UNCHANGED')
         return 0
@@ -257,8 +323,9 @@ def main(argv: list[str] | None = None) -> int:
                    Path('/usr/local/sbin')):
         safe_dir(folder)
     safe_dir(ROOT, create=True)
-    for name, target, payload in [('dispatcher', APP, code), ('main-platform-adapter', MAIN, main),
+    for name, target, payload in [('main-platform-adapter', MAIN, main),
                                   ('main-platform-recovery-v2', RECOVERY, recovery),
+                                  ('dispatcher', APP, code),
                                   ('one-command-cli', WRAPPER, WRAPPER_TEXT.encode('ascii'))]:
         state = install_or_identical(target, payload)
         print(f'FAST_INSTALL_{name.upper().replace("-", "_")}={state}')
