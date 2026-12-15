@@ -87,6 +87,13 @@ export function createUserIntrospector(
         )
       )
         return null;
+      // Internal owner fleet entitlement comes only from the authenticated
+      // Main Platform introspection response, not the caller or JWT scopes.
+      if (
+        membership.owner_fleet !== undefined &&
+        (membership.owner_fleet !== true || membership.devices === undefined)
+      )
+        return null;
       let devices;
       if (membership.devices !== undefined) {
         const grants = membership.devices;
@@ -117,6 +124,7 @@ export function createUserIntrospector(
         tenant: membership.tenant_id,
         permissions: [...new Set(membership.permissions)],
         ...(devices === undefined ? {} : { devices }),
+        ...(membership.owner_fleet === true ? { ownerFleet: true } : {}),
       });
     }
 

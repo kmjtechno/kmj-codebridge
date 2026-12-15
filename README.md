@@ -40,7 +40,18 @@
   <img alt="Developer Preview" src="https://img.shields.io/badge/status-developer%20preview-ED010B">
 </p>
 
+> [!IMPORTANT]
+> **KMJ UNIVERSAL RELEASE — OFFICIAL START HERE:**
+> **[Release routes, V3 signing, one-click requests and LIVE proof](docs/RELEASE-START-HERE.md)**.
+> This is the common reference for owners, GitHub reviewers and AI/IDE
+> agents. A merged PR, green CI, staged source or accepted one-click request
+> does **not** mean production is LIVE. Release authority remains with the
+> independently enrolled owner-controlled Elite V3 signer/controller and
+> each separately approved project adapter. No review, CI, signer, rollback
+> or live-health gate is bypassed.
+
 <p align="center">
+  <a href="docs/RELEASE-START-HERE.md"><strong>Universal release — start here</strong></a> ·
   <a href="#why-codebridge"><strong>Why CodeBridge?</strong></a> ·
   <a href="#local-llm-first"><strong>Local LLM first</strong></a> ·
   <a href="#architecture"><strong>Architecture</strong></a> ·

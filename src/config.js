@@ -354,6 +354,10 @@ export const agentSchema = z.object({
                 // Default-deny: opt in only a reviewed, non-destructive test gate.
                 // This is not the generic execute permission for project gates.
                 autopilotCodingSafe: z.boolean().default(false),
+                // Separate owner-attested, non-modifying QA gate for reuse of
+                // an already occupied isolated worktree. Never inherited
+                // from autopilotCodingSafe or ordinary execute permission.
+                autopilotExistingLaneSafe: z.boolean().default(false),
               }),
             )
             .default({}),
@@ -569,6 +573,65 @@ export const agentSchema = z.object({
               }
             })
             .optional(),
+          // Internal owner observation is independent of checkout and repair.
+          // Each target is an explicit repository/PR/head/base/workflow pin.
+          ownerCiObserve: z
+            .object({
+              enabled: z.boolean().default(false),
+              repository: z
+                .string()
+                .regex(/^kmjtechno\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/),
+              tokenEnv: z
+                .string()
+                .regex(/^[A-Z][A-Z0-9_]{2,63}$/)
+                .optional(),
+              publicReadOnly: z.boolean().default(false),
+              intervalSeconds: z.number().int().min(600).max(3600).default(900),
+              targets: z
+                .array(
+                  z
+                    .object({
+                      number: z
+                        .number()
+                        .int()
+                        .positive()
+                        .max(Number.MAX_SAFE_INTEGER),
+                      branch: z
+                        .string()
+                        .regex(/^[A-Za-z0-9_-][A-Za-z0-9._/-]{0,159}$/),
+                      headSha: z.string().regex(/^[a-f0-9]{40}$/),
+                      baseSha: z.string().regex(/^[a-f0-9]{40}$/),
+                      workflow: z
+                        .string()
+                        .min(1)
+                        .max(120)
+                        .regex(/^[\x20-\x7e]+$/),
+                    })
+                    .strict(),
+                )
+                .min(1)
+                .max(32),
+            })
+            .strict()
+            .superRefine((watch, ctx) => {
+              if (
+                Boolean(watch.tokenEnv) === watch.publicReadOnly ||
+                new Set(
+                  watch.targets.map((t) =>
+                    JSON.stringify([t.number, t.workflow]),
+                  ),
+                ).size !== watch.targets.length ||
+                watch.targets.some(
+                  (t) => t.branch.includes("..") || t.branch.includes("//"),
+                )
+              )
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  message:
+                    "Owner observation requires explicit unique pins and one read credential mode",
+                });
+            })
+            .optional(),
           autopilotCiWatch: z
             .object({
               enabled: z.boolean().default(false),
@@ -673,8 +736,21 @@ export const agentSchema = z.object({
               // Explicit opt-in: run approved gate from a pinned clean detached
               // worktree even when Claude/main checkout has uncommitted work.
               isolatedWorktree: z.boolean().default(false),
+              // Admin-owned allowlist only. Task keys contain lane IDs, never
+              // arbitrary paths or refs. This does not increase lane capacity.
+              existingLaneReuse: z
+                .object({
+                  laneIds: z.array(id).min(1).max(8),
+                  gates: z.array(id).min(1).max(8),
+                })
+                .strict()
+                .optional(),
             })
             .strict()
+            .refine(
+              (value) => !value.existingLaneReuse || value.isolatedWorktree,
+              { message: "Existing lane reuse requires isolatedWorktree" },
+            )
             .optional(),
           // Explicit opt-in consumer for Main Platform workspace tool requests.
           // Disabled by default; the server can never add tools, gates or paths.
@@ -820,6 +896,22 @@ export const agentSchema = z.object({
               message:
                 "CI watch needs a writable project and enabled repair recipe",
             });
+          if (project.autopilotGateWorker?.existingLaneReuse) {
+            for (const gateId of project.autopilotGateWorker.existingLaneReuse
+              .gates) {
+              if (
+                !Object.hasOwn(project.gates, gateId) ||
+                project.gates[gateId]?.autopilotExistingLaneSafe !== true ||
+                !project.autopilotGateWorker.gates.includes(gateId)
+              )
+                ctx.addIssue({
+                  code: z.ZodIssueCode.custom,
+                  path: ["autopilotGateWorker", "existingLaneReuse", "gates"],
+                  message:
+                    "Existing-lane reuse requires a separately approved non-modifying gate in the worker allowlist",
+                });
+            }
+          }
           if (project.autopilotCodingWorker?.enabled) {
             if (!project.writable) {
               ctx.addIssue({

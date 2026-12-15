@@ -1,0 +1,16 @@
+[Unit]
+Description=KMJ AutoOps fixed owner-enrolled local request socket
+
+[Socket]
+ListenStream=/run/kmj-autoops-request.sock
+Accept=yes
+SocketUser=root
+SocketGroup=kmjdev
+SocketMode=0660
+RemoveOnStop=yes
+MaxConnections=1
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=20
+
+[Install]
+WantedBy=sockets.target

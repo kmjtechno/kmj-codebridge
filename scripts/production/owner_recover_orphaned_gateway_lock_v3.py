@@ -27,7 +27,8 @@ HOST = "kmj-elite"
 ROOT = Path("/usr/local/lib/kmj-codebridge-release-v3")
 CONTROLLER = ROOT / "scripts/production/owner_elite_artifact_release_v3.py"
 RELEASE = ROOT / "scripts/production/owner_elite_release.py"
-CONTROLLER_SHA = "cb6c4e730264db3f3949836ff5e5de1897995295e1e6094f1982ee5b8faa3828"
+# Exact reviewed Universal V3 controller successor (no trust-on-first-use or floating pin).
+CONTROLLER_SHA = "7444025fb6b98b459d6d9aa3d6ef4963fb764a2b59a60d129b2f036c74597ec3"
 RELEASE_SHA = "33bcac569e0a39e13f04949fe1d0f9991c8022e07c939e9478427ac14e189136"
 V3_STATE = Path("/var/lib/kmj-codebridge-release/artifact-v3-state.json")
 V3_LOCK = Path("/var/lib/kmj-codebridge-release/artifact-v3.lock")

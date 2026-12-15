@@ -25,6 +25,8 @@ import { commandRequiresIsolatedLane } from "./command-presets.js";
 import { approvedPowerShellInvocation } from "./windows-powershell-profile.js";
 import { compactIdeJobReceipt } from "./ide-job-receipt.js";
 import { sampleAgentProcessMetrics } from "./agent-process-metrics.js";
+import { readEliteAutoOps } from "./autoops-readback.js";
+import { requestAutoOpsFixedMaintenance } from "./autoops-fixed-request.js";
 import { auditFreeFirst } from "./free-first.js";
 import { ProjectFiles } from "./policy.js";
 import { FileCheckpoints } from "./checkpoints.js";
@@ -685,7 +687,8 @@ function toolRisk(name, definition) {
     name === "supervisor_main_platform_recovery_receipt_refresh" ||
     name === "supervisor_development_ci_start" ||
     name === "supervisor_main_platform_offsite_diagnostic" ||
-    name === "supervisor_main_platform_writer_identity_inspect"
+    name === "supervisor_main_platform_writer_identity_inspect" ||
+    name === "autoops_fixed_maintenance_request"
   )
     return "PRIVILEGED";
   if (name === "run_quality_gate") return "TEST";
@@ -2141,6 +2144,16 @@ export const definitions = {
     },
     access: "read",
   },
+  autoops_fixed_maintenance_request: {
+    title: "Run the owner-enrolled fixed Elite AutoOps maintenance job",
+    description:
+      "Run only the existing pinned maintenance playbook via the root-owned host socket after explicit owner confirmation. Requires existing execute permission. No shell, path, unit selection, job parameters, signing or production deployment. Returns only a bounded independently checked receipt; a request is not proof of autonomous operation.",
+    input: {
+      ...scoped,
+      confirmation: z.literal("RUN_FIXED_KMJ_AUTOOPS_MAINTENANCE"),
+    },
+    access: "execute",
+  },
   autopilot_worker_runtime_status: {
     title: "Read real agent worker startup status",
     description:
@@ -2967,7 +2980,9 @@ export function createDispatcher(
                 workerConfiguration: {
                   gate: p.autopilotGateWorker?.enabled === true,
                   repair: p.autopilotRepairWorker?.enabled === true,
-                  githubCiWatch: p.autopilotCiWatch?.enabled === true,
+                  githubCiWatch:
+                    p.autopilotCiWatch?.enabled === true ||
+                    p.ownerCiObserve?.enabled === true,
                   localDraft: p.autopilotLocalWorker?.enabled === true,
                   coding: codingRouteApproved(p.autopilotCodingWorker),
                 },
@@ -4200,6 +4215,17 @@ export function createDispatcher(
       );
     if (name.startsWith("autopilot_") && !autopilot)
       fail("AUTOPILOT_UNAVAILABLE");
+    if (name === "autoops_fixed_maintenance_request") {
+      if (!p.writable) fail("ACCESS_DENIED");
+      const received = await requestAutoOpsFixedMaintenance(a);
+      return {
+        device: config.id,
+        project: p.id,
+        ...received,
+        rootShellGranted: false,
+        productionReleaseApproved: false,
+      };
+    }
     if (name === "autopilot_worker_runtime_status") {
       const source =
         typeof workerRuntimeSource === "function"
@@ -4242,6 +4268,7 @@ export function createDispatcher(
         project: p.id,
         running: source?.agentRunning === true,
       });
+      const autoOps = await readEliteAutoOps(config.id, p.id);
       return {
         device: config.id,
         project: p.id,
@@ -4250,6 +4277,7 @@ export function createDispatcher(
         evidence:
           source === null ? "NOT_INSTRUMENTED" : "ACTIVE_AGENT_WORKER_HANDLES",
         ...(processMetrics ? { processMetrics } : {}),
+        ...(autoOps ? { autoOps } : {}),
         workers: {
           gate: {
             configured: p.autopilotGateWorker?.enabled === true,
@@ -4260,7 +4288,9 @@ export function createDispatcher(
             loopStarted: observed("repair"),
           },
           githubCiWatch: {
-            configured: p.autopilotCiWatch?.enabled === true,
+            configured:
+              p.autopilotCiWatch?.enabled === true ||
+              p.ownerCiObserve?.enabled === true,
             loopStarted: observed("githubCiWatch"),
           },
           localDraft: {
@@ -5227,6 +5257,23 @@ export function createDispatcher(
               : {}),
             variants: Object.keys(profile.variants),
           })),
+          // Legacy captured clients already expose this bounded operation.
+          ...(p.id === "kmj-codebridge" &&
+          config.id === "kmj-codebridge-elite" &&
+          p.writable
+            ? [
+                {
+                  id: "autoops_fixed_maintenance_request",
+                  invocationTool: "run_project_command",
+                  category: "fixed_maintenance",
+                  description:
+                    "Explicitly request only the owner-enrolled fixed AutoOps maintenance socket, with pinned host policy, one-minute rate limit and a bounded execution receipt. No shell or production release.",
+                  risk: "PRIVILEGED",
+                  approvalRequired: true,
+                  variants: ["RUN_FIXED_KMJ_AUTOOPS_MAINTENANCE"],
+                },
+              ]
+            : []),
           // First-party compatibility profile for clients whose captured MCP
           // tool list omits the newer browser_qa_start operation.
           ...(p.id === "kmj-main-platform" && p.writable
@@ -5461,6 +5508,34 @@ export function createDispatcher(
       return compactIdeJobReceipt(state);
     }
     if (name === "run_project_command") {
+      // Exact owner-confirmed fallback for older MCP catalogs. All accepted
+      // parameters are fixed; requestKey is transport metadata, not a command.
+      if (a.command === "autoops_fixed_maintenance_request") {
+        if (
+          a.variant !== "RUN_FIXED_KMJ_AUTOOPS_MAINTENANCE" ||
+          a.laneId !== undefined ||
+          a.expectedHead !== undefined
+        )
+          fail("COMMAND_NOT_ALLOWED");
+        if (
+          p.id !== "kmj-codebridge" ||
+          config.id !== "kmj-codebridge-elite" ||
+          !p.writable
+        )
+          fail("ACCESS_DENIED");
+        const result = await requestAutoOpsFixedMaintenance({
+          device: a.device,
+          project: p.id,
+          confirmation: a.variant,
+        });
+        return {
+          command: a.command,
+          variant: a.variant,
+          ...result,
+          rootShellGranted: false,
+          productionReleaseApproved: false,
+        };
+      }
       // The CloudOS project has no administrator-configured command profiles
       // on its existing enrolled VPS, while the shared libvirt checkout is
       // dirty. Keep this compatible with older MCP clients and require the

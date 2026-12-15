@@ -1779,7 +1779,7 @@ export function createGitHubBridge(config) {
   dispatch.observeReleaseSource = async (projectId) => {
     const spec = UNIVERSAL_RELEASE_PROJECTS.find((p) => p.id === projectId);
     if (
-      !spec?.adapter ||
+      (!spec?.adapter && spec?.id !== "mail-engine") ||
       new URL(config.apiBase).href !== "https://api.github.com/"
     )
       fail("RELEASE_INTENT_SOURCE_UNAVAILABLE");

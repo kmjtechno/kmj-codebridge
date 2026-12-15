@@ -56,3 +56,79 @@ tracking refs are a genuine `WORKTREE_GIT_FAILED` /
 `WORKTREE_REMOTE_HEAD_MISMATCH` blocker requiring an separately authorized
 fetch process. Checkout filters in the approved repository can still run.
 This is a development-isolation capability, NOT an autonomous coding worker.
+
+## Existing approved lane reuse when the bounded pool is full (source candidate, 14122026 IST)
+
+The Elite developer pool has eight occupied private lanes and a dirty shared
+checkout. Do not clean anyone's checkout, raise slot limits, or silently choose
+another worker's lane. A separate **explicit protected owner opt-in** allows
+one previously inspected, clean, same-project detached lane to be selected by
+its ID for a non-modifying approved `fast_check` QA task:
+
+```json
+{
+  "autopilotGateWorker": {
+    "enabled": true,
+    "gates": ["fast_check"],
+    "isolatedWorktree": true,
+    "existingLaneReuse": {
+      "laneIds": ["one-pass-main-bd4b8fa5"],
+      "gates": ["fast_check"]
+    }
+  }
+}
+```
+
+This is a **project stanza only**, not a full agent config and not a
+recommendation to enable that specific occupied lane without owner review.
+The administrator must confirm that the lane and pinned command are
+non-mutating and not concurrently assigned to another writer. There is no
+automatic discovery or selection of reusable lanes. The ordinary task key
+`auto-gate:fast_check:FULL_40_CHARACTER_SHA` retains the old source-root
+checks; **only** the explicit key
+`auto-gate:fast_check:FULL_40_CHARACTER_SHA:APPROVED_LANE_ID` uses reuse.
+
+During the live task the worker checks signed execute entitlement,
+administratively approved gate and lane IDs, WorktreeLanes exact repository
+identity and read-only registry, pinned detached lane SHA and cleanliness.
+No new worktree, Git checkout, fetch, reset, cleanup or slot limit increase
+occurs. The root checkout may have independent dirty changes or a different
+HEAD, but the selected lane must match the task SHA exactly. An unapproved,
+missing, dirty or mismatched lane results in WAITING and not execution.
+The worker rechecks the same lane after a successful job before crediting
+PASS; concurrent lane changes are REVIEW_REQUIRED, not a false success.
+
+**Additional required gate review (default deny):** The same project must
+separately mark the exact non-modifying gate with
+`autopilotExistingLaneSafe: true`. Example gate stanza (not a command
+recommendation or owner consent):
+
+```json
+{
+  "gates": {
+    "fast_check": {
+      "command": "/approved/pinned/prettier",
+      "args": ["--check", "src"],
+      "timeoutMs": 120000,
+      "autopilotExistingLaneSafe": true
+    }
+  }
+}
+```
+
+The gate and the lane must _both_ appear in the explicit existing-lane
+allowlist, and `isolatedWorktree` must be true. Agent schema validation and
+runtime dispatch separately reject missing/false attestations. Ordinary
+`execute` rights and `autopilotCodingSafe` do not imply this permission.
+A flag reflects administrator review of the **actual installed pinned
+command, arguments and all dependencies**; it is not a technical proof that
+a program cannot change a file. Never attest formatters in write mode,
+package installers, test commands that mutate shared paths, or deploy scripts.
+
+**Limit:** This is not an OS-level exclusive lock on another agent's lane.
+Choose a lane only after verifying no parallel writer is using it; a
+non-destructive command is an owner-maintained invariant, not guaranteed by
+task syntax. Guarded source PR and CI are not live installation. Activation
+requires signed reviewed runtime, owner-managed protected agent config,
+service-safe restart and actual gate receipt. No paid inference, model
+authorization, cloud source transfer or production deployment is granted.
