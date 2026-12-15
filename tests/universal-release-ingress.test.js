@@ -436,3 +436,226 @@ test("Mail source observation uses its fixed allowlisted repository", async (t) 
     "https://api.github.com/repos/kmjtechno/kmj-mail-engine/git/ref/heads/main",
   ]);
 });
+
+function mainPlatformPrepareFixture() {
+  const f = fixture();
+  const scope = {
+    device: "kmj-elite-main-platform",
+    project: "kmj-main-platform",
+  };
+  const predecessor = "platform-" + "c".repeat(12);
+  const stagingSha = "b".repeat(40);
+  const approvalDigest = "d".repeat(64);
+  f.settings.allowedTargets = ["main-platform"];
+  f.settings.enableMainPlatformPrepare = true;
+  f.agent.id = scope.device;
+  f.user.grantedScopes.push("codebridge:execute");
+  f.user.memberships[0].permissions.push("execute");
+  f.user.memberships[0].devices = { [scope.device]: [scope.project] };
+  f.options.authorize = (_user, actual, access) => {
+    assert.equal(_user, f.user);
+    assert.deepEqual(actual, scope);
+    f.calls.push(access);
+    return f.agent;
+  };
+  const request = { candidateSha: REV, expectedLiveRelease: predecessor };
+  const evidence = {
+    observedAt: NOW,
+    mainSha: REV,
+    stagingApprovedSha: REV,
+    exactCi: "pass",
+    independentReview: "pass",
+    ownerPolicy: "pass",
+    production: {
+      currentRelease: predecessor,
+      nginxActive: true,
+      phpFpmActive: true,
+    },
+    staging: {
+      approvedSha: REV,
+      expectedCurrentSha: stagingSha,
+      currentSha: stagingSha,
+      expectedProductionRelease: predecessor,
+      currentProductionRelease: predecessor,
+      productionUnchanged: true,
+      unitInstalled: true,
+      ready: true,
+      blockers: [],
+      stagingPolicyContract: "approval-gated-digests-v2",
+      approvalDigest,
+    },
+  };
+  const record = {
+    project: scope.project,
+    action: "fixed-staging-deploy",
+    candidateSha: REV,
+    expectedStagingSha: stagingSha,
+    expectedLiveRelease: predecessor,
+  };
+  const ack = {
+    accepted: true,
+    approvedSha: REV,
+    expectedStagingSha: stagingSha,
+    expectedLiveRelease: predecessor,
+    approvalDigest,
+    deploymentVerified: false,
+    productionActivation: false,
+  };
+  f.options.mainPlatformPrepareAdapter = {
+    readEvidence: async (actual, pinned) => {
+      assert.deepEqual(actual, scope);
+      assert.deepEqual(pinned, request);
+      assert.ok(Object.isFrozen(pinned));
+      f.calls.push("observe-prepare");
+      return evidence;
+    },
+    reserve: async (actual, value, digest) => {
+      assert.deepEqual(actual, scope);
+      assert.deepEqual(value, record);
+      assert.equal(digest, approvalDigest);
+      assert.ok(Object.isFrozen(value));
+      f.calls.push("reserve-prepare");
+      return true;
+    },
+    deployApprovedStaging: async (actual, fixed, value, digest) => {
+      assert.deepEqual(actual, scope);
+      assert.deepEqual(fixed, {
+        approvedSha: REV,
+        expectedCurrentSha: stagingSha,
+        confirmation: "DEPLOY_APPROVED_STAGING_RELEASE",
+      });
+      assert.deepEqual(value, record);
+      assert.equal(digest, approvalDigest);
+      f.calls.push("dispatch-prepare");
+      return ack;
+    },
+  };
+  return { ...f, request, evidence, ack, scope };
+}
+
+test("Main Platform internal prepare is separately default off", async () => {
+  const f = mainPlatformPrepareFixture();
+  delete f.settings.enableMainPlatformPrepare;
+  await assert.rejects(
+    createReleaseIntentIngress(f.options).prepareMainPlatform(f.user, f.request),
+    /MAIN_PLATFORM_PREPARE_NOT_ENROLLED/,
+  );
+  f.settings.enableMainPlatformPrepare = true;
+  delete f.options.mainPlatformPrepareAdapter;
+  await assert.rejects(
+    createReleaseIntentIngress(f.options).prepareMainPlatform(f.user, f.request),
+    /MAIN_PLATFORM_PREPARE_NOT_ENROLLED/,
+  );
+  assert.deepEqual(f.calls, []);
+});
+
+test("Main Platform prepare refuses cross-tenant and non-owner or missing execute scope", async () => {
+  for (const revoke of [
+    (f) => (f.user.dynamic = false),
+    (f) => (f.user.subject = "other-owner"),
+    (f) => (f.user.memberships[0].tenant = "other-tenant"),
+    (f) => (f.user.memberships[0].devices[f.scope.device] = []),
+    (f) => (f.user.memberships[0].permissions = ["read", "write"]),
+    (f) => (f.user.grantedScopes = ["codebridge:read", "codebridge:write"]),
+    (f) => (f.settings.allowedTargets = ["codebridge"]),
+  ]) {
+    const f = mainPlatformPrepareFixture();
+    revoke(f);
+    await assert.rejects(
+      createReleaseIntentIngress(f.options).prepareMainPlatform(
+        f.user,
+        f.request,
+      ),
+      /RELEASE_INGRESS_SCOPE_DENIED|MAIN_PLATFORM_PREPARE_EXECUTE_SCOPE_DENIED/,
+    );
+    assert.equal(f.calls.includes("observe-prepare"), false);
+  }
+});
+
+test("Main Platform prepare rejects caller paths or approval evidence", async () => {
+  for (const extra of [
+    { command: "anything" },
+    { approvalDigest: "d".repeat(64) },
+    { projectId: "mail-engine" },
+  ]) {
+    const f = mainPlatformPrepareFixture();
+    await assert.rejects(
+      createReleaseIntentIngress(f.options).prepareMainPlatform(f.user, {
+        ...f.request,
+        ...extra,
+      }),
+      /MAIN_PLATFORM_PREPARE_REQUEST_INVALID/,
+    );
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test("Main Platform prepare binds exact digest and returns ACK only", async () => {
+  const f = mainPlatformPrepareFixture();
+  const result = await createReleaseIntentIngress(
+    f.options,
+  ).prepareMainPlatform(f.user, f.request);
+  assert.equal(result.state, "STAGING_REQUEST_ACCEPTED");
+  assert.equal(result.liveStatus, "UNVERIFIED");
+  assert.equal(result.activation, "NOT_ATTEMPTED");
+  assert.equal(result.approvalMutation, "NONE");
+  assert.deepEqual(
+    f.calls.filter((call) => call.endsWith("-prepare")),
+    ["observe-prepare", "reserve-prepare", "observe-prepare", "dispatch-prepare"],
+  );
+});
+
+test("Main Platform prepare blocks revoked owner before and after reservation", async () => {
+  for (const phase of ["readEvidence", "reserve"]) {
+    const f = mainPlatformPrepareFixture();
+    const adapter = f.options.mainPlatformPrepareAdapter;
+    const original = adapter[phase];
+    adapter[phase] = async (...args) => {
+      const result = await original(...args);
+      f.user.grantedScopes = ["codebridge:read", "codebridge:write"];
+      return result;
+    };
+    const result = await createReleaseIntentIngress(
+      f.options,
+    ).prepareMainPlatform(f.user, f.request);
+    assert.equal(
+      result.state,
+      phase === "reserve" ? "FENCED_RECONCILE_REQUIRED" : "BLOCKED",
+    );
+    assert.equal(f.calls.includes("dispatch-prepare"), false);
+    assert.equal(f.calls.includes("reserve-prepare"), phase === "reserve");
+  }
+});
+
+test("Main Platform prepare retains fence if approval bytes change", async () => {
+  const f = mainPlatformPrepareFixture();
+  const adapter = f.options.mainPlatformPrepareAdapter;
+  const original = adapter.reserve;
+  adapter.reserve = async (...args) => {
+    const reserved = await original(...args);
+    f.evidence.staging.approvalDigest = "e".repeat(64);
+    return reserved;
+  };
+  const result = await createReleaseIntentIngress(
+    f.options,
+  ).prepareMainPlatform(f.user, f.request);
+  assert.equal(result.state, "FENCED_RECONCILE_REQUIRED");
+  assert.equal(f.calls.includes("dispatch-prepare"), false);
+});
+
+test("Main Platform prepare refuses an unbound or inflated root ACK", async () => {
+  for (const change of [
+    { approvalDigest: "e".repeat(64) },
+    { expectedLiveRelease: "platform-" + "e".repeat(12) },
+    { deploymentVerified: true },
+    { productionActivation: true },
+  ]) {
+    const f = mainPlatformPrepareFixture();
+    Object.assign(f.ack, change);
+    const result = await createReleaseIntentIngress(
+      f.options,
+    ).prepareMainPlatform(f.user, f.request);
+    assert.equal(result.state, "FENCED_RECONCILE_REQUIRED");
+    assert.equal(result.liveStatus, "UNVERIFIED");
+  }
+});
