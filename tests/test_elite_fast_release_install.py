@@ -115,6 +115,7 @@ class TestOwnerInstaller(unittest.TestCase):
                                 CODEBRIDGE_OPERATOR_SHA256=install.digest(new),
                                 MAIN_SHA256=install.digest(legacy), RECOVERY_SHA256=install.digest(recovery)), \
                  patch.object(install, 'safe_dir'), patch.object(install, 'protected_bytes', side_effect=read), \
+                 patch.object(install, 'sync_verified_file'), \
                  patch.object(install, 'install_or_identical', side_effect=create):
                 self.assertEqual(install.upgrade(new, legacy, recovery, False), 0)
                 self.assertFalse(backup.exists())
@@ -125,6 +126,15 @@ class TestOwnerInstaller(unittest.TestCase):
                 self.assertEqual(main.read_bytes(), legacy)
                 self.assertEqual(dep.read_bytes(), recovery)
                 self.assertEqual(install.upgrade(new, legacy, recovery, True), 0)
+
+    def test_upgrade_cli_requires_signed_source_before_mutation(self):
+        with patch.object(install, 'root_elite'), \
+             patch.object(install, 'pinned_bytes', side_effect=[b'x'*200, b'y'*200, b'z'*200]), \
+             patch.object(install, 'signed_upgrade', side_effect=install.Blocked('UPGRADE_EXACT_SIGNED_SOURCE_REQUIRED')), \
+             patch.object(install, 'upgrade') as upgrade:
+            with self.assertRaisesRegex(install.Blocked, 'UPGRADE_EXACT_SIGNED_SOURCE_REQUIRED'):
+                install.main(['--reviewed-codebridge-sha', 'a'*40, '--upgrade', '--apply', install.CONFIRM])
+            upgrade.assert_not_called()
 
 
 if __name__ == '__main__':
