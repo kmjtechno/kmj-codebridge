@@ -23,6 +23,20 @@ export function createLicenseProvider(
   let trusted = hadPersistedFence
     ? JSON.parse(fs.readFileSync(licenseState, "utf8"))
     : { sequence: -1, lastTime: 0 };
+  // Persisted high-water values come only from verified signed admissions.
+  // A malformed or nonnumeric disk row cannot relax clock/replay checks.
+  if (
+    c.license.mode === "signed" &&
+    hadPersistedFence &&
+    (!trusted ||
+      typeof trusted !== "object" ||
+      Array.isArray(trusted) ||
+      !Number.isSafeInteger(trusted.sequence) ||
+      trusted.sequence < 0 ||
+      !Number.isSafeInteger(trusted.lastTime) ||
+      trusted.lastTime <= 0)
+  )
+    fail("LICENSE_STATE_INVALID");
   // Report only CHANGES of licence state (never per tool call), so the audit
   // trail records ACTIVE -> REVOKED/FREE_FALLBACK/denied without flooding.
   let lastState;
