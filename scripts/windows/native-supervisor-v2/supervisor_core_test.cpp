@@ -201,6 +201,14 @@ void scm_startup_deadline_policy() {
           == Decision::stop);
   require(decide(StartupResult::accepted,State::idle,false,-1ms)
           == Decision::stop);
+  // STOP_PENDING status progresses only once on a new recovery fault.
+  // A repeating timer/poll (or an already pending stop) cannot falsely
+  // advance the SCM checkpoint while a native journal transaction is hung.
+  require(scm_recovery_stop_transition(false, State::recovery_required));
+  require(!scm_recovery_stop_transition(true, State::recovery_required));
+  require(!scm_recovery_stop_transition(false, State::stopping));
+  require(!scm_recovery_stop_transition(false, State::idle));
+  require(!scm_recovery_stop_transition(false, State::updating));
 }
 
 void pre_start_stop() {
