@@ -145,14 +145,10 @@ test("only exact pinned probe source may execute", () => {
   );
   assert.ok(text.includes("$studioRoot -cin $studioRoots"));
   assert.ok(
-    text.includes(
-      "[string]$sup.readOnlyProjects[0].repoRoot -ieq $studioRoot",
-    ),
+    text.includes("[string]$sup.readOnlyProjects[0].repoRoot -ieq $studioRoot"),
   );
   assert.ok(
-    !text.includes(
-      "$studioRoot = [string]$sup.readOnlyProjects[0].repoRoot",
-    ),
+    !text.includes("$studioRoot = [string]$sup.readOnlyProjects[0].repoRoot"),
   );
   assert.throws(
     () => encodeP520IdentityProbe(Buffer.concat([source, Buffer.from(" ")])),
