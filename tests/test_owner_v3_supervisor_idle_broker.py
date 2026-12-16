@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import unittest
 from unittest.mock import patch
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 BROKER = ROOT / "scripts/production/owner_v3_supervisor_idle_broker.py"
@@ -144,6 +145,44 @@ class FixedBrokerTests(unittest.TestCase):
         ):
             with self.subTest(raw=raw[:80]), self.assertRaises(ValueError):
                 client.validate_receipt(raw)
+
+    def test_installer_signed_current_alias_preserves_path_allowlist(self):
+        with TemporaryDirectory() as temp:
+            base = Path(temp)
+            releases = base / "releases"
+            release = releases / ("0.3.2-" + "a" * 12)
+            source_file = release / installer.RELATIVE
+            source_file.parent.mkdir(parents=True)
+            source_file.write_text("# controlled test source\\n")
+            current = base / "current"
+            current.symlink_to(Path("releases") / release.name,
+                               target_is_directory=True)
+            other_alias = base / "alternate"
+            other_alias.symlink_to(source_file)
+            with patch.object(installer, "CURRENT", current):
+                self.assertTrue(installer.exact_signed_installer_path(
+                    current / installer.RELATIVE, release))
+                self.assertTrue(installer.exact_signed_installer_path(
+                    source_file, release))
+                self.assertFalse(installer.exact_signed_installer_path(
+                    other_alias, release))
+                self.assertFalse(installer.exact_signed_installer_path(
+                    base / "nonexistent" / installer.RELATIVE, release))
+
+                another = releases / ("0.3.2-" + "b" * 12)
+                another_file = another / installer.RELATIVE
+                another_file.parent.mkdir(parents=True)
+                another_file.write_text("# changed release\\n")
+                current.unlink()
+                current.symlink_to(Path("releases") / another.name,
+                                   target_is_directory=True)
+                self.assertFalse(installer.exact_signed_installer_path(
+                    current / installer.RELATIVE, release))
+                current.unlink()
+                current.symlink_to(Path("releases") / "missing",
+                                   target_is_directory=True)
+                self.assertFalse(installer.exact_signed_installer_path(
+                    current / installer.RELATIVE, release))
 
     def test_installer_requires_literal_owner_confirm(self):
         for argv in (["--apply"], ["--force"], ["--apply", "--fake"],

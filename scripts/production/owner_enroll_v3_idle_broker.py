@@ -89,6 +89,23 @@ def verified_source(path, expected_blob):
     return raw
 
 
+def exact_signed_installer_path(invoked, source):
+    """Permit only the canonical release file or its trusted current alias.
+
+    The literal path is allowlisted before following any symlink. Resolving
+    only the one known current alias preserves exact signed-release identity
+    without admitting arbitrary alternate aliases or caller paths.
+    """
+    expected = source / RELATIVE
+    try:
+        candidate = invoked.absolute()
+        if candidate not in (expected, CURRENT / RELATIVE):
+            return False
+        return candidate.resolve(strict=True) == expected
+    except (OSError, RuntimeError):
+        return False
+
+
 def signed_current():
     need(sys.platform == "linux" and os.geteuid() == 0
          and socket.gethostname().split(".")[0].lower() == "kmj-elite",
@@ -100,7 +117,7 @@ def signed_current():
          "V3_BROKER_CURRENT_UNTRUSTED")
     source = CURRENT.resolve(strict=True)
     need(source.parent == CURRENT.parent / "releases"
-         and Path(__file__).absolute() == source / RELATIVE,
+         and exact_signed_installer_path(Path(__file__), source),
          "V3_BROKER_EXACT_SIGNED_INSTALLER_REQUIRED")
     trusted_directory(source)
     helper = source / ROLLOVER_HELPER
