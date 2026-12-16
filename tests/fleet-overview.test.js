@@ -282,10 +282,7 @@ test("P0 capacity receipts cannot advertise malformed or over-entitled slots", (
     },
   });
   assert.equal(overEntitled.availableSlots, 1);
-  assert.equal(
-    fleetSummary([overEntitled], 1).actualAvailableJobSlots,
-    1,
-  );
+  assert.equal(fleetSummary([overEntitled], 1).actualAvailableJobSlots, 1);
   const busy = fleetLane("elite", "codebridge", "READY", ap, {
     ok: true,
     value: {
