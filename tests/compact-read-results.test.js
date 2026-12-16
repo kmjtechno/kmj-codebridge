@@ -122,3 +122,37 @@ test("displays safe numeric/boolean state but excludes arbitrary strings", () =>
     total: 42,
   });
 });
+
+test("compact Owner Plan capacity never promotes an unverified configured slot ceiling", () => {
+  const capacity = (values) =>
+    compactReadBatchResult({
+      key: "capacity",
+      tool: "execution_capacity",
+      ok: true,
+      value: { blocked: false, effectiveMaxConcurrent: 4, activeJobs: 0, ...values },
+    }).hints;
+  const signedOne = capacity({ configuredMaxConcurrent: 1 });
+  assert.equal(signedOne.configuredMaxConcurrent, 1);
+  assert.equal(signedOne.effectiveMaxConcurrent, 4);
+  assert.equal(signedOne.availableAuthorizedSlots, 1);
+  assert.equal(
+    capacity({ configuredMaxConcurrent: 1, activeJobs: 1 })
+      .availableAuthorizedSlots,
+    0,
+  );
+  assert.equal(
+    capacity({ configuredMaxConcurrent: 4, activeJobs: 1 })
+      .availableAuthorizedSlots,
+    3,
+  );
+  assert.equal(capacity({}).availableAuthorizedSlots, 4);
+  assert.equal(
+    capacity({ configuredMaxConcurrent: 4, blocked: true })
+      .availableAuthorizedSlots,
+    0,
+  );
+  for (const badConfigured of [-1, null, 1.5, "4", 1000000001]) {
+    const hints = capacity({ configuredMaxConcurrent: badConfigured });
+    assert.equal(hints.availableAuthorizedSlots, undefined);
+  }
+});
