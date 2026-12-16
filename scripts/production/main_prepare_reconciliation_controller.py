@@ -27,7 +27,7 @@ else:
 # Exact read-only evidence helpers from reviewed PR1676 planner; no CLI
 # or former-dispatcher bootstrap. Both paths use the same fixed evidence.
 OLD = "724fd3dd6681a01bf0af9c92abf8b163b654a406"
-NEXT = "31ba7a125731ad3f042ba2b6e180b2ff240cbc6c"
+NEXT = "4df7a16509d1a5107fb23cd47d95b48a18bfebd1"
 JOURNAL_HASH = "ee772aae14692d8eb4ce9d25effd6f1a995ac5442a7a5011461aa832bcd6b69b"
 ARCHIVE_HASH = "d3b36af102642b61a15e6f3d7540a97fe8e9dfe998bf46a7024b689614597095"
 PREDECESSOR = "platform-bfb920ecdcfb"
