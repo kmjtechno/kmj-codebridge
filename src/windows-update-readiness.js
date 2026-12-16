@@ -88,7 +88,11 @@ export function windowsNativeUpdateReadiness(
   identity,
   observation,
 ) {
+  // Legacy compatibility is a label, not an exemption from the same strict
+  // Windows configuration prerequisites used on every other workstation.
+  const configured = configuredWindowsScope(config);
   const p520Studio =
+    configured &&
     config?.pipeName === STUDIO_PIPE &&
     !config?.agent?.restartTask &&
     Array.isArray(config?.projects) &&
@@ -98,7 +102,6 @@ export function windowsNativeUpdateReadiness(
     Array.isArray(config?.readOnlyProjects) &&
     config.readOnlyProjects.length === 1 &&
     config.readOnlyProjects[0]?.id === STUDIO_PROJECT;
-  const configured = configuredWindowsScope(config);
   const scope = p520Studio
     ? "p520-studio"
     : configured
