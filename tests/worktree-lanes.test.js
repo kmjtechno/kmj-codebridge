@@ -372,6 +372,12 @@ test("broken registered QA sibling is quarantined without deleting it or blockin
     () => lanes.cleanup("project1", x.repo, "broken", x.head),
     /WORKTREE_HAS_UNSAVED_WORK/,
   );
+  const quarantined = lanes
+    .entries("project1", x.repo)
+    .find((row) => row.laneId === "broken");
+  assert.equal(quarantined.broken, true);
+  assert.equal(quarantined.head, null);
+  assert.equal(quarantined.dirty, true);
   const fresh = lanes.prepare("project1", x.repo, "freshQa", x.head);
   assert.equal(fresh.head, x.head);
   assert.equal(fresh.dirty, false);
