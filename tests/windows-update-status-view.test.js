@@ -217,7 +217,10 @@ test("generic Windows workstation readiness projects only authenticated blocked 
     ...report,
     update: {
       ...report.update,
-      readiness: { ...report.update.readiness, scope: "windows-configured-readonly" },
+      readiness: {
+        ...report.update.readiness,
+        scope: "windows-configured-readonly",
+      },
     },
   };
   const view = boundedWindowsUpdaterStatus(generic);
@@ -230,10 +233,30 @@ test("generic Windows workstation readiness projects only authenticated blocked 
 
 test("generic Windows scope refuses stale correlation and spoofed activation", () => {
   for (const update of [
-    { ...report.update, readiness: { ...report.update.readiness, scope: "windows-configured-readonly", activationAuthorized: true } },
-    { ...report.update, readiness: { ...report.update.readiness, scope: "windows-configured-readonly", processIdentityReadOnlyCorrelated: false } },
-    { ...report.update, readiness: { ...report.update.readiness, scope: "all-platforms" } },
+    {
+      ...report.update,
+      readiness: {
+        ...report.update.readiness,
+        scope: "windows-configured-readonly",
+        activationAuthorized: true,
+      },
+    },
+    {
+      ...report.update,
+      readiness: {
+        ...report.update.readiness,
+        scope: "windows-configured-readonly",
+        processIdentityReadOnlyCorrelated: false,
+      },
+    },
+    {
+      ...report.update,
+      readiness: { ...report.update.readiness, scope: "all-platforms" },
+    },
   ]) {
-    assert.throws(() => boundedWindowsUpdaterStatus({ ...report, update }), /WINDOWS_UPDATE_STATUS_UNVERIFIED/);
+    assert.throws(
+      () => boundedWindowsUpdaterStatus({ ...report, update }),
+      /WINDOWS_UPDATE_STATUS_UNVERIFIED/,
+    );
   }
 });
