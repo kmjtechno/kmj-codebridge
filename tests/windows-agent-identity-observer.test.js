@@ -53,12 +53,15 @@ test("only a fixed Windows local Supervisor path and pipe may run process probe"
     }),
     null,
   );
-  assert.equal(createWindowsAgentIdentityObserver({
-    configFile,
-    config,
-    configSha256: "b".repeat(63),
-    platform: "win32",
-  }), null);
+  assert.equal(
+    createWindowsAgentIdentityObserver({
+      configFile,
+      config,
+      configSha256: "b".repeat(63),
+      platform: "win32",
+    }),
+    null,
+  );
   assert.match(WINDOWS_IDENTITY_PROBE_SOURCE_SHA256, /^[a-f0-9]{64}$/);
 });
 
@@ -95,7 +98,9 @@ test("fixed generic process probe is bounded, private and read-only", async () =
         assert.ok(source.includes(required), required);
       }
       assert.ok(source.includes("'" + configFile + "'"));
-      assert.ok(source.includes("get-FileHash") || source.includes("Get-FileHash"));
+      assert.ok(
+        source.includes("get-FileHash") || source.includes("Get-FileHash"),
+      );
       assert.ok(source.includes(configSha256));
       assert.ok(!source.includes("__CONFIG_SHA256__"));
       assert.doesNotMatch(
