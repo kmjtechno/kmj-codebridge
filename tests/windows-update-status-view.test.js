@@ -211,3 +211,29 @@ test("uncorrelated native observer remains visible only as a blocked diagnostic"
   assert.equal(projected.activeProcessRuntimeVerified, false);
   assert.equal(projected.updateSupported, false);
 });
+
+test("generic Windows workstation readiness projects only authenticated blocked facts", () => {
+  const generic = {
+    ...report,
+    update: {
+      ...report.update,
+      readiness: { ...report.update.readiness, scope: "windows-configured-readonly" },
+    },
+  };
+  const view = boundedWindowsUpdaterStatus(generic);
+  assert.equal(view.readiness.scope, "windows-configured-readonly");
+  assert.equal(view.readiness.processIdentityReadOnlyCorrelated, true);
+  assert.equal(view.updateSupported, false);
+  assert.equal(view.activationAttempted, false);
+  assert.equal(view.restartAuthorized, false);
+});
+
+test("generic Windows scope refuses stale correlation and spoofed activation", () => {
+  for (const update of [
+    { ...report.update, readiness: { ...report.update.readiness, scope: "windows-configured-readonly", activationAuthorized: true } },
+    { ...report.update, readiness: { ...report.update.readiness, scope: "windows-configured-readonly", processIdentityReadOnlyCorrelated: false } },
+    { ...report.update, readiness: { ...report.update.readiness, scope: "all-platforms" } },
+  ]) {
+    assert.throws(() => boundedWindowsUpdaterStatus({ ...report, update }), /WINDOWS_UPDATE_STATUS_UNVERIFIED/);
+  }
+});
