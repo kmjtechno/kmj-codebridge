@@ -9,6 +9,7 @@ import {
   verifyTokenFileAcl,
 } from "./windows-supervisor.js";
 import { createP520IdentityObserver } from "./windows-p520-identity-observer.js";
+import { createWindowsAgentIdentityObserver } from "./windows-agent-identity-observer.js";
 
 // Entry used by `node src/cli.js windows-supervisor <config.json>`. It refuses
 // to run anywhere but Windows, refuses a token file whose ACL is broad, and
@@ -25,9 +26,17 @@ export async function runWindowsSupervisorCli(configFile, deps = {}) {
     config,
     runner: runBounded,
   });
+  const observeWindowsIdentity = observeP520Identity
+    ? null
+    : createWindowsAgentIdentityObserver({
+        config,
+        configFile,
+        runner: runBounded,
+      });
   const handler = createWindowsSupervisorHandler({
     config,
     observeP520Identity,
+    observeWindowsIdentity,
     ...deps.handler,
   });
   return await (deps.start ?? startWindowsSupervisor)({
