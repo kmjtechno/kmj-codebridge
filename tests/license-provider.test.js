@@ -137,7 +137,10 @@ test("an unchanged signed admission fails closed if durable replay state disappe
   assert.throws(() => provider(), /LICENSE_STATE_UNAVAILABLE/);
   fs.writeFileSync(
     stateFile,
-    JSON.stringify({ sequence: trusted.sequence - 1, lastTime: trusted.lastTime }),
+    JSON.stringify({
+      sequence: trusted.sequence - 1,
+      lastTime: trusted.lastTime,
+    }),
   );
   assert.throws(() => provider(), /LICENSE_STATE_DRIFT/);
   assert.equal(provider.trusted().sequence, trusted.sequence);
