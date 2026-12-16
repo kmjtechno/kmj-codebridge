@@ -107,6 +107,11 @@ test("signed owner concurrency starts at four, fails closed on revocation and ne
     }),
   });
   t.after(() => runner.close());
+  // The agent binds this same verifier to every capacity decision. A
+  // queued job never gets to rely on the previous polling interval.
+  runner.setAdmissionRefresh(() =>
+    refreshLicensedJobCapacity(runner, provider),
+  );
 
   // No unsigned default four-slot elevation: only the actual signed lease.
   writeLease(payload);
@@ -115,7 +120,21 @@ test("signed owner concurrency starts at four, fails closed on revocation and ne
   assert.equal(runner.capacity().effectiveMaxConcurrent, 4);
 
   // Another computer cannot reuse this enrolled machine's signed lease.
+  // Do NOT call the explicit refresh API: admission must refresh itself.
   writeLease({ ...payload, device: "windows11-owner-b", sequence: 2 });
+  assert.equal(runner.maxConcurrent, 4);
+  assert.equal(runner.capacity().configuredMaxConcurrent, 0);
+  assert.throws(
+    () =>
+      runner.run({
+        project: "lease-negative",
+        gate: "read-only",
+        key: "foreign-device-blocked",
+        cwd: root,
+        command: process.execPath,
+      }),
+    { code: "RESOURCE_PRESSURE" },
+  );
   assert.equal(refreshLicensedJobCapacity(runner, provider), 0);
   assert.equal(runner.capacity().configuredMaxConcurrent, 0);
   assert.equal(runner.capacity().effectiveMaxConcurrent, 0);
@@ -125,8 +144,35 @@ test("signed owner concurrency starts at four, fails closed on revocation and ne
   writeLease({ ...payload, sequence: 3 });
   assert.equal(refreshLicensedJobCapacity(runner, provider), 4);
 
-  // Once revoked, a previously admitted four-job grant must not linger.
-  writeLease({ ...payload, sequence: 4, status: "REVOKED" });
+  // A signed lease can be revoked inside a configured pre-start guard.
+  // A final synchronous verifier must deny the child before spawn.
+  const job = runner.run({
+    project: "lease-negative",
+    gate: "test-only",
+    key: "revoked-before-spawn",
+    cwd: root,
+    command: process.execPath,
+    args: ["-e", "process.exit(23)"],
+    beforeStart: () => {
+      writeLease({ ...payload, sequence: 4, status: "REVOKED" });
+    },
+  });
+  assert.equal(job.state, "failed");
+  assert.equal(job.output, "JOB_FINAL_ADMISSION_DENIED");
+  assert.equal(runner.capacity().effectiveMaxConcurrent, 0);
+
+  // A subsequent direct runner call must not reuse the prior four slots.
+  assert.throws(
+    () =>
+      runner.run({
+        project: "lease-negative",
+        gate: "read-only",
+        key: "revoked-grant-blocked",
+        cwd: root,
+        command: process.execPath,
+      }),
+    { code: "RESOURCE_PRESSURE" },
+  );
   assert.equal(refreshLicensedJobCapacity(runner, provider), 0);
   assert.equal(runner.capacity().effectiveMaxConcurrent, 0);
 });
