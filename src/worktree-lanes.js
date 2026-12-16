@@ -447,6 +447,17 @@ export class WorktreeLanes {
     // fail-closed quota and dirty-worktree protections.
     const versionedLaneId = `${laneId}_${head.slice(0, 12)}`;
     if (!LANE.test(versionedLaneId)) fail("WORKTREE_INPUT_INVALID");
+    // A previously registered QA lane may have a damaged Git link. Keep it
+    // untouched and counted; auto-QA may choose ONE deterministic alternative
+    // with the same exact HEAD. No force-prune, fallback loops or changed ref.
+    const preferred = this.entries(project, repo).find(
+      (row) => row.laneId === versionedLaneId,
+    );
+    if (preferred?.broken) {
+      const alternative = `${laneId}_alt_${head.slice(0, 12)}`;
+      if (!LANE.test(alternative)) fail("WORKTREE_INPUT_INVALID");
+      return this.prepare(project, repo, alternative, head);
+    }
     return this.prepare(project, repo, versionedLaneId, head);
   }
   prepare(project, root, laneId, expectedHead) {
