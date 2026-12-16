@@ -473,7 +473,9 @@ export class JobRunner {
       totalMemoryBytes > 0 ? freeMemoryBytes / totalMemoryBytes : 0;
 
     let blockReason = null;
-    if (freeDiskBytes < MIN_FREE_DISK_BYTES) blockReason = "LOW_DISK";
+    if (!Number.isSafeInteger(this.maxConcurrent) || this.maxConcurrent < 1)
+      blockReason = "NO_LICENSED_SLOTS";
+    else if (freeDiskBytes < MIN_FREE_DISK_BYTES) blockReason = "LOW_DISK";
     else if (freeMemoryBytes < MIN_FREE_MEMORY_BYTES)
       blockReason = "LOW_MEMORY";
 
@@ -495,7 +497,7 @@ export class JobRunner {
     );
     const configuredMaxConcurrent = resourceOnly
       ? Math.max(1, Math.min(cpuCount, memorySlots))
-      : Math.max(1, Math.floor(boundedNonNegative(this.maxConcurrent, 1)));
+      : Math.max(0, Math.floor(boundedNonNegative(this.maxConcurrent, 0)));
     // A finite licensed limit is also a ceiling, not a promise that the
     // current machine can sustain that many simultaneous jobs.
     const baseCapacity = blockReason

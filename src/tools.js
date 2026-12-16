@@ -38,6 +38,7 @@ import {
 import { WRITER_IDENTITY_INSPECT_CONFIRMATION } from "./main-platform-writer-identity-policy.js";
 import { validateReceiptReadback } from "./main-platform-receipt-readback-policy.js";
 import { redact } from "./jobs.js";
+import { authorizedJobConcurrency } from "./licensed-job-concurrency.js";
 import { VERSION } from "./version.js";
 import { runtimeRevision } from "./runtime-revision.js";
 import { boundedWindowsUpdaterStatus } from "./windows-update-readiness.js";
@@ -2765,7 +2766,7 @@ export function createDispatcher(
       const entitlement = licenseProvider();
       if (!entitlement.features.includes(definition.access))
         fail("FEATURE_UNAVAILABLE");
-      runner.maxConcurrent = entitlement.limits.concurrent_jobs;
+      runner.maxConcurrent = authorizedJobConcurrency(entitlement);
     }
     // The trusted Harness-style extension seam runs AFTER the existing
     // device, project, permission and entitlement checks. Guard plugins see
