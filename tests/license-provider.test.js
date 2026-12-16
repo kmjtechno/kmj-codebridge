@@ -233,6 +233,39 @@ test("an unchanged signed admission fails closed if durable replay state disappe
   assert.equal(provider().state, "ACTIVE");
 });
 
+test("newer signed lease and clock cannot overwrite a missing or downgraded durable fence", () => {
+  const { dir, tokenFile, clock, provider } = setup(false, token());
+  const stateFile = path.join(dir, "license-state.json");
+  assert.equal(provider().state, "ACTIVE");
+  const first = fs.readFileSync(stateFile, "utf8");
+
+  // Even a higher signed token and later time cannot hide fence deletion.
+  fs.unlinkSync(stateFile);
+  fs.writeFileSync(tokenFile, token({ sequence: 2 }));
+  clock.now = T + 1;
+  assert.throws(() => provider(), /LICENSE_STATE_UNAVAILABLE/);
+  assert.equal(provider.trusted().sequence, 1);
+  assert.equal(fs.existsSync(stateFile), false);
+
+  // Restore the exact trusted state; a legitimate monotonic advance works.
+  fs.writeFileSync(stateFile, first);
+  assert.equal(provider().state, "ACTIVE");
+  const second = fs.readFileSync(stateFile, "utf8");
+  assert.equal(JSON.parse(second).sequence, 2);
+
+  // An externally downgraded fence cannot be overwritten by sequence three.
+  fs.writeFileSync(stateFile, first);
+  fs.writeFileSync(tokenFile, token({ sequence: 3 }));
+  clock.now = T + 2;
+  assert.throws(() => provider(), /LICENSE_STATE_DRIFT/);
+  assert.equal(provider.trusted().sequence, 2);
+  assert.equal(fs.readFileSync(stateFile, "utf8"), first);
+
+  fs.writeFileSync(stateFile, second);
+  assert.equal(provider().state, "ACTIVE");
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 3);
+});
+
 test("expired lease locks out unless fallbackToFree is set", () => {
   const lapsed = token({ exp: T - 20, grace_until: T - 10 });
   assert.throws(() => setup(false, lapsed).provider(), /LICENSE_EXPIRED/);
