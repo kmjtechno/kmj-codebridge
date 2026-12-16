@@ -473,13 +473,9 @@ export class JobRunner {
       totalMemoryBytes > 0 ? freeMemoryBytes / totalMemoryBytes : 0;
 
     let blockReason = null;
-    if (
-      !Number.isSafeInteger(this.maxConcurrent) ||
-      this.maxConcurrent < 1
-    )
+    if (!Number.isSafeInteger(this.maxConcurrent) || this.maxConcurrent < 1)
       blockReason = "NO_LICENSED_SLOTS";
-    else if (freeDiskBytes < MIN_FREE_DISK_BYTES)
-      blockReason = "LOW_DISK";
+    else if (freeDiskBytes < MIN_FREE_DISK_BYTES) blockReason = "LOW_DISK";
     else if (freeMemoryBytes < MIN_FREE_MEMORY_BYTES)
       blockReason = "LOW_MEMORY";
 
