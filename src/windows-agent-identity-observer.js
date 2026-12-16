@@ -162,10 +162,14 @@ function fixedCommand(configFile, configSha256) {
     configFile.length > 260
   )
     throw new Error("WINDOWS_IDENTITY_PROBE_UNVERIFIED");
-  const source = PROBE.replace("__SUPERVISOR_CONFIG__", "'" + configFile + "'")
-    .replace("__CONFIG_SHA256__", configSha256);
-  if (source.includes("__SUPERVISOR_CONFIG__") ||
-      source.includes("__CONFIG_SHA256__"))
+  const source = PROBE.replace(
+    "__SUPERVISOR_CONFIG__",
+    "'" + configFile + "'",
+  ).replace("__CONFIG_SHA256__", configSha256);
+  if (
+    source.includes("__SUPERVISOR_CONFIG__") ||
+    source.includes("__CONFIG_SHA256__")
+  )
     throw new Error("WINDOWS_IDENTITY_PROBE_UNVERIFIED");
   const encoded = Buffer.from(source, "utf16le").toString("base64");
   if (encoded.length > 40000)
