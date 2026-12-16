@@ -133,7 +133,11 @@ test("signed replay fence uses fresh exclusive synced temp rather than a stale f
   const tempPaths = [];
   let synced = 0;
   fs.openSync = (file, flags, mode) => {
-    if (typeof file === "string" && file.startsWith(stateFile + ".") && file.endsWith(".tmp")) {
+    if (
+      typeof file === "string" &&
+      file.startsWith(stateFile + ".") &&
+      file.endsWith(".tmp")
+    ) {
       assert.notEqual(file, staleFile);
       assert.equal(flags, "wx");
       assert.equal(mode, 0o600);
@@ -158,10 +162,21 @@ test("signed replay fence uses fresh exclusive synced temp rather than a stale f
   assert.equal(synced, 2);
   assert.equal(tempPaths.length, 2);
   assert.notEqual(tempPaths[0], tempPaths[1]);
-  assert.equal(fs.readFileSync(staleFile, "utf8"), "OWNER_STALE_TEMP_MUST_NOT_BE_MODIFIED");
-  assert.deepEqual(fs.readdirSync(dir).filter((entry) =>
-    entry.startsWith("license-state.json.") && entry.endsWith(".tmp")
-    && entry !== "license-state.json.tmp"), []);
+  assert.equal(
+    fs.readFileSync(staleFile, "utf8"),
+    "OWNER_STALE_TEMP_MUST_NOT_BE_MODIFIED",
+  );
+  assert.deepEqual(
+    fs
+      .readdirSync(dir)
+      .filter(
+        (entry) =>
+          entry.startsWith("license-state.json.") &&
+          entry.endsWith(".tmp") &&
+          entry !== "license-state.json.tmp",
+      ),
+    [],
+  );
   assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 2);
 });
 
@@ -169,13 +184,22 @@ test("failed synced temp write denies lease and never advances in-memory trust",
   const { dir, provider } = setup(false, token({ sequence: 8 }));
   const stateFile = path.join(dir, "license-state.json");
   const originalSync = fs.fsyncSync;
-  fs.fsyncSync = () => { throw new Error("FENCE_SYNC_DENIED"); };
+  fs.fsyncSync = () => {
+    throw new Error("FENCE_SYNC_DENIED");
+  };
   try {
     assert.throws(() => provider(), /FENCE_SYNC_DENIED/);
     assert.equal(provider.trusted().sequence, -1);
     assert.equal(fs.existsSync(stateFile), false);
-    assert.deepEqual(fs.readdirSync(dir).filter((entry) =>
-      entry.startsWith("license-state.json.") && entry.endsWith(".tmp")), []);
+    assert.deepEqual(
+      fs
+        .readdirSync(dir)
+        .filter(
+          (entry) =>
+            entry.startsWith("license-state.json.") && entry.endsWith(".tmp"),
+        ),
+      [],
+    );
   } finally {
     fs.fsyncSync = originalSync;
   }
