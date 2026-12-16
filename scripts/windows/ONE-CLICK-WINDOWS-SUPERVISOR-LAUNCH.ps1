@@ -10,6 +10,22 @@ $ErrorActionPreference = 'Stop'
 function Need([bool]$condition, [string]$code) {
   if (-not $condition) { throw $code }
 }
+# This review-bound digest is for ONE public legacy repair script, not a
+# signature or a trust grant. Refresh it only with reviewed source changes.
+# Canonical LF bytes allow Windows Git checkout CRLF without widening the code.
+$reviewedRepairSha256 = '584B075CDFB305DD86416D7DAD0CF4D23A45E40CFEE83FF1C2CB5AE0C55D0D5D'
+function Sha256Hex([byte[]]$bytes) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { return ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '') }
+  finally { $sha.Dispose() }
+}
+function ReviewedRepairHash([byte[]]$bytes) {
+  $strictUtf8 = [Text.UTF8Encoding]::new($false, $true)
+  $content = $strictUtf8.GetString($bytes)
+  $normalized = $content.Replace("`r`n", "`n")
+  Need (-not $normalized.Contains("`r")) 'OWNER_REPAIR_SOURCE_LINE_ENDING_INVALID'
+  return Sha256Hex ($strictUtf8.GetBytes($normalized))
+}
 function OrdinaryTree([string]$candidate) {
   Need ([IO.Path]::IsPathRooted($candidate)) 'LAUNCHER_SCRIPT_PATH_UNVERIFIED'
   $cursor = Get-Item -LiteralPath $candidate -Force -ErrorAction Stop
@@ -28,7 +44,12 @@ try {
   $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $repair = Join-Path $PSScriptRoot 'ONE-CLICK-WINDOWS-SUPERVISOR.ps1'
   OrdinaryTree $repair
-  $original = (Get-FileHash -LiteralPath $repair -Algorithm SHA256 -ErrorAction Stop).Hash
+  $originalBytes = [IO.File]::ReadAllBytes($repair)
+  $original = Sha256Hex $originalBytes
+  # Crucial: self-consistency alone would allow a modified local script to
+  # pass both preflight and the UAC handoff. Pin independently reviewed bytes.
+  Need ((ReviewedRepairHash $originalBytes) -ceq $reviewedRepairSha256) 'OWNER_REPAIR_SOURCE_UNREVIEWED'
+  Need ((Get-FileHash -LiteralPath $repair -Algorithm SHA256 -ErrorAction Stop).Hash -ceq $original) 'OWNER_REPAIR_SOURCE_CHANGED'
   # Never ask for elevation if the owner, task, ACL, agent or pipe fail
   # the existing protected read-only qualification.
   $preflight = @(& $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $repair 2>&1)
