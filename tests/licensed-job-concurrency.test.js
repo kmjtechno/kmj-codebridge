@@ -107,6 +107,11 @@ test("signed owner concurrency starts at four, fails closed on revocation and ne
     }),
   });
   t.after(() => runner.close());
+  // The agent binds this same verifier to every capacity decision. A
+  // queued job never gets to rely on the previous polling interval.
+  runner.setAdmissionRefresh(() =>
+    refreshLicensedJobCapacity(runner, provider),
+  );
 
   // No unsigned default four-slot elevation: only the actual signed lease.
   writeLease(payload);
@@ -115,7 +120,21 @@ test("signed owner concurrency starts at four, fails closed on revocation and ne
   assert.equal(runner.capacity().effectiveMaxConcurrent, 4);
 
   // Another computer cannot reuse this enrolled machine's signed lease.
+  // Do NOT call the explicit refresh API: admission must refresh itself.
   writeLease({ ...payload, device: "windows11-owner-b", sequence: 2 });
+  assert.equal(runner.maxConcurrent, 4);
+  assert.equal(runner.capacity().configuredMaxConcurrent, 0);
+  assert.throws(
+    () =>
+      runner.run({
+        project: "lease-negative",
+        gate: "read-only",
+        key: "foreign-device-blocked",
+        cwd: root,
+        command: process.execPath,
+      }),
+    { code: "RESOURCE_PRESSURE" },
+  );
   assert.equal(refreshLicensedJobCapacity(runner, provider), 0);
   assert.equal(runner.capacity().configuredMaxConcurrent, 0);
   assert.equal(runner.capacity().effectiveMaxConcurrent, 0);
@@ -125,8 +144,21 @@ test("signed owner concurrency starts at four, fails closed on revocation and ne
   writeLease({ ...payload, sequence: 3 });
   assert.equal(refreshLicensedJobCapacity(runner, provider), 4);
 
-  // Once revoked, a previously admitted four-job grant must not linger.
+  // Once revoked, a previously admitted four-job grant must not linger,
+  // including on a direct runner admission between gateway polls.
   writeLease({ ...payload, sequence: 4, status: "REVOKED" });
+  assert.equal(runner.maxConcurrent, 4);
+  assert.throws(
+    () =>
+      runner.run({
+        project: "lease-negative",
+        gate: "read-only",
+        key: "revoked-grant-blocked",
+        cwd: root,
+        command: process.execPath,
+      }),
+    { code: "RESOURCE_PRESSURE" },
+  );
   assert.equal(refreshLicensedJobCapacity(runner, provider), 0);
   assert.equal(runner.capacity().effectiveMaxConcurrent, 0);
 });
