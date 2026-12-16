@@ -295,6 +295,8 @@ export const agentSchema = z.object({
   laneBaseDir: z.string().min(3).max(120).optional(),
   // Owner-enrolled ELITE dev agent only. Does not increase execution slots.
   eliteDevExtraWorktrees: z.boolean().optional(),
+  // Dedicated ELITE Main Platform QA; no increase in execution slots.
+  eliteMainPlatformExtraWorktrees: z.boolean().optional(),
   // Explicit device-owner opt-in. Admission only; not a hard OS resource cap.
   localResourceMode: z.enum(["eco", "balanced", "dedicated"]).optional(),
   // Explicit owner/operator approval. Disabled by default and SHA-pinned.
@@ -1000,6 +1002,19 @@ export const enrolledAgentSchema = agentSchema.superRefine((agent, ctx) => {
       code: z.ZodIssueCode.custom,
       path: ["eliteDevExtraWorktrees"],
       message: "Extra worktrees require the dedicated ELITE development agent",
+    });
+  if (
+    agent.eliteMainPlatformExtraWorktrees === true &&
+    (agent.id !== "kmj-elite-main-platform" ||
+      agent.projects.length !== 1 ||
+      agent.projects[0].id !== "kmj-main-platform" ||
+      agent.projects[0].writable !== true)
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["eliteMainPlatformExtraWorktrees"],
+      message:
+        "Extra worktrees require the dedicated ELITE Main Platform agent",
     });
   if (Boolean(agent.token) === Boolean(agent.gatewayTokenFile))
     ctx.addIssue({
