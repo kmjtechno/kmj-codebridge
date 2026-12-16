@@ -123,6 +123,29 @@ test("failed durable replay fence write cannot authorize the signed lease", () =
   assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 7);
 });
 
+test("an unchanged signed admission fails closed if durable replay state disappears or drifts", () => {
+  const { dir, provider } = setup(false, token());
+  const stateFile = path.join(dir, "license-state.json");
+  assert.equal(provider().state, "ACTIVE");
+  const trusted = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+
+  fs.unlinkSync(stateFile);
+  assert.throws(() => provider(), /LICENSE_STATE_UNAVAILABLE/);
+  assert.equal(provider.trusted().sequence, trusted.sequence);
+
+  fs.writeFileSync(stateFile, "{broken-json");
+  assert.throws(() => provider(), /LICENSE_STATE_UNAVAILABLE/);
+  fs.writeFileSync(
+    stateFile,
+    JSON.stringify({ sequence: trusted.sequence - 1, lastTime: trusted.lastTime }),
+  );
+  assert.throws(() => provider(), /LICENSE_STATE_DRIFT/);
+  assert.equal(provider.trusted().sequence, trusted.sequence);
+
+  fs.writeFileSync(stateFile, JSON.stringify(trusted));
+  assert.equal(provider().state, "ACTIVE");
+});
+
 test("expired lease locks out unless fallbackToFree is set", () => {
   const lapsed = token({ exp: T - 20, grace_until: T - 10 });
   assert.throws(() => setup(false, lapsed).provider(), /LICENSE_EXPIRED/);
