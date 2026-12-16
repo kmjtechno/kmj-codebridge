@@ -123,6 +123,66 @@ test("failed durable replay fence write cannot authorize the signed lease", () =
   assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 7);
 });
 
+test("signed replay fence uses fresh exclusive synced temp rather than a stale fixed path", () => {
+  const { dir, tokenFile, clock, provider } = setup(false, token());
+  const stateFile = path.join(dir, "license-state.json");
+  const staleFile = stateFile + ".tmp";
+  fs.writeFileSync(staleFile, "OWNER_STALE_TEMP_MUST_NOT_BE_MODIFIED");
+  const originalOpen = fs.openSync;
+  const originalSync = fs.fsyncSync;
+  const tempPaths = [];
+  let synced = 0;
+  fs.openSync = (file, flags, mode) => {
+    if (typeof file === "string" && file.startsWith(stateFile + ".") && file.endsWith(".tmp")) {
+      assert.notEqual(file, staleFile);
+      assert.equal(flags, "wx");
+      assert.equal(mode, 0o600);
+      tempPaths.push(file);
+    }
+    return originalOpen(file, flags, mode);
+  };
+  fs.fsyncSync = (fd) => {
+    synced++;
+    return originalSync(fd);
+  };
+  try {
+    assert.equal(provider().state, "ACTIVE");
+    assert.equal(provider().state, "ACTIVE");
+    fs.writeFileSync(tokenFile, token({ sequence: 2 }));
+    clock.now = T + 1;
+    assert.equal(provider().state, "ACTIVE");
+  } finally {
+    fs.openSync = originalOpen;
+    fs.fsyncSync = originalSync;
+  }
+  assert.equal(synced, 2);
+  assert.equal(tempPaths.length, 2);
+  assert.notEqual(tempPaths[0], tempPaths[1]);
+  assert.equal(fs.readFileSync(staleFile, "utf8"), "OWNER_STALE_TEMP_MUST_NOT_BE_MODIFIED");
+  assert.deepEqual(fs.readdirSync(dir).filter((entry) =>
+    entry.startsWith("license-state.json.") && entry.endsWith(".tmp")
+    && entry !== "license-state.json.tmp"), []);
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 2);
+});
+
+test("failed synced temp write denies lease and never advances in-memory trust", () => {
+  const { dir, provider } = setup(false, token({ sequence: 8 }));
+  const stateFile = path.join(dir, "license-state.json");
+  const originalSync = fs.fsyncSync;
+  fs.fsyncSync = () => { throw new Error("FENCE_SYNC_DENIED"); };
+  try {
+    assert.throws(() => provider(), /FENCE_SYNC_DENIED/);
+    assert.equal(provider.trusted().sequence, -1);
+    assert.equal(fs.existsSync(stateFile), false);
+    assert.deepEqual(fs.readdirSync(dir).filter((entry) =>
+      entry.startsWith("license-state.json.") && entry.endsWith(".tmp")), []);
+  } finally {
+    fs.fsyncSync = originalSync;
+  }
+  assert.equal(provider().state, "ACTIVE");
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 8);
+});
+
 test("an unchanged signed admission fails closed if durable replay state disappears or drifts", () => {
   const { dir, provider } = setup(false, token());
   const stateFile = path.join(dir, "license-state.json");
