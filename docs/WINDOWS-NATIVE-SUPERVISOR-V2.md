@@ -70,3 +70,32 @@ remains the operator's responsibility.
 Current status: native lifecycle and SCM source implemented; production
 signed adapter, installer, interactive worker and physical acceptance
 remain open. No installed runtime has changed.
+
+## Exact native CI artifact custody before Elite signing
+
+The owner-controlled Elite signer requires a new root-owned, canonical
+`/etc/kmj-codebridge-native-pair/ci-main-artifact.zip` alongside the existing
+approved runtime manifest, Windows executables and owner signing policy.
+It must be the **exact** `kmj-native-v2-main-candidate-<full-main-SHA>`
+artifact from the successful protected `main` CodeBridge CI run named in
+the independently issued, short-lived `approval.json`. Its full ZIP SHA-256
+must match GitHub Actions' artifact digest and the owner's explicit approval.
+
+Before opening the private Ed25519 key, the root-installed signer now checks
+that the ZIP contains exactly the reviewed candidate manifest and the two
+expected ordinary Windows x64 executable entries; that each compressed member
+and ZIP directory is bounded, gap-free and unambiguous; and that the
+decompressed EXE bytes equal both root-owned staged signing inputs. This
+prevents an unrelated local executable from being signed merely because its
+digest was included in an approval file. Recheck the immutable ZIP after
+GitHub CI and before key access.
+
+The candidate metadata is explicitly `signed=false`,
+`ownerApproved=false`, `eligibleForSigning=false` and
+`installationAuthorized=false`. This accurately describes the **CI
+candidate**, not a permanent prohibition on subsequent independent approval.
+An Elite signature, publisher approval, Windows native installation, process
+health and rollback are *separate* gates. Do not deploy an unsigned
+`kmj-native-v2-UNSIGNED-review-only` archive, infer LIVE status from a CI
+artifact, or install the new root-pinned signer helper from an unreviewed
+checkout.
