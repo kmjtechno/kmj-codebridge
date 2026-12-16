@@ -24,6 +24,16 @@ The caller must first independently establish, on that Windows workstation:
    cache in project source, or send a private config, gateway token or lease to
    ChatGPT or GitHub.
 
+The companion `scripts/windows/stage-universal-owner-signed-runtime.mjs`
+is an owner-local **stage-only** adapter. It verifies the independently pinned
+Elite-signed stable release and matching installed source bytes before asking
+Main Platform for an authentic owner lease. It writes only into two already
+created, empty, same-device owner-private staging files using held file identity
+and `fsync`. It does not replace `agent.json`, commit a license, start SCM,
+restart a worker or publish credentials. The required native wrapper providing
+secure NTFS ACL/owner, process/command identity, signer pins and final approved
+commit is still pending. Calling this module directly is NOT an installation.
+
 The pure stage checks all supplied exact scope and hashes, rejects foreign
 hostnames and tenant/project/root/state changes, and calls only the fixed
 Main Platform device renewal endpoint. It accepts **only** an actual Ed25519
