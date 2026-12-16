@@ -317,6 +317,55 @@ test("capacity preserves configured concurrency when resources are healthy", asy
   assert.equal(capacity.effectiveMaxConcurrent, 4);
 });
 
+test("four independently queued jobs overlap and retain separate output without exceeding signed slots", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-owner-four-"));
+  const runner = new JobRunner(root, {
+    maxConcurrent: 4,
+    resourceProbe: () => ({
+      cpuCount: 8,
+      loadOne: 0,
+      totalMemoryBytes: 16 * 1024 ** 3,
+      freeMemoryBytes: 12 * 1024 ** 3,
+      freeDiskBytes: 50 * 1024 ** 3,
+    }),
+  });
+  t.after(async () => {
+    await runner.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const jobs = Array.from({ length: 4 }, (_, i) =>
+    runner.run(
+      opts(
+        root,
+        "owner-lane-" + i,
+        'setTimeout(()=>require("node:fs").writeFileSync("lane-' +
+          i +
+          '.txt","verified-' +
+          i +
+          '"),250)',
+      ),
+    ),
+  );
+  assert.ok(jobs.every((job) => job.state === "running"));
+  const atFour = runner.capacity(root);
+  assert.equal(atFour.configuredMaxConcurrent, 4);
+  assert.equal(atFour.effectiveMaxConcurrent, 4);
+  assert.equal(atFour.activeJobs, 4);
+  const fifth = runner.run(opts(root, "owner-overflow", 'console.log("fifth")'));
+  assert.equal(fifth.state, "queued");
+  assert.equal(runner.capacity(root).queuedJobs, 1);
+  for (const job of jobs) {
+    assert.equal((await finished(runner, job.id)).state, "succeeded");
+  }
+  assert.equal((await finished(runner, fifth.id)).state, "succeeded");
+  for (let i = 0; i < 4; i++) {
+    assert.equal(
+      fs.readFileSync(path.join(root, "lane-" + i + ".txt"), "utf8"),
+      "verified-" + i,
+    );
+  }
+});
+
 test("approved Composer CI gets a private home without inherited environment", async (t) => {
   const { root, runner } = fixture(t);
   const script = [
