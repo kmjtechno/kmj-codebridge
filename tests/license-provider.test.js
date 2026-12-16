@@ -65,6 +65,67 @@ test("active lease returns its own entitlement and persists the sequence", () =>
   );
 });
 
+test("repeated signed checks avoid redundant disk writes but retain instant replay fences", () => {
+  const { dir, tokenFile, clock, provider } = setup(true, token());
+  const stateFile = path.join(dir, "license-state.json");
+  assert.equal(provider().state, "ACTIVE");
+
+  const originalRename = fs.renameSync;
+  let persistCount = 0;
+  fs.renameSync = (source, destination) => {
+    if (destination === stateFile) persistCount++;
+    return originalRename(source, destination);
+  };
+  try {
+    // Capacity admission still verifies the signed token on every call.
+    assert.equal(provider().state, "ACTIVE");
+    assert.equal(provider().state, "ACTIVE");
+    assert.equal(persistCount, 0);
+
+    // A higher signed revocation sequence is saved before Free fallback.
+    fs.writeFileSync(tokenFile, token({ sequence: 2, status: "REVOKED" }));
+    assert.equal(provider().state, "FREE_FALLBACK");
+    assert.equal(persistCount, 1);
+    fs.writeFileSync(tokenFile, token({ sequence: 1 }));
+    assert.throws(() => provider(), /LICENSE_REPLAY/);
+    assert.equal(persistCount, 1);
+
+    // A newer valid signature and clock second persist the new high water.
+    fs.writeFileSync(tokenFile, token({ sequence: 3 }));
+    clock.now = T + 1;
+    assert.equal(provider().state, "ACTIVE");
+    assert.equal(persistCount, 2);
+    assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, "utf8")), {
+      sequence: 3,
+      lastTime: T + 1,
+    });
+  } finally {
+    fs.renameSync = originalRename;
+  }
+});
+
+test("failed durable replay fence write cannot authorize the signed lease", () => {
+  const { dir, provider } = setup(false, token({ sequence: 7 }));
+  const stateFile = path.join(dir, "license-state.json");
+  const originalRename = fs.renameSync;
+  fs.renameSync = (source, destination) => {
+    if (destination === stateFile) throw new Error("FENCE_RENAME_DENIED");
+    return originalRename(source, destination);
+  };
+  try {
+    assert.throws(() => provider(), /FENCE_RENAME_DENIED/);
+    assert.equal(provider.trusted().sequence, -1);
+    assert.equal(fs.existsSync(stateFile), false);
+  } finally {
+    fs.renameSync = originalRename;
+  }
+  assert.equal(provider().state, "ACTIVE");
+  assert.equal(
+    JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence,
+    7,
+  );
+});
+
 test("expired lease locks out unless fallbackToFree is set", () => {
   const lapsed = token({ exp: T - 20, grace_until: T - 10 });
   assert.throws(() => setup(false, lapsed).provider(), /LICENSE_EXPIRED/);
