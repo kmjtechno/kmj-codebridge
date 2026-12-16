@@ -131,9 +131,9 @@ export function boundedWindowsUpdaterStatus(status) {
   // A claimed read-only correlation is useful operational context, but it
   // must be supported by the same bounded, fresh observer record. Reject
   // inconsistent or missing evidence instead of inflating process health.
-  const observedCorrelation =
-    boundedP520IdentityObservation(status.processIdentityObservation)
-      .processIdentityCorrelated;
+  const observedCorrelation = boundedP520IdentityObservation(
+    status.processIdentityObservation,
+  ).processIdentityCorrelated;
   if (
     info !== undefined &&
     (info?.state !== "BLOCKED" ||
