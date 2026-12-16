@@ -48,6 +48,7 @@ import {
   registerReadOnlyProjectGuard,
 } from "./tool-guard-host.js";
 import { createLicenseProvider } from "./license-provider.js";
+import { refreshLicensedJobCapacity } from "./licensed-job-concurrency.js";
 import { fail, publicError } from "./errors.js";
 import { acquireAgentLock, releaseAgentLock } from "./agent-lock.js";
 import { singleFlightClose } from "./single-flight-close.js";
@@ -335,6 +336,9 @@ export async function startAgent(
         });
     },
   });
+  // Apply the signed device limit before autonomous workers start. Without
+  // a valid execute grant, scheduled jobs must have zero available slots.
+  refreshLicensedJobCapacity(runner, licenseProvider);
   assertSupervisorProjectSocketScope(c);
   if (c.supervisorSocket && (c.supervisorPipe || c.supervisorTokenFile))
     throw new Error(
@@ -666,6 +670,9 @@ export async function startAgent(
     while (!stopped) {
       try {
         await renew();
+        // Refresh on every gateway poll, including after lease renewal,
+        // expiry, revocation or missing tokens. No cached unlimited cap.
+        refreshLicensedJobCapacity(runner, licenseProvider);
         if (needsHealthProbe) {
           await post("/agent/health", {
             nativeContextResume: 1,
