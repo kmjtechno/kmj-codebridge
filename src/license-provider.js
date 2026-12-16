@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { fail } from "./errors.js";
 import { verifyEntitlement } from "./license.js";
 
@@ -64,9 +65,35 @@ export function createLicenseProvider(
         advanced.sequence !== trusted.sequence ||
         advanced.lastTime !== trusted.lastTime
       ) {
-        const tmp = licenseState + ".tmp";
-        fs.writeFileSync(tmp, JSON.stringify(advanced), { mode: 0o600 });
-        fs.renameSync(tmp, licenseState);
+        // A fixed .tmp name can be replaced by a stale file or a symlink.
+        // Use CREATE_NEW on a random sibling so every high-water write owns
+        // a fresh file. Flush its content before publishing the sequence.
+        const tmp = licenseState + "." + randomBytes(16).toString("hex") + ".tmp";
+        let fd = null;
+        try {
+          fd = fs.openSync(tmp, "wx", 0o600);
+          fs.writeFileSync(fd, JSON.stringify(advanced));
+          fs.fsyncSync(fd);
+          fs.closeSync(fd);
+          fd = null;
+          fs.renameSync(tmp, licenseState);
+        } finally {
+          if (fd !== null) {
+            try {
+              fs.closeSync(fd);
+            } catch {
+              // Do not obscure the original write/flush failure.
+            }
+          }
+          try {
+            fs.unlinkSync(tmp);
+          } catch (e) {
+            if (e?.code !== "ENOENT") {
+              // A cleanup failure must not authorize a failed rename.
+              // The error from the attempted transaction still propagates.
+            }
+          }
+        }
       } else {
         // Skipping an identical write is safe only if the durable high-water
         // fence still exists and matches the in-process trusted identity.
