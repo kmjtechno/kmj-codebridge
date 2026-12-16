@@ -5452,6 +5452,9 @@ export function createDispatcher(
         .entries(p.id, p.files.root)
         .find((row) => row.laneId === laneId);
       if (!lane) fail("WORKTREE_NOT_FOUND");
+      // A quarantined Git link is never a valid working directory, even for
+      // an otherwise approved non-pinned command.
+      if (lane.broken) fail("WORKTREE_GIT_FAILED");
       return lane.path;
     };
     const laneLabel = (label, laneId) =>
