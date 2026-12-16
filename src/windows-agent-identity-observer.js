@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { isSafeAbsolutePath, runBounded } from "./windows-supervisor.js";
 
@@ -172,7 +171,7 @@ function fixedCommand(configFile, configSha256) {
   )
     throw new Error("WINDOWS_IDENTITY_PROBE_UNVERIFIED");
   const encoded = Buffer.from(source, "utf16le").toString("base64");
-  if (encoded.length > 40000)
+  if (encoded.length > 31000)
     throw new Error("WINDOWS_IDENTITY_PROBE_UNVERIFIED");
   return encoded;
 }
