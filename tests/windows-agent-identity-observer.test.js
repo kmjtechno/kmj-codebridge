@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   createWindowsAgentIdentityObserver,
   WINDOWS_IDENTITY_PROBE_SOURCE_SHA256,
@@ -149,3 +150,39 @@ test("spoofed, failed, stale or truncated generic outputs do not verify identity
     assert.equal(observe().restartAuthorized, false);
   }
 });
+
+test(
+  "fixed native Windows PowerShell probe passes AST parser without execution",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const observe = createWindowsAgentIdentityObserver({
+      configFile,
+      configSha256,
+      config,
+      platform: "win32",
+      runner: async (exe, args) => {
+        assert.match(exe, /powershell.exe$/i);
+        assert.ok(args[4].length <= 31000);
+        const ps = [
+          "$code=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('" +
+            args[4] +
+            "'))",
+          "$tokens=$null",
+          "$errors=$null",
+          "[Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)|Out-Null",
+          "if($errors.Count -ne 0){exit 4}",
+        ].join("; ");
+        const parsed = spawnSync(
+          "powershell.exe",
+          ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", ps],
+          { encoding: "utf8", timeout: 20000, windowsHide: true },
+        );
+        assert.equal(parsed.status, 0, parsed.stdout + parsed.stderr);
+        return { exitCode: 2, output: "WINDOWS_AGENT_IDENTITY=UNVERIFIED" };
+      },
+    });
+    observe();
+    await tick();
+    assert.equal(observe().processIdentityCorrelated, false);
+  },
+);
