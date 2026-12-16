@@ -254,3 +254,44 @@ test("fleet rollout distinguishes exact signed runtime markers from checkout and
   assert.equal(unknownTarget.observedMatching, 0);
   assert.equal(unknownTarget.observations[0].state, "TARGET_UNKNOWN");
 });
+
+test("P0 capacity receipts cannot advertise malformed or over-entitled slots", () => {
+  const invalid = [
+    { effectiveMaxConcurrent: -1, activeJobs: 0 },
+    { effectiveMaxConcurrent: 4, activeJobs: -1 },
+    { effectiveMaxConcurrent: 4, activeJobs: 0, configuredMaxConcurrent: -1 },
+    { effectiveMaxConcurrent: 4, activeJobs: 0, configuredMaxConcurrent: 1.5 },
+    { effectiveMaxConcurrent: 4, activeJobs: 0, configuredMaxConcurrent: null },
+  ];
+  for (const value of invalid) {
+    const lane = fleetLane("elite", "codebridge", "READY", ap, {
+      ok: true,
+      value: { blocked: false, ...value },
+    });
+    assert.equal(lane.operational, false);
+    assert.equal(lane.availableSlots, null);
+    assert.equal(lane.nextAction, "DIAGNOSE_CAPACITY_REPORT");
+  }
+  const overEntitled = fleetLane("elite", "codebridge", "READY", ap, {
+    ok: true,
+    value: {
+      blocked: false,
+      configuredMaxConcurrent: 1,
+      effectiveMaxConcurrent: 4,
+      activeJobs: 0,
+    },
+  });
+  assert.equal(overEntitled.availableSlots, 1);
+  assert.equal(fleetSummary([overEntitled], 1).actualAvailableJobSlots, 1);
+  const busy = fleetLane("elite", "codebridge", "READY", ap, {
+    ok: true,
+    value: {
+      blocked: false,
+      configuredMaxConcurrent: 1,
+      effectiveMaxConcurrent: 4,
+      activeJobs: 1,
+    },
+  });
+  assert.equal(busy.availableSlots, 0);
+  assert.equal(fleetSummary([busy], 1).nextWork.candidates.length, 0);
+});
