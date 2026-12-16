@@ -129,7 +129,12 @@ test("compact Owner Plan capacity never promotes an unverified configured slot c
       key: "capacity",
       tool: "execution_capacity",
       ok: true,
-      value: { blocked: false, effectiveMaxConcurrent: 4, activeJobs: 0, ...values },
+      value: {
+        blocked: false,
+        effectiveMaxConcurrent: 4,
+        activeJobs: 0,
+        ...values,
+      },
     }).hints;
   const signedOne = capacity({ configuredMaxConcurrent: 1 });
   assert.equal(signedOne.configuredMaxConcurrent, 1);
