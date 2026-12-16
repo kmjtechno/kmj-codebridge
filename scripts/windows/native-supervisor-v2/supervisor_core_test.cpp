@@ -1,4 +1,5 @@
 #include "supervisor_core.hpp"
+#include "scm_startup_policy.hpp"
 #include "owner_control.hpp"
 #include "native_owner_provision_input.hpp"
 #include <atomic>
@@ -162,6 +163,30 @@ void recovery_fences_ticks(bool raises) {
   require(f.calls == 1 && !f.overlap);
 }
 
+void scm_startup_deadline_policy() {
+  // Pure host policy, not a signed runtime or SCM integration claim.
+  using Clock = std::chrono::steady_clock;
+  using Decision = ScmStartupDecision;
+  require(scm_startup_decision(StartupResult::pending, false, Clock::duration::zero())
+          == Decision::wait);
+  require(scm_startup_decision(StartupResult::pending, false, 59999ms)
+          == Decision::wait);
+  require(scm_startup_decision(StartupResult::pending, false, 60s)
+          == Decision::stop);
+  require(scm_startup_decision(StartupResult::accepted, false, 59999ms)
+          == Decision::accept);
+  // A late success, even with valid signed bytes, cannot revive a timed-out
+  // first transaction, an exited worker or a previously stopped instance.
+  require(scm_startup_decision(StartupResult::accepted, false, 60s)
+          == Decision::stop);
+  require(scm_startup_decision(StartupResult::accepted, true, 1ms)
+          == Decision::stop);
+  require(scm_startup_decision(StartupResult::failed, false, 1ms)
+          == Decision::stop);
+  require(scm_startup_decision(StartupResult::accepted, false, -1ms)
+          == Decision::stop);
+}
+
 void pre_start_stop() {
   int calls = 0;
   UpdateLoop loop([&] { ++calls; return Outcome::current; }, 1h);
@@ -259,6 +284,7 @@ int main() {
     timer_and_manual_share_transaction();
     recovery_fences_ticks(false);
     recovery_fences_ticks(true);
+    scm_startup_deadline_policy();
     pre_start_stop();
     std::cout << "KMJ_NATIVE_SUPERVISOR_CORE=PASS\n";
     return 0;
