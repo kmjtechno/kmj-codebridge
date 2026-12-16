@@ -214,10 +214,14 @@ if (isMainModule(import.meta.url)) {
     if (process.argv[2] === "--diagnose") {
       const result = inspectPostBindingDisposition();
       console.log("P520_BINDING_READ_ONLY_DIAGNOSIS=" + result.state);
+      console.log("P520_POST_HANDOFF_HMAC=NOT_VERIFIED");
       console.log("P520_AGENT_CONFIG_MUTATION=NONE");
       console.log("P520_AGENT_RESTART=NOT_EXECUTED");
       console.log("PRODUCTION_APPROVAL=NOT_GRANTED");
-      if (result.state !== "EXACT_BOUND_CONFIG_ONLY") process.exitCode = 2;
+      // An offline classification cannot attest a real HMAC session.
+      // Never return a success exit code that an unattended caller could
+      // mistake for authorized handoff or production deployment.
+      process.exitCode = 2;
     } else {
       await inspectPostBinding();
       console.log("P520_POST_HANDOFF_CONFIG=PASS");
