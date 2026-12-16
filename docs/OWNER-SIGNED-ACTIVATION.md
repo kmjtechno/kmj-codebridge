@@ -51,6 +51,25 @@ its durable queue limits; signed concurrency is a ceiling, not a guarantee.
 not evidence that the user's live agent is in signed mode. Only a successful
 operator run, agent restart and verified capacity prove activation.
 
+## Optional signed owner capability manifest (December 2026)
+
+The authenticated Main Platform owner-bound renewal may now carry
+`owner_capabilities` containing twelve exact P0/P1 capability IDs, matching
+the frozen list in `src/owner-capability-claims.js`. The agent verifies the
+Ed25519 signature, tenant/device binding, owner_unlimited=true, the legacy
+16-job/2,147,483,647-device owner claim and the **complete ordered manifest**
+before exposing the signed metadata. Partial, reordered, invented or
+non-owner manifests fail closed. Existing legitimate Owner leases without this
+optional field remain valid for backward compatibility.
+
+The metadata describes the Owner Plan's engineering entitlement scope, **not**
+an automatic permission to process private source, allocate four worker slots,
+run a privileged shell, focus the Windows desktop or operate camera/projector
+hardware. Every capability still needs separately admitted real runtime,
+resource, model-cost, consent and signed installation evidence. A CodeBridge
+source merge and Main Platform plan display alone do not prove live activation.
+The paired Main Platform issuer implementation is PR #1458.
+
 ## P520 Windows Calibration Studio (source only, not activated)
 
 The new `scripts/windows/ENABLE-P520-OWNER-SIGNED-ENTITLEMENT.ps1`
