@@ -90,6 +90,72 @@ export function validatePostBinding(supervisor, current, proposed) {
   return { verified: true, mode: "BOUND" };
 }
 
+
+// Bounded offline readback for an owner to classify two known physical
+// binding failures without revealing private paths, tokens, project names,
+// hashes, or even changed field names. This is NOT a handoff approval.
+// Keep validatePostBinding() and independent HMAC as the only success gate.
+export function diagnosePostBinding(supervisor, current, proposed) {
+  try {
+    validatePostBinding(supervisor, current, proposed);
+    return {
+      state: "EXACT_BOUND_CONFIG_ONLY",
+      hmacVerified: false,
+      ownerApprovalGranted: false,
+    };
+  } catch (error) {
+    const code = String(error?.message ?? "");
+    if (code === "POST_BINDING_NOT_EXACT_OWNER_PROPOSAL") {
+      // Both endpoint fields were valid, but owner proposal was not exact.
+      // Separate identity-sensitive drift from other changes without
+      // exposing any raw value, property path or digest.
+      const baseline = (value) =>
+        Object.fromEntries(
+          Object.entries(value).filter(
+            ([key]) =>
+              key !== "supervisorPipe" && key !== "supervisorTokenFile",
+          ),
+        );
+      const actual = baseline(current);
+      const expected = baseline(proposed);
+      const identity = ["id", "gateway", "projects", "stateDir"];
+      const changedIdentity = identity.some(
+        (key) => !isDeepStrictEqual(actual[key], expected[key]),
+      );
+      return {
+        state: changedIdentity
+          ? "OWNER_IDENTITY_REVIEW_REQUIRED"
+          : "OWNER_OTHER_CONFIG_REVIEW_REQUIRED",
+        hmacVerified: false,
+        ownerApprovalGranted: false,
+      };
+    }
+    if (code === "POST_BINDING_PIPE_IDENTITY") {
+      // A truly unbound, exact two-field proposal is allowed as a
+      // PRE-handoff state only. Never treat it as post-handoff success.
+      try {
+        verifyBindingSnapshot(supervisor, current, proposed);
+        return {
+          state: "EXACT_PRE_HANDOFF_ONLY",
+          hmacVerified: false,
+          ownerApprovalGranted: false,
+        };
+      } catch {
+        return {
+          state: "ENDPOINT_OR_PROPOSAL_REVIEW_REQUIRED",
+          hmacVerified: false,
+          ownerApprovalGranted: false,
+        };
+      }
+    }
+    return {
+      state: "UNVERIFIED_REVIEW_REQUIRED",
+      hmacVerified: false,
+      ownerApprovalGranted: false,
+    };
+  }
+}
+
 export async function inspectPostBinding({
   platform = process.platform,
   hostname = os.hostname(),
@@ -116,17 +182,51 @@ export async function inspectPostBinding({
   return configResult;
 }
 
+// This intentionally reuses the same guarded local file reader as the HMAC
+// verifier. No live agent config is changed and no secret is displayed.
+export function inspectPostBindingDisposition({
+  platform = process.platform,
+  hostname = os.hostname(),
+  read = trustedJson,
+} = {}) {
+  if (platform !== "win32" || hostname.toUpperCase() !== "DESKTOP-5FVJMET")
+    block("POST_BINDING_WRONG_DEVICE");
+  const supervisor = read(SUPERVISOR_JSON);
+  const agentPath = supervisor?.agent?.configPath;
+  if (
+    typeof agentPath !== "string" ||
+    !WIN.isAbsolute(agentPath) ||
+    WIN.basename(agentPath).toLowerCase() !== "agent.json" ||
+    agentPath.includes("..")
+  )
+    block("POST_BINDING_AGENT_PATH_INVALID");
+  const current = read(agentPath);
+  const proposed = read(agentPath + ".proposed");
+  return diagnosePostBinding(supervisor, current, proposed);
+}
+
 if (isMainModule(import.meta.url)) {
   try {
-    if (process.argv.length !== 3 || process.argv[2] !== "--inspect")
+    if (process.argv.length !== 3 ||
+        !["--inspect", "--diagnose"].includes(process.argv[2]))
       block("POST_BINDING_READ_ONLY_MODE");
-    await inspectPostBinding();
+    if (process.argv[2] === "--diagnose") {
+      const result = inspectPostBindingDisposition();
+      console.log("P520_BINDING_READ_ONLY_DIAGNOSIS=" + result.state);
+      console.log("P520_AGENT_CONFIG_MUTATION=NONE");
+      console.log("P520_AGENT_RESTART=NOT_EXECUTED");
+      console.log("PRODUCTION_APPROVAL=NOT_GRANTED");
+      if (result.state !== "EXACT_BOUND_CONFIG_ONLY")
+        process.exitCode = 2;
+    } else {
+      await inspectPostBinding();
     console.log("P520_POST_HANDOFF_CONFIG=PASS");
     console.log("P520_POST_HANDOFF_HMAC=PASS");
     console.log("P520_POST_HANDOFF_STATE=BOUND_VERIFIED");
     console.log("P520_AGENT_RESTART=NOT_EXECUTED");
     console.log("P520_PHYSICAL_RESTORE=NOT_EXECUTED");
     console.log("PRODUCTION_APPROVAL=NOT_GRANTED");
+    }
   } catch (error) {
     const code = String(error?.message ?? "");
     console.log(
