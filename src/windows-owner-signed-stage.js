@@ -86,7 +86,11 @@ export async function prepareUniversalWindowsOwnerStage({
   let config;
   let keys;
   try {
-    config = enrolledAgentSchema.parse(JSON.parse(configText));
+    // Validate the original enrolled bytes but do not replace them with
+    // schema-defaulted objects. Existing project grants and optional
+    // command profiles must be preserved exactly in the staged config.
+    config = JSON.parse(configText);
+    enrolledAgentSchema.parse(config);
     keys = JSON.parse(keysText);
   } catch {
     deny();
