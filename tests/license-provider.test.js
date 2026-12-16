@@ -293,6 +293,41 @@ test("newer signed lease and clock cannot overwrite a missing or downgraded dura
   assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 3);
 });
 
+test("two independent signed providers cannot race a revoked high-water fence", () => {
+  const { dir, tokenFile, clock, provider: older } = setup(false, token());
+  const stateFile = path.join(dir, "license-state.json");
+  assert.equal(older().state, "ACTIVE");
+  const second = createLicenseProvider(
+    {
+      id: "d1",
+      tenant: "t1",
+      license: { mode: "signed", tokenFile, keys, fallbackToFree: false },
+    },
+    dir,
+    { now: () => clock.now },
+  );
+  // Both providers have the same first signed sequence, but neither gets
+  // a stale grant after another process persists a newer signed revocation.
+  assert.equal(second().state, "ACTIVE");
+  fs.writeFileSync(tokenFile, token({ sequence: 2, status: "REVOKED" }));
+  assert.throws(() => second(), /LICENSE_REVOKED/);
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 2);
+  assert.throws(() => older(), /LICENSE_STATE_DRIFT/);
+  fs.writeFileSync(tokenFile, token({ sequence: 1 }));
+  assert.throws(() => older(), /LICENSE_STATE_DRIFT/);
+  assert.throws(() => second(), /LICENSE_REPLAY/);
+  const fresh = createLicenseProvider(
+    {
+      id: "d1",
+      tenant: "t1",
+      license: { mode: "signed", tokenFile, keys, fallbackToFree: false },
+    },
+    dir,
+    { now: () => clock.now },
+  );
+  assert.throws(() => fresh(), /LICENSE_REPLAY/);
+});
+
 test("expired lease locks out unless fallbackToFree is set", () => {
   const lapsed = token({ exp: T - 20, grace_until: T - 10 });
   assert.throws(() => setup(false, lapsed).provider(), /LICENSE_EXPIRED/);
