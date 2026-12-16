@@ -92,7 +92,10 @@ test("owner preflight must pass before explicit UAC on the same approved repair"
   assert.match(launcher, /-Verb RunAs -Wait -PassThru/);
   assert.match(launcher, /OWNER_REPAIR_SOURCE_CHANGED/);
   assert.match(launcher, /OrdinaryTree \$repair/);
-  assert.match(launcher, /Get-FileHash -LiteralPath \$repair -Algorithm SHA256/);
+  assert.match(
+    launcher,
+    /Get-FileHash -LiteralPath \$repair -Algorithm SHA256/,
+  );
   assert.match(launcher, /if \(\$principal\.IsInRole\(/);
   const preflight = launcher.indexOf("$preflight = @(");
   const consent = launcher.indexOf("$answer = Read-Host");
