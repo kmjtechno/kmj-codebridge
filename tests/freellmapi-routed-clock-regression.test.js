@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createFreeLlmApiClient } from "../src/freellmapi-client.js";
+const ready = (id) => ({ id, available: true, execution_status: "ready" });
 
 const options = {
   apiKey: "test-key-not-real",
@@ -15,7 +16,7 @@ test("routed generation rejects clock rollback after catalog discovery before an
     now: () => ticks.shift() ?? 99999,
     request: async ({ method }) => {
       calls.push(method);
-      return { data: [{ id: "auto:code" }] };
+      return { data: [ready("auto:code")] };
     },
   });
   await assert.rejects(
@@ -38,7 +39,7 @@ test("routed generation rejects nonfinite clock after catalog discovery before P
     now: () => ticks.shift() ?? Number.NaN,
     request: async () => {
       calls++;
-      return { data: [{ id: "auto:code" }] };
+      return { data: [ready("auto:code")] };
     },
   });
   await assert.rejects(
@@ -73,7 +74,7 @@ test("quota fallback refuses second cloud POST after clock rollback", async () =
     }),
     request: async ({ method }) => {
       if (method === "GET")
-        return { data: [{ id: "auto:code" }, { id: "auto:coder" }] };
+        return { data: [ready("auto:code"), ready("auto:coder")] };
       posts++;
       throw Object.assign(new Error("FREELLMAPI_QUOTA_EXHAUSTED"), {
         code: "FREELLMAPI_QUOTA_EXHAUSTED",

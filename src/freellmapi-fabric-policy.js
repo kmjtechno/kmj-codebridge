@@ -91,9 +91,10 @@ export function inspectFabricCatalog(
       isGlobalFabricAlias(chain) ||
       !published ||
       cooling ||
-      state === "needsKey" ||
-      state === "exhausted" ||
-      row?.available === false;
+      // Unknown state or missing availability is not positive readiness.
+      // Cost/admission proof remains a separate mandatory gate.
+      state !== "ready" ||
+      row?.available !== true;
     const reason = isGlobalFabricAlias(chain)
       ? "GLOBAL_ALIAS_NOT_PINNABLE"
       : !published

@@ -7,6 +7,7 @@ import { createDispatcher, definitions } from "../src/tools.js";
 import { JobRunner } from "../src/jobs.js";
 import { AuditLedger } from "../src/audit.js";
 import { createFreeLlmApiClient } from "../src/freellmapi-client.js";
+const ready = (id) => ({ id, available: true, execution_status: "ready" });
 import { forwardTimeoutMs } from "../src/gateway.js";
 
 test("freellmapi tools enforce consent and scopes and route through the factory", async (t) => {
@@ -35,7 +36,7 @@ test("freellmapi tools enforce consent and scopes and route through the factory"
         expiresAtEpochMs: observedAtEpochMs + 30000,
       }),
       request: async (r) => {
-        if (r.path === "/v1/models") return { data: [{ id: "auto:default" }] };
+        if (r.path === "/v1/models") return { data: [ready("auto:default")] };
         seen.push(r.body.model);
         return {
           choices: [{ message: { content: "hi" }, finish_reason: "stop" }],
