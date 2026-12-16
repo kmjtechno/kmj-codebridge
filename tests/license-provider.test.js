@@ -120,10 +120,7 @@ test("failed durable replay fence write cannot authorize the signed lease", () =
     fs.renameSync = originalRename;
   }
   assert.equal(provider().state, "ACTIVE");
-  assert.equal(
-    JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence,
-    7,
-  );
+  assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 7);
 });
 
 test("expired lease locks out unless fallbackToFree is set", () => {
