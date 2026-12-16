@@ -26,8 +26,7 @@ function configuredWindowsScope(config) {
   const groups = ["projects", "rustProjects", "readOnlyProjects"];
   if (
     !groups.every(
-      (group) =>
-        Array.isArray(config[group]) && config[group].length <= 4,
+      (group) => Array.isArray(config[group]) && config[group].length <= 4,
     )
   )
     return false;
