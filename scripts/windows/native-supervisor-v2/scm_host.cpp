@@ -104,7 +104,8 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
     while (!done.load()) {
       const auto elapsed = std::chrono::steady_clock::now() - admission_begin;
       const auto decision =
-          scm_startup_decision(loop->startup_result(), done.load(), elapsed);
+          scm_startup_decision(loop->startup_result(), loop->state(),
+                               done.load(), elapsed);
       if (decision == ScmStartupDecision::accept) {
         startup_accepted = true;
         break;
