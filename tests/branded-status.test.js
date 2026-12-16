@@ -161,7 +161,13 @@ test("Owner Plan brief never overstates signed configured job slots", () => {
       .availableAuthorizedSlots,
     4,
   );
-  for (const badConfigured of [-1, null, 1.5, "4", Number.MAX_SAFE_INTEGER + 1]) {
+  for (const badConfigured of [
+    -1,
+    null,
+    1.5,
+    "4",
+    Number.MAX_SAFE_INTEGER + 1,
+  ]) {
     const invalid = brief({
       configuredMaxConcurrent: badConfigured,
       effectiveMaxConcurrent: 4,
