@@ -9,6 +9,7 @@ const ELITE_KEY_FINGERPRINT =
 const SCOPE = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA40 = /^[a-f0-9]{40}$/;
 const SHA64 = /^[a-f0-9]{64}$/;
+const ZERO_SHA256 = "0".repeat(64);
 const MAX_NATIVE_TIMESTAMP = 253402300799;
 const OWNER =
   /^S-1-(?:5-21|12-1)-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})-(?:0|[1-9][0-9]{0,9})$/;
@@ -63,10 +64,13 @@ function canonicalGrant(grant) {
     !SHA40.test(grant.revision) ||
     typeof grant.journalSha256 !== "string" ||
     !SHA64.test(grant.journalSha256) ||
+    grant.journalSha256 === ZERO_SHA256 ||
     typeof grant.nativePairManifestSha256 !== "string" ||
     !SHA64.test(grant.nativePairManifestSha256) ||
+    grant.nativePairManifestSha256 === ZERO_SHA256 ||
     typeof grant.msiSha256 !== "string" ||
     !SHA64.test(grant.msiSha256) ||
+    grant.msiSha256 === ZERO_SHA256 ||
     !Number.isSafeInteger(grant.sequence) ||
     grant.sequence < 1 ||
     !Number.isSafeInteger(grant.msiBytes) ||
