@@ -44,7 +44,12 @@ try {
   $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $repair = Join-Path $PSScriptRoot 'ONE-CLICK-WINDOWS-SUPERVISOR.ps1'
   OrdinaryTree $repair
-  $originalBytes = [IO.File]::ReadAllBytes($repair)
+  # Hold the reviewed file open against writes, renames and deletes until
+  # the elevated subprocess has exited. Both preflight and -Apply read it.
+  $held = [IO.File]::Open($repair, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+  try {
+    OrdinaryTree $repair
+    $originalBytes = [IO.File]::ReadAllBytes($repair)
   $original = Sha256Hex $originalBytes
   # Crucial: self-consistency alone would allow a modified local script to
   # pass both preflight and the UAC handoff. Pin independently reviewed bytes.
@@ -83,6 +88,7 @@ try {
   Write-Output 'UNIVERSAL_WINDOWS_SUPERVISOR=LOCAL_REPAIR_EXIT_0'
   Write-Output 'AUTHENTICATED_HMAC_STATUS=VERIFY_INDEPENDENTLY'
   Write-Output 'SIGNED_NATIVE_V2_UPDATE=NOT_INSTALLED_BY_LAUNCHER'
+  } finally { $held.Dispose() }
 } catch {
   $code = [string]$_.Exception.Message
   if ($code -cnotmatch '^[A-Z][A-Z0-9_]{3,80}$') {
