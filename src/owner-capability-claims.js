@@ -20,6 +20,8 @@ export function isExactOwnerCapabilityManifest(value) {
   return (
     Array.isArray(value) &&
     value.length === OWNER_CAPABILITY_IDS.length &&
-    value.every((capability, index) => capability === OWNER_CAPABILITY_IDS[index])
+    value.every(
+      (capability, index) => capability === OWNER_CAPABILITY_IDS[index],
+    )
   );
 }
