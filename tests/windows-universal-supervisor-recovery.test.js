@@ -148,7 +148,9 @@ test(
 // Refuse a modified sibling before any read-only execution or UAC prompt.
 // The reviewed source is pinned independent of the local copy's own SHA.
 test("universal Windows recovery pins reviewed source SHA before UAC", () => {
-  const reviewedSha = createHash("sha256").update(source).digest("hex");
+  const reviewedSha = createHash("sha256")
+    .update(source.replace(/\r\n/g, "\n"))
+    .digest("hex");
   assert.equal(
     reviewedSha,
     "584b075cdfb305dd86416d7dad0cf4d23a45e40cfee83ff1c2cb5ae0c55d0d5d",
@@ -186,7 +188,10 @@ test(
       fs.writeFileSync(
         tempRepair,
         "Write-Output 'UNIVERSAL_OWNER_TASK=VERIFIED'\n" +
-          "Write-Output 'ONE_CLICK_WINDOWS_SUPERVISOR=DRY_RUN'\n",
+          "Write-Output 'ONE_CLICK_WINDOWS_SUPERVISOR=DRY_RUN'\n" +
+          "[IO.File]::WriteAllText('" +
+          executedMarker.replace(/'/g, "''") +
+          "','ran')\n",
       );
       const result = spawnSync(
         "powershell.exe",
