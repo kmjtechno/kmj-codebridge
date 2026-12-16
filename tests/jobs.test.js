@@ -351,7 +351,9 @@ test("four independently queued jobs overlap and retain separate output without 
   assert.equal(atFour.configuredMaxConcurrent, 4);
   assert.equal(atFour.effectiveMaxConcurrent, 4);
   assert.equal(atFour.activeJobs, 4);
-  const fifth = runner.run(opts(root, "owner-overflow", 'console.log("fifth")'));
+  const fifth = runner.run(
+    opts(root, "owner-overflow", 'console.log("fifth")'),
+  );
   assert.equal(fifth.state, "queued");
   assert.equal(runner.capacity(root).queuedJobs, 1);
   for (const job of jobs) {
