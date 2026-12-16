@@ -1,5 +1,6 @@
 import { createPublicKey, verify } from "node:crypto";
 import { fail } from "./errors.js";
+import { isExactOwnerCapabilityManifest } from "./owner-capability-claims.js";
 export function verifyEntitlement(
   token,
   keys,
@@ -97,6 +98,15 @@ export function verifyEntitlement(
         !["read", "write", "execute"].every((f) => p.features.includes(f)))
     )
       fail("LICENSE_LIMITS");
+    // A source/catalog label is not a grant. Only a device-bound Ed25519
+    // owner lease may carry the complete owner capability manifest.
+    // Legacy owner leases without this optional field remain compatible.
+    if (
+      p.owner_capabilities !== undefined &&
+      (p.owner_unlimited !== true ||
+        !isExactOwnerCapabilityManifest(p.owner_capabilities))
+    )
+      fail("LICENSE_OWNER_CAPABILITIES");
     if (p.status === "REVOKED") return { ...p, state: "REVOKED" };
     return { ...p, state: now < p.exp ? "ACTIVE" : "GRACE" };
   } catch (e) {

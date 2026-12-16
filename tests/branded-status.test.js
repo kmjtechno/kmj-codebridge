@@ -123,3 +123,58 @@ test("malformed counts and negative capacity cannot invent zero or ready slots",
   assert.equal(x.evidence.tasks, false);
   assert.equal(x.evidence.capacity, false);
 });
+
+test("Owner Plan brief never overstates signed configured job slots", () => {
+  const brief = (cap) =>
+    compactWorkBrief({
+      device: "owner-device",
+      project: "owner-project",
+      git: { ok: false },
+      autopilot: { ok: false },
+      capacity: { ok: true, value: { blocked: false, ...cap } },
+    });
+  const signedOne = brief({
+    configuredMaxConcurrent: 1,
+    effectiveMaxConcurrent: 4,
+    activeJobs: 0,
+  });
+  assert.equal(signedOne.evidence.capacity, true);
+  assert.equal(signedOne.availableAuthorizedSlots, 1);
+  assert.equal(
+    brief({
+      configuredMaxConcurrent: 1,
+      effectiveMaxConcurrent: 4,
+      activeJobs: 1,
+    }).availableAuthorizedSlots,
+    0,
+  );
+  assert.equal(
+    brief({
+      configuredMaxConcurrent: 4,
+      effectiveMaxConcurrent: 4,
+      activeJobs: 1,
+    }).availableAuthorizedSlots,
+    3,
+  );
+  assert.equal(
+    brief({ effectiveMaxConcurrent: 4, activeJobs: 0 })
+      .availableAuthorizedSlots,
+    4,
+  );
+  for (const badConfigured of [
+    -1,
+    null,
+    1.5,
+    "4",
+    Number.MAX_SAFE_INTEGER + 1,
+  ]) {
+    const invalid = brief({
+      configuredMaxConcurrent: badConfigured,
+      effectiveMaxConcurrent: 4,
+      activeJobs: 0,
+    });
+    assert.equal(invalid.evidence.capacity, false);
+    assert.equal(invalid.availableAuthorizedSlots, null);
+    assert.equal(invalid.action, "CHECK_PROJECT_READ_ACCESS");
+  }
+});
