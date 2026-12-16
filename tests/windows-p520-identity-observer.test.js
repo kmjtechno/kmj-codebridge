@@ -137,6 +137,11 @@ test("only exact pinned probe source may execute", () => {
     Buffer.from(encoded, "base64").toString("utf16le"),
     source.toString("ascii").replaceAll("\r\n", "\n"),
   );
+  const text = source.toString("ascii").replaceAll("\r\n", "\n");
+  assert.ok(text.includes("$studioRoots = @(\'D:\\KMJ Calibration Studio\', \'F:\\KMJ Calibration Studio\')"));
+  assert.ok(text.includes("$studioRoot -cin $studioRoots"));
+  assert.ok(text.includes("[string]$sup.readOnlyProjects[0].repoRoot -ieq $studioRoot"));
+  assert.ok(!text.includes("$studioRoot = [string]$sup.readOnlyProjects[0].repoRoot"));
   assert.throws(
     () => encodeP520IdentityProbe(Buffer.concat([source, Buffer.from(" ")])),
     /P520_IDENTITY_PROBE_UNVERIFIED/,

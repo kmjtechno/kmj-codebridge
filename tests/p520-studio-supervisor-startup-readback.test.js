@@ -16,6 +16,7 @@ test("P520 startup witness is fixed-scope and cannot mutate a launcher or proces
     "kmj-codebridge-supervisor-p520-studio",
     "KMJ CodeBridge Studio Supervisor.lnk",
     "STARTUP_SUPERVISOR_SCOPE_MISMATCH",
+    "STARTUP_AGENT_ROOT_NOT_APPROVED",
     "STARTUP_SHORTCUT_SCOPE_MISMATCH",
     "STARTUP_PROCESS_OWNER_MISMATCH",
     "STARTUP_PROCESS_REPLACED",
@@ -26,6 +27,10 @@ test("P520 startup witness is fixed-scope and cannot mutate a launcher or proces
     "P520_ACTIVATION=NOT_ATTEMPTED",
   ])
     assert.ok(source.includes(expected), expected);
+  assert.ok(source.includes("$studioRoots = @(\'D:\\KMJ Calibration Studio\', \'F:\\KMJ Calibration Studio\')"));
+  assert.ok(source.includes("$studioRoot -cin $studioRoots"));
+  assert.ok(source.includes("[string]$sup.readOnlyProjects[0].repoRoot -ieq $studioRoot"));
+  assert.ok(!source.includes("[string]$sup.readOnlyProjects[0].repoRoot -ieq \'D:\\KMJ Calibration Studio\'"));
   assert.doesNotMatch(
     source,
     /\b(?:Start|Stop)-Process\b|\b(?:Start|Stop|Set|Register|Enable|Disable)-ScheduledTask\b|\b(?:Remove|Copy|Move|New|Set)-Item\b|\.Save\(|Invoke-Expression|Invoke-WebRequest|Invoke-RestMethod/i,
