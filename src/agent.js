@@ -336,8 +336,12 @@ export async function startAgent(
         });
     },
   });
-  // Apply the signed device limit before autonomous workers start. Without
-  // a valid execute grant, scheduled jobs must have zero available slots.
+  // Revalidate at every individual job admission, not only the gateway
+  // poll. A lease can expire or be revoked while queued work is waiting.
+  runner.setAdmissionRefresh(() =>
+    refreshLicensedJobCapacity(runner, licenseProvider),
+  );
+  // Apply the signed limit before autonomous workers start.
   refreshLicensedJobCapacity(runner, licenseProvider);
   assertSupervisorProjectSocketScope(c);
   if (c.supervisorSocket && (c.supervisorPipe || c.supervisorTokenFile))
