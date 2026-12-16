@@ -68,7 +68,8 @@ export function createLicenseProvider(
         // A fixed .tmp name can be replaced by a stale file or a symlink.
         // Use CREATE_NEW on a random sibling so every high-water write owns
         // a fresh file. Flush its content before publishing the sequence.
-        const tmp = licenseState + "." + randomBytes(16).toString("hex") + ".tmp";
+        const tmp =
+          licenseState + "." + randomBytes(16).toString("hex") + ".tmp";
         let fd = null;
         try {
           fd = fs.openSync(tmp, "wx", 0o600);
