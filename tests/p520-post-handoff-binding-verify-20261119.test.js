@@ -186,6 +186,20 @@ test("read-only post-binding diagnosis distinguishes exact, unbound and drift", 
   );
 });
 
+test("diagnosis remains an unverified disposition even when config is exact", () => {
+  const exact = diagnosePostBinding(supervisor(), proposed(), proposed());
+  assert.equal(exact.state, "EXACT_BOUND_CONFIG_ONLY");
+  assert.equal(exact.hmacVerified, false);
+  assert.equal(exact.ownerApprovalGranted, false);
+  const other = diagnosePostBinding(
+    supervisor(),
+    { ...proposed(), arbitraryExtra: true },
+    proposed(),
+  );
+  assert.equal(other.hmacVerified, false);
+  assert.equal(other.ownerApprovalGranted, false);
+});
+
 test("physical read-only disposition checks approved host before private reads", () => {
   let reads = 0;
   for (const opts of [{ platform: "linux" }, { hostname: "FOREIGN-PC" }]) {
