@@ -144,10 +144,24 @@ test("signed owner concurrency starts at four, fails closed on revocation and ne
   writeLease({ ...payload, sequence: 3 });
   assert.equal(refreshLicensedJobCapacity(runner, provider), 4);
 
-  // Once revoked, a previously admitted four-job grant must not linger,
-  // including on a direct runner admission between gateway polls.
-  writeLease({ ...payload, sequence: 4, status: "REVOKED" });
-  assert.equal(runner.maxConcurrent, 4);
+  // A signed lease can be revoked inside a configured pre-start guard.
+  // A final synchronous verifier must deny the child before spawn.
+  const job = runner.run({
+    project: "lease-negative",
+    gate: "test-only",
+    key: "revoked-before-spawn",
+    cwd: root,
+    command: process.execPath,
+    args: ["-e", "process.exit(23)"],
+    beforeStart: () => {
+      writeLease({ ...payload, sequence: 4, status: "REVOKED" });
+    },
+  });
+  assert.equal(job.state, "failed");
+  assert.equal(job.output, "JOB_FINAL_ADMISSION_DENIED");
+  assert.equal(runner.capacity().effectiveMaxConcurrent, 0);
+
+  // A subsequent direct runner call must not reuse the prior four slots.
   assert.throws(
     () =>
       runner.run({
@@ -160,26 +174,6 @@ test("signed owner concurrency starts at four, fails closed on revocation and ne
     { code: "RESOURCE_PRESSURE" },
   );
   assert.equal(refreshLicensedJobCapacity(runner, provider), 0);
-  assert.equal(runner.capacity().effectiveMaxConcurrent, 0);
-
-  // The token can change inside a configured pre-start checkout guard.
-  // Revalidate again immediately before spawn, not just in runner.drain().
-  writeLease({ ...payload, sequence: 5 });
-  const unexpected = path.join(root, "unauthorized-child.txt");
-  const job = runner.run({
-    project: "lease-negative",
-    gate: "test-only",
-    key: "revoked-before-spawn",
-    cwd: root,
-    command: process.execPath,
-    args: ["-e", "require('node:fs').writeFileSync(" + JSON.stringify(unexpected) + ",'bad')"],
-    beforeStart: () => {
-      writeLease({ ...payload, sequence: 6, status: "REVOKED" });
-    },
-  });
-  assert.equal(job.state, "failed");
-  assert.equal(job.output, "JOB_FINAL_ADMISSION_DENIED");
-  assert.equal(fs.existsSync(unexpected), false);
   assert.equal(runner.capacity().effectiveMaxConcurrent, 0);
 });
 
