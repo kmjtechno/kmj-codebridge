@@ -20,7 +20,7 @@ function crc32(bytes) {
   for (const b of bytes) {
     v ^= b;
     for (let i = 0; i < 8; i++)
-      v = ((v >>> 1) ^ ((v & 1) ? 0xedb88320 : 0)) >>> 0;
+      v = ((v >>> 1) ^ (v & 1 ? 0xedb88320 : 0)) >>> 0;
   }
   return (v ^ 0xffffffff) >>> 0;
 }
@@ -39,10 +39,16 @@ function metadata(extra = {}) {
     installationAuthorized: false,
     activationVerified: false,
     components: [
-      { name: names[0], bytes: binaries.supervisorExe.length,
-        sha256: sha(binaries.supervisorExe) },
-      { name: names[1], bytes: binaries.ownerControlExe.length,
-        sha256: sha(binaries.ownerControlExe) },
+      {
+        name: names[0],
+        bytes: binaries.supervisorExe.length,
+        sha256: sha(binaries.supervisorExe),
+      },
+      {
+        name: names[1],
+        bytes: binaries.ownerControlExe.length,
+        sha256: sha(binaries.ownerControlExe),
+      },
     ],
     ...extra,
   };
@@ -53,7 +59,8 @@ function makeZip(meta = metadata(), options = {}) {
     binaries.ownerControlExe,
     Buffer.from(JSON.stringify(meta)),
   ];
-  const entries = options.entries ?? names.map((name, i) => ({ name, bytes: data[i] }));
+  const entries =
+    options.entries ?? names.map((name, i) => ({ name, bytes: data[i] }));
   const local = [];
   const central = [];
   let offset = 0;
@@ -98,12 +105,18 @@ function makeZip(meta = metadata(), options = {}) {
   return Buffer.concat([...local, directory, end]);
 }
 const approval = (zip) => ({
-  revision, ciRunId: 49775307743, ciArtifactDigest: sha(zip),
+  revision,
+  ciRunId: 49775307743,
+  ciArtifactDigest: sha(zip),
 });
 
 test("exact main CI ZIP binds both staged executable preimages without signing", () => {
   const archive = makeZip();
-  const verified = verifyEliteNativeCiArtifact(archive, approval(archive), binaries);
+  const verified = verifyEliteNativeCiArtifact(
+    archive,
+    approval(archive),
+    binaries,
+  );
   assert.equal(verified.artifactDigestVerified, true);
   assert.equal(verified.mainCommitAndRunVerified, true);
   assert.equal(verified.nativeBinaryContentVerified, true);
@@ -124,10 +137,11 @@ test("wrong archive digest, CI run, revision, changed bytes and ZIP tampering re
     );
   }
   assert.throws(
-    () => verifyEliteNativeCiArtifact(archive, approval(archive), {
-      ...binaries,
-      supervisorExe: Buffer.alloc(1032, 0x44),
-    }),
+    () =>
+      verifyEliteNativeCiArtifact(archive, approval(archive), {
+        ...binaries,
+        supervisorExe: Buffer.alloc(1032, 0x44),
+      }),
     /UNVERIFIED/,
   );
   const tampered = Buffer.from(archive);
