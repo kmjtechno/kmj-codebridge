@@ -33,8 +33,16 @@ test("P520 startup witness is fixed-scope and cannot mutate a launcher or proces
     ),
   );
   assert.ok(source.includes("$studioRoot -cin $studioRoots"));
-  assert.ok(source.includes("[string]$sup.readOnlyProjects[0].repoRoot -ieq $studioRoot"));
-  assert.ok(!source.includes("[string]$sup.readOnlyProjects[0].repoRoot -ieq \'D:\\KMJ Calibration Studio\'"));
+  assert.ok(
+    source.includes(
+      "[string]$sup.readOnlyProjects[0].repoRoot -ieq $studioRoot",
+    ),
+  );
+  assert.ok(
+    !source.includes(
+      String.raw`[string]$sup.readOnlyProjects[0].repoRoot -ieq 'D:\KMJ Calibration Studio'`,
+    ),
+  );
   assert.doesNotMatch(
     source,
     /\b(?:Start|Stop)-Process\b|\b(?:Start|Stop|Set|Register|Enable|Disable)-ScheduledTask\b|\b(?:Remove|Copy|Move|New|Set)-Item\b|\.Save\(|Invoke-Expression|Invoke-WebRequest|Invoke-RestMethod/i,
