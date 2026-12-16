@@ -232,6 +232,7 @@ bool parse_canonical_native_first_activation_grant(
        !canonical_owner_account(grant.owner_sid) ||
        !take(in,",\"sequence\":") ||
        !parse_number(in,9007199254740991ULL,grant.sequence) ||
+       grant.sequence<1 ||
        !take(in,",\"revision\":\"") ||
        !quoted_hex(in,grant.revision,40) ||
        !take(in,",\"journalSha256\":\"") ||
@@ -245,6 +246,7 @@ bool parse_canonical_native_first_activation_grant(
        grant.msi_bytes<1024 ||
        !take(in,",\"issuedAt\":") ||
        !parse_number(in,253402300799ULL,grant.issued_at) ||
+       grant.issued_at<1 ||
        !take(in,",\"expiresAt\":") ||
        !parse_number(in,253402300799ULL,grant.expires_at) ||
        !take(in,"}") || !in.empty() ||
