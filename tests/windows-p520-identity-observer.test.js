@@ -138,7 +138,11 @@ test("only exact pinned probe source may execute", () => {
     source.toString("ascii").replaceAll("\r\n", "\n"),
   );
   const text = source.toString("ascii").replaceAll("\r\n", "\n");
-  assert.ok(text.includes("$studioRoots = @(\'D:\\KMJ Calibration Studio\', \'F:\\KMJ Calibration Studio\')"));
+  assert.ok(
+    text.includes(
+      String.raw`$studioRoots = @('D:\KMJ Calibration Studio', 'F:\KMJ Calibration Studio')`,
+    ),
+  );
   assert.ok(text.includes("$studioRoot -cin $studioRoots"));
   assert.ok(text.includes("[string]$sup.readOnlyProjects[0].repoRoot -ieq $studioRoot"));
   assert.ok(!text.includes("$studioRoot = [string]$sup.readOnlyProjects[0].repoRoot"));
