@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { fail } from "./errors.js";
 import {
   createWindowsSupervisorConfigSchema,
@@ -18,7 +19,11 @@ export async function runWindowsSupervisorCli(configFile, deps = {}) {
   const platform = deps.platform ?? process.platform;
   if (platform !== "win32") fail("SUPERVISOR_UNSUPPORTED");
   const schema = createWindowsSupervisorConfigSchema(path.win32);
-  const config = schema.parse(JSON.parse(fs.readFileSync(configFile, "utf8")));
+  const configurationBytes = fs.readFileSync(configFile);
+  const config = schema.parse(JSON.parse(configurationBytes.toString("utf8")));
+  const configSha256 = createHash("sha256")
+    .update(configurationBytes)
+    .digest("hex");
   const acl = await verifyTokenFileAcl(config.tokenFile, deps.acl);
   if (!acl.ok) fail("SUPERVISOR_TOKEN_ACL_UNSAFE");
   const token = fs.readFileSync(config.tokenFile, "utf8").trim();
@@ -31,6 +36,7 @@ export async function runWindowsSupervisorCli(configFile, deps = {}) {
     : createWindowsAgentIdentityObserver({
         config,
         configFile,
+        configSha256,
         runner: runBounded,
       });
   const handler = createWindowsSupervisorHandler({
