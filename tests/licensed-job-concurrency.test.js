@@ -15,10 +15,34 @@ const GiB = 1024 ** 3;
 
 test("unsupported, non-execute or invalid entitlements cannot authorize slots", () => {
   assert.equal(authorizedJobConcurrency(null), 0);
-  assert.equal(authorizedJobConcurrency({ features: ["read"], limits: { concurrent_jobs: 4 } }), 0);
-  assert.equal(authorizedJobConcurrency({ features: ["execute"], limits: { concurrent_jobs: 0 } }), 0);
-  assert.equal(authorizedJobConcurrency({ features: ["execute"], limits: { concurrent_jobs: 2.5 } }), 0);
-  assert.equal(authorizedJobConcurrency({ features: ["execute"], limits: { concurrent_jobs: "4" } }), 0);
+  assert.equal(
+    authorizedJobConcurrency({
+      features: ["read"],
+      limits: { concurrent_jobs: 4 },
+    }),
+    0,
+  );
+  assert.equal(
+    authorizedJobConcurrency({
+      features: ["execute"],
+      limits: { concurrent_jobs: 0 },
+    }),
+    0,
+  );
+  assert.equal(
+    authorizedJobConcurrency({
+      features: ["execute"],
+      limits: { concurrent_jobs: 2.5 },
+    }),
+    0,
+  );
+  assert.equal(
+    authorizedJobConcurrency({
+      features: ["execute"],
+      limits: { concurrent_jobs: "4" },
+    }),
+    0,
+  );
   assert.equal(
     authorizedJobConcurrency({
       features: ["read", "write", "execute"],
@@ -55,7 +79,10 @@ test("signed owner concurrency starts at four, fails closed on revocation and ne
       .map((x) => Buffer.from(JSON.stringify(x)).toString("base64url"))
       .join(".");
     const signature = sign(null, Buffer.from(encoded), privateKey);
-    fs.writeFileSync(tokenFile, encoded + "." + signature.toString("base64url"));
+    fs.writeFileSync(
+      tokenFile,
+      encoded + "." + signature.toString("base64url"),
+    );
   }
   const provider = createLicenseProvider(
     {
