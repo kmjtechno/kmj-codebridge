@@ -240,18 +240,41 @@ export class WorktreeLanes {
       .map((name) => {
         if (!LANE.test(name)) fail("WORKTREE_PATH_UNSAFE");
         const target = directory(path.join(parent, name));
-        verifyLane(root, target);
-        const head = git(target, ["rev-parse", "--verify", "HEAD"]);
-        // A deep untracked directory still marks the lane dirty; avoid
-        // enumerating every generated file into a bounded child-process pipe.
-        const dirty = laneDirty(target);
-        return { laneId: name, head, dirty, path: target };
+        try {
+          verifyLane(root, target);
+          const head = git(target, ["rev-parse", "--verify", "HEAD"]);
+          // Keep untracked scans bounded to directory entries.
+          const dirty = laneDirty(target);
+          return { laneId: name, head, dirty, path: target };
+        } catch (error) {
+          // A previously registered, damaged sibling must count against the
+          // lane quota but must not prevent a NEW independent pinned QA lane.
+          // Do not repair, prune, reuse, execute, or clean the damaged path.
+          // An unregistered or unsafe path is never eligible for quarantine.
+          const report = this.diagnose(project, root);
+          const observed = report.lanes.find((row) => row.laneId === name);
+          if (
+            observed?.status !== "LANE_GIT_LINK_INVALID_REVIEW_REQUIRED"
+          )
+            throw error;
+          return {
+            laneId: name,
+            head: null,
+            dirty: true,
+            broken: true,
+            path: target,
+          };
+        }
       })
       .sort((a, b) => a.laneId.localeCompare(b.laneId));
   }
   status(project, root) {
+    const lanes = this.entries(project, source(root));
+    // Public status remains blocked until every damaged link is reviewed.
+    // Explicitly selecting a different pristine lane is a separate action.
+    if (lanes.some((lane) => lane.broken)) fail("WORKTREE_GIT_FAILED");
     return {
-      lanes: this.entries(project, source(root)),
+      lanes,
       limit: this.limit,
       noAdditionalExecutionSlots: true,
     };
