@@ -42,8 +42,12 @@ The same checked-in `ONE-CLICK-WINDOWS-SUPERVISOR.cmd` runs on each
 interactive session. The launcher:
 
 1. Validates the local script is an ordinary file under ordinary
-   non-reparse directories, records its SHA-256 and runs the existing
-   `ONE-CLICK-WINDOWS-SUPERVISOR.ps1` **without `-Apply`**.
+   non-reparse directories, verifies the legacy repair script against the
+   **SHA-256 of independently reviewed source** (canonical LF also permits
+   Windows Git's CRLF checkout), and holds the file open read-only without
+   sharing writes/deletes through the preflight and UAC completion. An
+   unreviewed modification fails **before executing the script or UAC**.
+   Then runs `ONE-CLICK-WINDOWS-SUPERVISOR.ps1` **without `-Apply`**.
 2. Requires exact, successful read-only owner/task, config, token ACL,
    pipe and agent-binding evidence before even offering a change.
 3. Requests an explicit `Y` decision and, if required, the ordinary
@@ -70,3 +74,11 @@ coordinator and owner-session worker with independent per-device
 consent, replay-resistant IPC, signed update, crash recovery, verified
 rollback and physical acceptance. Do not treat the launcher exit code
 as proof of any of those features.
+
+This SHA pin is defense in depth for the local legacy recovery script,
+not an Authenticode publisher signature or trusted installation receipt.
+Any legitimate change to that script requires protected review and an
+explicit digest update in the launcher and its tests. A modified launcher
+itself remains outside this SHA pin's trust boundary; signed Native V2
+activation still requires independent owner approval, signed binaries and
+physical process/rollback evidence.
