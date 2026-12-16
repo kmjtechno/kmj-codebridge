@@ -433,6 +433,25 @@ test("unregistered private directory must never be quarantined", (t) => {
   assert.equal(fs.existsSync(path.join(parent, "freshQa")), false);
 });
 
+test("missing registered sibling blocks quarantined-lane recovery", (t) => {
+  const x = fixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const broken = lanes.prepare("project1", x.repo, "broken", x.head);
+  const missing = lanes.prepare("project1", x.repo, "missing", x.head);
+  const ownerPreserved = path.join(x.state, "owner-missing-lane-preserved");
+  fs.renameSync(missing.path, ownerPreserved);
+  fs.renameSync(
+    path.join(broken.path, ".git"),
+    path.join(broken.path, ".git.disabled"),
+  );
+  assert.throws(
+    () => lanes.prepare("project1", x.repo, "freshQa", x.head),
+    /WORKTREE_GIT_FAILED/,
+  );
+  assert.equal(fs.existsSync(ownerPreserved), true);
+  assert.equal(fs.existsSync(path.join(broken.path, ".git.disabled")), true);
+});
+
 test("damaged lane still counts toward four-lane quota", (t) => {
   const x = fixture(t);
   const lanes = new WorktreeLanes(x.state);
