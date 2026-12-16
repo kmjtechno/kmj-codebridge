@@ -133,17 +133,15 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
       // The unbound signed adapter must never remain RUNNING indefinitely.
       // A recovery-required outcome is terminal for this SCM instance;
       // request_stop also releases UpdateLoop's faulted wait state.
-      if (loop->state() == State::recovery_required) {
+      if (scm_recovery_stop_transition(recovery_required, loop->state())) {
         recovery_required = true;
         report(SERVICE_STOP_PENDING, ERROR_INVALID_DATA, 10000);
         loop->request_stop();
       }
-      bool pending;
-      {
-        std::lock_guard lock(status_mutex);
-        pending = stop_pending;
-      }
-      if (pending) report(SERVICE_STOP_PENDING, NO_ERROR, 10000);
+      // A blocked transaction cannot invent cleanup progress: STOP_PENDING
+      // checkpoints are not incremented just because this loop woke up.
+      // If the journal transaction remains hung, the SCM must be allowed to
+      // detect that no independently verified progress has occurred.
     }
     worker.join();
     report(SERVICE_STOPPED,
