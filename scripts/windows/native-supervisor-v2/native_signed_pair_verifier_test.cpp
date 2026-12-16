@@ -136,6 +136,28 @@ int main() {
     modified=activation;
     modified.replace(modified.find("\"sequence\":61"),13,"\"sequence\":061");
     invalid_activation(modified);
+    // Each Windows 10/11 PC has an independently scoped activation intent.
+    // Parsing the canonical data never signs or activates a foreign device.
+    modified=activation;
+    modified.replace(modified.find("\"device\":\"p520\""),15,
+                     "\"device\":\"windows11-owner-b\"");
+    require(parse_canonical_native_first_activation_grant(
+        bytes(modified),activation_output));
+    require(activation_output.device=="windows11-owner-b" &&
+            activation_output.project=="codebridge");
+    // A zero digest never identifies the protected READY journal, pair or
+    // fixed MSI, even if the bytes remain canonical JSON.
+    for(const auto* field:{"journalSha256","nativePairManifestSha256",
+                           "msiSha256"}) {
+      modified=activation;
+      const std::string pattern=std::string("\"")+field+"\":\""+sha+"\"";
+      const auto offset=modified.find(pattern);
+      require(offset!=std::string::npos);
+      const std::string zero=std::string("\"")+field+"\":\""+
+                             std::string(64,'0')+"\"";
+      modified.replace(offset,pattern.size(),zero);
+      invalid_activation(modified);
+    }
     // Pinned Elite key plus real detached signature are mandatory. No fake
     // signer, expired signed intent or previous owner enrollment is accepted.
     require(!verify_native_first_activation_grant(bytes(activation),
