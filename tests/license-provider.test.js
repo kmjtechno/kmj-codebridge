@@ -233,6 +233,33 @@ test("an unchanged signed admission fails closed if durable replay state disappe
   assert.equal(provider().state, "ACTIVE");
 });
 
+test("malformed persisted signed replay high-water state is refused before any entitlement", () => {
+  for (const invalid of [
+    { sequence: -1, lastTime: T },
+    { sequence: null, lastTime: T },
+    { sequence: 1, lastTime: null },
+    { sequence: 1, lastTime: "1800000000" },
+    { sequence: 1.5, lastTime: T },
+    [],
+  ]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cb-licstate-"));
+    const stateFile = path.join(dir, "license-state.json");
+    const tokenFile = path.join(dir, "license.jws");
+    fs.writeFileSync(stateFile, JSON.stringify(invalid));
+    fs.writeFileSync(tokenFile, token());
+    const cfg = {
+      id: "d1",
+      tenant: "t1",
+      license: { mode: "signed", tokenFile, keys },
+    };
+    assert.throws(
+      () => createLicenseProvider(cfg, dir, { now: () => T }),
+      /LICENSE_STATE_INVALID/,
+    );
+    assert.equal(fs.readFileSync(stateFile, "utf8"), JSON.stringify(invalid));
+  }
+});
+
 test("newer signed lease and clock cannot overwrite a missing or downgraded durable fence", () => {
   const { dir, tokenFile, clock, provider } = setup(false, token());
   const stateFile = path.join(dir, "license-state.json");
