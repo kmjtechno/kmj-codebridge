@@ -4,8 +4,19 @@ This is a one-case recovery protocol for historical candidate
 `724fd3dd6681a01bf0af9c92abf8b163b654a406`, live predecessor
 `platform-9f058af6e697`, staging
 `9f058af6e697b5958859632ed64cff131888c53c` and proposed fresh candidate
-`31ba7a125731ad3f042ba2b6e180b2ff240cbc6c`. It does not admit a release,
+`4df7a16509d1a5107fb23cd47d95b48a18bfebd1`. It does not admit a release,
 complete the old journal, skip fresh prepare phases, install anything or sign.
+
+## Candidate update (2026-12-16)
+
+The previous target `31ba7a125731ad3f042ba2b6e180b2ff240cbc6c` no longer matches main.
+The new target `4df7a16509d1a5107fb23cd47d95b48a18bfebd1` contains Owner Plan signed capabilities.
+Staging-approved must match the exact new SHA before reconciliation;
+this change grants no approval or ref movement. The installer can upgrade
+the previous byte-pinned controller only before trust enrollment and with
+no outstanding request or ledger. It preserves the old controller in a
+root-private backup. Both independent signatures and all original locks,
+journal, baseline, restore and admission checks remain required.
 
 ## Independent review and enrollment
 
@@ -62,7 +73,7 @@ Once independently enrolled, the fixed owner-root dispatcher operation is:
 
 ```sh
 kmj-fast-release --project main-platform --action reconcile-historical \
-  --sha 31ba7a125731ad3f042ba2b6e180b2ff240cbc6c \
+  --sha 4df7a16509d1a5107fb23cd47d95b48a18bfebd1 \
   --confirm OWNER_APPROVES_PINNED_FAST_RELEASE
 ```
 

@@ -28,10 +28,15 @@ APP = "elite_fast_release_v2.py"
 PINS = {
     APP: "447f0585d607f6d631c03ddef686d579c1b532019e3c60afffb6ea9ea67270c5",
     "main_prepare_disposition_auth.py": "6a9f5fc7c9a8f70d4d670a715657f99d9393aacfe1c9e18ad184c4103c66cdce",
-    "main_prepare_reconciliation_controller.py": "25bb1ade62bf36f12c9390c376dbb3989d479a3f600e0c82bc0bb79d93620258",
+    "main_prepare_reconciliation_controller.py": "7b7c0b7cf7cb63815fc9c25f2a88c0c8925493da29b36151dfc93b56b43b6276",
 }
 BACKUP = "elite_fast_release_v2.pre-disposition-" + PREDECESSOR[:12] + ".py"
 POLICY = "historical-disposition-policy.json"
+CONTROLLER = "main_prepare_reconciliation_controller.py"
+PREVIOUS_CONTROLLER = "25bb1ade62bf36f12c9390c376dbb3989d479a3f600e0c82bc0bb79d93620258"
+CONTROLLER_BACKUP = "main_prepare_reconciliation_controller.pre-owner-candidate.py"
+REQUEST = ROOT / "historical-reconciliation-request"
+LEDGER = STATE / "historical-disposition-724fd3dd6681a01bf0af9c92abf8b163b654a406"
 CAP = 100000
 
 class Blocked(Exception):
@@ -148,7 +153,7 @@ def verify_protected_source(old, ref):
     head = previous.github_json("/repos/kmjtechno/kmj-codebridge/git/ref/heads/main")
     need(head.get("object", {}).get("sha") == ref, "DISPOSITION_UPGRADE_MAIN_DRIFT")
 
-def replace_dispatcher(dfd, old, old_stat, raw):
+def replace_dispatcher(dfd, old, old_stat, raw, *, target=APP):
     temp_fd, path = tempfile.mkstemp(prefix=".historical-disposition-upgrade-", dir=ROOT)
     name = Path(path).name
     try:
@@ -158,12 +163,12 @@ def replace_dispatcher(dfd, old, old_stat, raw):
             stream.flush()
             os.fsync(stream.fileno())
         need(read_at(dfd, name)[0] == raw, "DISPOSITION_UPGRADE_TEMP_READBACK")
-        current, st = read_at(dfd, APP)
+        current, st = read_at(dfd, target)
         need(current == old and ident(st) == ident(old_stat),
              "DISPOSITION_UPGRADE_PREDECESSOR_DRIFT")
-        os.replace(name, APP, src_dir_fd=dfd, dst_dir_fd=dfd)
+        os.replace(name, target, src_dir_fd=dfd, dst_dir_fd=dfd)
         os.fsync(dfd)
-        need(read_at(dfd, APP)[0] == raw, "DISPOSITION_UPGRADE_READBACK")
+        need(read_at(dfd, target)[0] == raw, "DISPOSITION_UPGRADE_READBACK")
     finally:
         if not absent(dfd, name):
             os.unlink(name, dir_fd=dfd)
@@ -188,11 +193,49 @@ def run(ref, apply):
         stack.callback(os.close, dfd)
         old, old_st = read_at(dfd, APP)
         if digest(old) == PINS[APP]:
-            for name, raw in payload.items():
-                need(read_at(dfd, name)[0] == raw, "DISPOSITION_UPGRADE_READBACK")
-            need(digest(read_at(dfd, BACKUP)[0]) == PREDECESSOR,
+            predecessor, predecessor_st = read_at(dfd, BACKUP)
+            need(digest(predecessor) == PREDECESSOR and
+                 stat.S_IMODE(predecessor_st.st_mode) == 0o600,
                  "DISPOSITION_UPGRADE_BACKUP_REQUIRED")
-            print("DISPOSITION_UPGRADE=ALREADY_IDENTICAL")
+            for name, raw in payload.items():
+                if name != CONTROLLER:
+                    need(read_at(dfd, name)[0] == raw, "DISPOSITION_UPGRADE_READBACK")
+            controller, controller_st = read_at(dfd, CONTROLLER)
+            need(stat.S_IMODE(controller_st.st_mode) == 0o644,
+                 "DISPOSITION_UPGRADE_CONTROLLER_MODE")
+            if controller == payload[CONTROLLER]:
+                print("DISPOSITION_UPGRADE=ALREADY_IDENTICAL")
+                return
+            need(digest(controller) == PREVIOUS_CONTROLLER,
+                 "DISPOSITION_UPGRADE_CONTROLLER_PREDECESSOR_MISMATCH")
+            # New target requires new independent authorization.
+            def no_authorization():
+                need(absent(dfd, POLICY),
+                     "DISPOSITION_UPGRADE_EXISTING_POLICY_REVIEW_REQUIRED")
+                for path in (REQUEST, LEDGER):
+                    if os.path.lexists(path):
+                        fd = dir_fd(path)
+                        try:
+                            need(stat.S_IMODE(os.fstat(fd).st_mode) == 0o700
+                                 and not os.listdir(fd),
+                                 "DISPOSITION_UPGRADE_EXISTING_AUTHORIZATION")
+                        finally:
+                            os.close(fd)
+            no_authorization()
+            verify_protected_source(predecessor, ref)
+            if not absent(dfd, CONTROLLER_BACKUP):
+                previous, previous_st = read_at(dfd, CONTROLLER_BACKUP)
+                need(previous == controller and stat.S_IMODE(previous_st.st_mode) == 0o600,
+                     "DISPOSITION_UPGRADE_EXISTING_CONFLICT")
+            if not apply:
+                print("DISPOSITION_UPGRADE=READY_READ_ONLY")
+                return
+            create_or_identical(dfd, CONTROLLER_BACKUP, controller, 0o600)
+            verify_protected_source(predecessor, ref)
+            no_authorization()
+            replace_dispatcher(dfd, controller, controller_st, payload[CONTROLLER],
+                               target=CONTROLLER)
+            print("DISPOSITION_UPGRADE=INSTALLED_TRUST_NOT_ENROLLED")
             return
         need(digest(old) == PREDECESSOR, "DISPOSITION_UPGRADE_PREDECESSOR_MISMATCH")
         need(absent(dfd, POLICY), "DISPOSITION_UPGRADE_EXISTING_POLICY_REVIEW_REQUIRED")
