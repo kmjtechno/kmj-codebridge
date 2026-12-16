@@ -721,6 +721,26 @@ export class JobRunner {
       this.persist(j);
       return;
     }
+    // A pre-start inspection can outlive an earlier admission. The signed
+    // per-device token must still be valid immediately before process spawn.
+    if (this.admissionRefresh) {
+      let admitted = false;
+      try {
+        const capacity = this.capacity(cwd);
+        admitted =
+          !capacity.blocked &&
+          this.active.size < capacity.effectiveMaxConcurrent;
+      } catch {
+        // Never interpret a failed signer/resource readback as permission.
+      }
+      if (!admitted) {
+        j.state = "failed";
+        j.endedAt = new Date().toISOString();
+        j.output = "JOB_FINAL_ADMISSION_DENIED";
+        this.persist(j);
+        return;
+      }
+    }
     j.state = "running";
     j.startedAt = new Date().toISOString();
     this.persist(j);
