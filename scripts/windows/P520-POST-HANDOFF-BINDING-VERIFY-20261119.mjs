@@ -90,7 +90,6 @@ export function validatePostBinding(supervisor, current, proposed) {
   return { verified: true, mode: "BOUND" };
 }
 
-
 // Bounded offline readback for an owner to classify two known physical
 // binding failures without revealing private paths, tokens, project names,
 // hashes, or even changed field names. This is NOT a handoff approval.
@@ -207,8 +206,10 @@ export function inspectPostBindingDisposition({
 
 if (isMainModule(import.meta.url)) {
   try {
-    if (process.argv.length !== 3 ||
-        !["--inspect", "--diagnose"].includes(process.argv[2]))
+    if (
+      process.argv.length !== 3 ||
+      !["--inspect", "--diagnose"].includes(process.argv[2])
+    )
       block("POST_BINDING_READ_ONLY_MODE");
     if (process.argv[2] === "--diagnose") {
       const result = inspectPostBindingDisposition();
@@ -216,16 +217,15 @@ if (isMainModule(import.meta.url)) {
       console.log("P520_AGENT_CONFIG_MUTATION=NONE");
       console.log("P520_AGENT_RESTART=NOT_EXECUTED");
       console.log("PRODUCTION_APPROVAL=NOT_GRANTED");
-      if (result.state !== "EXACT_BOUND_CONFIG_ONLY")
-        process.exitCode = 2;
+      if (result.state !== "EXACT_BOUND_CONFIG_ONLY") process.exitCode = 2;
     } else {
       await inspectPostBinding();
-    console.log("P520_POST_HANDOFF_CONFIG=PASS");
-    console.log("P520_POST_HANDOFF_HMAC=PASS");
-    console.log("P520_POST_HANDOFF_STATE=BOUND_VERIFIED");
-    console.log("P520_AGENT_RESTART=NOT_EXECUTED");
-    console.log("P520_PHYSICAL_RESTORE=NOT_EXECUTED");
-    console.log("PRODUCTION_APPROVAL=NOT_GRANTED");
+      console.log("P520_POST_HANDOFF_CONFIG=PASS");
+      console.log("P520_POST_HANDOFF_HMAC=PASS");
+      console.log("P520_POST_HANDOFF_STATE=BOUND_VERIFIED");
+      console.log("P520_AGENT_RESTART=NOT_EXECUTED");
+      console.log("P520_PHYSICAL_RESTORE=NOT_EXECUTED");
+      console.log("PRODUCTION_APPROVAL=NOT_GRANTED");
     }
   } catch (error) {
     const code = String(error?.message ?? "");
