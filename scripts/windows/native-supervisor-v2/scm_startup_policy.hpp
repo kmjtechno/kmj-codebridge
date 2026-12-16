@@ -27,4 +27,13 @@ constexpr ScmStartupDecision scm_startup_decision(
   return ScmStartupDecision::wait;
 }
 
+// SCM checkpoints must represent actual initialization or cleanup progress.
+// A 250-ms polling tick is not permission to claim progress on STOP_PENDING.
+// Only the first independently observed transition to recovery requires the
+// host to report STOP_PENDING; subsequent polls retain that single status.
+constexpr bool scm_recovery_stop_transition(
+    bool already_reported, State worker_state) noexcept {
+  return !already_reported && worker_state == State::recovery_required;
+}
+
 } // namespace kmj::supervisor
