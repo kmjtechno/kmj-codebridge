@@ -136,6 +136,14 @@ int main() {
     modified=activation;
     modified.replace(modified.find("\"sequence\":61"),13,"\"sequence\":061");
     invalid_activation(modified);
+    modified=activation;
+    modified.replace(modified.find("\"sequence\":61"),13,
+                     "\"sequence\":0");
+    invalid_activation(modified);
+    modified=activation;
+    modified.replace(modified.find("\"issuedAt\":1000"),15,
+                     "\"issuedAt\":0");
+    invalid_activation(modified);
     // Each Windows 10/11 PC has an independently scoped activation intent.
     // Parsing the canonical data never signs or activates a foreign device.
     modified=activation;
