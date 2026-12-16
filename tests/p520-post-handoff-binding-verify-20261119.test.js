@@ -170,7 +170,10 @@ test("read-only post-binding diagnosis distinguishes exact, unbound and drift", 
   changedOther.privateAccessKey = "must-never-leak";
   const other = diagnosePostBinding(supervisor(), changedOther, proposed());
   assert.equal(other.state, "OWNER_OTHER_CONFIG_REVIEW_REQUIRED");
-  assert.doesNotMatch(JSON.stringify(other), /must-never-leak|privateAccessKey/);
+  assert.doesNotMatch(
+    JSON.stringify(other),
+    /must-never-leak|privateAccessKey/,
+  );
   assert.throws(
     () => validatePostBinding(supervisor(), changedOther, proposed()),
     /POST_BINDING_NOT_EXACT_OWNER_PROPOSAL/,
@@ -187,12 +190,16 @@ test("physical read-only disposition checks approved host before private reads",
   let reads = 0;
   for (const opts of [{ platform: "linux" }, { hostname: "FOREIGN-PC" }]) {
     assert.throws(
-      () => inspectPostBindingDisposition({
-        platform: "win32",
-        hostname: "DESKTOP-5FVJMET",
-        ...opts,
-        read: () => { reads++; return supervisor(); },
-      }),
+      () =>
+        inspectPostBindingDisposition({
+          platform: "win32",
+          hostname: "DESKTOP-5FVJMET",
+          ...opts,
+          read: () => {
+            reads++;
+            return supervisor();
+          },
+        }),
       /POST_BINDING_WRONG_DEVICE/,
     );
   }
