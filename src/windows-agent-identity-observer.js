@@ -148,15 +148,14 @@ try {
 `;
 
 function fixedCommand(configFile) {
-  if (!isSafeAbsolutePath(configFile) ||
-      !/^[A-Za-z]:\\/.test(configFile) ||
-      configFile.includes("'") ||
-      configFile.length > 260)
+  if (
+    !isSafeAbsolutePath(configFile) ||
+    !/^[A-Za-z]:\\/.test(configFile) ||
+    configFile.includes("'") ||
+    configFile.length > 260
+  )
     throw new Error("WINDOWS_IDENTITY_PROBE_UNVERIFIED");
-  const source = PROBE.replace(
-    "__SUPERVISOR_CONFIG__",
-    "'" + configFile + "'",
-  );
+  const source = PROBE.replace("__SUPERVISOR_CONFIG__", "'" + configFile + "'");
   if (source.includes("__SUPERVISOR_CONFIG__"))
     throw new Error("WINDOWS_IDENTITY_PROBE_UNVERIFIED");
   const encoded = Buffer.from(source, "utf16le").toString("base64");
@@ -175,14 +174,20 @@ export function createWindowsAgentIdentityObserver({
   platform = process.platform,
   now = Date.now,
 }) {
-  if (platform !== "win32" ||
-      !config || typeof config.pipeName !== "string" ||
-      !/^kmj-codebridge-supervisor-[a-z0-9-]{1,40}$/.test(config.pipeName) ||
-      typeof runner !== "function")
+  if (
+    platform !== "win32" ||
+    !config ||
+    typeof config.pipeName !== "string" ||
+    !/^kmj-codebridge-supervisor-[a-z0-9-]{1,40}$/.test(config.pipeName) ||
+    typeof runner !== "function"
+  )
     return null;
   let encoded;
-  try { encoded = fixedCommand(configFile); }
-  catch { return null; }
+  try {
+    encoded = fixedCommand(configFile);
+  } catch {
+    return null;
+  }
   let pending = false;
   let latest = null;
   const status = (state, ageMs = null) => ({
@@ -195,16 +200,23 @@ export function createWindowsAgentIdentityObserver({
   });
   return () => {
     const age = latest === null ? null : now() - latest.at;
-    if (latest && age >= 0 && age <= 5000)
-      return status(latest.state, age);
+    if (latest && age >= 0 && age <= 5000) return status(latest.state, age);
     if (!pending) {
       pending = true;
       Promise.resolve()
-        .then(() => runner(
-          POWERSHELL,
-          ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-          { timeoutMs: 12000, maxBytes: 4096 },
-        ))
+        .then(() =>
+          runner(
+            POWERSHELL,
+            [
+              "-NoLogo",
+              "-NoProfile",
+              "-NonInteractive",
+              "-EncodedCommand",
+              encoded,
+            ],
+            { timeoutMs: 12000, maxBytes: 4096 },
+          ),
+        )
         .then((result) => {
           const valid =
             result?.exitCode === 0 &&
@@ -222,7 +234,9 @@ export function createWindowsAgentIdentityObserver({
         .catch(() => {
           latest = { state: "UNVERIFIED", at: now() };
         })
-        .finally(() => { pending = false; });
+        .finally(() => {
+          pending = false;
+        });
     }
     return status("OBSERVATION_PENDING");
   };
@@ -230,5 +244,6 @@ export function createWindowsAgentIdentityObserver({
 
 // Expose only public digest for deterministic source review, never local
 // paths, process arguments, identity tokens or raw native output.
-export const WINDOWS_IDENTITY_PROBE_SOURCE_SHA256 =
-  createHash("sha256").update(PROBE, "utf8").digest("hex");
+export const WINDOWS_IDENTITY_PROBE_SOURCE_SHA256 = createHash("sha256")
+  .update(PROBE, "utf8")
+  .digest("hex");
