@@ -74,8 +74,10 @@ try {
   Need ($env:OS -ceq 'Windows_NT')
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $supFile = Canonical __SUPERVISOR_CONFIG__
+  $expectedSupSha = '__CONFIG_SHA256__'
   Ordinary $supFile $false 262144
   PrivateAcl $supFile $sid $true
+  Need ((Get-FileHash -LiteralPath $supFile -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $expectedSupSha)
   $sup = Get-Content -LiteralPath $supFile -Raw -ErrorAction Stop |
     ConvertFrom-Json -ErrorAction Stop
   Need ($sup.pipeName -cmatch '^kmj-codebridge-supervisor-[a-z0-9-]{1,40}$')
@@ -137,6 +139,9 @@ try {
   Ordinary $lockFile $false 4096
   PrivateAcl $lockFile $sid $false
   Need ((Get-FileHash -LiteralPath $lockFile -Algorithm SHA256).Hash -ceq $lockHash)
+  Ordinary $supFile $false 262144
+  PrivateAcl $supFile $sid $true
+  Need ((Get-FileHash -LiteralPath $supFile -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $expectedSupSha)
   Write-Output 'WINDOWS_AGENT_PROCESS_IDENTITY=CORRELATED_READ_ONLY'
   Write-Output 'WINDOWS_SIGNED_RUNTIME=NOT_ATTESTED'
   Write-Output 'WINDOWS_RESTART_AUTHORIZATION=NOT_GRANTED'
@@ -147,16 +152,20 @@ try {
 }
 `;
 
-function fixedCommand(configFile) {
+function fixedCommand(configFile, configSha256) {
   if (
+    typeof configSha256 !== "string" ||
+    !/^[a-f0-9]{64}$/.test(configSha256) ||
     !isSafeAbsolutePath(configFile) ||
     !/^[A-Za-z]:\\/.test(configFile) ||
     configFile.includes("'") ||
     configFile.length > 260
   )
     throw new Error("WINDOWS_IDENTITY_PROBE_UNVERIFIED");
-  const source = PROBE.replace("__SUPERVISOR_CONFIG__", "'" + configFile + "'");
-  if (source.includes("__SUPERVISOR_CONFIG__"))
+  const source = PROBE.replace("__SUPERVISOR_CONFIG__", "'" + configFile + "'")
+    .replace("__CONFIG_SHA256__", configSha256);
+  if (source.includes("__SUPERVISOR_CONFIG__") ||
+      source.includes("__CONFIG_SHA256__"))
     throw new Error("WINDOWS_IDENTITY_PROBE_UNVERIFIED");
   const encoded = Buffer.from(source, "utf16le").toString("base64");
   if (encoded.length > 40000)
@@ -170,6 +179,7 @@ function fixedCommand(configFile) {
 export function createWindowsAgentIdentityObserver({
   configFile,
   config,
+  configSha256,
   runner = runBounded,
   platform = process.platform,
   now = Date.now,
@@ -184,7 +194,7 @@ export function createWindowsAgentIdentityObserver({
     return null;
   let encoded;
   try {
-    encoded = fixedCommand(configFile);
+    encoded = fixedCommand(configFile, configSha256);
   } catch {
     return null;
   }
