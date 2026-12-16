@@ -18,21 +18,37 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test("only a fixed Windows local Supervisor path and pipe may run process probe", () => {
   for (const file of [
-    "../relative.json", String.raw`C:\Users\user\..\other.json`,
+    "../relative.json",
+    String.raw`C:\Users\user\..\other.json`,
     String.raw`C:\private\test'evil.json`,
     String.raw`\\.\pipe\something`,
   ]) {
-    assert.equal(createWindowsAgentIdentityObserver({
-      configFile: file, config, platform: "win32",
-      runner: () => assert.fail("unexpected process"),
-    }), null);
+    assert.equal(
+      createWindowsAgentIdentityObserver({
+        configFile: file,
+        config,
+        platform: "win32",
+        runner: () => assert.fail("unexpected process"),
+      }),
+      null,
+    );
   }
-  assert.equal(createWindowsAgentIdentityObserver({
-    configFile, config, platform: "linux",
-  }), null);
-  assert.equal(createWindowsAgentIdentityObserver({
-    configFile, config: { pipeName: "another-pipe" }, platform: "win32",
-  }), null);
+  assert.equal(
+    createWindowsAgentIdentityObserver({
+      configFile,
+      config,
+      platform: "linux",
+    }),
+    null,
+  );
+  assert.equal(
+    createWindowsAgentIdentityObserver({
+      configFile,
+      config: { pipeName: "another-pipe" },
+      platform: "win32",
+    }),
+    null,
+  );
   assert.match(WINDOWS_IDENTITY_PROBE_SOURCE_SHA256, /^[a-f0-9]{64}$/);
 });
 
