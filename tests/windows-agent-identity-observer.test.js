@@ -8,6 +8,7 @@ import { boundedWindowsIdentityObservation } from "../src/windows-update-readine
 
 const config = { pipeName: "kmj-codebridge-supervisor-customer-01" };
 const configFile = String.raw`C:\Private\CodeBridge\supervisor.json`;
+const configSha256 = "a".repeat(64);
 const expected = [
   "WINDOWS_AGENT_PROCESS_IDENTITY=CORRELATED_READ_ONLY",
   "WINDOWS_SIGNED_RUNTIME=NOT_ATTESTED",
@@ -26,6 +27,7 @@ test("only a fixed Windows local Supervisor path and pipe may run process probe"
     assert.equal(
       createWindowsAgentIdentityObserver({
         configFile: file,
+        configSha256,
         config,
         platform: "win32",
         runner: () => assert.fail("unexpected process"),
@@ -36,6 +38,7 @@ test("only a fixed Windows local Supervisor path and pipe may run process probe"
   assert.equal(
     createWindowsAgentIdentityObserver({
       configFile,
+      configSha256,
       config,
       platform: "linux",
     }),
@@ -44,11 +47,18 @@ test("only a fixed Windows local Supervisor path and pipe may run process probe"
   assert.equal(
     createWindowsAgentIdentityObserver({
       configFile,
+      configSha256,
       config: { pipeName: "another-pipe" },
       platform: "win32",
     }),
     null,
   );
+  assert.equal(createWindowsAgentIdentityObserver({
+    configFile,
+    config,
+    configSha256: "b".repeat(63),
+    platform: "win32",
+  }), null);
   assert.match(WINDOWS_IDENTITY_PROBE_SOURCE_SHA256, /^[a-f0-9]{64}$/);
 });
 
@@ -57,6 +67,7 @@ test("fixed generic process probe is bounded, private and read-only", async () =
   let now = 1000;
   const observe = createWindowsAgentIdentityObserver({
     configFile,
+    configSha256,
     config,
     platform: "win32",
     now: () => now,
@@ -84,6 +95,9 @@ test("fixed generic process probe is bounded, private and read-only", async () =
         assert.ok(source.includes(required), required);
       }
       assert.ok(source.includes("'" + configFile + "'"));
+      assert.ok(source.includes("get-FileHash") || source.includes("Get-FileHash"));
+      assert.ok(source.includes(configSha256));
+      assert.ok(!source.includes("__CONFIG_SHA256__"));
       assert.doesNotMatch(
         source,
         /\b(?:Start|Stop|Set|Register|Unregister)-ScheduledTask\b|\b(?:Start|Stop)-Process\b|\b(?:Remove|Move|Copy|New|Set)-Item\b|Invoke-Expression/i,
@@ -118,6 +132,7 @@ test("spoofed, failed, stale or truncated generic outputs do not verify identity
   ]) {
     const observe = createWindowsAgentIdentityObserver({
       configFile,
+      configSha256,
       config,
       platform: "win32",
       runner: async () => result,
