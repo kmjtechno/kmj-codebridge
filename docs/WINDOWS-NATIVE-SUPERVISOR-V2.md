@@ -95,7 +95,7 @@ The candidate metadata is explicitly `signed=false`,
 `installationAuthorized=false`. This accurately describes the **CI
 candidate**, not a permanent prohibition on subsequent independent approval.
 An Elite signature, publisher approval, Windows native installation, process
-health and rollback are *separate* gates. Do not deploy an unsigned
+health and rollback are _separate_ gates. Do not deploy an unsigned
 `kmj-native-v2-UNSIGNED-review-only` archive, infer LIVE status from a CI
 artifact, or install the new root-pinned signer helper from an unreviewed
 checkout.
