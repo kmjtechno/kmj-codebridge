@@ -40,6 +40,6 @@ acceptance runs. Do not downgrade P520-specific safeguards or use temporary
 unsigned entitlements to "complete" this step. The existing fixed P520 helper
 remains unchanged, and no installer is enabled by this change.
 
-Node regression fixtures exercise two *simulated* Windows machine identities,
+Node regression fixtures exercise two _simulated_ Windows machine identities,
 foreign device/project rejections, and signed bad grants. These do **not**
 constitute actual on-device production acceptance or issuer deployment.
