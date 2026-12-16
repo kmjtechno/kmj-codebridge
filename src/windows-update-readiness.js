@@ -115,7 +115,8 @@ export function boundedWindowsUpdaterStatus(status) {
     status.service !== "agent" ||
     status.installed !== true ||
     status.update?.supported !== false ||
-    status.restart?.supported !== false
+    status.restart?.supported !== false ||
+    status.activeProcessRuntime?.verified === true
   )
     throw new Error("WINDOWS_UPDATE_STATUS_UNVERIFIED");
 
@@ -127,6 +128,12 @@ export function boundedWindowsUpdaterStatus(status) {
       ? status.runtime.commit
       : null;
   const info = status.update.readiness;
+  // A claimed read-only correlation is useful operational context, but it
+  // must be supported by the same bounded, fresh observer record. Reject
+  // inconsistent or missing evidence instead of inflating process health.
+  const observedCorrelation =
+    boundedP520IdentityObservation(status.processIdentityObservation)
+      .processIdentityCorrelated;
   if (
     info !== undefined &&
     (info?.state !== "BLOCKED" ||
@@ -135,6 +142,8 @@ export function boundedWindowsUpdaterStatus(status) {
       info.nativeAdapterInstalled !== false ||
       info.installedMarkerPresent !== (marker !== null) ||
       !["p520-studio", "not-allowlisted"].includes(info.scope) ||
+      info.processIdentityReadOnlyCorrelated !==
+        (info.scope === "p520-studio" && observedCorrelation) ||
       !Array.isArray(info.blockers) ||
       info.blockers.length < 1 ||
       info.blockers.length > 10 ||
