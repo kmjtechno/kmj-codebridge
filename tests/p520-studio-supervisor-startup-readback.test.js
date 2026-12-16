@@ -27,7 +27,11 @@ test("P520 startup witness is fixed-scope and cannot mutate a launcher or proces
     "P520_ACTIVATION=NOT_ATTEMPTED",
   ])
     assert.ok(source.includes(expected), expected);
-  assert.ok(source.includes("$studioRoots = @(\'D:\\KMJ Calibration Studio\', \'F:\\KMJ Calibration Studio\')"));
+  assert.ok(
+    source.includes(
+      String.raw`$studioRoots = @('D:\KMJ Calibration Studio', 'F:\KMJ Calibration Studio')`,
+    ),
+  );
   assert.ok(source.includes("$studioRoot -cin $studioRoots"));
   assert.ok(source.includes("[string]$sup.readOnlyProjects[0].repoRoot -ieq $studioRoot"));
   assert.ok(!source.includes("[string]$sup.readOnlyProjects[0].repoRoot -ieq \'D:\\KMJ Calibration Studio\'"));
