@@ -5,12 +5,43 @@
 // into restart, update or licensing authorization.
 const STUDIO_PIPE = "kmj-codebridge-supervisor-p520-studio";
 const STUDIO_PROJECT = "kmj-calibration-studio";
+const WINDOWS_PIPE = /^kmj-codebridge-supervisor-[a-z0-9-]{1,40}$/;
+const PROJECT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const HEX40 = /^[a-f0-9]{40}$/;
+
+// One bounded, HMAC-authenticated Supervisor configuration can describe a
+// CMake, Rust or read-only project on ANY approved Windows workstation.
+// Config presence is not device enrollment, source signing or update consent.
+function configuredWindowsScope(config) {
+  if (
+    !WINDOWS_PIPE.test(config?.pipeName ?? "") ||
+    typeof config?.agent?.installDir !== "string" ||
+    config.agent.installDir.length < 3 ||
+    config.agent.installDir.length > 260 ||
+    typeof config.agent.configPath !== "string" ||
+    config.agent.configPath.length < 3 ||
+    config.agent.configPath.length > 260
+  )
+    return false;
+  const groups = ["projects", "rustProjects", "readOnlyProjects"];
+  if (
+    !groups.every(
+      (group) => Array.isArray(config[group]) && config[group].length <= 4,
+    )
+  )
+    return false;
+  const ids = groups.flatMap((group) => config[group].map((row) => row?.id));
+  return (
+    ids.length > 0 &&
+    ids.every((id) => typeof id === "string" && PROJECT_ID.test(id)) &&
+    new Set(ids).size === ids.length
+  );
+}
 
 // Never forward arbitrary observer data through an authenticated Supervisor
 // status response. Paths, process arguments and private probe output must
 // remain local even when the injected observer returns unexpected keys.
-export function boundedP520IdentityObservation(observation) {
+export function boundedWindowsIdentityObservation(observation) {
   const record =
     observation &&
     typeof observation === "object" &&
@@ -48,13 +79,20 @@ export function boundedP520IdentityObservation(observation) {
   };
 }
 
+// Preserve the legacy P520 import; the observation itself is device-agnostic.
+export const boundedP520IdentityObservation = boundedWindowsIdentityObservation;
+
 export function windowsNativeUpdateReadiness(
   config,
   revision,
   identity,
   observation,
 ) {
+  // Legacy compatibility is a label, not an exemption from the same strict
+  // Windows configuration prerequisites used on every other workstation.
+  const configured = configuredWindowsScope(config);
   const p520Studio =
+    configured &&
     config?.pipeName === STUDIO_PIPE &&
     !config?.agent?.restartTask &&
     Array.isArray(config?.projects) &&
@@ -64,22 +102,23 @@ export function windowsNativeUpdateReadiness(
     Array.isArray(config?.readOnlyProjects) &&
     config.readOnlyProjects.length === 1 &&
     config.readOnlyProjects[0]?.id === STUDIO_PROJECT;
+  const scope = p520Studio
+    ? "p520-studio"
+    : configured
+      ? "windows-configured-readonly"
+      : "not-allowlisted";
   const markerPresent =
     typeof revision?.commit === "string" &&
     HEX40.test(revision.commit) &&
     revision.source === "release-marker";
   const readOnlyIdentity =
-    p520Studio &&
-    observation?.state === "CORRELATED_READ_ONLY" &&
-    observation.processIdentityCorrelated === true &&
-    Number.isInteger(observation.observationAgeMs) &&
-    observation.observationAgeMs >= 0 &&
-    observation.observationAgeMs <= 5000;
+    scope !== "not-allowlisted" &&
+    boundedWindowsIdentityObservation(observation).processIdentityCorrelated;
   const processAttested = identity?.verified === true;
   // These independent signals are intentionally never inferred from a
   // source manifest, local marker, reported profile or process enumeration.
   const blockers = [];
-  if (!p520Studio) blockers.push("WINDOWS_UPDATER_SCOPE_NOT_APPROVED");
+  if (!configured) blockers.push("WINDOWS_UPDATER_SCOPE_NOT_APPROVED");
   if (!markerPresent) blockers.push("WINDOWS_SIGNED_INSTALL_MARKER_MISSING");
   if (!readOnlyIdentity) blockers.push("WINDOWS_PROCESS_READBACK_UNVERIFIED");
   if (!processAttested) blockers.push("WINDOWS_PROCESS_RUNTIME_NOT_ATTESTED");
@@ -88,7 +127,7 @@ export function windowsNativeUpdateReadiness(
   blockers.push("WINDOWS_DURABLE_ROLLBACK_NOT_ATTESTED");
   return {
     state: "BLOCKED",
-    scope: p520Studio ? "p520-studio" : "not-allowlisted",
+    scope,
     installedMarkerPresent: markerPresent,
     processIdentityReadOnlyCorrelated: Boolean(readOnlyIdentity),
     processRuntimeAttested: Boolean(processAttested),
@@ -131,7 +170,7 @@ export function boundedWindowsUpdaterStatus(status) {
   // A claimed read-only correlation is useful operational context, but it
   // must be supported by the same bounded, fresh observer record. Reject
   // inconsistent or missing evidence instead of inflating process health.
-  const observedCorrelation = boundedP520IdentityObservation(
+  const observedCorrelation = boundedWindowsIdentityObservation(
     status.processIdentityObservation,
   ).processIdentityCorrelated;
   if (
@@ -141,9 +180,13 @@ export function boundedWindowsUpdaterStatus(status) {
       info.restartAuthorized !== false ||
       info.nativeAdapterInstalled !== false ||
       info.installedMarkerPresent !== (marker !== null) ||
-      !["p520-studio", "not-allowlisted"].includes(info.scope) ||
+      ![
+        "p520-studio",
+        "windows-configured-readonly",
+        "not-allowlisted",
+      ].includes(info.scope) ||
       info.processIdentityReadOnlyCorrelated !==
-        (info.scope === "p520-studio" && observedCorrelation) ||
+        (info.scope !== "not-allowlisted" && observedCorrelation) ||
       !Array.isArray(info.blockers) ||
       info.blockers.length < 1 ||
       info.blockers.length > 10 ||

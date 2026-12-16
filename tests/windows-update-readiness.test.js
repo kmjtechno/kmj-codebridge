@@ -77,7 +77,7 @@ test("unknown marker, spoofed scope and stale correlation fail closed", (t) => {
     );
   }
   const wrong = windowsNativeUpdateReadiness(
-    { ...config, pipeName: "kmj-codebridge-supervisor-foreign" },
+    { ...config, pipeName: "untrusted-supervisor-foreign" },
     revision,
     { verified: true },
     correlation,
@@ -165,5 +165,139 @@ test("invalid, stale, spoofed or unsafe identity observations fail closed", () =
     assert.equal(projected.signedRuntimeVerified, false);
     assert.equal(projected.updateActivated, false);
     assert.ok(Object.keys(projected).length <= 6);
+  }
+});
+
+test("any Windows CMake, Rust or read-only device has bounded generic readiness", (t) => {
+  for (const profile of ["cmake", "rust", "read-only"]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "windows-fleet-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const project = {
+      id: `customer_${profile.replaceAll("-", "_")}`,
+      repoRoot: root,
+    };
+    const groups =
+      profile === "cmake"
+        ? {
+            projects: [
+              {
+                ...project,
+                worktreeRoot: root,
+                gitExe: path.join(root, "git"),
+                cmakeExe: path.join(root, "cmake"),
+                ctestExe: path.join(root, "ctest"),
+                generator: "Ninja",
+              },
+            ],
+            rustProjects: [],
+            readOnlyProjects: [],
+          }
+        : profile === "rust"
+          ? {
+              projects: [],
+              rustProjects: [
+                {
+                  ...project,
+                  worktreeRoot: root,
+                  gitExe: path.join(root, "git"),
+                  cargoExe: path.join(root, "cargo"),
+                  cargoHome: root,
+                  rustupHome: root,
+                },
+              ],
+              readOnlyProjects: [],
+            }
+          : { projects: [], rustProjects: [], readOnlyProjects: [project] };
+    const config = createWindowsSupervisorConfigSchema(path).parse({
+      pipeName: "kmj-codebridge-supervisor-customer-a",
+      tokenFile: path.join(root, "token"),
+      agent: {
+        configPath: path.join(root, "agent.json"),
+        installDir: path.join(root, "release"),
+      },
+      ...groups,
+    });
+    const report = windowsNativeUpdateReadiness(
+      config,
+      revision,
+      { verified: false },
+      correlation,
+    );
+    assert.equal(report.scope, "windows-configured-readonly");
+    assert.equal(report.processIdentityReadOnlyCorrelated, true);
+    assert.equal(report.nativeAdapterInstalled, false);
+    assert.equal(report.restartAuthorized, false);
+    assert.equal(report.activationAuthorized, false);
+    assert.ok(
+      report.blockers.includes("WINDOWS_NATIVE_UPDATE_ADAPTER_NOT_INSTALLED"),
+    );
+    assert.ok(!report.blockers.includes("WINDOWS_UPDATER_SCOPE_NOT_APPROVED"));
+  }
+});
+
+test("generic Windows observer uses fixed bounded data without signed-update authority", async (t) => {
+  const config = configuration(t, {
+    pipeName: "kmj-codebridge-supervisor-other-owner-pc",
+    readOnlyProjects: [
+      {
+        id: "customer_project",
+        repoRoot: path.join(os.tmpdir(), "read-only-customer"),
+      },
+    ],
+  });
+  let invoked = 0;
+  const handler = createWindowsSupervisorHandler({
+    config,
+    pathLib: path,
+    exists: () => true,
+    revision: () => revision,
+    observeWindowsIdentity: () => {
+      invoked++;
+      return { ...correlation, privateToken: "secret-must-not-leak" };
+    },
+  });
+  const report = (await handler({ op: "status", service: "agent" })).response;
+  assert.equal(invoked, 1);
+  assert.equal(report.update.readiness.scope, "windows-configured-readonly");
+  assert.equal(report.update.readiness.processIdentityReadOnlyCorrelated, true);
+  assert.equal(report.update.supported, false);
+  assert.equal(report.restart.supported, false);
+  assert.ok(!JSON.stringify(report).includes("secret-must-not-leak"));
+  await assert.rejects(
+    handler({ op: "update_now" }),
+    /SUPERVISOR_OPERATION_NOT_ALLOWED/,
+  );
+});
+
+test("unconfigured, duplicated or malformed Windows profiles never gain generic scope", (t) => {
+  const config = configuration(t);
+  for (const malformed of [
+    { ...config, pipeName: "generic-non-hmac-pipe" },
+    { ...config, projects: [], rustProjects: [], readOnlyProjects: [] },
+    { ...config, agent: { ...config.agent, installDir: "" } },
+    {
+      ...config,
+      readOnlyProjects: [
+        { id: "duplicate", repoRoot: path.join(os.tmpdir(), "a") },
+        { id: "duplicate", repoRoot: path.join(os.tmpdir(), "b") },
+      ],
+    },
+    {
+      ...config,
+      readOnlyProjects: [
+        { id: "../../other", repoRoot: path.join(os.tmpdir(), "a") },
+      ],
+    },
+  ]) {
+    const report = windowsNativeUpdateReadiness(
+      malformed,
+      revision,
+      {},
+      correlation,
+    );
+    assert.equal(report.scope, "not-allowlisted");
+    assert.equal(report.processIdentityReadOnlyCorrelated, false);
+    assert.equal(report.activationAuthorized, false);
+    assert.ok(report.blockers.includes("WINDOWS_UPDATER_SCOPE_NOT_APPROVED"));
   }
 });

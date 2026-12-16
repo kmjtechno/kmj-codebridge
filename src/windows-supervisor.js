@@ -19,7 +19,7 @@ import {
 } from "./supervisor.js";
 import { runtimeRevision } from "./runtime-revision.js";
 import {
-  boundedP520IdentityObservation,
+  boundedWindowsIdentityObservation,
   windowsNativeUpdateReadiness,
 } from "./windows-update-readiness.js";
 import {
@@ -327,6 +327,7 @@ export function createWindowsSupervisorHandler({
   env = process.env,
   now = () => new Date(),
   observeP520Identity = null,
+  observeWindowsIdentity = null,
 } = {}) {
   let busy = false;
   let terminationUnverified = false;
@@ -464,9 +465,15 @@ export function createWindowsSupervisorHandler({
       const identity = agentProcessIdentity();
       const rev = revision(config.agent.installDir);
       let observation = null;
-      if (typeof observeP520Identity === "function") {
+      // Legacy P520 observer is preserved. The generic callback supports
+      // scoped, read-only process correlation on any enrolled Windows PC.
+      const identityObserver =
+        typeof observeWindowsIdentity === "function"
+          ? observeWindowsIdentity
+          : observeP520Identity;
+      if (typeof identityObserver === "function") {
         try {
-          observation = boundedP520IdentityObservation(observeP520Identity());
+          observation = boundedWindowsIdentityObservation(identityObserver());
         } catch {
           // A failed optional readback must not hide authenticated health.
           // Never return raw observer errors, paths or process arguments.
