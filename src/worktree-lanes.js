@@ -240,18 +240,49 @@ export class WorktreeLanes {
       .map((name) => {
         if (!LANE.test(name)) fail("WORKTREE_PATH_UNSAFE");
         const target = directory(path.join(parent, name));
-        verifyLane(root, target);
-        const head = git(target, ["rev-parse", "--verify", "HEAD"]);
-        // A deep untracked directory still marks the lane dirty; avoid
-        // enumerating every generated file into a bounded child-process pipe.
-        const dirty = laneDirty(target);
-        return { laneId: name, head, dirty, path: target };
+        try {
+          verifyLane(root, target);
+          const head = git(target, ["rev-parse", "--verify", "HEAD"]);
+          // Keep untracked scans bounded to directory entries.
+          const dirty = laneDirty(target);
+          return { laneId: name, head, dirty, path: target };
+        } catch (error) {
+          // A previously registered, damaged sibling must count against the
+          // lane quota but must not prevent a NEW independent pinned QA lane.
+          // Do not repair, prune, reuse, execute, or clean the damaged path.
+          // An unregistered or unsafe path is never eligible for quarantine.
+          const report = this.diagnose(project, root);
+          const observed = report.lanes.find((row) => row.laneId === name);
+          // A missing registered sibling or an unregistered private folder
+          // must never be hidden behind the one verified broken-link case.
+          const unsafe = report.lanes.some(
+            (row) =>
+              row.status !== "INSPECTED" &&
+              row.status !== "LANE_GIT_LINK_INVALID_REVIEW_REQUIRED",
+          );
+          if (
+            observed?.status !== "LANE_GIT_LINK_INVALID_REVIEW_REQUIRED" ||
+            unsafe
+          )
+            throw error;
+          return {
+            laneId: name,
+            head: null,
+            dirty: true,
+            broken: true,
+            path: target,
+          };
+        }
       })
       .sort((a, b) => a.laneId.localeCompare(b.laneId));
   }
   status(project, root) {
+    const lanes = this.entries(project, source(root));
+    // Public status remains blocked until every damaged link is reviewed.
+    // Explicitly selecting a different pristine lane is a separate action.
+    if (lanes.some((lane) => lane.broken)) fail("WORKTREE_GIT_FAILED");
     return {
-      lanes: this.entries(project, source(root)),
+      lanes,
       limit: this.limit,
       noAdditionalExecutionSlots: true,
     };
@@ -426,6 +457,17 @@ export class WorktreeLanes {
     // fail-closed quota and dirty-worktree protections.
     const versionedLaneId = `${laneId}_${head.slice(0, 12)}`;
     if (!LANE.test(versionedLaneId)) fail("WORKTREE_INPUT_INVALID");
+    // A previously registered QA lane may have a damaged Git link. Keep it
+    // untouched and counted; auto-QA may choose ONE deterministic alternative
+    // with the same exact HEAD. No force-prune, fallback loops or changed ref.
+    const preferred = this.entries(project, repo).find(
+      (row) => row.laneId === versionedLaneId,
+    );
+    if (preferred?.broken) {
+      const alternative = `${laneId}_alt_${head.slice(0, 12)}`;
+      if (!LANE.test(alternative)) fail("WORKTREE_INPUT_INVALID");
+      return this.prepare(project, repo, alternative, head);
+    }
     return this.prepare(project, repo, versionedLaneId, head);
   }
   prepare(project, root, laneId, expectedHead) {
