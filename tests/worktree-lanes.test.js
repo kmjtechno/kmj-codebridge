@@ -390,6 +390,31 @@ test("broken registered QA sibling is quarantined without deleting it or blockin
   );
 });
 
+test("auto QA selects one deterministic alternate pinned lane if preferred is damaged", (t) => {
+  const x = fixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const old = lanes.prepareCurrentHead("project1", x.repo, "studio_qa");
+  const owner = path.join(old.path, "preserve-owner.txt");
+  fs.writeFileSync(owner, "KEEP\\n");
+  fs.renameSync(
+    path.join(old.path, ".git"),
+    path.join(old.path, ".git.disabled"),
+  );
+  const fresh = lanes.prepareCurrentHead("project1", x.repo, "studio_qa");
+  assert.equal(fresh.laneId, `studio_qa_alt_${x.head.slice(0, 12)}`);
+  assert.equal(fresh.head, x.head);
+  assert.equal(fresh.dirty, false);
+  assert.equal(git(fresh.path, "rev-parse", "HEAD"), x.head);
+  assert.equal(
+    lanes.prepareCurrentHead("project1", x.repo, "studio_qa").reused,
+    true,
+  );
+  assert.equal(fs.readFileSync(owner, "utf8"), "KEEP\\n");
+  assert.equal(fs.existsSync(path.join(old.path, ".git.disabled")), true);
+  assert.equal(fs.existsSync(path.join(old.path, ".git")), false);
+  assert.throws(() => lanes.status("project1", x.repo), /WORKTREE_GIT_FAILED/);
+});
+
 test("unregistered private directory must never be quarantined", (t) => {
   const x = fixture(t);
   const lanes = new WorktreeLanes(x.state);
