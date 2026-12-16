@@ -162,7 +162,9 @@ test("universal Windows recovery pins reviewed source SHA before UAC", () => {
   assert.match(launcher, /\[IO.FileShare\]::Read/);
   assert.match(launcher, /\$held\.Dispose\(\)/);
   const lock = launcher.indexOf("$held = [IO.File]::Open(");
-  const original = launcher.indexOf("$originalBytes = [IO.File]::ReadAllBytes(");
+  const original = launcher.indexOf(
+    "$originalBytes = [IO.File]::ReadAllBytes(",
+  );
   const preflight = launcher.indexOf("$preflight = @(");
   const prompt = launcher.indexOf("$answer = Read-Host");
   assert.ok(lock >= 0 && original > lock && preflight > original);
