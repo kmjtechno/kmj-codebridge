@@ -19,7 +19,8 @@ export function createLicenseProvider(
   { now = () => Math.floor(Date.now() / 1000), onTransition } = {},
 ) {
   const licenseState = path.join(stateDir, "license-state.json");
-  let trusted = fs.existsSync(licenseState)
+  const hadPersistedFence = fs.existsSync(licenseState);
+  let trusted = hadPersistedFence
     ? JSON.parse(fs.readFileSync(licenseState, "utf8"))
     : { sequence: -1, lastTime: 0 };
   // Report only CHANGES of licence state (never per tool call), so the audit
@@ -57,6 +58,33 @@ export function createLicenseProvider(
         sequence: p.sequence,
         lastTime: Math.max(at, trusted.lastTime),
       };
+      // The durable replay fence must match even when the signed clock or
+      // sequence advances. Checking only the unchanged-state fast path would
+      // allow a missing or downgraded file to be silently replaced on the
+      // next second. First admission may create a genuinely absent fence.
+      if (hadPersistedFence || trusted.sequence >= 0) {
+        let observed;
+        try {
+          const st = fs.lstatSync(licenseState);
+          if (
+            !st.isFile() ||
+            st.isSymbolicLink() ||
+            st.nlink !== 1 ||
+            st.size > 256
+          )
+            fail("LICENSE_STATE_UNAVAILABLE");
+          observed = JSON.parse(fs.readFileSync(licenseState, "utf8"));
+        } catch {
+          fail("LICENSE_STATE_UNAVAILABLE");
+        }
+        if (
+          observed?.sequence !== trusted.sequence ||
+          observed?.lastTime !== trusted.lastTime
+        )
+          fail("LICENSE_STATE_DRIFT");
+      } else if (fs.existsSync(licenseState)) {
+        fail("LICENSE_STATE_DRIFT");
+      }
       // Signed tokens are reverified at every admission, but repeated
       // checks within one second must not rewrite the same protected
       // high-water state. A newer sequence or clock second is persisted
@@ -95,21 +123,6 @@ export function createLicenseProvider(
             }
           }
         }
-      } else {
-        // Skipping an identical write is safe only if the durable high-water
-        // fence still exists and matches the in-process trusted identity.
-        // Missing, corrupted or externally changed state denies admission.
-        let observed;
-        try {
-          observed = JSON.parse(fs.readFileSync(licenseState, "utf8"));
-        } catch {
-          fail("LICENSE_STATE_UNAVAILABLE");
-        }
-        if (
-          observed?.sequence !== trusted.sequence ||
-          observed?.lastTime !== trusted.lastTime
-        )
-          fail("LICENSE_STATE_DRIFT");
       }
       // A failed durable write must never advance in-process trust.
       trusted = advanced;
