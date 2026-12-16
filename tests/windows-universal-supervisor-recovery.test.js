@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -140,5 +142,80 @@ test(
       { encoding: "utf8", timeout: 30000, windowsHide: true },
     );
     assert.equal(result.status, 0, result.stdout + result.stderr);
+  },
+);
+
+// Refuse a modified sibling before any read-only execution or UAC prompt.
+// The reviewed source is pinned independent of the local copy's own SHA.
+test("universal Windows recovery pins reviewed source SHA before UAC", () => {
+  const reviewedSha = createHash("sha256")
+    .update(source.replace(/\r\n/g, "\n"))
+    .digest("hex");
+  assert.equal(
+    reviewedSha,
+    "584b075cdfb305dd86416d7dad0cf4d23a45e40cfee83ff1c2cb5ae0c55d0d5d",
+  );
+  assert.match(launcher, new RegExp(reviewedSha, "i"));
+  assert.match(launcher, /ReviewedRepairHash \$originalBytes/);
+  assert.match(launcher, /OWNER_REPAIR_SOURCE_UNREVIEWED/);
+  assert.match(launcher, /\$content\.Replace\("`r`n", "`n"\)/);
+  assert.match(launcher, /\[IO.FileShare\]::Read/);
+  assert.match(launcher, /\$held\.Dispose\(\)/);
+  const lock = launcher.indexOf("$held = [IO.File]::Open(");
+  const original = launcher.indexOf(
+    "$originalBytes = [IO.File]::ReadAllBytes(",
+  );
+  const preflight = launcher.indexOf("$preflight = @(");
+  const prompt = launcher.indexOf("$answer = Read-Host");
+  assert.ok(lock >= 0 && original > lock && preflight > original);
+  assert.ok(prompt > preflight);
+});
+
+test(
+  "Windows 10/11 rejects modified legacy recovery before running the sibling",
+  { skip: process.platform !== "win32" },
+  () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-repair-pin-"));
+    const tempLauncher = path.join(
+      dir,
+      "ONE-CLICK-WINDOWS-SUPERVISOR-LAUNCH.ps1",
+    );
+    const tempRepair = path.join(dir, "ONE-CLICK-WINDOWS-SUPERVISOR.ps1");
+    const executedMarker = path.join(dir, "unapproved-execution.marker");
+    try {
+      fs.copyFileSync(
+        path.resolve("scripts/windows/ONE-CLICK-WINDOWS-SUPERVISOR-LAUNCH.ps1"),
+        tempLauncher,
+      );
+      fs.writeFileSync(
+        tempRepair,
+        "Write-Output 'UNIVERSAL_OWNER_TASK=VERIFIED'\n" +
+          "Write-Output 'ONE_CLICK_WINDOWS_SUPERVISOR=DRY_RUN'\n" +
+          "[IO.File]::WriteAllText('" +
+          executedMarker.replace(/'/g, "''") +
+          "','ran')\n",
+      );
+      const result = spawnSync(
+        "powershell.exe",
+        [
+          "-NoLogo",
+          "-NoProfile",
+          "-NonInteractive",
+          "-ExecutionPolicy",
+          "RemoteSigned",
+          "-File",
+          tempLauncher,
+        ],
+        { encoding: "utf8", timeout: 30000, windowsHide: true },
+      );
+      assert.equal(result.status, 2, result.stdout + result.stderr);
+      assert.match(
+        result.stdout,
+        /UNIVERSAL_WINDOWS_SUPERVISOR=BLOCKED_OWNER_REPAIR_SOURCE_UNREVIEWED/,
+      );
+      assert.equal(fs.existsSync(executedMarker), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   },
 );
