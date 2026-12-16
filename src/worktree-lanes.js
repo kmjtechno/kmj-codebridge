@@ -253,7 +253,17 @@ export class WorktreeLanes {
           // An unregistered or unsafe path is never eligible for quarantine.
           const report = this.diagnose(project, root);
           const observed = report.lanes.find((row) => row.laneId === name);
-          if (observed?.status !== "LANE_GIT_LINK_INVALID_REVIEW_REQUIRED")
+          // A missing registered sibling or an unregistered private folder
+          // must never be hidden behind the one verified broken-link case.
+          const unsafe = report.lanes.some(
+            (row) =>
+              row.status !== "INSPECTED" &&
+              row.status !== "LANE_GIT_LINK_INVALID_REVIEW_REQUIRED",
+          );
+          if (
+            observed?.status !== "LANE_GIT_LINK_INVALID_REVIEW_REQUIRED" ||
+            unsafe
+          )
             throw error;
           return {
             laneId: name,
