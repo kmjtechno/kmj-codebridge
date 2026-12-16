@@ -240,7 +240,10 @@ test("cross-PC activation proposal binds a distinct enrollment identity without 
     assert.equal(data.project, cases[i].project);
     assert.equal(data.ownerSid, cases[i].ownerSid);
     assert.equal(data.journalSha256, grant().journalSha256);
-    assert.equal(data.nativePairManifestSha256, grant().nativePairManifestSha256);
+    assert.equal(
+      data.nativePairManifestSha256,
+      grant().nativePairManifestSha256,
+    );
     assert.equal(data.msiSha256, grant().msiSha256);
     assert.equal(data.schema, 1);
     assert.equal(data.purpose, "native-scm-activation-installer-v1");
