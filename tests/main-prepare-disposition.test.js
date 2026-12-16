@@ -60,7 +60,11 @@ test("historical recovery is bound to the reviewed Owner Plan candidate", () => 
     "plan_main_prepare_reconciliation_20261215.py",
   ]) {
     const source = readFileSync(new URL(name, root), "utf8");
-    assert.ok(source.includes('NEXT = "4df7a16509d1a5107fb23cd47d95b48a18bfebd1"'));
-    assert.ok(!source.includes('NEXT = "31ba7a125731ad3f042ba2b6e180b2ff240cbc6c"'));
+    assert.ok(
+      source.includes('NEXT = "4df7a16509d1a5107fb23cd47d95b48a18bfebd1"'),
+    );
+    assert.ok(
+      !source.includes('NEXT = "31ba7a125731ad3f042ba2b6e180b2ff240cbc6c"'),
+    );
   }
 });
