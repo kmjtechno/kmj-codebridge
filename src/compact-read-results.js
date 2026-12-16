@@ -148,14 +148,24 @@ function operationalHints(tool, value) {
     ]) {
       if (countValue(value[key])) hints[key] = value[key];
     }
+    // Effective slots are a resource estimate, not an entitlement upgrade.
+    // An invalid present configured limit cannot establish available slots.
+    const configured = value.configuredMaxConcurrent;
     if (
       typeof value.blocked === "boolean" &&
       countValue(value.effectiveMaxConcurrent) &&
-      countValue(value.activeJobs)
+      countValue(value.activeJobs) &&
+      (configured === undefined || countValue(configured))
     )
       hints.availableAuthorizedSlots = value.blocked
         ? 0
-        : Math.max(0, value.effectiveMaxConcurrent - value.activeJobs);
+        : Math.max(
+            0,
+            Math.min(
+              value.effectiveMaxConcurrent,
+              configured ?? value.effectiveMaxConcurrent,
+            ) - value.activeJobs,
+          );
     return hints;
   }
   return {};
