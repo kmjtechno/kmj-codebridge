@@ -370,7 +370,7 @@ test("broken registered QA sibling is quarantined without deleting it or blockin
   );
   assert.throws(
     () => lanes.cleanup("project1", x.repo, "broken", x.head),
-    /WORKTREE_HEAD_MISMATCH/,
+    /WORKTREE_HAS_UNSAVED_WORK/,
   );
   const fresh = lanes.prepare("project1", x.repo, "freshQa", x.head);
   assert.equal(fresh.head, x.head);
