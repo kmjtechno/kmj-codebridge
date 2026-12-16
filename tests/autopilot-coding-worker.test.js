@@ -88,9 +88,9 @@ function fixture(t, overrides = {}) {
         models: overrides.offline ? [] : ["qwen3:4b"],
       };
     },
-    generate: async () => {
+    generate: async (request) => {
       generated++;
-      overrides.onGenerate?.();
+      overrides.onGenerate?.(request);
       if (overrides.generationFails)
         throw new Error("simulated local model failure");
       return (
@@ -276,6 +276,10 @@ test("mission dependency gates actual coding and keeps downstream blocked until 
     definitionOfDone: "Independent patch review",
   });
   const taskId = mission.tasks.find((task) => task.key === codeKey).taskId;
+  assert.equal(
+    f.journal.isCompiledMissionTask("repo", f.journal.get(taskId, "repo")),
+    true,
+  );
   await f.worker.tick();
   assert.equal(f.generated(), 0);
   const baseline = f.journal.claim("repo", { holder: "fixture" });
@@ -524,6 +528,18 @@ test("authorization revoked during asynchronous model status cannot claim or gen
         f.project.autopilotCodingWorker = {
           ...f.project.autopilotCodingWorker,
         };
+      },
+    ],
+    [
+      "token budget changed during model status",
+      (f) => {
+        f.project.autopilotCodingWorker.maxTokens = 512;
+      },
+    ],
+    [
+      "inference timeout changed during model status",
+      (f) => {
+        f.project.autopilotCodingWorker.timeoutSeconds = 20;
       },
     ],
     [
@@ -2110,3 +2126,177 @@ test(
     assert.equal(calls.length, 0);
   },
 );
+
+test("fake mission-shaped coding task cannot claim work or generate a patch", async (t) => {
+  const f = fixture(t);
+  const forged = f.enqueue(
+    "mission:" + "f".repeat(12) + ":code.feature." + f.head,
+  );
+  assert.equal(f.journal.isCompiledMissionTask("repo", forged), false);
+  await f.worker.tick();
+  assert.equal(f.generated(), 0);
+  assert.equal(f.starts.length, 0);
+  assert.equal(f.journal.get(forged.id, "repo").state, "queued");
+});
+
+test("mission coding refuses cross-project and changed objective claims", (t) => {
+  const f = fixture(t);
+  const codeKey = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "mission-custody-fixture",
+    objective: "Preserve reviewed task objective",
+    tasks: [
+      { key: codeKey, objective: "Change value from 1 to 2", dependsOn: [] },
+    ],
+    definitionOfDone: "Review the patch",
+  });
+  const id = mission.tasks[0].taskId;
+  const original = f.journal.get(id, "repo");
+  assert.equal(f.journal.isCompiledMissionTask("repo", original), true);
+  assert.equal(f.journal.isCompiledMissionTask("other", original), false);
+  assert.equal(
+    f.journal.isCompiledMissionTask("repo", {
+      ...f.journal.public(original),
+      objective: "Do a different task",
+    }),
+    false,
+  );
+  assert.equal(
+    f.journal.isCompiledMissionTask("repo", {
+      ...f.journal.public(original),
+      dependsOn: ["foreign-task"],
+    }),
+    false,
+  );
+  assert.equal(
+    f.journal.isCompiledMissionTask("repo", {
+      ...f.journal.public(original),
+      key: "mission:" + "b".repeat(12) + ":" + codeKey,
+    }),
+    false,
+  );
+});
+
+test("changed compiled mission objective during model readiness prevents claim", async (t) => {
+  let f;
+  let id;
+  const options = {
+    onStatus: () => {
+      f.journal.get(id, "repo").objective = "A different unapproved objective";
+    },
+  };
+  f = fixture(t, options);
+  const key = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "objective-readiness-revocation",
+    objective: "Keep the owner goal",
+    tasks: [
+      {
+        key,
+        objective: "Change the reviewed value from 1 to 2",
+        dependsOn: [],
+      },
+    ],
+    definitionOfDone: "Independent owner review",
+  });
+  id = mission.tasks[0].taskId;
+  await f.worker.tick();
+  assert.equal(f.journal.get(id, "repo").state, "queued");
+  assert.equal(f.generated(), 0);
+  assert.equal(f.starts.length, 0);
+  assert.equal(f.lanes.status("repo", f.root).lanes.length, 0);
+});
+
+test("changed compiled mission objective during generation cannot apply patch", async (t) => {
+  let f;
+  let id;
+  const options = {
+    onGenerate: () => {
+      f.journal.get(id, "repo").objective = "An unapproved changed goal";
+    },
+  };
+  f = fixture(t, options);
+  const key = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "objective-generation-revocation",
+    objective: "Keep the owner goal",
+    tasks: [
+      {
+        key,
+        objective: "Change the reviewed value from 1 to 2",
+        dependsOn: [],
+      },
+    ],
+    definitionOfDone: "Independent owner review",
+  });
+  id = mission.tasks[0].taskId;
+  await f.worker.tick();
+  const task = f.journal.get(id, "repo");
+  assert.equal(f.generated(), 1);
+  assert.equal(f.starts.length, 0);
+  assert.equal(task.state, "waiting");
+  assert.equal(
+    task.lastReason,
+    "LOCAL_CODING_AUTHORIZATION_REVOKED_REVIEW_REQUIRED",
+  );
+  assert.equal(
+    fs.readFileSync(path.join(f.root, "src", "app.js"), "utf8"),
+    "export const value = 1;\n",
+  );
+});
+
+test("approved mission coding receives exact revision and mapped acceptance", async (t) => {
+  let prompt;
+  const f = fixture(t, {
+    onGenerate: (request) => (prompt = request.prompt),
+  });
+  const codeKey = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "spec-coding",
+    objective: "Implement reviewed patch",
+    acceptanceCriteria: ["Preserve unrelated files"],
+    tasks: [{ key: codeKey, objective: "Change value", dependsOn: [] }],
+    definitionOfDone: "Independent review",
+    specification: {
+      mode: "feature",
+      sourceSha: f.head,
+      policyDigest: "b".repeat(64),
+      constitution: ["No bypass"],
+      taskCriteria: [{ key: codeKey, criteria: [0] }],
+    },
+  });
+  await f.worker.tick();
+  assert.equal(f.generated(), 1);
+  assert.ok(prompt.includes(mission.specificationRevision));
+  assert.ok(prompt.includes("Preserve unrelated files"));
+  assert.equal(f.starts.length, 1);
+});
+
+test("spec source drift prevents generation even for an approved recipe", async (t) => {
+  const f = fixture(t);
+  const codeKey = "code.feature." + f.head;
+  const mission = f.journal.compileMission({
+    project: "repo",
+    key: "spec-drift",
+    objective: "Implement reviewed patch",
+    acceptanceCriteria: ["Regression test"],
+    tasks: [{ key: codeKey, objective: "Change value", dependsOn: [] }],
+    definitionOfDone: "Independent review",
+    specification: {
+      mode: "bug",
+      sourceSha: f.head === HEAD ? "b".repeat(40) : HEAD,
+      policyDigest: "b".repeat(64),
+      constitution: ["No bypass"],
+      taskCriteria: [{ key: codeKey, criteria: [0] }],
+    },
+  });
+  await f.worker.tick();
+  assert.equal(f.generated(), 0);
+  assert.equal(f.starts.length, 0);
+  const task = f.journal.get(mission.tasks[0].taskId, "repo");
+  assert.equal(task.lastReason, "MISSION_SPEC_CONTEXT_REVIEW_REQUIRED");
+});

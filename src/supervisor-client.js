@@ -81,8 +81,16 @@ export async function supervisorRequest(
       const newline = received.indexOf(10);
       if (newline < 0) return;
       try {
-        const body = JSON.parse(received.subarray(0, newline).toString("utf8"));
-        if (!body?.ok) {
+        if (newline !== received.length - 1)
+          throw new Error("INVALID_SUPERVISOR_FRAME");
+        const body = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(
+            received.subarray(0, newline),
+          ),
+        );
+        if (typeof body?.ok !== "boolean")
+          throw new Error("INVALID_SUPERVISOR_FRAME");
+        if (!body.ok) {
           const code =
             typeof body?.error === "string" &&
             /^SUPERVISOR_[A-Z_]+$/.test(body.error)
@@ -99,6 +107,12 @@ export async function supervisorRequest(
     socket.on("error", () => {
       done(reject, new CodeBridgeError("SUPERVISOR_UNAVAILABLE"));
     });
+    socket.on("end", () =>
+      done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE")),
+    );
+    socket.on("close", () =>
+      done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE")),
+    );
   });
 }
 
@@ -166,7 +180,11 @@ export async function challengeResponseRequest({
       if (newline < 0) return;
       let body;
       try {
-        body = JSON.parse(received.subarray(0, newline).toString("utf8"));
+        body = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(
+            received.subarray(0, newline),
+          ),
+        );
       } catch {
         done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE"));
         return;
@@ -218,6 +236,8 @@ export async function challengeResponseRequest({
       }
       try {
         body = JSON.parse(body.payload);
+        if (typeof body?.ok !== "boolean")
+          throw new Error("INVALID_SUPERVISOR_FRAME");
       } catch {
         done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE"));
         return;

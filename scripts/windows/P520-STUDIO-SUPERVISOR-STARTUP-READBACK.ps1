@@ -71,9 +71,12 @@ try {
   $tokenHash = (Get-FileHash -LiteralPath $token -Algorithm SHA256).Hash
   $sup = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
   $enrolled = Get-Content -LiteralPath $agent -Raw | ConvertFrom-Json
+  $studioRoots = @('D:\KMJ Calibration Studio', 'F:\KMJ Calibration Studio')
+  $studioRoot = [string]$enrolled.projects[0].root
+  Need ($studioRoot -cin $studioRoots) 'STARTUP_AGENT_ROOT_NOT_APPROVED'
   Need ($enrolled.id -ceq $device -and @($enrolled.projects).Count -eq 1 -and
     $enrolled.projects[0].id -ceq 'kmj-calibration-studio' -and
-    [string]$enrolled.projects[0].root -ieq 'D:\KMJ Calibration Studio' -and
+    [string]$enrolled.projects[0].root -ieq $studioRoot -and
     $enrolled.projects[0].writable -ceq $true) 'STARTUP_AGENT_SCOPE_MISMATCH'
   Need ($sup.pipeName -ceq 'kmj-codebridge-supervisor-p520-studio' -and
     [string]$sup.tokenFile -ieq $token -and
@@ -82,7 +85,7 @@ try {
     @($sup.projects).Count -eq 0 -and @($sup.rustProjects).Count -eq 0 -and
     @($sup.readOnlyProjects).Count -eq 1 -and
     $sup.readOnlyProjects[0].id -ceq 'kmj-calibration-studio' -and
-    [string]$sup.readOnlyProjects[0].repoRoot -ieq 'D:\KMJ Calibration Studio') 'STARTUP_SUPERVISOR_SCOPE_MISMATCH'
+    [string]$sup.readOnlyProjects[0].repoRoot -ieq $studioRoot) 'STARTUP_SUPERVISOR_SCOPE_MISMATCH'
   $runtime = [string]$sup.agent.installDir
   $entry = Join-Path $runtime 'src\cli.js'
   Ordinary $runtime $true

@@ -229,3 +229,55 @@ test("invalid or regressed generation clock cannot authorize prompt transfer", a
   );
   assert.equal(calls, 0);
 });
+
+test("invalid UTF-8 and interrupted streams cancel without blocking cleanup", async () => {
+  for (const read of [
+    async () => ({ done: false, value: new Uint8Array([0xff]) }),
+    async () => {
+      throw new Error("fixture transport failure");
+    },
+  ]) {
+    let cancels = 0;
+    let releases = 0;
+    const client = createNativeModelFabricGeneration({
+      token,
+      authorized: () => true,
+      verifyAdmission: async (args) => proof(args),
+      now,
+      request: async () => ({
+        ok: true,
+        body: {
+          getReader: () => ({
+            read,
+            cancel: () => {
+              cancels++;
+              return new Promise(() => {});
+            },
+            releaseLock: () => {
+              releases++;
+            },
+          }),
+        },
+      }),
+    });
+    let timer;
+    try {
+      await assert.rejects(
+        Promise.race([
+          client.generate(input),
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("NATIVE_GENERATION_CLEANUP_HUNG")),
+              2_000,
+            );
+          }),
+        ]),
+        /NATIVE_MODEL_FABRIC_NOT_AUTHORIZED/,
+      );
+      assert.equal(cancels, 1);
+      assert.equal(releases, 1);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+});

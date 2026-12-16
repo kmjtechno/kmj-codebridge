@@ -129,6 +129,15 @@ export async function runWindowsUpdateTransaction(adapter) {
       plan?.state === "CURRENT_ACCEPTED_REVISION" &&
       releaseMatches(plan, baseline)
     ) {
+      // Feed verification may take time. Never report the previously sampled
+      // process as healthy after network I/O without a new exact observation.
+      const current = await adapter.readHealth();
+      requireEvidence(
+        healthy(current, baseline, baseline) &&
+          current.admissionOpen === true &&
+          current.admissionClosed === false,
+        "WINDOWS_UPDATE_CURRENT_HEALTH_UNVERIFIED",
+      );
       return {
         state: "CURRENT_HEALTH_VERIFIED",
         sequence: baseline.sequence,

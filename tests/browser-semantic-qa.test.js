@@ -215,6 +215,26 @@ test("delta reports only affected routes and refuses invalid baseline order", ()
     },
   ]);
   assert.equal(delta.designBaselineVerified, false);
+  const roleBaseline = structuredClone(before);
+  roleBaseline.samples[0].accessibility = {
+    scanned: 2,
+    depthLimited: true,
+    truncated: false,
+    roleCounts: { button: 1, link: 1 },
+    unnamed: 0,
+  };
+  const roleChanged = structuredClone(roleBaseline);
+  roleChanged.checkedAt = after.checkedAt;
+  roleChanged.samples[0].accessibility.roleCounts = { button: 2 };
+  const roleDelta = compareSemanticReceipts(roleBaseline, roleChanged);
+  assert.equal(roleDelta.changes.length, 1);
+  assert.deepEqual(roleDelta.changes[0].delta, {
+    "role:button": 1,
+    "role:link": -1,
+  });
+  roleChanged.samples[0].accessibility.scanned++;
+  const coverageDelta = compareSemanticReceipts(roleBaseline, roleChanged);
+  assert.equal(coverageDelta.changes[0].delta.accessibilityScanned, 1);
   after.verdict = "FAIL";
   after.samples.pop();
   after.samples[1].layout.truncated = true;

@@ -13,6 +13,7 @@ import { AgentUpdateGuard } from "./update-maintenance.js";
 import { WindowsAgentDrainGuard } from "./windows-agent-drain.js";
 import { JobRunner } from "./jobs.js";
 import { AutopilotJournal } from "./autopilot.js";
+import { AgentCoordination } from "./agent-coordination.js";
 import { startOptionalAutopilotContinuationBridge } from "./autopilot-continuation-bridge.js";
 import { startAutopilotGateWorker } from "./autopilot-gate-worker.js";
 import { startWorkspaceJobWorker } from "./workspace-job-worker.js";
@@ -404,11 +405,16 @@ export async function startAgent(
     licenseProvider,
     lanes: new WorktreeLanes(state, laneBase, worktreeLimit),
   });
+  let ownerCiMailbox;
   const ciWatchWorker = startGitHubCiWatchWorker({
     activity,
     canStart: () => activity.canStart(),
     projects: c.projects,
     journal: autopilot,
+    postOwnerObservation: (project, observation) => {
+      ownerCiMailbox ??= new AgentCoordination(state);
+      return ownerCiMailbox.post(project, observation);
+    },
     licenseProvider,
   });
   const nativeCodingModels = new WeakMap();

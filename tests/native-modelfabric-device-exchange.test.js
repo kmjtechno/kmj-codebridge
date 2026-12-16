@@ -258,3 +258,22 @@ test("a cacheable exchange response is rejected", async () => {
     /UNAVAILABLE/,
   );
 });
+
+test("credential response arriving after the request deadline is not admitted", async () => {
+  let time = start;
+  const client = createNativeDeviceCredentialExchange({
+    deviceCredential,
+    scopeDigest,
+    authorized: () => true,
+    now: () => time,
+    request: async () => {
+      time += 10_001;
+      return receipt(time);
+    },
+  });
+  assert.equal(await client.prepare(), "EXCHANGE_COOLDOWN");
+  await assert.rejects(
+    client.withCredential(() => {}),
+    /UNAVAILABLE/,
+  );
+});

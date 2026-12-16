@@ -86,6 +86,8 @@ const CRITICAL_CLOSED_TOOLS = new Set([
   "autopilot_complete",
   "release_request",
   "release_status",
+  "release_one_click",
+  "supervisor_codebridge_v3_exact_request",
 ]);
 // Each HTTP request creates a stateless MCP server. A known single call
 // needs only its own registration, not every unrelated tool handler. Keep
@@ -357,6 +359,21 @@ export async function startGateway(
         config: config.releaseIntentIngress,
         authorize,
         observeSource: githubDispatch.observeReleaseSource,
+        dispatchExact: async (user, revision) => {
+          const envelope = await forward(
+            user,
+            "supervisor_codebridge_v3_exact_request",
+            {
+              device: "kmj-elite-main-platform",
+              project: "kmj-main-platform",
+              revision,
+              confirmation: "RELEASE_CURRENT_HEAD_V3_EXACT",
+            },
+          );
+          const decoded = decodeForwardedResult(envelope);
+          if (!decoded.ok) fail("RELEASE_EXACT_DISPATCH_UNVERIFIED");
+          return decoded.value;
+        },
       })
     : null;
   const enabledGitHubDefinitions = config.github?.publicReadOnly
@@ -370,7 +387,15 @@ export async function startGateway(
     ...definitions,
     ...(githubDispatch ? enabledGitHubDefinitions : {}),
     ...(ciDispatch ? ciFailureDefinitions : {}),
-    ...(releaseIngress ? releaseRequestDefinitions : {}),
+    ...(releaseIngress
+      ? Object.fromEntries(
+          Object.entries(releaseRequestDefinitions).filter(
+            ([name]) =>
+              name !== "release_one_click" ||
+              config.releaseIntentIngress?.enableExactDispatch === true,
+          ),
+        )
+      : {}),
   };
   const precomputedTools = Object.entries(allDefinitions).map(([name, d]) => {
     const contract = toolInputContract(name, d);
@@ -458,6 +483,21 @@ export async function startGateway(
     if (membership.devices !== undefined) {
       if (!Object.hasOwn(membership.devices, agent.id)) return undefined;
       const granted = membership.devices[agent.id];
+      // Fleet authority is server-introspected and device-enrollment scoped.
+      // Dynamic agent grants remain the project boundary, including pauses.
+      // Static agents have no independently attested project inventory and
+      // therefore continue to require their exact explicit project ACL.
+      if (
+        user.dynamic === true &&
+        membership.ownerFleet === true &&
+        agent.dynamic === true &&
+        granted.length > 0
+      )
+        return (agent.projects ?? []).filter((project) =>
+          agent.projectGrants?.some(
+            (grant) => grant.id === project && grant.status === "active",
+          ),
+        );
       return agent.dynamic
         ? granted.filter((project) => agent.projects?.includes(project))
         : granted;
@@ -1058,7 +1098,10 @@ export async function startGateway(
     // compact checkpoint on this lane while legacy continuity *does* exist.
     // Fall back for absent/empty compact state; never claim a transcript or
     // permission grant based on caller-authored handoff data.
-    const legacyCheckpoint = needsLegacyContinuity(checkpoint, scope)
+    const legacyCheckpoint = needsLegacyContinuity(checkpoint, {
+      ...scope,
+      lane: args.lane,
+    })
       ? await read("chat_continuity_read", { ...scope, lane: args.lane })
       : null;
     const restored = resolveChatWorkspaceCheckpoint({
@@ -1098,21 +1141,27 @@ export async function startGateway(
     const scope = { device: args.device, project: args.project };
     // Request in parallel; a slow or temporarily offline lane should not
     // invent successful state or block the truthfulness of other evidence.
-    const [context, continuity] = await Promise.all([
+    const laneScope = { ...scope, lane: args.lane };
+    const read = async (name) => {
+      try {
+        return decodeForwardedResult(await forward(user, name, laneScope));
+      } catch (error) {
+        return { ok: false, error: publicError(error).error };
+      }
+    };
+    const [context, compact] = await Promise.all([
       getContextResume(user, scope),
-      (async () => {
-        try {
-          return decodeForwardedResult(
-            await forward(user, "chat_continuity_read", {
-              ...scope,
-              lane: args.lane,
-            }),
-          );
-        } catch (error) {
-          return { ok: false, error: publicError(error).error };
-        }
-      })(),
+      read("compact_session_resume"),
     ]);
+    const legacy = needsLegacyContinuity(compact, laneScope)
+      ? await read("chat_continuity_read")
+      : null;
+    const restored = resolveChatWorkspaceCheckpoint({
+      compact,
+      legacy,
+      scope: laneScope,
+    });
+    const checkpoint = restored.checkpoint;
     const summary = {
       version: 1,
       kind: "codebridge.multi_chat_sync",
@@ -1120,10 +1169,8 @@ export async function startGateway(
       project: args.project,
       lane: args.lane,
       contextDigest: context.digest,
-      checkpointRevision: continuity.ok
-        ? (continuity.value?.revision ?? null)
-        : "UNKNOWN",
-      checkpointAvailable: continuity.ok,
+      checkpointRevision: checkpoint ? checkpoint.revision : "UNKNOWN",
+      checkpointAvailable: checkpoint !== null,
     };
     const digest = createHash("sha256")
       .update(JSON.stringify(summary))
@@ -1141,17 +1188,11 @@ export async function startGateway(
       ...summary,
       digest,
       context,
-      checkpoint: continuity.ok
-        ? continuity.value
-        : { status: "UNKNOWN", error: continuity.error },
+      checkpoint: checkpoint ?? { status: "UNKNOWN" },
       developmentFlow: buildDevelopmentFlow({
         ...scope,
         lane: args.lane,
-        checkpoint: resolveChatWorkspaceCheckpoint({
-          compact: null,
-          legacy: continuity,
-          scope: { ...scope, lane: args.lane },
-        }).checkpoint,
+        checkpoint,
         progress:
           context.evidence?.tasks === true && context.tasks !== "UNKNOWN"
             ? {
@@ -1788,6 +1829,9 @@ export async function startGateway(
               ).map((membership) => ({
                 tenant: membership.tenant,
                 permissions: [...(membership.permissions ?? [])].sort(),
+                ...(user.dynamic === true && membership.ownerFleet === true
+                  ? { ownerFleet: true }
+                  : {}),
                 devices:
                   membership.devices === undefined
                     ? null
@@ -1968,12 +2012,16 @@ export async function startGateway(
             }
             if (
               releaseIngress &&
-              (name === "release_request" || name === "release_status")
+              (name === "release_request" ||
+                name === "release_status" ||
+                name === "release_one_click")
             ) {
               const result =
                 name === "release_status"
                   ? await releaseIngress.readStatus(user, args)
-                  : await releaseIngress(user, args);
+                  : name === "release_one_click"
+                    ? await releaseIngress.startOneClick(user, args)
+                    : await releaseIngress(user, args);
               return {
                 content: [{ type: "text", text: JSON.stringify(result) }],
                 structuredContent: result,

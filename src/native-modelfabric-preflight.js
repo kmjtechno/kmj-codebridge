@@ -52,23 +52,24 @@ export function createNativeModelFabricPreflight({
         const decoder = new TextDecoder("utf-8", { fatal: true });
         let bytes = 0;
         let raw = "";
+        let finished = false;
         try {
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
             bytes += value.byteLength;
-            if (bytes > MAX_RESPONSE || !approved()) {
-              // Cancellation is best-effort; an untrusted stream cannot
-              // delay denial of revoked or oversized discovery evidence.
-              try {
-                void reader.cancel().catch(() => {});
-              } catch {}
-              return unavailable();
-            }
+            if (bytes > MAX_RESPONSE || !approved()) return unavailable();
             raw += decoder.decode(value, { stream: true });
           }
           raw += decoder.decode();
+          finished = true;
         } finally {
+          if (!finished) {
+            // Never wait for cancellation from an untrusted response stream.
+            try {
+              void reader.cancel().catch(() => {});
+            } catch {}
+          }
           reader.releaseLock();
         }
         const payload = JSON.parse(raw);

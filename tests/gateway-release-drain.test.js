@@ -56,6 +56,7 @@ function fixture(t, overrides = {}) {
   t.after(() => guard.close());
   const request = (changes = {}) => {
     fs.mkdirSync(path.dirname(requestPath), { mode: 0o755, recursive: true });
+    fs.chmodSync(path.dirname(requestPath), 0o755);
     const record = {
       schema: 1,
       token: randomUUID(),
@@ -65,6 +66,7 @@ function fixture(t, overrides = {}) {
       ...changes,
     };
     fs.writeFileSync(requestPath, JSON.stringify(record), { mode: 0o644 });
+    fs.chmodSync(requestPath, 0o644);
     return record;
   };
   const ack = () => JSON.parse(fs.readFileSync(ackPath, "utf8"));
@@ -81,6 +83,27 @@ function fixture(t, overrides = {}) {
     ack,
   };
 }
+
+test(
+  "drain fixtures retain exact modes under restrictive owner umask",
+  linux,
+  (t) => {
+    const previous = process.umask(0o077);
+    try {
+      const f = fixture(t);
+      const request = f.request();
+      assert.equal(
+        fs.statSync(path.dirname(f.requestPath)).mode & 0o777,
+        0o755,
+      );
+      assert.equal(fs.statSync(f.requestPath).mode & 0o777, 0o644);
+      assert.equal(f.guard.refresh(), true);
+      assert.equal(f.ack().token, request.token);
+    } finally {
+      process.umask(previous);
+    }
+  },
+);
 
 test("production gateway factory keeps release custody paths fixed", () => {
   const guard = createGatewayReleaseDrain({
@@ -335,7 +358,10 @@ test(
       fs.writeFileSync(ownerFile, "preserve", { mode: 0o600 });
       if (mode === "symlink") fs.symlinkSync(ownerFile, f.ackPath);
       else if (mode === "hardlink") fs.linkSync(ownerFile, f.ackPath);
-      else fs.writeFileSync(f.ackPath, "{}", { mode: 0o666 });
+      else {
+        fs.writeFileSync(f.ackPath, "{}", { mode: 0o666 });
+        fs.chmodSync(f.ackPath, 0o666);
+      }
       assert.equal(f.guard.refresh(), false);
       assert.equal(fs.readFileSync(ownerFile, "utf8"), "preserve");
     }

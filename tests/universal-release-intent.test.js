@@ -107,3 +107,20 @@ test("Standing-policy and scheduled intent never grant policy or execution", () 
   f.request.notBefore = NOW - 1;
   assert.throws(() => build(f), /RELEASE_INTENT_SCHEDULE_INVALID/);
 });
+
+test("Mail intent preserves adapter absence, scope, exact ref and request-only state", () => {
+  const f = fixture();
+  f.request.projectId = "mail-engine";
+  f.context.allowedProjectIds = ["mail-engine"];
+  f.observation.repository = "kmjtechno/kmj-mail-engine";
+  const intent = build(f);
+  assert.equal(intent.adapter, null);
+  assert.equal(intent.state, "REQUEST_ONLY");
+  assert.equal(intent.authorization, "NONE");
+  assert.equal(intent.execution, "NOT_PERFORMED");
+  f.request.mode = "automatic";
+  assert.throws(() => build(f), /RELEASE_INTENT_ADAPTER_UNAVAILABLE/);
+  f.request.mode = "scheduled";
+  f.request.notBefore = NOW + 1000;
+  assert.throws(() => build(f), /RELEASE_INTENT_ADAPTER_UNAVAILABLE/);
+});

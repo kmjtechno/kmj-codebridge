@@ -32,7 +32,8 @@ GATEWAY_JSON = pathlib.Path("/etc/kmj-codebridge-stage/gateway.json")
 CANDIDATE_VARS = ("CODEBRIDGE_GITHUB_PROXY_TOKEN", "KMJ_CODEBRIDGE_GITHUB_TOKEN")
 VAR_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
 TOKEN_RE = re.compile(r"^github_pat_[A-Za-z0-9_]{30,250}$")
-REPOS = ("kmjtechno/kmj-codebridge", "kmjtechno/kmj-main-platform")
+REPOS = ("kmjtechno/kmj-codebridge", "kmjtechno/kmj-main-platform",
+         "kmjtechno/kmj-omnidesk")
 API = "https://api.github.com"
 BACKUP_DIR = pathlib.Path("/root/github-token-rotation-backup")
 
@@ -91,7 +92,7 @@ def gh_get(path, tok):
 
 
 def probe(tok):
-    """Prove read on both repos; report push only when GitHub says so."""
+    """Require exact read and positive push permission on all three configured gateway repositories."""
     ok = True
     for repo in REPOS:
         st, body = gh_get("/repos/" + repo, tok)
@@ -104,7 +105,7 @@ def probe(tok):
             except Exception:
                 pass
         out("PROBE", f"{repo} http={st} push={push}")
-        if st != 200 or push == "no":
+        if st != 200 or push != "yes":
             ok = False
     return ok
 

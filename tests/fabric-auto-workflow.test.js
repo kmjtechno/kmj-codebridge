@@ -10,6 +10,7 @@ import {
 import { createDispatcher, definitions } from "../src/tools.js";
 import { JobRunner } from "../src/jobs.js";
 import { createFreeLlmApiClient } from "../src/freellmapi-client.js";
+const ready = (id) => ({ id, available: true, execution_status: "ready" });
 
 test("one-click auto plan selects relevant skills, remains a zero-execution advisory", () => {
   const plan = planAutomaticFabricWork({
@@ -144,7 +145,7 @@ test("MCP one-click generate preserves permission, consent, no-paid and no-write
           };
         },
         request: async (r) => {
-          if (r.path === "/v1/models") return { data: [{ id: "auto:code" }] };
+          if (r.path === "/v1/models") return { data: [ready("auto:code")] };
           requests.push(r);
           return {
             choices: [
@@ -213,7 +214,7 @@ test("automatic classification does not bypass absent real billing attestation",
     apiKey: "freellmapi-fabric-test-key",
     approvedFreeChains: ["auto:code"],
     request: async (r) => {
-      if (r.path === "/v1/models") return { data: [{ id: "auto:code" }] };
+      if (r.path === "/v1/models") return { data: [ready("auto:code")] };
       sent += 1;
       return {};
     },

@@ -3,7 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { windowsNativeUpdateReadiness } from "../src/windows-update-readiness.js";
+import {
+  boundedP520IdentityObservation,
+  windowsNativeUpdateReadiness,
+} from "../src/windows-update-readiness.js";
 import {
   createWindowsSupervisorConfigSchema,
   createWindowsSupervisorHandler,
@@ -122,4 +125,45 @@ test("supervisor updater status preserves security gates", async (t) => {
     handler({ op: "update_status" }),
     /SUPERVISOR_OPERATION_NOT_ALLOWED/,
   );
+});
+
+test("malicious observer fields are never returned or promoted into authority", () => {
+  const suspicious = {
+    ...correlation,
+    processCommandLine: "--token=must-remain-private",
+    executablePath: "C:\\private\\agent.exe",
+    ownerSid: "S-1-5-private",
+    signableByOwner: true,
+  };
+  const projected = boundedP520IdentityObservation(suspicious);
+  assert.deepEqual(projected, correlation);
+  assert.ok(!JSON.stringify(projected).includes("must-remain-private"));
+  assert.ok(!JSON.stringify(projected).includes("private"));
+  assert.equal(projected.restartAuthorized, false);
+  assert.equal(projected.signedRuntimeVerified, false);
+  assert.equal(projected.updateActivated, false);
+});
+
+test("invalid, stale, spoofed or unsafe identity observations fail closed", () => {
+  for (const observation of [
+    null,
+    [],
+    "CORRELATED_READ_ONLY",
+    { ...correlation, observationAgeMs: 5001 },
+    { ...correlation, observationAgeMs: -1 },
+    { ...correlation, observationAgeMs: "100" },
+    { ...correlation, signedRuntimeVerified: true },
+    { ...correlation, restartAuthorized: true },
+    { ...correlation, updateActivated: true },
+    { ...correlation, state: "UNKNOWN_PRIVATE_STATUS" },
+    { state: "CORRELATED_READ_ONLY", processIdentityCorrelated: true },
+  ]) {
+    const projected = boundedP520IdentityObservation(observation);
+    assert.equal(projected.processIdentityCorrelated, false);
+    assert.equal(projected.state, "UNVERIFIED");
+    assert.equal(projected.restartAuthorized, false);
+    assert.equal(projected.signedRuntimeVerified, false);
+    assert.equal(projected.updateActivated, false);
+    assert.ok(Object.keys(projected).length <= 6);
+  }
 });

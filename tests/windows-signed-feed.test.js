@@ -63,6 +63,17 @@ test("same sequence is current only for the identical accepted revision", () => 
   );
 });
 
+test("new sequence cannot restage an already accepted revision", () => {
+  assert.throws(
+    () => planVerifiedWindowsRelease(manifest(43, current), state),
+    /WINDOWS_UPDATE_REVISION_REPLAY/,
+  );
+  assert.equal(
+    planVerifiedWindowsRelease(manifest(43, next), state).state,
+    "NEW_SIGNED_RELEASE_CANDIDATE",
+  );
+});
+
 test("untrusted or rolled-back runtime must reconcile before any update", () => {
   for (const baseline of [null, { sequence: 0, revision: current }]) {
     assert.throws(

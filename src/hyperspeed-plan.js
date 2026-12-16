@@ -177,9 +177,20 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
       capacity.effectiveMaxConcurrent >= 0 &&
       typeof allowLocal === "boolean",
   );
-  const slots = capacity.blocked
+  const activeJobsObserved = capacity.activeJobs !== undefined;
+  requireValid(
+    !activeJobsObserved ||
+      (Number.isSafeInteger(capacity.activeJobs) && capacity.activeJobs >= 0),
+  );
+  const authorizedSlots = capacity.blocked
     ? 0
     : Math.min(16, capacity.effectiveMaxConcurrent);
+  // Existing jobs may consume the entire signed capacity. A simulation must
+  // not describe those slots as available for an additional wave.
+  const slots = Math.min(
+    authorizedSlots,
+    Math.max(0, capacity.effectiveMaxConcurrent - (capacity.activeJobs ?? 0)),
+  );
   const remaining = new Map(
     pools.map((pool) => [pool.id, pool.remainingRequests]),
   );
@@ -188,11 +199,17 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
   const waves = [];
   const reasons = {};
   if (slots === 0) {
-    for (const task of tasks) reasons[task.id] = "LICENSE_OR_RESOURCE_BLOCKED";
+    for (const task of tasks)
+      reasons[task.id] =
+        authorizedSlots === 0
+          ? "LICENSE_OR_RESOURCE_BLOCKED"
+          : "ACTIVE_JOBS_OCCUPY_CAPACITY";
     return {
       modeledOnly: true,
       quotaEntitlementsVerified: false,
-      authorizedSlots: 0,
+      authorizedSlots,
+      availableSlots: slots,
+      activeJobsObserved,
       scheduledCount: 0,
       logicalAgentCount: tasks.length,
       waves,
@@ -290,7 +307,9 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
   return {
     modeledOnly: true,
     quotaEntitlementsVerified: false,
-    authorizedSlots: slots,
+    authorizedSlots,
+    availableSlots: slots,
+    activeJobsObserved,
     scheduledCount: done.size,
     logicalAgentCount: tasks.length,
     waves,

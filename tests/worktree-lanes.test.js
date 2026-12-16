@@ -296,6 +296,11 @@ test("cleanup refuses tracked content in the reserved build directory", (t) => {
   const lane = lanes.prepare("project1", x.repo, "trackedBuild", head);
   const tracked = path.join(lane.path, ".kmj-codebridge-build", "tracked.txt");
   fs.writeFileSync(tracked, "unsaved owner work\n");
+  assert.equal(lanes.status("project1", x.repo).lanes[0].dirty, true);
+  assert.equal(lanes.diagnose("project1", x.repo).lanes[0].dirty, true);
+  git(lane.path, "add", ".kmj-codebridge-build/tracked.txt");
+  assert.equal(lanes.status("project1", x.repo).lanes[0].dirty, true);
+  assert.equal(lanes.diagnose("project1", x.repo).lanes[0].dirty, true);
   assert.throws(
     () => lanes.cleanup("project1", x.repo, "trackedBuild", head),
     /WORKTREE_HAS_UNSAVED_WORK/,

@@ -6,6 +6,9 @@ import {
   buildRelativeDependencyGraph,
   extractLexicalSymbols,
   GraphMetadataCache,
+  graphContentMatch,
+  graphQueryTerms,
+  graphTermScore,
   findIdentifierLocations,
   languageForExtension,
   REPO_INTELLIGENCE_ADAPTER,
@@ -1168,7 +1171,14 @@ export class ProjectFiles {
       truncated,
     };
   }
-  repoMap(query = "", maxFiles = 80, maxSymbolsPerFile = 12) {
+  repoMap(
+    query = "",
+    maxFiles = 80,
+    maxSymbolsPerFile = 12,
+    pathPrefix = "",
+    pageOffset = 0,
+    expectedInventoryDigest = null,
+  ) {
     if (
       typeof query !== "string" ||
       query.length > 120 ||
@@ -1177,9 +1187,35 @@ export class ProjectFiles {
       maxFiles > 200 ||
       !Number.isInteger(maxSymbolsPerFile) ||
       maxSymbolsPerFile < 1 ||
-      maxSymbolsPerFile > 50
+      maxSymbolsPerFile > 50 ||
+      typeof pathPrefix !== "string" ||
+      pathPrefix.length > 120 ||
+      !Number.isSafeInteger(pageOffset) ||
+      pageOffset < 0 ||
+      pageOffset > 999 ||
+      (expectedInventoryDigest !== null &&
+        (typeof expectedInventoryDigest !== "string" ||
+          !/^[a-f0-9]{64}$/.test(expectedInventoryDigest))) ||
+      (pageOffset !== 0 && expectedInventoryDigest === null)
     )
       fail("INVALID_REPO_MAP");
+    // Scope before traversing or hashing. Reuse the policy-checked list
+    // boundary to reject traversal, symlink directories and denied names.
+    // Unlike a ranking query, pathPrefix is a strict subtree restriction.
+    if (pathPrefix !== "") {
+      // A manually supplied subtree must not re-enter paths skipped by
+      // the normal walker, including nested generated state directories.
+      if (
+        pathPrefix
+          .split("/")
+          .some(
+            (segment) =>
+              skipped.has(segment) || segment.startsWith(".codebridge-"),
+          )
+      )
+        fail("INVALID_PATH");
+      this.list(pathPrefix);
+    }
 
     const manifests = new Set([
       "package.json",
@@ -1196,6 +1232,7 @@ export class ProjectFiles {
       "tsconfig.json",
     ]);
     const q = query.trim().toLowerCase();
+    const terms = graphQueryTerms(query);
     const candidates = [];
     let visited = 0;
     let scannedBytes = 0;
@@ -1263,11 +1300,13 @@ export class ProjectFiles {
 
         let score = manifest ? 40 : 10;
         const lowerPath = rel.toLowerCase();
+        const queryMatch = graphContentMatch(file.content, terms);
         if (q) {
           if (lowerPath.includes(q)) score += 120;
           if (symbols.some((symbol) => symbol.name.toLowerCase().includes(q)))
             score += 90;
           if (file.content.toLowerCase().includes(q)) score += 25;
+          score += graphTermScore({ path: rel, symbols, queryMatch }, terms);
         }
         if (/^(src|app|lib|packages|apps)\//.test(rel)) score += 10;
         candidates.push({
@@ -1278,6 +1317,10 @@ export class ProjectFiles {
           symbols,
           dependencyHints,
           score,
+          ...(queryMatch ? { queryMatch } : {}),
+          // Used only to reject stale cross-page inventories, not exposed
+          // in ordinary file cards. Hash is read from stable file bytes.
+          sourceSha256: file.sha256,
         });
         if (candidates.length >= 1000) {
           truncated = true;
@@ -1285,23 +1328,57 @@ export class ProjectFiles {
         }
       }
     };
-    walk("", 0);
+    walk(pathPrefix, 0);
 
     candidates.sort(
       (a, b) => b.score - a.score || a.path.localeCompare(b.path),
     );
-    const selected = selectGraphFiles(candidates, q, maxFiles);
+    // Stable ranking + source digests make each offset conditional on the
+    // same scoped content snapshot, not merely the same file count.
+    const inventoryDigest = hash(
+      JSON.stringify([
+        query,
+        pathPrefix,
+        maxSymbolsPerFile,
+        candidates.map((file) => [file.path, file.sourceSha256]),
+      ]),
+    );
+    if (
+      (expectedInventoryDigest !== null &&
+        expectedInventoryDigest !== inventoryDigest) ||
+      (pageOffset > 0 && pageOffset >= candidates.length)
+    )
+      fail("REPO_MAP_STALE_OR_INVALID_PAGE");
+    // Rank once against the complete recognized inventory. Re-ranking a
+    // sliced tail for each page can duplicate dependency neighbors and omit
+    // other files, even when the fingerprint has not changed.
+    const ordered = selectGraphFiles(candidates, q, candidates.length);
+    const selected = ordered.slice(pageOffset, pageOffset + maxFiles);
     const dependencyGraph = buildRelativeDependencyGraph(selected, candidates);
     if (incomplete || truncated) dependencyGraph.truncated = true;
+    const inventoryComplete = !incomplete && !truncated;
+    const nextPageOffset =
+      inventoryComplete && pageOffset + selected.length < candidates.length
+        ? pageOffset + selected.length
+        : null;
     return {
       query,
-      files: selected.map(({ score, dependencyHints, ...file }) => file),
+      pathPrefix,
+      pageOffset,
+      nextPageOffset,
+      inventoryDigest,
+      inventoryComplete,
+      coverageComplete: inventoryComplete && nextPageOffset === null,
+      files: selected.map(
+        ({ score, dependencyHints, sourceSha256, ...file }) => file,
+      ),
       dependencyGraph,
       count: selected.length,
       candidateFiles: candidates.length,
       visitedEntries: visited,
       scannedBytes,
-      truncated: incomplete || truncated || candidates.length > selected.length,
+      truncated:
+        !inventoryComplete || pageOffset + selected.length < candidates.length,
     };
   }
 

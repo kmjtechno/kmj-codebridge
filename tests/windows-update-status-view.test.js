@@ -10,6 +10,14 @@ const report = {
   state: "unknown",
   runtime: { commit: "a".repeat(40), source: "release-marker" },
   activeProcessRuntime: { verified: false },
+  processIdentityObservation: {
+    state: "CORRELATED_READ_ONLY",
+    observationAgeMs: 100,
+    processIdentityCorrelated: true,
+    signedRuntimeVerified: false,
+    restartAuthorized: false,
+    updateActivated: false,
+  },
   restart: { supported: false, mechanism: null },
   update: {
     supported: false,
@@ -138,4 +146,68 @@ test("malformed or forged native updater status is rejected", () => {
       /WINDOWS_UPDATE_STATUS_UNVERIFIED/,
     );
   }
+});
+
+test("read-only correlation cannot be projected without matching fresh observer proof", () => {
+  const observed = report.processIdentityObservation;
+  for (const poisoned of [
+    { ...report, processIdentityObservation: undefined },
+    {
+      ...report,
+      processIdentityObservation: { ...observed, observationAgeMs: 5001 },
+    },
+    {
+      ...report,
+      processIdentityObservation: { ...observed, signedRuntimeVerified: true },
+    },
+    {
+      ...report,
+      processIdentityObservation: { ...observed, restartAuthorized: true },
+    },
+    {
+      ...report,
+      activeProcessRuntime: { verified: true },
+    },
+    {
+      ...report,
+      update: {
+        ...report.update,
+        readiness: {
+          ...report.update.readiness,
+          processIdentityReadOnlyCorrelated: false,
+        },
+      },
+    },
+  ]) {
+    assert.throws(
+      () => boundedWindowsUpdaterStatus(poisoned),
+      /WINDOWS_UPDATE_STATUS_UNVERIFIED/,
+    );
+  }
+});
+
+test("uncorrelated native observer remains visible only as a blocked diagnostic", () => {
+  const uncorrelated = {
+    ...report,
+    processIdentityObservation: {
+      state: "UNVERIFIED",
+      observationAgeMs: 100,
+      processIdentityCorrelated: false,
+      signedRuntimeVerified: false,
+      restartAuthorized: false,
+      updateActivated: false,
+    },
+    update: {
+      ...report.update,
+      readiness: {
+        ...report.update.readiness,
+        processIdentityReadOnlyCorrelated: false,
+      },
+    },
+  };
+  const projected = boundedWindowsUpdaterStatus(uncorrelated);
+  assert.equal(projected.readiness.processIdentityReadOnlyCorrelated, false);
+  assert.equal(projected.readiness.state, "BLOCKED");
+  assert.equal(projected.activeProcessRuntimeVerified, false);
+  assert.equal(projected.updateSupported, false);
 });

@@ -68,9 +68,42 @@ class DispatcherUpgradeTests(unittest.TestCase):
         return list(self.root.glob('.dispatcher-v3-upgrade-*/dispatcher.original.py'))
 
     def test_successor_pin_matches_exact_reviewed_dispatcher(self):
-        self.assertEqual(upgrade.NEW, hashlib.sha256(
-            (SCRIPTS / 'elite_fast_release_v2.py').read_bytes()).hexdigest())
+        # Historical V3 upgrade remains pinned to its reviewed successor.
+        # The next distinct owner upgrade must bind that exact predecessor
+        # and the current source; never repoint the old transaction authority.
+        import ast
+        source = (SCRIPTS / 'owner_upgrade_historical_disposition_controller.py').read_text()
+        constants = {}
+        for node in ast.parse(source).body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+                if name in ('PREDECESSOR', 'APP'):
+                    constants[name] = ast.literal_eval(node.value)
+                elif name == 'PINS':
+                    for key, value in zip(node.value.keys, node.value.values):
+                        if isinstance(key, ast.Name) and key.id == 'APP':
+                            constants['SUCCESSOR'] = ast.literal_eval(value)
+        self.assertEqual(upgrade.NEW, constants['PREDECESSOR'])
+        self.assertEqual(constants['SUCCESSOR'], hashlib.sha256(
+            (SCRIPTS / constants['APP']).read_bytes()).hexdigest())
         self.assertEqual(upgrade.OLD, '042189331666e0a7823c58784cb1fb1d7b81a54624b8f4e59b8004e3fec475f5')
+
+    def test_known_intermediate_dispatcher_can_upgrade_without_reenrollment(self):
+        original_digest = upgrade.digest
+        def fixture_digest(raw):
+            if raw == self.old:
+                return upgrade.INTERMEDIATE
+            if raw == self.new:
+                return upgrade.NEW
+            return original_digest(raw)
+        self.assertEqual(upgrade.INTERMEDIATE,
+                         '3cf3ee4cda97082d329026128e103de90dac84f3f469256703346e9ae9a137a5')
+        with patch.object(upgrade, 'digest', side_effect=fixture_digest):
+            self.assertEqual(upgrade.transaction(
+                self.target, self.wrapper, (self.marker,), self.source,
+                uid=os.geteuid(), wrapper_bytes=self.launcher), 'DRY_RUN_UNCHANGED')
+        self.assertEqual(self.target.read_bytes(), self.old)
+        self.assertEqual(self.backups(), [])
 
     def test_dry_run_is_read_only_then_exact_atomic_upgrade(self):
         before = self.target.stat().st_ino

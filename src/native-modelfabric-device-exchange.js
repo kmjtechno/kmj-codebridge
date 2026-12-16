@@ -162,7 +162,10 @@ export function createNativeDeviceCredentialExchange({
           !Number.isSafeInteger(expiry) ||
           !Number.isSafeInteger(expiry * 1000) ||
           expiry * 1000 <= at ||
-          expiry * 1000 > at + TTL
+          // A delayed exchange response must not extend the credential's
+          // entire possible issuance window beyond the request deadline.
+          at - started > TIMEOUT ||
+          expiry * 1000 > Math.min(at + TTL, started + TIMEOUT + TTL)
         ) {
           clear();
         } else {

@@ -216,3 +216,55 @@ test("OpenRouter provider-scoped free IDs are accepted without treating them as 
     );
   }
 });
+
+test("missing remaining-request headers consume previously known quota", () => {
+  const policy = new ModelFailoverPolicy([freeCloud]);
+  policy.observe(freeCloud.id, {
+    statusCode: 200,
+    headers: { "x-ratelimit-remaining-requests": "2" },
+  });
+  policy.observe(freeCloud.id, { statusCode: 200 });
+  assert.equal(policy.status(freeCloud.id).remainingRequests, 1);
+  policy.observe(freeCloud.id, { statusCode: 200 });
+  assert.equal(policy.status(freeCloud.id).remainingRequests, 0);
+  assert.equal(policy.select({ ...task, cloudApproved: true }).modelId, null);
+});
+
+test("daily quota reset is never shortened to the retry ceiling", () => {
+  let now = 1_000_000;
+  const policy = new ModelFailoverPolicy([freeCloud], { now: () => now });
+  policy.observe(freeCloud.id, {
+    statusCode: 200,
+    headers: {
+      "x-ratelimit-remaining-requests": "0",
+      "x-ratelimit-reset-requests": "24h",
+    },
+  });
+  now += 3_600_000;
+  assert.equal(policy.select({ ...task, cloudApproved: true }).modelId, null);
+  now += 23 * 3_600_000;
+  assert.equal(
+    policy.select({ ...task, cloudApproved: true }).modelId,
+    freeCloud.id,
+  );
+});
+
+test("maximum authentication cooldown survives snapshot restoration", () => {
+  const now = 1_000_000;
+  const policy = new ModelFailoverPolicy([freeCloud], { now: () => now });
+  policy.observe(freeCloud.id, { statusCode: 401 });
+  const restored = new ModelFailoverPolicy([freeCloud], {
+    now: () => now,
+    state: policy.snapshot(),
+  });
+  assert.equal(restored.select({ ...task, cloudApproved: true }).modelId, null);
+});
+
+test("snapshot cannot mutate the policy's live request history", () => {
+  const bounded = { ...freeCloud, limits: { perMinute: 1 } };
+  const policy = new ModelFailoverPolicy([bounded]);
+  policy.observe(bounded.id, { statusCode: 200 });
+  const snapshot = policy.snapshot();
+  snapshot[bounded.id].hits.length = 0;
+  assert.equal(policy.select({ ...task, cloudApproved: true }).modelId, null);
+});

@@ -2,15 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ENDPOINTS,
+  REQUIRED_EXTERNAL_TOOLS,
   REQUIRED_LOCAL_TOOLS,
   catalogFromResponse,
   probeCatalog,
 } from "../scripts/probe-live-mcp-catalog.mjs";
 
-const allTools = [
-  { name: "inspect_project" },
-  ...REQUIRED_LOCAL_TOOLS.map((name) => ({ name })),
-];
+const allTools = REQUIRED_EXTERNAL_TOOLS.map((name) => ({ name }));
 const json = (tools) =>
   JSON.stringify({ jsonrpc: "2.0", id: 1, result: { tools } });
 
@@ -22,12 +20,21 @@ test("read-only public MCP catalog parses standard JSON and SSE", () => {
   assert.deepEqual(plain, sse);
   assert.equal(plain.count, allTools.length);
   assert.deepEqual(plain.missing, []);
+  assert.equal(plain.executionVerified, false);
+  assert.ok(
+    REQUIRED_LOCAL_TOOLS.every(
+      (name) => !allTools.some((tool) => tool.name === name),
+    ),
+  );
   assert.match(plain.nameSha256, /^[a-f0-9]{64}$/);
 });
 
-test("absent local AI tools are an explicit failure, never a false green", () => {
+test("missing external MCP tools fail the catalog probe", () => {
   const catalog = catalogFromResponse(json([{ name: "inspect_project" }]));
-  assert.deepEqual(catalog.missing, [...REQUIRED_LOCAL_TOOLS]);
+  assert.deepEqual(
+    catalog.missing,
+    REQUIRED_EXTERNAL_TOOLS.filter((name) => name !== "inspect_project"),
+  );
   assert.throws(
     () => catalogFromResponse("event: message\ndata: {}"),
     /CATALOG_TOOLS_LIST_NOT_RECEIVED/,

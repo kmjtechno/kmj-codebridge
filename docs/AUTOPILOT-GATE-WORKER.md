@@ -78,3 +78,33 @@ actually complete.
 No persistent 24/7 execution is claimed for a machine that is powered off,
 disconnected or lacks an approved free worker. The agent service must be
 started at boot by an administrator-managed service.
+
+## Elite existing dev-agent gate enrollment (14122026 IST)
+
+The existing owner-managed Elite developer agent runs deterministic repair and public
+CI-watch loops but has gate.configured=false. The separate explicit opt-in
+`--enable-fast-check-gate` to `scripts/production/owner_enable_dev_autopilot.py`
+extends only that approved developer project, reusing its exact `fast_check`
+Prettier `--check` gate. It never enrolls `format_src` (`--write`) in the
+unattended gate worker; the existing repair recipe remains separate.
+
+The guarded owner operation validates protected config, non-conflicting gates,
+the active signed agent schema and allowed workstation host. It uses a protected
+backup, atomic config replacement and restart rollback. The dry run is mandatory
+before apply, and separate explicit `--confirm-enable-reviewed-fast-check-gate`
+is required in addition to `--confirm-restart-dev-agent`. Do not run unreviewed
+source on a privileged host: pin the reviewed commit, verify its SHA256 and
+exact-head independent CI first. Neither a source PR nor dry-run enables a worker.
+
+The project is configured with `isolatedWorktree:false`: this is conservative
+because the current Elite checkout has other engineers' modified/untracked
+files and its private isolated lane pool is occupied. The worker may start but
+must refuse `auto-gate:fast_check:FULL_SHA` until its own checkout is proven clean
+at that exact SHA with valid entitlements and capacity. Do not clean/reset/stash
+the shared checkout, override lane quotas, or credit a gate without a completed
+independent job receipt.
+
+This gate enrollment uses existing resources only. It does not create or enable
+autonomous coding, grant inference permissions, register a free ModelFabric
+provider, approve cloud source transfer, or perform signed deployment. These
+require protected owner consent and request-bound strict-zero-price admission.

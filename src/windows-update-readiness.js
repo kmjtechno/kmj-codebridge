@@ -7,6 +7,47 @@ const STUDIO_PIPE = "kmj-codebridge-supervisor-p520-studio";
 const STUDIO_PROJECT = "kmj-calibration-studio";
 const HEX40 = /^[a-f0-9]{40}$/;
 
+// Never forward arbitrary observer data through an authenticated Supervisor
+// status response. Paths, process arguments and private probe output must
+// remain local even when the injected observer returns unexpected keys.
+export function boundedP520IdentityObservation(observation) {
+  const record =
+    observation &&
+    typeof observation === "object" &&
+    !Array.isArray(observation)
+      ? observation
+      : {};
+  const states = new Set([
+    "OBSERVATION_PENDING",
+    "UNVERIFIED",
+    "OBSERVATION_FAILED",
+    "CORRELATED_READ_ONLY",
+  ]);
+  const state = states.has(record.state) ? record.state : "UNVERIFIED";
+  const ageIsFresh =
+    Number.isSafeInteger(record.observationAgeMs) &&
+    record.observationAgeMs >= 0 &&
+    record.observationAgeMs <= 5000;
+  const readOnlyCorrelated =
+    state === "CORRELATED_READ_ONLY" &&
+    record.processIdentityCorrelated === true &&
+    ageIsFresh &&
+    record.signedRuntimeVerified === false &&
+    record.restartAuthorized === false &&
+    record.updateActivated === false;
+  return {
+    state:
+      state === "CORRELATED_READ_ONLY" && !readOnlyCorrelated
+        ? "UNVERIFIED"
+        : state,
+    observationAgeMs: ageIsFresh ? record.observationAgeMs : null,
+    processIdentityCorrelated: readOnlyCorrelated,
+    signedRuntimeVerified: false,
+    restartAuthorized: false,
+    updateActivated: false,
+  };
+}
+
 export function windowsNativeUpdateReadiness(
   config,
   revision,
@@ -74,7 +115,8 @@ export function boundedWindowsUpdaterStatus(status) {
     status.service !== "agent" ||
     status.installed !== true ||
     status.update?.supported !== false ||
-    status.restart?.supported !== false
+    status.restart?.supported !== false ||
+    status.activeProcessRuntime?.verified === true
   )
     throw new Error("WINDOWS_UPDATE_STATUS_UNVERIFIED");
 
@@ -86,6 +128,12 @@ export function boundedWindowsUpdaterStatus(status) {
       ? status.runtime.commit
       : null;
   const info = status.update.readiness;
+  // A claimed read-only correlation is useful operational context, but it
+  // must be supported by the same bounded, fresh observer record. Reject
+  // inconsistent or missing evidence instead of inflating process health.
+  const observedCorrelation = boundedP520IdentityObservation(
+    status.processIdentityObservation,
+  ).processIdentityCorrelated;
   if (
     info !== undefined &&
     (info?.state !== "BLOCKED" ||
@@ -94,6 +142,8 @@ export function boundedWindowsUpdaterStatus(status) {
       info.nativeAdapterInstalled !== false ||
       info.installedMarkerPresent !== (marker !== null) ||
       !["p520-studio", "not-allowlisted"].includes(info.scope) ||
+      info.processIdentityReadOnlyCorrelated !==
+        (info.scope === "p520-studio" && observedCorrelation) ||
       !Array.isArray(info.blockers) ||
       info.blockers.length < 1 ||
       info.blockers.length > 10 ||

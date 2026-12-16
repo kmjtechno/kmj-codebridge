@@ -404,3 +404,31 @@ test("global aliases cannot reach attestation or cloud POST even with synthetic 
   assert.equal(attestations, 0);
   assert.equal(posts, 0);
 });
+
+test("unknown or incomplete router readiness never enters ModelFabric candidate selection", () => {
+  const unknown = [
+    { id: "auto:code" },
+    { id: "auto:code", available: true },
+    { id: "auto:code", available: true, execution_status: "unknown" },
+    { id: "auto:code", available: "true", execution_status: "ready" },
+    { id: "auto:code", execution_status: "ready" },
+    { id: "auto:code", available: false, execution_status: "ready" },
+  ];
+  for (const suspicious of unknown) {
+    const overview = inspectFabricCatalog(
+      [
+        suspicious,
+        { id: "auto:default", available: true, execution_status: "ready" },
+      ],
+      ["auto:code", "auto:default"],
+      1000000,
+    );
+    assert.equal(overview.eligibleCandidateCount, 1);
+    assert.equal(overview.routes[0].routeStatus, "EXCLUDED");
+    assert.deepEqual(selectFabricCandidates(overview, "code"), [
+      "auto:default",
+    ]);
+    assert.deepEqual(selectFabricCandidates(overview, "code", "auto:code"), []);
+    assert.equal(overview.inferenceReady, false);
+  }
+});

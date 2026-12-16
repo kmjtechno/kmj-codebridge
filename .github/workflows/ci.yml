@@ -43,15 +43,9 @@ jobs:
           "$RUNNER_TEMP/mcp-publisher/mcp-publisher" validate server.json
   # CORE MCP: protocol/schema, security/policy and gateway/agent integration.
   verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest]
-    runs-on: ${{ matrix.os }}
-    # Windows compiles both native C++ projects and runs the full Node suite.
-    # Hosted runner variance exhausted the 10-minute budget with zero test failures.
-    # Preserve every required test, artifact and failure gate; keep Ubuntu at 10.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 20 || 10 }}
+    name: verify (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
@@ -62,31 +56,316 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Fail on high-severity production dependency advisories
-        if: matrix.os == 'ubuntu-24.04'
         run: npm audit --omit=dev --audit-level=high
       - id: source_check
         run: npm run check
       - name: Verify isolated PostgreSQL coordination contract
-        if: matrix.os == 'ubuntu-24.04'
         shell: bash
         run: bash scripts/test-postgres-coordination.sh
       # D3 lifecycle tests are Python and are not exercised by npm test.
       # Keep the root-only repair script strictly unexecuted in CI; run its
       # injected-runner negative tests without sudo or service mutations.
       - name: Verify D3 guarded lifecycle negative tests (no root mutation)
-        if: matrix.os == 'ubuntu-24.04'
         run: python3 -B -m unittest discover -s tests -p 'test_guarded_d3_reset_failed_20261101.py' -v
       - name: Verify bounded owner policy renewal (no host mutation)
-        if: matrix.os == 'ubuntu-24.04'
         run: python3 -B -m unittest discover -s tests -p 'test_elite_owner_cap100.py' -v
+      - name: Verify monotonic V3 policy cap renewal (no host mutation)
+        run: python3 -B -m unittest discover -s tests -p 'test_owner_renew_v3_protocol_cap.py' -v
       - name: Verify universal release authority and pinned dispatcher (no host mutation)
-        if: matrix.os == 'ubuntu-24.04'
         run: python3 -B -m unittest discover -s tests -p 'test_elite_fast_release*.py' -v
+      # Formats every path `npm run check` covers, so a failed check shows the
+      # exact diff for whichever file broke it rather than three fixed files.
+      - name: Print exact formatting diff on failed source checks
+        if: failure() && steps.source_check.outcome == 'failure'
+        run: |
+          npm run format
+          git --no-pager diff
+      # Catch a leaked agent shutdown/drain handle as a bounded, named failure
+      # before running the all-files matrix. This is additive to the full suite
+      # and cannot turn a timed-out or failed test into a PASS.
+      - name: Verify isolated agent shutdown and drain regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=5s 45s \
+            node --test --test-reporter=spec \
+              tests/agent-update-maintenance.test.js \
+              tests/agent-worker-lifecycle.test.js
+      # Both reporters consume one test run: keep normal logs and emit bounded
+      # REST-readable failure annotations without repeating the whole suite.
+      # The original failing exit status remains the required job gate.
+      - id: node_tests
+        run: >-
+          node --test --test-concurrency=2
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
+          tests/*.test.js
+      - run: npm run package:runtime
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: codebridge-runtime-ubuntu-24.04
+          path: dist/runtime/
+          if-no-files-found: error
+          retention-days: 14
+      # Same-runner, exact-source synthetic baseline for the consolidated QA
+      # candidate only. All required uncached tests and package checks run first.
+      - name: Checkout pinned HyperSpeed baseline
+        if: github.event_name == 'pull_request' && github.head_ref == 'release/enterprise-hyperspeed-combined-qa-20261206'
+        uses: actions/checkout@v5
+        with:
+          ref: b9719052c8e27201623540672c118111a1a03f87
+          path: .kmj-hyperspeed-baseline
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Measure paired HyperSpeed baseline and candidate
+        if: github.event_name == 'pull_request' && github.head_ref == 'release/enterprise-hyperspeed-combined-qa-20261206'
+        run: node scripts/benchmark-hyperspeed.js --baseline-root .kmj-hyperspeed-baseline
+  # Windows Node QA and native PE builds execute independently on standard
+  # hosted runners, without sharing mutable checkouts or cache verdicts.
+  windows_node_qa:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      source_sha: ${{ steps.qa_receipt.outputs.source_sha }}
+      run_id: ${{ steps.qa_receipt.outputs.run_id }}
+      run_attempt: ${{ steps.qa_receipt.outputs.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - id: source_check
+        run: npm run check
+      # The Node/Prettier suites cannot parse Windows PowerShell source. The
+      # reviewed P520 ZIP must pass the actual Windows PowerShell 5.1 parser
+      # before its installer is ever described as verified.
+      - name: Parse complete P520 ZIP on Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'kmj-p520-parser.zip'
+          $unpacked = Join-Path $env:RUNNER_TEMP 'kmj-p520-parser'
+          node scripts/package-p520-ide.js --out $archive
+          if ($LASTEXITCODE -ne 0) { throw 'P520_PACKAGE_BUILD_FAILED' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $unpacked -ErrorAction Stop
+          $script = Join-Path $unpacked 'BOOTSTRAP-HOMEOFFICE-IDE-RUNTIME.ps1'
+          $tokens = $null
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            $script, [ref]$tokens, [ref]$parseErrors
+          )
+          if (@($parseErrors).Count -ne 0) {
+            foreach ($parseError in $parseErrors) {
+              Write-Output ('P520_PARSE_ERROR=' + $parseError.ErrorId)
+            }
+            throw 'P520_POWERSHELL_PARSER_FAILED'
+          }
+          # A negative control proves the parser gate actually catches this
+          # specific regression (an unterminated regex string).
+          $badTokens = $null
+          $badErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseInput(
+            "Where-Object { `$_.Name -match '^node(?:[-._].+)?", [ref]$badTokens, [ref]$badErrors
+          )
+          if (@($badErrors).Count -eq 0) {
+            throw 'P520_PARSER_NEGATIVE_CONTROL_FAILED'
+          }
+          Write-Output 'P520_POWERSHELL5_PARSER=PASS'
+      - name: Parse P520 signed Owner activation and key-import scripts with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($relative in @(
+            'scripts/windows/ENABLE-P520-OWNER-SIGNED-ENTITLEMENT.ps1',
+            'scripts/windows/IMPORT-P520-OWNER-LICENSE-PUBLIC-KEYS.ps1'
+          )) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $relative), [ref]$tokens, [ref]$parseErrors
+            )
+            if (@($parseErrors).Count -ne 0) {
+              foreach ($parseError in $parseErrors) {
+                Write-Output ('OWNER_SCRIPT_PARSE_ERROR=' + $parseError.ErrorId)
+              }
+              throw 'OWNER_SCRIPT_POWERSHELL5_PARSER_FAILED'
+            }
+          }
+          Write-Output 'P520_OWNER_SCRIPTS_POWERSHELL5_PARSER=PASS'
+      # Formats every path `npm run check` covers, so a failed check shows the
+      # exact diff for whichever file broke it rather than three fixed files.
+      - name: Print exact formatting diff on failed source checks
+        if: failure() && steps.source_check.outcome == 'failure'
+        run: |
+          npm run format
+          git --no-pager diff
+      # Both reporters consume one test run: keep normal logs and emit bounded
+      # REST-readable failure annotations without repeating the whole suite.
+      # The original failing exit status remains the required job gate.
+      - id: node_tests
+        run: >-
+          node --test --test-concurrency=2 --test-shard=1/4
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
+          tests/*.test.js
+      - name: Record successful exact Windows test shard
+        id: qa_receipt
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA) {
+            throw 'WINDOWS_TEST_SHARD_SOURCE_MISMATCH'
+          }
+          "source_sha=$actual" >> $env:GITHUB_OUTPUT
+          "run_id=$env:CI_RUN_ID" >> $env:GITHUB_OUTPUT
+          "run_attempt=$env:CI_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+  windows_node_qa_2:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      source_sha: ${{ steps.qa_receipt.outputs.source_sha }}
+      run_id: ${{ steps.qa_receipt.outputs.run_id }}
+      run_attempt: ${{ steps.qa_receipt.outputs.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Both reporters consume one test run: keep normal logs and emit bounded
+      # REST-readable failure annotations without repeating the whole suite.
+      # The original failing exit status remains the required job gate.
+      - id: node_tests
+        run: >-
+          node --test --test-concurrency=2 --test-shard=2/4
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
+          tests/*.test.js
+      - name: Record successful exact Windows test shard
+        id: qa_receipt
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA) {
+            throw 'WINDOWS_TEST_SHARD_SOURCE_MISMATCH'
+          }
+          "source_sha=$actual" >> $env:GITHUB_OUTPUT
+          "run_id=$env:CI_RUN_ID" >> $env:GITHUB_OUTPUT
+          "run_attempt=$env:CI_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+  windows_node_qa_3:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      source_sha: ${{ steps.qa_receipt.outputs.source_sha }}
+      run_id: ${{ steps.qa_receipt.outputs.run_id }}
+      run_attempt: ${{ steps.qa_receipt.outputs.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Both reporters consume one test run: keep normal logs and emit bounded
+      # REST-readable failure annotations without repeating the whole suite.
+      # The original failing exit status remains the required job gate.
+      - id: node_tests
+        run: >-
+          node --test --test-concurrency=2 --test-shard=3/4
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
+          tests/*.test.js
+      - name: Record successful exact Windows test shard
+        id: qa_receipt
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA) {
+            throw 'WINDOWS_TEST_SHARD_SOURCE_MISMATCH'
+          }
+          "source_sha=$actual" >> $env:GITHUB_OUTPUT
+          "run_id=$env:CI_RUN_ID" >> $env:GITHUB_OUTPUT
+          "run_attempt=$env:CI_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+
+  windows_node_qa_4:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      source_sha: ${{ steps.qa_receipt.outputs.source_sha }}
+      run_id: ${{ steps.qa_receipt.outputs.run_id }}
+      run_attempt: ${{ steps.qa_receipt.outputs.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Both reporters consume one test run: keep normal logs and emit bounded
+      # REST-readable failure annotations without repeating the whole suite.
+      # The original failing exit status remains the required job gate.
+      - id: node_tests
+        run: >-
+          node --test --test-concurrency=2 --test-shard=4/4
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
+          tests/*.test.js
+      - name: Record successful exact Windows test shard
+        id: qa_receipt
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:EXPECTED_SHA) {
+            throw 'WINDOWS_TEST_SHARD_SOURCE_MISMATCH'
+          }
+          "source_sha=$actual" >> $env:GITHUB_OUTPUT
+          "run_id=$env:CI_RUN_ID" >> $env:GITHUB_OUTPUT
+          "run_attempt=$env:CI_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+
+  windows_native:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      review_artifact_id: ${{ steps.native_review.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       # Native C++ was previously absent from CI: green Node jobs did not
       # establish that the Windows 10 V2 binaries even compile. Build and
       # run only isolated unit tests; never register/start an SCM service.
       - name: Compile and CTest native Windows Supervisor V2
-        if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -115,7 +394,6 @@ jobs:
       # Must run before unsigned review packaging or the full Node tests.
       # This does not claim runtime process identity or signed P520 admission.
       - name: Reject privileged owner launch imports in built native binaries
-        if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -127,12 +405,13 @@ jobs:
       # PR checkouts may contain an ephemeral GitHub merge commit rather
       # than PR head; record BOTH, with no misleading source attestation.
       - name: Package native V2 unsigned CI review binaries
-        if: matrix.os == 'windows-latest'
         shell: pwsh
         env:
           CI_CHECKOUT_SHA: ${{ github.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CI_EVENT: ${{ github.event_name }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           $ErrorActionPreference = 'Stop'
           $actual = (git rev-parse --verify HEAD).Trim()
@@ -170,6 +449,8 @@ jobs:
             sourceType = $origin
             checkoutSha = $actual
             pullRequestHeadSha = $env:PR_HEAD_SHA
+            runId = $env:CI_RUN_ID
+            runAttempt = $env:CI_RUN_ATTEMPT
             platform = 'win32-x64'
             signed = $false
             ownerApproved = $false
@@ -181,124 +462,162 @@ jobs:
           $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $target 'UNSIGNED-CI-REVIEW.json') -Encoding utf8
           Write-Output 'NATIVE_V2_UNSIGNED_REVIEW_ARTIFACT=PASS'
       - name: Upload unsigned native V2 review binaries
-        if: matrix.os == 'windows-latest'
+        id: native_review
         uses: actions/upload-artifact@v7.0.2
         with:
           name: kmj-native-v2-UNSIGNED-review-only
           path: ${{ runner.temp }}/kmj-native-v2-unsigned-review/
           if-no-files-found: error
           retention-days: 14
-      # The Node/Prettier suites cannot parse Windows PowerShell source. The
-      # reviewed P520 ZIP must pass the actual Windows PowerShell 5.1 parser
-      # before its installer is ever described as verified.
-      - name: Parse complete P520 ZIP on Windows PowerShell 5.1
-        if: matrix.os == 'windows-latest'
-        shell: powershell
+  # Stable required check: never credit failed, skipped or cancelled legs.
+  # Transfer only an immutable same-run artifact from the successful native
+  # job. Verify source, attempt and every binary again before main handoff.
+  verify_windows:
+    name: verify (windows-latest)
+    needs:
+      - windows_native
+      - windows_node_qa
+      - windows_node_qa_2
+      - windows_node_qa_3
+      - windows_node_qa_4
+    if: always()
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require native and all four Windows test shards
+        shell: pwsh
+        env:
+          NATIVE_RESULT: ${{ needs.windows_native.result }}
+          NODE_RESULT: ${{ needs.windows_node_qa.result }}
+          NODE_SECOND_RESULT: ${{ needs.windows_node_qa_2.result }}
+          NODE_THIRD_RESULT: ${{ needs.windows_node_qa_3.result }}
+          NODE_FOURTH_RESULT: ${{ needs.windows_node_qa_4.result }}
+          NODE_SHA: ${{ needs.windows_node_qa.outputs.source_sha }}
+          NODE_SECOND_SHA: ${{ needs.windows_node_qa_2.outputs.source_sha }}
+          NODE_THIRD_SHA: ${{ needs.windows_node_qa_3.outputs.source_sha }}
+          NODE_FOURTH_SHA: ${{ needs.windows_node_qa_4.outputs.source_sha }}
+          NODE_RUN: ${{ needs.windows_node_qa.outputs.run_id }}
+          NODE_SECOND_RUN: ${{ needs.windows_node_qa_2.outputs.run_id }}
+          NODE_THIRD_RUN: ${{ needs.windows_node_qa_3.outputs.run_id }}
+          NODE_FOURTH_RUN: ${{ needs.windows_node_qa_4.outputs.run_id }}
+          NODE_ATTEMPT: ${{ needs.windows_node_qa.outputs.run_attempt }}
+          NODE_SECOND_ATTEMPT: ${{ needs.windows_node_qa_2.outputs.run_attempt }}
+          NODE_THIRD_ATTEMPT: ${{ needs.windows_node_qa_3.outputs.run_attempt }}
+          NODE_FOURTH_ATTEMPT: ${{ needs.windows_node_qa_4.outputs.run_attempt }}
+          EXPECTED_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+          ARTIFACT_ID: ${{ needs.windows_native.outputs.review_artifact_id }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $env:RUNNER_TEMP 'kmj-p520-parser.zip'
-          $unpacked = Join-Path $env:RUNNER_TEMP 'kmj-p520-parser'
-          node scripts/package-p520-ide.js --out $archive
-          if ($LASTEXITCODE -ne 0) { throw 'P520_PACKAGE_BUILD_FAILED' }
-          Expand-Archive -LiteralPath $archive -DestinationPath $unpacked -ErrorAction Stop
-          $script = Join-Path $unpacked 'BOOTSTRAP-HOMEOFFICE-IDE-RUNTIME.ps1'
-          $tokens = $null
-          $parseErrors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile(
-            $script, [ref]$tokens, [ref]$parseErrors
-          )
-          if (@($parseErrors).Count -ne 0) {
-            foreach ($parseError in $parseErrors) {
-              Write-Output ('P520_PARSE_ERROR=' + $parseError.ErrorId)
-            }
-            throw 'P520_POWERSHELL_PARSER_FAILED'
+          if ($env:NATIVE_RESULT -cne 'success' -or
+              $env:NODE_RESULT -cne 'success' -or
+              $env:NODE_SECOND_RESULT -cne 'success' -or
+              $env:NODE_THIRD_RESULT -cne 'success' -or
+              $env:NODE_FOURTH_RESULT -cne 'success' -or
+              $env:NODE_SHA -cne $env:EXPECTED_SHA -or
+              $env:NODE_SECOND_SHA -cne $env:EXPECTED_SHA -or
+              $env:NODE_THIRD_SHA -cne $env:EXPECTED_SHA -or
+              $env:NODE_FOURTH_SHA -cne $env:EXPECTED_SHA -or
+              $env:NODE_RUN -cne $env:CI_RUN_ID -or
+              $env:NODE_SECOND_RUN -cne $env:CI_RUN_ID -or
+              $env:NODE_THIRD_RUN -cne $env:CI_RUN_ID -or
+              $env:NODE_FOURTH_RUN -cne $env:CI_RUN_ID -or
+              $env:NODE_ATTEMPT -cne $env:CI_RUN_ATTEMPT -or
+              $env:NODE_SECOND_ATTEMPT -cne $env:CI_RUN_ATTEMPT -or
+              $env:NODE_THIRD_ATTEMPT -cne $env:CI_RUN_ATTEMPT -or
+              $env:NODE_FOURTH_ATTEMPT -cne $env:CI_RUN_ATTEMPT -or
+              $env:ARTIFACT_ID -cnotmatch '\A[1-9][0-9]*\z') {
+            throw 'WINDOWS_PARALLEL_VERIFICATION_INCOMPLETE'
           }
-          # A negative control proves the parser gate actually catches this
-          # specific regression (an unterminated regex string).
-          $badTokens = $null
-          $badErrors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseInput(
-            "Where-Object { `$_.Name -match '^node(?:[-._].+)?", [ref]$badTokens, [ref]$badErrors
-          )
-          if (@($badErrors).Count -eq 0) {
-            throw 'P520_PARSER_NEGATIVE_CONTROL_FAILED'
-          }
-          Write-Output 'P520_POWERSHELL5_PARSER=PASS'
-      - name: Parse P520 signed Owner activation and key-import scripts with Windows PowerShell 5.1
-        if: matrix.os == 'windows-latest'
-        shell: powershell
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Download immutable native review from this run only
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.windows_native.outputs.review_artifact_id }}
+          path: ${{ runner.temp }}/kmj-native-v2-unsigned-review
+          digest-mismatch: error
+      - name: Verify exact attempt and native review bytes
+        shell: pwsh
+        env:
+          CI_CHECKOUT_SHA: ${{ github.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CI_EVENT: ${{ github.event_name }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($relative in @(
-            'scripts/windows/ENABLE-P520-OWNER-SIGNED-ENTITLEMENT.ps1',
-            'scripts/windows/IMPORT-P520-OWNER-LICENSE-PUBLIC-KEYS.ps1'
-          )) {
-            $tokens = $null
-            $parseErrors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile(
-              (Join-Path $PWD $relative), [ref]$tokens, [ref]$parseErrors
-            )
-            if (@($parseErrors).Count -ne 0) {
-              foreach ($parseError in $parseErrors) {
-                Write-Output ('OWNER_SCRIPT_PARSE_ERROR=' + $parseError.ErrorId)
-              }
-              throw 'OWNER_SCRIPT_POWERSHELL5_PARSER_FAILED'
-            }
+          $actual = (git rev-parse --verify HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:CI_CHECKOUT_SHA) {
+            throw 'WINDOWS_PARALLEL_SOURCE_MISMATCH'
           }
-          Write-Output 'P520_OWNER_SCRIPTS_POWERSHELL5_PARSER=PASS'
-      # Formats every path `npm run check` covers, so a failed check shows the
-      # exact diff for whichever file broke it rather than three fixed files.
-      - name: Print exact formatting diff on failed source checks
-        if: failure() && steps.source_check.outcome == 'failure'
-        run: |
-          npm run format
-          git --no-pager diff
-      # Catch a leaked agent shutdown/drain handle as a bounded, named failure
-      # before running the all-files matrix. This is additive to the full suite
-      # and cannot turn a timed-out or failed test into a PASS.
-      - name: Verify isolated agent shutdown and drain regression
-        if: matrix.os == 'ubuntu-24.04'
-        shell: bash
-        run: |
-          set -euo pipefail
-          timeout --signal=TERM --kill-after=5s 45s \
-            node --test --test-reporter=spec \
-              tests/agent-update-maintenance.test.js \
-              tests/agent-worker-lifecycle.test.js
-      # Both reporters consume one test run: keep normal logs and emit bounded
-      # REST-readable failure annotations without repeating the whole suite.
-      # The original failing exit status remains the required job gate.
-      - id: node_tests
-        run: >-
-          node --test --test-concurrency=2
-          --test-reporter=spec --test-reporter-destination=stdout
-          --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
-          tests/*.test.js
+          $source = Join-Path $env:RUNNER_TEMP 'kmj-native-v2-unsigned-review'
+          $review = Get-Content -LiteralPath (Join-Path $source 'UNSIGNED-CI-REVIEW.json') -Raw | ConvertFrom-Json
+          $origin = 'PUSH_SOURCE_TEST_ONLY'
+          if ($env:CI_EVENT -eq 'pull_request') {
+            $origin = 'PR_MERGE_TEST_ONLY'
+            if ($env:PR_HEAD_SHA -cnotmatch '\A[a-f0-9]{40}\z') {
+              throw 'WINDOWS_PARALLEL_PR_HEAD_MISSING'
+            }
+          } elseif ($env:CI_EVENT -ne 'push' -or $env:PR_HEAD_SHA) {
+            throw 'WINDOWS_PARALLEL_EVENT_MISMATCH'
+          }
+          if ($review.schema -cne 'kmj-native-v2-ci-review-v1' -or
+              $review.sourceType -cne $origin -or
+              $review.checkoutSha -cne $actual -or
+              [string]$review.pullRequestHeadSha -cne [string]$env:PR_HEAD_SHA -or
+              $review.runId -cne $env:CI_RUN_ID -or
+              $review.runAttempt -cne $env:CI_RUN_ATTEMPT -or
+              $review.platform -cne 'win32-x64' -or
+              $review.signed -isnot [bool] -or $review.signed -or
+              $review.ownerApproved -isnot [bool] -or $review.ownerApproved -or
+              $review.eligibleForSigning -isnot [bool] -or $review.eligibleForSigning -or
+              $review.installationAuthorized -isnot [bool] -or $review.installationAuthorized -or
+              $review.activationVerified -isnot [bool] -or $review.activationVerified -or
+              @($review.components).Count -ne 2 -or
+              @(Get-ChildItem -LiteralPath $source -Force).Count -ne 3) {
+            throw 'WINDOWS_PARALLEL_REVIEW_IDENTITY_MISMATCH'
+          }
+          $hashes = @()
+          foreach ($name in @('kmj-supervisor-v2.exe', 'kmj-supervisorctl.exe')) {
+            $entry = @($review.components | Where-Object { $_.name -ceq $name })
+            if ($entry.Count -ne 1 -or $entry[0].sha256 -cnotmatch '\A[a-f0-9]{64}\z') {
+              throw 'WINDOWS_PARALLEL_REVIEW_INVENTORY_MISMATCH'
+            }
+            $file = Get-Item -LiteralPath (Join-Path $source $name)
+            if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $file.Length -lt 1 -or $file.Length -gt 1048576 -or
+                $file.Length -ne $entry[0].bytes) {
+              throw 'WINDOWS_PARALLEL_REVIEW_FILE_MISMATCH'
+            }
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -cne $entry[0].sha256) {
+              throw 'WINDOWS_PARALLEL_REVIEW_HASH_MISMATCH'
+            }
+            $hashes += $hash
+          }
+          if ($hashes[0] -ceq $hashes[1]) { throw 'WINDOWS_PARALLEL_REVIEW_ROLE_COLLISION' }
+          Write-Output 'WINDOWS_PARALLEL_VERIFICATION=PASS'
+      # Package only after the complete native and both Node shards pass.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --ignore-scripts
       - run: npm run package:runtime
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: codebridge-runtime-${{ matrix.os }}
+          name: codebridge-runtime-windows-latest
           path: dist/runtime/
           if-no-files-found: error
           retention-days: 14
-      # Same-runner, exact-source synthetic baseline for the consolidated QA
-      # candidate only. All required uncached tests and package checks run first.
-      - name: Checkout pinned HyperSpeed baseline
-        if: matrix.os == 'ubuntu-24.04' && github.event_name == 'pull_request' && github.head_ref == 'release/enterprise-hyperspeed-combined-qa-20261206'
-        uses: actions/checkout@v5
-        with:
-          ref: b9719052c8e27201623540672c118111a1a03f87
-          path: .kmj-hyperspeed-baseline
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Measure paired HyperSpeed baseline and candidate
-        if: matrix.os == 'ubuntu-24.04' && github.event_name == 'pull_request' && github.head_ref == 'release/enterprise-hyperspeed-combined-qa-20261206'
-        run: node scripts/benchmark-hyperspeed.js --baseline-root .kmj-hyperspeed-baseline
       # A separate main-only handoff, AFTER every Windows verification step.
       # Review artifacts remain explicitly non-signable. An Elite operator
       # must independently verify the run, protected main and exact bytes.
       - name: Prepare exact-main unsigned native release candidate
-        if: matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ github.sha }}
@@ -316,6 +635,8 @@ jobs:
           if ($review.schema -cne 'kmj-native-v2-ci-review-v1' -or
               $review.sourceType -cne 'PUSH_SOURCE_TEST_ONLY' -or
               $review.checkoutSha -cne $actual -or
+              $review.runId -cne $env:CI_RUN_ID -or
+              $review.runAttempt -cne $env:CI_RUN_ATTEMPT -or
               $review.pullRequestHeadSha -or
               $review.platform -cne 'win32-x64' -or
               $review.signed -ne $false -or
@@ -368,7 +689,7 @@ jobs:
           $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $target 'NATIVE-MAIN-CANDIDATE.json') -Encoding utf8
           Write-Output 'NATIVE_MAIN_CANDIDATE=UNSIGNED_AWAITING_ELITE_ADMISSION'
       - name: Upload exact-main unsigned native candidate
-        if: matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: kmj-native-v2-main-candidate-${{ github.sha }}

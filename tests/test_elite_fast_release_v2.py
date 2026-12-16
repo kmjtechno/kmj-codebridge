@@ -131,6 +131,78 @@ class OneClickTest(unittest.TestCase):
         with self.assertRaisesRegex(release.Blocked, 'V3_RECORDED_STATE_INVALID'):
             release.parse_v3_record(b'{"phase":"live","phase":"idle"}')
 
+    def test_main_prepare_is_one_fixed_chain_not_legacy_approval(self):
+        with patch.object(release, 'run_main_prepare') as prepare, \
+             patch.object(release, 'invoke_fixed') as invoke:
+            release.run_main_platform('prepare', None)
+            prepare.assert_called_once_with(None)
+            with self.assertRaisesRegex(release.Blocked, 'PROTECTED_ADMISSION_REQUIRED'):
+                release.run_main_platform('release', SHA)
+            invoke.assert_not_called()
+
+    def test_main_prepare_checks_order_receipts_and_pointer_drift(self):
+        live, stage = 'platform-' + 'b' * 12, 'c' * 40
+        work = Path('/root/reviewed')
+        phases = release.main_prepare_phases(SHA, live, stage, work)
+        self.assertEqual([p[0] for p in phases], ['build', 'backup', 'coverage', 'staging', 'rollback'])
+        for _, argv, _, _, _ in phases:
+            self.assertIn(argv[0], ('/bin/bash', '/usr/bin/python3'))
+        self.assertIn('--run-prestage', phases[-1][1])
+        outputs = ['\n'.join([*required, *alternatives[:1]])
+                   for _, _, _, required, alternatives in phases]
+        markers = []
+        with patch.object(release, 'main_prepare_refs'), \
+             patch.object(release, 'main_prepare_baseline', return_value=(live, stage)), \
+             patch.object(release, 'verify_exact_main_ci'), \
+             patch.object(release, 'invoke_fixed', side_effect=outputs) as invoke, \
+             redirect_stdout(io.StringIO()):
+            release.execute_main_prepare(SHA, (live, stage), work, markers.append)
+            self.assertEqual(invoke.call_count, 5)
+            self.assertEqual(markers[-1], 'PREPARED_NOT_ADMITTED')
+        self.assertEqual(markers[:2], ['build:STARTED', 'build:PASS'])
+        markers.clear()
+        with patch.object(release, 'main_prepare_refs'), \
+             patch.object(release, 'main_prepare_baseline', return_value=(live, stage)), \
+             patch.object(release, 'invoke_fixed', return_value='UNVERIFIED') as invoke:
+            with self.assertRaisesRegex(release.Blocked, 'PHASE_RECEIPT_UNVERIFIED'):
+                release.execute_main_prepare(SHA, (live, stage), work, markers.append)
+            invoke.assert_called_once()
+            self.assertEqual(markers, ['build:STARTED'])
+        markers.clear()
+        with patch.object(release, 'main_prepare_refs'), \
+             patch.object(release, 'main_prepare_baseline', side_effect=[(live, stage), (live, SHA)]), \
+             patch.object(release, 'invoke_fixed', return_value=outputs[0]) as invoke:
+            with self.assertRaisesRegex(release.Blocked, 'POINTER_DRIFT'):
+                release.execute_main_prepare(SHA, (live, stage), work, markers.append)
+            invoke.assert_called_once()
+            self.assertEqual(markers, ['build:STARTED'])
+
+    def test_main_prepare_journal_requires_every_ordered_phase(self):
+        header = ['CANDIDATE=' + SHA, 'LIVE=platform-' + 'b' * 12, 'STAGE=' + 'c' * 40]
+        phases = release.main_prepare_phases(SHA, 'platform-' + 'b' * 12, 'c' * 40, Path('/root/reviewed'))
+        ordered = [m for phase, *_ in phases for m in (phase + ':STARTED', phase + ':PASS')]
+        valid = ('\n'.join(header + ordered + ['PREPARED_NOT_ADMITTED']) + '\n').encode()
+        self.assertTrue(release.complete_main_prepare_journal(valid, SHA))
+        self.assertFalse(release.complete_main_prepare_journal(valid, 'e' * 40))
+        for bad in (b'PREPARED_NOT_ADMITTED\n', valid[:-1],
+                    valid.replace(b'backup:PASS\n', b''),
+                    valid.replace(b'backup:PASS', b'coverage:PASS')):
+            self.assertFalse(release.complete_main_prepare_journal(bad, SHA))
+
+    def test_main_prepare_cannot_promote_without_exact_staging_ref(self):
+        with patch.object(release, 'github_json', side_effect=[
+                {'object': {'sha': SHA}}, {'object': {'sha': 'b' * 40}}]):
+            with self.assertRaisesRegex(release.Blocked, 'EXACT_STAGE_REF_REQUIRED'):
+                release.main_prepare_refs(SHA)
+        with patch.object(release, 'github_json', return_value={'object': {'sha': SHA}}):
+            release.main_prepare_refs(SHA)
+
+    def test_main_prepare_pin_does_not_follow_unknown_source(self):
+        with patch.object(release, 'urlopen') as network:
+            with self.assertRaisesRegex(release.Blocked, 'SOURCE_NOT_PINNED'):
+                release.main_prepare_source('arbitrary.py')
+            network.assert_not_called()
+
     def test_redaction(self):
         self.assertEqual(release.signer_blocker('ELITE_ONEHOST=BLOCKED:SEQUENCE_POLICY_EXHAUSTED'),
                          'SEQUENCE_POLICY_EXHAUSTED')

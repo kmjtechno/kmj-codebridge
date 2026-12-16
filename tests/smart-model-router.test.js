@@ -328,3 +328,26 @@ test("cloud-only never plans unverified FreeLLMAPI chain as free cloud", () => {
   assert.equal(result.modelExecution, "NOT_EXECUTED");
   assert.equal(result.promptOrConversationTransferred, false);
 });
+
+test("cloud-only rotates before the next full token budget would exhaust quota", () => {
+  const first = { ...cloud, id: "fixture-first", qualityScore: 100 };
+  const second = { ...cloud, id: "fixture-second", qualityScore: 50 };
+  const result = planSmartModelRoute({
+    models: [first, second, local],
+    task: {
+      ...task,
+      strategy: "verified-free-cloud-only",
+      currentModelId: first.id,
+    },
+    state: {
+      [first.id]: { remainingRequests: 20, remainingTokens: 2500 },
+      [second.id]: { remainingRequests: 20, remainingTokens: 20000 },
+    },
+  });
+  assert.equal(result.selected.modelId, second.id);
+  assert.equal(result.rotateAdvised, true);
+  assert.equal(result.fallbacks[0].modelId, first.id);
+  assert.equal(result.fallbacks[0].lowHeadroom, true);
+  assert.equal(result.requiredContextTokens, 2000);
+  assert.equal(result.localFallbackAllowed, false);
+});
