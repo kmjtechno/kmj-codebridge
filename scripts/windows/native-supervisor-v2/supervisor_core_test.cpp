@@ -167,23 +167,39 @@ void scm_startup_deadline_policy() {
   // Pure host policy, not a signed runtime or SCM integration claim.
   using Clock = std::chrono::steady_clock;
   using Decision = ScmStartupDecision;
-  require(scm_startup_decision(StartupResult::pending, false, Clock::duration::zero())
+  const auto decide=[](StartupResult first, State state, bool done,
+                       Clock::duration elapsed) {
+    return scm_startup_decision(first,state,done,elapsed);
+  };
+  require(decide(StartupResult::pending,State::starting,false,
+                 Clock::duration::zero()) == Decision::wait);
+  require(decide(StartupResult::pending,State::updating,false,59999ms)
           == Decision::wait);
-  require(scm_startup_decision(StartupResult::pending, false, 59999ms)
-          == Decision::wait);
-  require(scm_startup_decision(StartupResult::pending, false, 60s)
+  require(decide(StartupResult::pending,State::idle,false,60s)
           == Decision::stop);
-  require(scm_startup_decision(StartupResult::accepted, false, 59999ms)
+  require(decide(StartupResult::accepted,State::idle,false,59999ms)
           == Decision::accept);
-  // A late success, even with valid signed bytes, cannot revive a timed-out
-  // first transaction, an exited worker or a previously stopped instance.
-  require(scm_startup_decision(StartupResult::accepted, false, 60s)
+  require(decide(StartupResult::accepted,State::updating,false,1ms)
+          == Decision::accept);
+  // Even an accepted first transaction cannot revive a timed-out, stopped
+  // or subsequently faulted instance or an already exited worker.
+  require(decide(StartupResult::accepted,State::idle,false,60s)
           == Decision::stop);
-  require(scm_startup_decision(StartupResult::accepted, true, 1ms)
+  require(decide(StartupResult::accepted,State::idle,true,1ms)
           == Decision::stop);
-  require(scm_startup_decision(StartupResult::failed, false, 1ms)
+  require(decide(StartupResult::accepted,State::stopping,false,1ms)
           == Decision::stop);
-  require(scm_startup_decision(StartupResult::accepted, false, -1ms)
+  require(decide(StartupResult::accepted,State::stopped,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::accepted,State::recovery_required,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::accepted,State::starting,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::failed,State::idle,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::pending,State::recovery_required,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::accepted,State::idle,false,-1ms)
           == Decision::stop);
 }
 
