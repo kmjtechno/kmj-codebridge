@@ -46,7 +46,10 @@ function outsideProject(project, state) {
 
 function hostSuffix(hostName) {
   if (typeof hostName !== "string" || !HOST.test(hostName)) deny();
-  return hostName.replace(/[^A-Za-z0-9_-]/g, "-").toLowerCase().slice(0, 40);
+  return hostName
+    .replace(/[^A-Za-z0-9_-]/g, "-")
+    .toLowerCase()
+    .slice(0, 40);
 }
 
 // All attested values are required to come from a separate owner-local
@@ -171,7 +174,10 @@ export async function prepareUniversalWindowsOwnerStage({
     ...config,
     license: {
       mode: "signed",
-      tokenFile: path.win32.join(config.stateDir, "owner-admin-entitlement.jws"),
+      tokenFile: path.win32.join(
+        config.stateDir,
+        "owner-admin-entitlement.jws",
+      ),
       keys,
       renewal,
       fallbackToFree: false,
