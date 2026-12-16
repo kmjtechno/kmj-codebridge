@@ -14,8 +14,11 @@ function fixture(host, project, root, owner) {
   const slug = host.toLowerCase();
   const device = "kmj-" + project + "-" + slug;
   const stateDir =
-    "C:\\Users\\" + owner + "\\AppData\\Local\\KMJ-CodeBridge\\private\\devices\\" +
-    device + "\\state";
+    "C:\\Users\\" +
+    owner +
+    "\\AppData\\Local\\KMJ-CodeBridge\\private\\devices\\" +
+    device +
+    "\\state";
   const cfg = {
     gateway: "https://kmjtechno.com/",
     token: "x".repeat(48),
@@ -60,7 +63,11 @@ function signedOwnerLease(f, changes = {}) {
   const input = [{ alg: "EdDSA", kid: "owner" }, payload]
     .map((value) => Buffer.from(JSON.stringify(value)).toString("base64url"))
     .join(".");
-  return input + "." + sign(null, Buffer.from(input), privateKey).toString("base64url");
+  return (
+    input +
+    "." +
+    sign(null, Buffer.from(input), privateKey).toString("base64url")
+  );
 }
 
 function request(f, changes = {}, token = signedOwnerLease(f)) {
@@ -111,7 +118,10 @@ test("Windows 10 and 11 distinct enrolled devices stage only exact signed owner 
       config.license.tokenFile,
       path.win32.join(f.cfg.stateDir, "owner-admin-entitlement.jws"),
     );
-    assert.equal(config.license.renewal.endpoint, "https://kmjtechno.com/api/v1/codebridge/renew");
+    assert.equal(
+      config.license.renewal.endpoint,
+      "https://kmjtechno.com/api/v1/codebridge/renew",
+    );
     assert.equal(staged.token.trim(), signedOwnerLease(f));
     assert.equal(f.cfg.license.mode, "free");
   }
@@ -128,14 +138,33 @@ test("foreign host, another PC's enrollment and substituted project paths fail b
     { attested: { ...f.attested, tenantId: "other-tenant" } },
     { configSha256: "0".repeat(64) },
     { keysSha256: "f".repeat(64) },
-    { configText: JSON.stringify({ ...f.cfg, gateway: "https://not-kmj.example/" }) },
+    {
+      configText: JSON.stringify({
+        ...f.cfg,
+        gateway: "https://not-kmj.example/",
+      }),
+    },
     { configText: JSON.stringify({ ...f.cfg, license: { mode: "signed" } }) },
-    { configText: JSON.stringify({ ...f.cfg, gatewayTokenFile: String.raw`C:\Other\token` }) },
+    {
+      configText: JSON.stringify({
+        ...f.cfg,
+        gatewayTokenFile: String.raw`C:\Other\token`,
+      }),
+    },
   ];
   for (const change of wrong) {
     let called = false;
-    const options = request(f, { ...change, fetchImpl: async () => { called = true; throw Error("UNEXPECTED_RENEW"); } });
-    await assert.rejects(() => prepareUniversalWindowsOwnerStage(options), /WINDOWS_OWNER_SIGNED_STAGE_DENIED/);
+    const options = request(f, {
+      ...change,
+      fetchImpl: async () => {
+        called = true;
+        throw Error("UNEXPECTED_RENEW");
+      },
+    });
+    await assert.rejects(
+      () => prepareUniversalWindowsOwnerStage(options),
+      /WINDOWS_OWNER_SIGNED_STAGE_DENIED/,
+    );
     assert.equal(called, false);
   }
 });
@@ -146,7 +175,9 @@ test("verified owner signing cannot be replaced by forged, foreign or undersized
     signedOwnerLease(f, { device: hosts[1].cfg.id }),
     signedOwnerLease(f, { tenant: "other" }),
     signedOwnerLease(f, { owner_unlimited: false }),
-    signedOwnerLease(f, { limits: { devices: 2147483647, concurrent_jobs: 4 } }),
+    signedOwnerLease(f, {
+      limits: { devices: 2147483647, concurrent_jobs: 4 },
+    }),
     signedOwnerLease(f, { status: "REVOKED" }),
     signedOwnerLease(f).slice(0, -7) + "invalid",
   ]) {
