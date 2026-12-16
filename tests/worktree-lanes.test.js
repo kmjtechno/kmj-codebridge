@@ -379,10 +379,7 @@ test("broken registered QA sibling is quarantined without deleting it or blockin
   assert.equal(fs.readFileSync(note, "utf8"), "PRESERVE OWNER WORK\\n");
   assert.equal(fs.existsSync(disabledLink), true);
   assert.equal(fs.existsSync(originalLink), false);
-  assert.throws(
-    () => lanes.status("project1", x.repo),
-    /WORKTREE_GIT_FAILED/,
-  );
+  assert.throws(() => lanes.status("project1", x.repo), /WORKTREE_GIT_FAILED/);
   const doctor = lanes.diagnose("project1", x.repo);
   assert.deepEqual(
     doctor.lanes.map(({ laneId, status }) => [laneId, status]),
