@@ -1,4 +1,5 @@
 #include "supervisor_core.hpp"
+#include "scm_startup_policy.hpp"
 #include "owner_control.hpp"
 #include "native_owner_provision_input.hpp"
 #include <atomic>
@@ -162,6 +163,54 @@ void recovery_fences_ticks(bool raises) {
   require(f.calls == 1 && !f.overlap);
 }
 
+void scm_startup_deadline_policy() {
+  // Pure host policy, not a signed runtime or SCM integration claim.
+  using Clock = std::chrono::steady_clock;
+  using Decision = ScmStartupDecision;
+  const auto decide=[](StartupResult first, State state, bool done,
+                       Clock::duration elapsed) {
+    return scm_startup_decision(first,state,done,elapsed);
+  };
+  require(decide(StartupResult::pending,State::starting,false,
+                 Clock::duration::zero()) == Decision::wait);
+  require(decide(StartupResult::pending,State::updating,false,59999ms)
+          == Decision::wait);
+  require(decide(StartupResult::pending,State::idle,false,60s)
+          == Decision::stop);
+  require(decide(StartupResult::accepted,State::idle,false,59999ms)
+          == Decision::accept);
+  require(decide(StartupResult::accepted,State::updating,false,1ms)
+          == Decision::accept);
+  // Even an accepted first transaction cannot revive a timed-out, stopped
+  // or subsequently faulted instance or an already exited worker.
+  require(decide(StartupResult::accepted,State::idle,false,60s)
+          == Decision::stop);
+  require(decide(StartupResult::accepted,State::idle,true,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::accepted,State::stopping,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::accepted,State::stopped,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::accepted,State::recovery_required,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::accepted,State::starting,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::failed,State::idle,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::pending,State::recovery_required,false,1ms)
+          == Decision::stop);
+  require(decide(StartupResult::accepted,State::idle,false,-1ms)
+          == Decision::stop);
+  // STOP_PENDING status progresses only once on a new recovery fault.
+  // A repeating timer/poll (or an already pending stop) cannot falsely
+  // advance the SCM checkpoint while a native journal transaction is hung.
+  require(scm_recovery_stop_transition(false, State::recovery_required));
+  require(!scm_recovery_stop_transition(true, State::recovery_required));
+  require(!scm_recovery_stop_transition(false, State::stopping));
+  require(!scm_recovery_stop_transition(false, State::idle));
+  require(!scm_recovery_stop_transition(false, State::updating));
+}
+
 void pre_start_stop() {
   int calls = 0;
   UpdateLoop loop([&] { ++calls; return Outcome::current; }, 1h);
@@ -259,6 +308,7 @@ int main() {
     timer_and_manual_share_transaction();
     recovery_fences_ticks(false);
     recovery_fences_ticks(true);
+    scm_startup_deadline_policy();
     pre_start_stop();
     std::cout << "KMJ_NATIVE_SUPERVISOR_CORE=PASS\n";
     return 0;
