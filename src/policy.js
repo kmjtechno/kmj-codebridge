@@ -710,8 +710,56 @@ export class ProjectFiles {
   readTail(relative, maxLines = 40) {
     if (!Number.isInteger(maxLines) || maxLines < 1 || maxLines > 200)
       fail("INVALID_TAIL_LIMIT");
-    // Reuse standard ProjectFiles.read: 256 KiB maximum, UTF-8 only,
-    // no symlinks, hardlinks, protected paths, or out-of-root reads.
+    // A bounded tail on a large source file is read-only inspection, not a
+    // privileged full-file read. Reuse the same guarded streaming UTF-8
+    // range/digest implementation as read_file_range; no symlink/ACL bypass.
+    if (this.fileInfo(relative).bytes > MAX_FILE_BYTES) {
+      const first = this.readLargeInspectionRange(relative, 1, 1);
+      const requestedStart = Math.max(1, first.totalLines - maxLines + 1);
+      const last = this.readLargeInspectionRange(
+        relative,
+        requestedStart,
+        maxLines,
+      );
+      if (
+        first.sha256 !== last.sha256 ||
+        first.bytes !== last.bytes ||
+        first.totalLines !== last.totalLines
+      )
+        fail("CONTENT_CONFLICT");
+      // Never return half a UTF-8 code point or an oversized partial line.
+      // Preserve only complete returned lines in the existing 8192-byte cap.
+      const lines = last.returnedLineNumbers.length
+        ? last.content.split("\n")
+        : [];
+      let start = lines.length;
+      let used = 0;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const cost =
+          Buffer.byteLength(lines[i], "utf8") +
+          (start < lines.length ? 1 : 0);
+        if (used + cost > 8192) break;
+        start = i;
+        used += cost;
+      }
+      const lineNumbers = last.returnedLineNumbers.slice(start);
+      return {
+        path: relative,
+        content: lines.slice(start).join("\n"),
+        sha256: last.sha256,
+        bytes: last.bytes,
+        startLine: lineNumbers[0] ?? requestedStart,
+        totalLines: last.totalLines,
+        linesReturned: lineNumbers.length,
+        contentTruncated:
+          last.contentTruncated ||
+          lineNumbers.length <
+            Math.min(maxLines, last.totalLines - requestedStart + 1),
+        inspectionOnly: true,
+      };
+    }
+    // Preserve the existing small-file read behavior and 256 KiB full-file
+    // read/write boundary. Large-file inspection is strictly read-only.
     const file = this.read(relative);
     const lines = file.content.split("\n");
     const first = Math.max(0, lines.length - maxLines);
