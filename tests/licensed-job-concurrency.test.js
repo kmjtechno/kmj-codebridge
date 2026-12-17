@@ -144,6 +144,43 @@ test("signed owner concurrency starts at four, fails closed on revocation and ne
   writeLease({ ...payload, sequence: 3 });
   assert.equal(refreshLicensedJobCapacity(runner, provider), 4);
 
+  // Verify actual same-runner process concurrency, not only a capacity
+  // number. These are disposable local CI children, NOT a signed Windows
+  // production installation or second physical device.
+  const live = [];
+  for (let n = 0; n < 4; n++) {
+    const started = runner.run({
+      project: "lease-positive",
+      gate: "test-only",
+      key: "signed-four-" + n,
+      cwd: root,
+      command: process.execPath,
+      args: ["-e", "setTimeout(() => process.exit(0), 2000)"],
+      timeoutMs: 10000,
+    });
+    assert.equal(started.state, "running");
+    live.push(started.id);
+  }
+  assert.equal(runner.capacity(root).activeJobs, 4);
+  assert.equal(runner.active.size, 4);
+  const fifth = runner.run({
+    project: "lease-positive",
+    gate: "test-only",
+    key: "signed-fifth-pending",
+    cwd: root,
+    command: process.execPath,
+    args: ["-e", "process.exit(0)"],
+  });
+  assert.equal(fifth.state, "queued");
+  assert.equal(runner.capacity(root).queuedJobs, 1);
+  assert.equal(runner.cancel(fifth.id, "lease-positive").state, "cancelled");
+  await Promise.all([...runner.active.values()].map((job) => job.done));
+  for (const id of live) {
+    const receipt = runner.get(id, "lease-positive");
+    assert.equal(receipt.state, "succeeded");
+    assert.equal(receipt.exitCode, 0);
+  }
+
   // A signed lease can be revoked inside a configured pre-start guard.
   // A final synchronous verifier must deny the child before spawn.
   const job = runner.run({
