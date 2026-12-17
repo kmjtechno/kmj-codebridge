@@ -18,7 +18,8 @@ test("search_code can locate a Qt test in a Studio-sized source above 256 KiB", 
     { length: 9100 },
     (_, i) => `void ApprovedDesktopCheck_${i}() {}\n`,
   );
-  rows[4200] = "void DesktopChecks::workspacesShareApprovedVisualLanguage() {}\n";
+  rows[4200] =
+    "void DesktopChecks::workspacesShareApprovedVisualLanguage() {}\n";
   const content = rows.join("");
   const filename = path.join(root, "tests", "UiSmoke.cpp");
   fs.writeFileSync(filename, content);
