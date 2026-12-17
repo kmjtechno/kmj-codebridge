@@ -218,6 +218,7 @@ export class JobRunner {
       journalLimit = JOURNAL_LIMIT,
       archiveMaxEntries = 100000,
       localResourceMode,
+      admissionRefresh = null,
     } = {},
   ) {
     if (
@@ -241,6 +242,9 @@ export class JobRunner {
     )
       fail("LOCAL_RESOURCE_MODE_INVALID");
     this.localResourceMode = localResourceMode;
+    if (admissionRefresh !== null && typeof admissionRefresh !== "function")
+      fail("INVALID_JOB_ADMISSION_REFRESH");
+    this.admissionRefresh = admissionRefresh;
     this.resourceProbe = resourceProbe;
     this.recheckIntervalMs = recheckIntervalMs;
     this.recheckTimer = null;
@@ -449,7 +453,23 @@ export class JobRunner {
     }
   }
 
+  // Recheck local signed lease immediately before any capacity-based
+  // admission. Timers and queued work can run between gateway polls.
+  setAdmissionRefresh(refresh) {
+    if (typeof refresh !== "function") fail("INVALID_JOB_ADMISSION_REFRESH");
+    this.admissionRefresh = refresh;
+  }
+
   capacity(cwd = this.dir) {
+    // The installed agent supplies a fail-closed, per-device signed-lease
+    // verifier. An unverified or expired lease must never retain prior slots.
+    if (this.admissionRefresh) {
+      try {
+        this.admissionRefresh();
+      } catch {
+        this.maxConcurrent = 0;
+      }
+    }
     let raw;
     try {
       raw = this.resourceProbe(cwd);
@@ -700,6 +720,26 @@ export class JobRunner {
       j.output = "JOB_PRECONDITION_FAILED";
       this.persist(j);
       return;
+    }
+    // A pre-start inspection can outlive an earlier admission. The signed
+    // per-device token must still be valid immediately before process spawn.
+    if (this.admissionRefresh) {
+      let admitted = false;
+      try {
+        const capacity = this.capacity(cwd);
+        admitted =
+          !capacity.blocked &&
+          this.active.size < capacity.effectiveMaxConcurrent;
+      } catch {
+        // Never interpret a failed signer/resource readback as permission.
+      }
+      if (!admitted) {
+        j.state = "failed";
+        j.endedAt = new Date().toISOString();
+        j.output = "JOB_FINAL_ADMISSION_DENIED";
+        this.persist(j);
+        return;
+      }
     }
     j.state = "running";
     j.startedAt = new Date().toISOString();

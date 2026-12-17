@@ -1,6 +1,7 @@
 #include "supervisor_core.hpp"
 #include "owner_control.hpp"
 #include "native_broker_context.hpp"
+#include "scm_startup_policy.hpp"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -97,14 +98,22 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
     // signed transaction must complete successfully before SCM says RUNNING.
     // An unbound/failed adapter remains START_PENDING then fails closed.
     bool startup_accepted = false;
+    bool startup_expired = false;
     unsigned pending_polls = 0;
+    const auto admission_begin = std::chrono::steady_clock::now();
     while (!done.load()) {
-      const auto startup = loop->startup_result();
-      if (startup == StartupResult::accepted) {
+      const auto elapsed = std::chrono::steady_clock::now() - admission_begin;
+      const auto decision =
+          scm_startup_decision(loop->startup_result(), loop->state(),
+                               done.load(), elapsed);
+      if (decision == ScmStartupDecision::accept) {
         startup_accepted = true;
         break;
       }
-      if (startup == StartupResult::failed) break;
+      if (decision == ScmStartupDecision::stop) {
+        startup_expired = elapsed >= kScmStartupAdmissionLimit;
+        break;
+      }
       Sleep(100);
       if (++pending_polls % 20 == 0)
         report(SERVICE_START_PENDING, NO_ERROR, 10000);
@@ -113,7 +122,10 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
     if (startup_accepted) {
       report(SERVICE_RUNNING);
     } else {
-      report(SERVICE_STOP_PENDING, ERROR_INVALID_DATA, 10000);
+      // A stalled first transaction remains fail-closed. No forced thread
+      // termination: the trusted native transaction owns its journal fence.
+      report(SERVICE_STOP_PENDING,
+             startup_expired ? ERROR_TIMEOUT : ERROR_INVALID_DATA, 10000);
       loop->request_stop();
     }
     while (!done.load()) {
@@ -121,21 +133,21 @@ void WINAPI service_main(DWORD argc, wchar_t**) {
       // The unbound signed adapter must never remain RUNNING indefinitely.
       // A recovery-required outcome is terminal for this SCM instance;
       // request_stop also releases UpdateLoop's faulted wait state.
-      if (loop->state() == State::recovery_required) {
+      if (scm_recovery_stop_transition(recovery_required, loop->state())) {
         recovery_required = true;
         report(SERVICE_STOP_PENDING, ERROR_INVALID_DATA, 10000);
         loop->request_stop();
       }
-      bool pending;
-      {
-        std::lock_guard lock(status_mutex);
-        pending = stop_pending;
-      }
-      if (pending) report(SERVICE_STOP_PENDING, NO_ERROR, 10000);
+      // A blocked transaction cannot invent cleanup progress: STOP_PENDING
+      // checkpoints are not incremented just because this loop woke up.
+      // If the journal transaction remains hung, the SCM must be allowed to
+      // detect that no independently verified progress has occurred.
     }
     worker.join();
-    report(SERVICE_STOPPED, recovery_required ? ERROR_INVALID_DATA :
-        (failed ? ERROR_GEN_FAILURE : NO_ERROR));
+    report(SERVICE_STOPPED,
+           recovery_required
+               ? (startup_expired ? ERROR_TIMEOUT : ERROR_INVALID_DATA)
+               : (failed ? ERROR_GEN_FAILURE : NO_ERROR));
   } catch (...) {
     loop->request_stop();
     report(SERVICE_STOPPED, ERROR_GEN_FAILURE);

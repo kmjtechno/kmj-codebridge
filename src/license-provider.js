@@ -52,13 +52,39 @@ export function createLicenseProvider(
         at,
       );
       if (p.sequence < trusted.sequence) fail("LICENSE_REPLAY");
-      trusted = {
+      const advanced = {
         sequence: p.sequence,
         lastTime: Math.max(at, trusted.lastTime),
       };
-      const tmp = licenseState + ".tmp";
-      fs.writeFileSync(tmp, JSON.stringify(trusted), { mode: 0o600 });
-      fs.renameSync(tmp, licenseState);
+      // Signed tokens are reverified at every admission, but repeated
+      // checks within one second must not rewrite the same protected
+      // high-water state. A newer sequence or clock second is persisted
+      // immediately, before accepting the entitlement.
+      if (
+        advanced.sequence !== trusted.sequence ||
+        advanced.lastTime !== trusted.lastTime
+      ) {
+        const tmp = licenseState + ".tmp";
+        fs.writeFileSync(tmp, JSON.stringify(advanced), { mode: 0o600 });
+        fs.renameSync(tmp, licenseState);
+      } else {
+        // Skipping an identical write is safe only if the durable high-water
+        // fence still exists and matches the in-process trusted identity.
+        // Missing, corrupted or externally changed state denies admission.
+        let observed;
+        try {
+          observed = JSON.parse(fs.readFileSync(licenseState, "utf8"));
+        } catch {
+          fail("LICENSE_STATE_UNAVAILABLE");
+        }
+        if (
+          observed?.sequence !== trusted.sequence ||
+          observed?.lastTime !== trusted.lastTime
+        )
+          fail("LICENSE_STATE_DRIFT");
+      }
+      // A failed durable write must never advance in-process trust.
+      trusted = advanced;
       // Persist the sequence BEFORE refusing: a revocation must raise the replay
       // high-water mark so an older ACTIVE token cannot be swapped back in.
       if (p.state === "REVOKED") fail("LICENSE_REVOKED");
