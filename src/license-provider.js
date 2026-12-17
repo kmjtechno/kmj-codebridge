@@ -120,6 +120,20 @@ export function createLicenseProvider(
           fs.closeSync(fd);
           fd = null;
           fs.renameSync(tmp, licenseState);
+          // A synced file is not a durable renamed directory entry on POSIX.
+          // Do not authorize the signed lease until the containing directory
+          // is also flushed. If that flush fails after rename, trust remains
+          // unchanged and the next call detects disk drift (fail closed).
+          // Node cannot fsync Windows directory handles through this API;
+          // Windows requires a separately reviewed native durable journal.
+          if (process.platform !== "win32") {
+            const parentFd = fs.openSync(stateDir, "r");
+            try {
+              fs.fsyncSync(parentFd);
+            } finally {
+              fs.closeSync(parentFd);
+            }
+          }
         } finally {
           if (fd !== null) {
             try {
