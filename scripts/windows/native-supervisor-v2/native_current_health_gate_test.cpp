@@ -3,6 +3,27 @@
 int main() {
   using namespace kmj::supervisor;
   // Explicit return checks stay active in Release builds with NDEBUG.
+  NativeRecoveryFenceReadback fence{};
+  if (native_recovery_fence_cleared(fence)) return 1;
+  fence.exclusive_lock_acquired=true;
+  fence.protected_ready_readback=true;
+  fence.canonical_no_pending=true;
+  fence.active_signed_pair_verified=true;
+  // A retained or failed-to-remove directory fence is NOT clean.
+  if (native_recovery_fence_cleared(fence)) return 1;
+  fence.exclusive_lock_released=true;
+  if (!native_recovery_fence_cleared(fence)) return 1;
+  for (int i=0;i<5;++i) {
+    auto bad=fence;
+    switch (i) {
+      case 0: bad.exclusive_lock_acquired=false; break;
+      case 1: bad.protected_ready_readback=false; break;
+      case 2: bad.canonical_no_pending=false; break;
+      case 3: bad.active_signed_pair_verified=false; break;
+      default: bad.exclusive_lock_released=false; break;
+    }
+    if (native_recovery_fence_cleared(bad)) return 1;
+  }
   NativeCurrentAdmission proof{};
   if (native_current_is_live(proof)) return 1;
   proof.protected_ready_journal=true;
