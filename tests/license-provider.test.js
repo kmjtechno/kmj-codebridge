@@ -159,7 +159,9 @@ test("signed replay fence uses fresh exclusive synced temp rather than a stale f
     fs.openSync = originalOpen;
     fs.fsyncSync = originalSync;
   }
-  assert.equal(synced, 2);
+  // Each signed advance flushes one temp file, then on POSIX the parent
+  // directory after rename. Windows native directory flush is separate.
+  assert.equal(synced, process.platform === "win32" ? 2 : 4);
   assert.equal(tempPaths.length, 2);
   assert.notEqual(tempPaths[0], tempPaths[1]);
   assert.equal(
@@ -179,6 +181,50 @@ test("signed replay fence uses fresh exclusive synced temp rather than a stale f
   );
   assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 2);
 });
+
+test(
+  "POSIX replay fence syncs the renamed directory before signed admission",
+  { skip: process.platform === "win32" },
+  () => {
+    const { dir, provider } = setup(false, token({ sequence: 8 }));
+    const stateFile = path.join(dir, "license-state.json");
+    const originalRename = fs.renameSync;
+    const originalSync = fs.fsyncSync;
+    let renamed = false;
+    let fileFlushed = false;
+    let directoryFlushAttempted = false;
+    fs.renameSync = (from, to) => {
+      assert.equal(to, stateFile);
+      assert.equal(fileFlushed, true);
+      const result = originalRename(from, to);
+      renamed = true;
+      return result;
+    };
+    fs.fsyncSync = (fd) => {
+      if (fs.fstatSync(fd).isDirectory()) {
+        assert.equal(renamed, true);
+        directoryFlushAttempted = true;
+        throw new Error("REPLAY_DIRECTORY_SYNC_DENIED");
+      }
+      assert.equal(renamed, false);
+      fileFlushed = true;
+      return originalSync(fd);
+    };
+    try {
+      assert.throws(() => provider(), /REPLAY_DIRECTORY_SYNC_DENIED/);
+      assert.equal(provider.trusted().sequence, -1);
+      assert.equal(directoryFlushAttempted, true);
+      assert.equal(renamed, true);
+      assert.equal(JSON.parse(fs.readFileSync(stateFile, "utf8")).sequence, 8);
+    } finally {
+      fs.renameSync = originalRename;
+      fs.fsyncSync = originalSync;
+    }
+    // Even when rename reached the disk namespace, failed directory
+    // durability cannot silently become an accepted in-process grant.
+    assert.throws(() => provider(), /LICENSE_STATE_DRIFT/);
+  },
+);
 
 test("failed synced temp write denies lease and never advances in-memory trust", () => {
   const { dir, provider } = setup(false, token({ sequence: 8 }));
