@@ -13,9 +13,23 @@ Outcome inspect_native_signed_current() noexcept {
   if(!observe_native_broker_context())return Outcome::recovery_required;
   auto lock=NativeUpdateDirectoryLock::acquire();
   if(!lock)return Outcome::recovery_required;
-  // A legacy READY row cannot attest a native pair. Require signed retained
-  // stage, exact accepted journal history, installed native bytes and ACL.
-  const bool verified=lock->observe_installed_active_pair(kTrustedEliteReleasePublicKey);
+  // A legacy READY row cannot attest a native pair. Read the fixed
+  // protected journal under the actual exclusive directory lock, then
+  // independently verify the retained signed pair and installed bytes.
+  std::string journal_bytes;
+  NativeJournalLedgerObservation ledger{};
+  const bool protected_ready=lock->read_protected_ready_journal(
+      journal_bytes,ledger);
+  const bool no_pending=protected_ready && !journal_bytes.empty() &&
+      ledger.state==NativeJournalState::ready &&
+      ledger.canonical_state_transitions_verified &&
+      ledger.records>0 && ledger.active_sequence>0 &&
+      ledger.highest_accepted_sequence>=ledger.active_sequence &&
+      !ledger.active_revision.empty() &&
+      !ledger.active_native_pair_manifest_sha256.empty() &&
+      ledger.candidate_sequence==0 && ledger.candidate_revision.empty();
+  const bool verified=lock->observe_installed_active_pair(
+      kTrustedEliteReleasePublicKey);
   // Before the SCM can announce RUNNING, the *same* native process is in
   // START_PENDING. Check it by both the exact SCM PID/path and the actual
   // LocalSystem + enabled per-service SID token; after startup use RUNNING.
@@ -31,19 +45,25 @@ Outcome inspect_native_signed_current() noexcept {
            identity.creation_time!=0;
   };
   const bool process_identity=matches_self(pending) || matches_self(running);
-  // Signed files and a validated SCM PID still do NOT prove the actual owner
-  // agent is connected, nor that gateway revision/health and recovery fence
-  // are authentic. Those independent gates remain CLOSED until wired.
+  // No caller-provided boolean can clear an abandoned recovery fence.
+  // Successful deletion of this exact held transaction lock is necessary,
+  // along with a canonical READY history and independently signed pair.
+  // An owner agent and the fixed gateway must STILL authenticate separately.
+  const bool lock_released=lock->release();
+  if(!lock_released)return Outcome::recovery_required;
+  const NativeRecoveryFenceReadback fence{
+      .exclusive_lock_acquired=true,
+      .protected_ready_readback=protected_ready,
+      .canonical_no_pending=no_pending,
+      .active_signed_pair_verified=verified,
+      .exclusive_lock_released=lock_released};
   const NativeCurrentAdmission admission{
-      .protected_ready_journal=verified,
+      .protected_ready_journal=protected_ready && no_pending,
       .installed_signed_pair=verified,
       .installed_process_identity=process_identity,
       .authenticated_agent_runtime=false,
       .fixed_gateway_health=false,
-      .recovery_fence_clear=false};
-  // Read-only failure before any mutation cannot strand first-time owner
-  // installation. Refuse CURRENT if even the original lock cannot close.
-  if(!lock->release())return Outcome::recovery_required;
+      .recovery_fence_clear=native_recovery_fence_cleared(fence)};
   return native_current_is_live(admission)
       ? Outcome::current : Outcome::recovery_required;
 }
