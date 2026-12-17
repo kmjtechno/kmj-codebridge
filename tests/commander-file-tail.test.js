@@ -59,7 +59,51 @@ test("tail rejects private files, links and oversized reads", (t) => {
     /HARDLINK_DENIED|NOT_REGULAR_FILE/,
   );
   fs.writeFileSync(path.join(root, "huge.log"), "X".repeat(262145));
-  assert.throws(() => files.readTail("huge.log", 2), /FILE_TOO_LARGE/);
+  const oversized = files.readTail("huge.log", 2);
+  assert.equal(oversized.inspectionOnly, true);
+  assert.equal(oversized.content, "");
+  assert.equal(oversized.linesReturned, 0);
+  assert.equal(oversized.contentTruncated, true);
+  assert.equal(oversized.sha256, hash("X".repeat(262145)));
+  // The whole-file read/write boundary remains unchanged.
+  assert.throws(() => files.read("huge.log"), /FILE_TOO_LARGE/);
+});
+
+test("large Studio-sized source tail returns exact complete lines with full-file hash", (t) => {
+  const { root, files } = fixture(t);
+  const lines = Array.from(
+    { length: 5400 },
+    (_, index) => `TEST_CASE_${index}: stable approved Qt assertion`,
+  );
+  const content = lines.join("\n");
+  assert.ok(Buffer.byteLength(content) > 262144);
+  fs.writeFileSync(path.join(root, "UiSmoke.cpp"), content);
+  const result = files.readTail("UiSmoke.cpp", 4);
+  assert.equal(result.inspectionOnly, true);
+  assert.equal(result.sha256, hash(content));
+  assert.equal(result.bytes, Buffer.byteLength(content));
+  assert.equal(result.totalLines, lines.length);
+  assert.equal(result.startLine, lines.length - 3);
+  assert.equal(result.content, lines.slice(-4).join("\n"));
+  assert.equal(result.linesReturned, 4);
+  assert.equal(result.contentTruncated, false);
+});
+
+test("large file change between guarded tail scans fails closed", (t) => {
+  const { root, files } = fixture(t);
+  const file = path.join(root, "UiSmoke.cpp");
+  fs.writeFileSync(file, "safe test line\n".repeat(22000));
+  const original = files.readLargeInspectionRange.bind(files);
+  let reads = 0;
+  files.readLargeInspectionRange = (...args) => {
+    const result = original(...args);
+    if (++reads === 1) fs.appendFileSync(file, "changed");
+    return result;
+  };
+  assert.throws(
+    () => files.readTail("UiSmoke.cpp", 5),
+    /CONTENT_CONFLICT/,
+  );
 });
 
 test("tail redacts secrets and enforces read authorization", async (t) => {
