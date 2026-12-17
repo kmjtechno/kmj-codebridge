@@ -1,13 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { withWindowsUpdateLock } from "../src/windows-update-lock.js";
 import {
   buildWindowsNativeJournalFlushCommand,
   verifyWindowsNativeJournalFlush,
   flushWindowsJournalSnapshot,
+  appendWindowsJournalWithNativeFlush,
   buildWindowsNativeCandidateInspectionCommand,
   buildWindowsNativeWorkspaceInspectionCommand,
   verifyWindowsNativeCandidateInspection,
@@ -34,6 +38,55 @@ function receipt(sha = digest) {
     "",
   ].join("\r\n");
 }
+
+test("native journal append requires its exact live transaction-lock capability", async (t) => {
+  const privateRoot = fs.mkdtempSync(
+    path.join(fs.realpathSync.native(os.tmpdir()), "cb-native-journal-lock-"),
+  );
+  t.after(() => fs.rmSync(privateRoot, { recursive: true, force: true }));
+  const append = (capability, sha = digest) =>
+    appendWindowsJournalWithNativeFlush(privateRoot, sha, {}, capability);
+  for (const forged of [undefined, null, {}, Object.freeze({})]) {
+    assert.throws(
+      () => append(forged),
+      /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+    );
+  }
+  assert.deepEqual(fs.readdirSync(privateRoot), []);
+
+  let expired;
+  await withWindowsUpdateLock(privateRoot, (capability) => {
+    expired = capability;
+    assert.throws(
+      () => append({}),
+      /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+    );
+    assert.throws(
+      () =>
+        appendWindowsJournalWithNativeFlush(
+          path.dirname(privateRoot),
+          digest,
+          {},
+          capability,
+        ),
+      /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+    );
+    // The real owning capability passes the lock gate and reaches bounded
+    // native digest admission, with no PowerShell call or journal write.
+    assert.throws(
+      () => append(capability, "not-a-digest"),
+      /WINDOWS_NATIVE_JOURNAL_DIGEST_INVALID/,
+    );
+    assert.deepEqual(fs.readdirSync(privateRoot), [
+      "update-transaction.lock",
+    ]);
+  });
+  assert.throws(
+    () => append(expired),
+    /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+  );
+  assert.deepEqual(fs.readdirSync(privateRoot), []);
+});
 
 test("native command pins the actual reviewed helper, not caller scripts", () => {
   const args = buildWindowsNativeJournalFlushCommand(root, digest);
