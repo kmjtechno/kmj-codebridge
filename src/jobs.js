@@ -713,7 +713,22 @@ export class JobRunner {
 
   start(j, { cwd, command, args, timeoutMs, beforeStart, artifacts = null }) {
     try {
-      beforeStart?.();
+      // The last clean-worktree/identity check must be fully synchronous.
+      // A Promise would otherwise be interpreted as success and spawn the
+      // child before its validation resolved or rejected. Explicit false
+      // also means denial, not an advisory result.
+      const precondition = beforeStart?.();
+      if (
+        precondition !== null &&
+        (typeof precondition === "object" ||
+          typeof precondition === "function") &&
+        typeof precondition.then === "function"
+      ) {
+        // Observe a late rejection without making this job runnable.
+        Promise.resolve(precondition).catch(() => {});
+        throw new Error("ASYNC_JOB_PRECONDITION_UNSUPPORTED");
+      }
+      if (precondition === false) throw new Error("JOB_PRECONDITION_DENIED");
     } catch {
       j.state = "failed";
       j.endedAt = new Date().toISOString();
