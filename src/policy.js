@@ -1511,11 +1511,24 @@ export class ProjectFiles {
           continue;
         let file;
         try {
-          file = this.read(rel, { includeHash: false });
+          const size = this.fileInfo(rel).bytes;
+          // The old 256 KiB limit excluded valid large Qt/C++ source files
+          // silently, even when a caller supplied a narrow query and suffix.
+          // The guarded 2 MiB reader never publishes whole-file contents:
+          // search_code still returns only bounded, redacted match excerpts.
+          // Count inspected bytes BEFORE any read to honor the 8 MiB scan cap.
+          if (size > MAX_LARGE_EDIT_BYTES || bytes + size > 8 * 1024 * 1024) {
+            truncated = true;
+            continue;
+          }
+          bytes += size;
+          file =
+            size > MAX_FILE_BYTES
+              ? this.readForLargeEdit(rel)
+              : this.read(rel, { includeHash: false });
         } catch {
           continue;
         }
-        bytes += file.bytes;
         const haystack = caseSensitive
           ? file.content
           : file.content.toLowerCase();
