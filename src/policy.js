@@ -736,8 +736,7 @@ export class ProjectFiles {
       let used = 0;
       for (let i = lines.length - 1; i >= 0; i--) {
         const cost =
-          Buffer.byteLength(lines[i], "utf8") +
-          (start < lines.length ? 1 : 0);
+          Buffer.byteLength(lines[i], "utf8") + (start < lines.length ? 1 : 0);
         if (used + cost > 8192) break;
         start = i;
         used += cost;
