@@ -72,7 +72,7 @@ test("tail rejects private files, links and oversized reads", (t) => {
 test("large Studio-sized source tail returns exact complete lines with full-file hash", (t) => {
   const { root, files } = fixture(t);
   const lines = Array.from(
-    { length: 5400 },
+    { length: 8100 },
     (_, index) => `TEST_CASE_${index}: stable approved Qt assertion`,
   );
   const content = lines.join("\n");
