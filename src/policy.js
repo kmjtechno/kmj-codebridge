@@ -1517,10 +1517,7 @@ export class ProjectFiles {
           // The guarded 2 MiB reader never publishes whole-file contents:
           // search_code still returns only bounded, redacted match excerpts.
           // Count inspected bytes BEFORE any read to honor the 8 MiB scan cap.
-          if (
-            size > MAX_LARGE_EDIT_BYTES ||
-            bytes + size > 8 * 1024 * 1024
-          ) {
+          if (size > MAX_LARGE_EDIT_BYTES || bytes + size > 8 * 1024 * 1024) {
             truncated = true;
             continue;
           }
