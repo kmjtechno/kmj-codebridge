@@ -3,6 +3,7 @@
 // task or claim power-loss durability from a successful Windows file flush.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertWindowsUpdateLockHeld } from "./windows-update-lock.js";
 import { spawnSync } from "node:child_process";
 import {
   appendWindowsUpdateJournalFile,
@@ -282,14 +283,25 @@ export function appendWindowsJournalWithNativeFlush(
   privateRoot,
   expectedSha,
   next,
+  capability,
 ) {
+  // The PowerShell helper validates the native lock directory, but only
+  // this unforgeable process-local capability proves our transaction owns
+  // that directory. A guessed path or another process's lock cannot write
+  // an update record through this exported helper.
+  assertWindowsUpdateLockHeld(privateRoot, capability);
   flushWindowsJournalSnapshot(privateRoot, expectedSha);
+  assertWindowsUpdateLockHeld(privateRoot, capability);
   const appended = appendWindowsUpdateJournalFile(
     privateRoot,
     expectedSha,
     next,
   );
+  // A lost lock after the write is an ambiguous transition: do not run a
+  // second native flush or claim a successful transaction.
+  assertWindowsUpdateLockHeld(privateRoot, capability);
   const native = flushWindowsJournalSnapshot(privateRoot, appended.sha256);
+  assertWindowsUpdateLockHeld(privateRoot, capability);
   const after = readWindowsUpdateJournalFile(privateRoot);
   if (
     after.sha256 !== appended.sha256 ||
@@ -297,5 +309,6 @@ export function appendWindowsJournalWithNativeFlush(
     JSON.stringify(after.row) !== JSON.stringify(appended.row)
   )
     throw new Error("WINDOWS_NATIVE_JOURNAL_CHANGED");
+  assertWindowsUpdateLockHeld(privateRoot, capability);
   return { ...appended, ...native };
 }
