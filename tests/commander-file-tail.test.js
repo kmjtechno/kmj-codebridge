@@ -100,10 +100,7 @@ test("large file change between guarded tail scans fails closed", (t) => {
     if (++reads === 1) fs.appendFileSync(file, "changed");
     return result;
   };
-  assert.throws(
-    () => files.readTail("UiSmoke.cpp", 5),
-    /CONTENT_CONFLICT/,
-  );
+  assert.throws(() => files.readTail("UiSmoke.cpp", 5), /CONTENT_CONFLICT/);
 });
 
 test("tail redacts secrets and enforces read authorization", async (t) => {
