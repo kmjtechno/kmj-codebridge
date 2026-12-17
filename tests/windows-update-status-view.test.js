@@ -148,6 +148,69 @@ test("malformed or forged native updater status is rejected", () => {
   }
 });
 
+test("blocked native updater rejects invented signer, ACL, process and rollback proof", () => {
+  for (const key of [
+    "processRuntimeAttested",
+    "signedCandidateAttested",
+    "independentAclAttested",
+    "durableRollbackAttested",
+  ]) {
+    // A legacy field may be absent, but a present proof must be exactly false
+    // until the trusted native update adapter has independent evidence.
+    for (const claimed of [true, 1, "true", null]) {
+      const forged = {
+        ...report,
+        update: {
+          ...report.update,
+          readiness: {
+            ...report.update.readiness,
+            [key]: claimed,
+          },
+        },
+      };
+      assert.throws(
+        () => boundedWindowsUpdaterStatus(forged),
+        /WINDOWS_UPDATE_STATUS_UNVERIFIED/,
+        `${key}=${String(claimed)}`,
+      );
+    }
+  }
+  const stillBlocked = {
+    ...report,
+    update: {
+      ...report.update,
+      readiness: {
+        ...report.update.readiness,
+        processRuntimeAttested: false,
+        signedCandidateAttested: false,
+        independentAclAttested: false,
+        durableRollbackAttested: false,
+      },
+    },
+  };
+  assert.equal(boundedWindowsUpdaterStatus(stillBlocked).status, "BLOCKED");
+});
+
+test("unsupported native updater rejects fabricated control scope or reason", () => {
+  for (const update of [
+    { ...report.update, scope: "owner-activated" },
+    { ...report.update, reason: "WINDOWS_UPDATE_VERIFIED" },
+    { ...report.update, reason: null },
+    { ...report.update, scope: null },
+  ]) {
+    assert.throws(
+      () => boundedWindowsUpdaterStatus({ ...report, update }),
+      /WINDOWS_UPDATE_STATUS_UNVERIFIED/,
+    );
+  }
+  // Preserve older Supervisor responses which lack the optional fields.
+  assert.equal(
+    boundedWindowsUpdaterStatus({ ...report, update: { supported: false } })
+      .status,
+    "BLOCKED",
+  );
+});
+
 test("read-only correlation cannot be projected without matching fresh observer proof", () => {
   const observed = report.processIdentityObservation;
   for (const poisoned of [
