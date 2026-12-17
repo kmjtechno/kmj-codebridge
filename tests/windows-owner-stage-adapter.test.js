@@ -13,11 +13,26 @@ test("the native-admitted stage uses an already empty, held regular file only", 
   fs.writeFileSync(stage, "");
   writePrecreatedOwnerStage(stage, dir, "approved owner stage\n");
   assert.equal(fs.readFileSync(stage, "utf8"), "approved owner stage\n");
-  assert.throws(() => writePrecreatedOwnerStage(stage, dir, "again"), /WINDOWS_OWNER_STAGE_DENIED/);
-  assert.throws(() => writePrecreatedOwnerStage(stage, path.dirname(dir), "x"), /WINDOWS_OWNER_STAGE_DENIED/);
-  assert.throws(() => writePrecreatedOwnerStage(path.join(dir, "absent"), dir, "x"), { code: "ENOENT" });
-  assert.throws(() => writePrecreatedOwnerStage(stage, dir, ""), /WINDOWS_OWNER_STAGE_DENIED/);
-  assert.throws(() => writePrecreatedOwnerStage(stage, dir, "x".repeat(262145)), /WINDOWS_OWNER_STAGE_DENIED/);
+  assert.throws(
+    () => writePrecreatedOwnerStage(stage, dir, "again"),
+    /WINDOWS_OWNER_STAGE_DENIED/,
+  );
+  assert.throws(
+    () => writePrecreatedOwnerStage(stage, path.dirname(dir), "x"),
+    /WINDOWS_OWNER_STAGE_DENIED/,
+  );
+  assert.throws(
+    () => writePrecreatedOwnerStage(path.join(dir, "absent"), dir, "x"),
+    { code: "ENOENT" },
+  );
+  assert.throws(
+    () => writePrecreatedOwnerStage(stage, dir, ""),
+    /WINDOWS_OWNER_STAGE_DENIED/,
+  );
+  assert.throws(
+    () => writePrecreatedOwnerStage(stage, dir, "x".repeat(262145)),
+    /WINDOWS_OWNER_STAGE_DENIED/,
+  );
 });
 
 test("the stage cannot overwrite a hardlinked precreated private file", (t) => {
@@ -35,7 +50,10 @@ test("the stage cannot overwrite a hardlinked precreated private file", (t) => {
     }
     throw e;
   }
-  assert.throws(() => writePrecreatedOwnerStage(link, dir, "secret"), /WINDOWS_OWNER_STAGE_DENIED/);
+  assert.throws(
+    () => writePrecreatedOwnerStage(link, dir, "secret"),
+    /WINDOWS_OWNER_STAGE_DENIED/,
+  );
   assert.equal(fs.statSync(original).size, 0);
 });
 
@@ -54,12 +72,17 @@ test("a symlink cannot be used as an owner-only stage path", (t) => {
     }
     throw e;
   }
-  assert.throws(() => writePrecreatedOwnerStage(alias, dir, "secret"), /WINDOWS_OWNER_STAGE_DENIED/);
+  assert.throws(
+    () => writePrecreatedOwnerStage(alias, dir, "secret"),
+    /WINDOWS_OWNER_STAGE_DENIED/,
+  );
   assert.equal(fs.statSync(target).size, 0);
 });
 
 test("unapproved direct runtime invocation never stages a lease", () => {
-  const script = path.resolve("scripts/windows/stage-universal-owner-signed-runtime.mjs");
+  const script = path.resolve(
+    "scripts/windows/stage-universal-owner-signed-runtime.mjs",
+  );
   const run = spawnSync(process.execPath, [script], {
     encoding: "utf8",
     timeout: 15000,
@@ -69,5 +92,8 @@ test("unapproved direct runtime invocation never stages a lease", () => {
   assert.equal(run.status, 2);
   assert.match(run.stderr, /WINDOWS_OWNER_SIGNED_STAGE=BLOCKED/);
   assert.match(run.stderr, /SECRET_OUTPUT=NONE/);
-  assert.doesNotMatch(run.stdout + run.stderr, /owner-admin-entitlement\.jws|PRIVATE KEY|Bearer\s/i);
+  assert.doesNotMatch(
+    run.stdout + run.stderr,
+    /owner-admin-entitlement\.jws|PRIVATE KEY|Bearer\s/i,
+  );
 });
