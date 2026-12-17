@@ -57,10 +57,7 @@ test("native journal append requires its exact live transaction-lock capability"
   let expired;
   await withWindowsUpdateLock(privateRoot, (capability) => {
     expired = capability;
-    assert.throws(
-      () => append({}),
-      /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
-    );
+    assert.throws(() => append({}), /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/);
     assert.throws(
       () =>
         appendWindowsJournalWithNativeFlush(
@@ -77,9 +74,7 @@ test("native journal append requires its exact live transaction-lock capability"
       () => append(capability, "not-a-digest"),
       /WINDOWS_NATIVE_JOURNAL_DIGEST_INVALID/,
     );
-    assert.deepEqual(fs.readdirSync(privateRoot), [
-      "update-transaction.lock",
-    ]);
+    assert.deepEqual(fs.readdirSync(privateRoot), ["update-transaction.lock"]);
   });
   assert.throws(
     () => append(expired),
