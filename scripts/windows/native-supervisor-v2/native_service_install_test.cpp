@@ -22,11 +22,18 @@ void acl_case(const wchar_t* text,bool directory,bool expected) {
 
 int main() {
   try {
-    static_assert(valid_native_broker_context({true,true,true,true}));
-    static_assert(!valid_native_broker_context({false,true,true,true}));
-    static_assert(!valid_native_broker_context({true,false,true,true}));
-    static_assert(!valid_native_broker_context({true,true,false,true}));
-    static_assert(!valid_native_broker_context({true,true,true,false}));
+    // All five independent broker gates must pass, including the exact
+    // enabled NT SERVICE SID. LocalSystem + Session 0 + image alone is not
+    // evidence that the process belongs to our registered SCM service.
+    static_assert(valid_native_broker_context({true,true,true,true,true}));
+    static_assert(!valid_native_broker_context({false,true,true,true,true}));
+    static_assert(!valid_native_broker_context({true,false,true,true,true}));
+    static_assert(!valid_native_broker_context({true,true,false,true,true}));
+    static_assert(!valid_native_broker_context({true,true,true,false,true}));
+    static_assert(!valid_native_broker_context({true,true,true,true,false}));
+    // Legacy four-field call sites must fail closed with the new fifth
+    // attestation defaulting to false; no source caller can mint it.
+    static_assert(!valid_native_broker_context({true,true,true,true}));
     // A CLI, RPC request or test cannot construct the authority.
     static_assert(!std::is_default_constructible_v<TrustedNativeInstallAuthority>);
     static_assert(!std::is_copy_constructible_v<TrustedNativeInstallAuthority>);
