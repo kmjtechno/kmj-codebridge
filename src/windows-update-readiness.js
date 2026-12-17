@@ -166,7 +166,29 @@ export function boundedWindowsUpdaterStatus(status) {
     HEX40.test(status.runtime.commit)
       ? status.runtime.commit
       : null;
+  // A legacy Supervisor may omit these diagnostic fields, but must never
+  // claim that an unavailable updater has a signer, ACL, process or rollback
+  // proof. Reject contradictions rather than silently discarding them.
+  if (
+    (status.update.scope !== undefined &&
+      status.update.scope !== "supervisor-command") ||
+    (status.update.reason !== undefined &&
+      status.update.reason !== "WINDOWS_UPDATE_NOT_IMPLEMENTED")
+  )
+    throw new Error("WINDOWS_UPDATE_STATUS_UNVERIFIED");
   const info = status.update.readiness;
+  const falselyAttested = [
+    "processRuntimeAttested",
+    "signedCandidateAttested",
+    "independentAclAttested",
+    "durableRollbackAttested",
+  ].some(
+    (key) =>
+      info !== null &&
+      typeof info === "object" &&
+      Object.hasOwn(info, key) &&
+      info[key] !== false,
+  );
   // A claimed read-only correlation is useful operational context, but it
   // must be supported by the same bounded, fresh observer record. Reject
   // inconsistent or missing evidence instead of inflating process health.
@@ -176,6 +198,7 @@ export function boundedWindowsUpdaterStatus(status) {
   if (
     info !== undefined &&
     (info?.state !== "BLOCKED" ||
+      falselyAttested ||
       info.activationAuthorized !== false ||
       info.restartAuthorized !== false ||
       info.nativeAdapterInstalled !== false ||
