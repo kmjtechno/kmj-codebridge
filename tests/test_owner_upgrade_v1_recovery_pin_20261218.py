@@ -97,6 +97,14 @@ class OwnerRecoveryPinUpgradeTest(unittest.TestCase):
             with self.assertRaisesRegex(upgrade.Blocked, "ROOT_FILE_UNTRUSTED"):
                 upgrade.apply_upgrade(b"new-op", b"new-helper")
 
+    def test_existing_root_private_backup_reused_exactly(self):
+        with patch.object(upgrade.Path, "exists", return_value=True), \
+             patch.object(upgrade.Path, "is_symlink", return_value=False), \
+             patch.object(upgrade, "read_trusted", return_value=(b"original", 0o600)):
+            upgrade.backup_once(upgrade.BACKUP_HELPER, b"original", 0o644)
+            with self.assertRaisesRegex(upgrade.Blocked, "BACKUP_CONFLICT"):
+                upgrade.backup_once(upgrade.BACKUP_HELPER, b"unexpected", 0o644)
+
     def test_owner_confirmation_fails_before_any_host_read(self):
         with patch.object(upgrade, "root_elite", side_effect=AssertionError("host accessed")):
             with self.assertRaisesRegex(upgrade.Blocked, "OWNER_CONFIRMATION_REQUIRED"):
