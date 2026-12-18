@@ -140,7 +140,7 @@ def fsync_root():
 def backup_once(path, raw, mode):
     if path.exists() or path.is_symlink():
         existing, existing_mode = read_trusted(path)
-        need(existing == raw and existing_mode == mode, "BACKUP_CONFLICT")
+        need(existing == raw and existing_mode == 0o600, "BACKUP_CONFLICT")
         return
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
