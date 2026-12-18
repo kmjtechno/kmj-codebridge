@@ -5,6 +5,9 @@ on:
     paths:
       - "scripts/production/elite_fast_release*.py"
       - "scripts/production/owner_upgrade_elite_fast_dispatcher_v3.py"
+      - "scripts/production/owner_upgrade_v1_recovery_pin_20261218.py"
+      - "tests/test_owner_upgrade_v1_recovery_pin_20261218.py"
+      - "docs/ELITE-V1-RECOVERY-PIN-UPGRADE-20261218.md"
       - "tests/test_elite_fast_release*.py"
       - "docs/ELITE-UNIVERSAL-FAST-RELEASE.md"
       - ".github/workflows/elite-fast-release-guard.yml"
@@ -13,6 +16,9 @@ on:
     paths:
       - "scripts/production/elite_fast_release*.py"
       - "scripts/production/owner_upgrade_elite_fast_dispatcher_v3.py"
+      - "scripts/production/owner_upgrade_v1_recovery_pin_20261218.py"
+      - "tests/test_owner_upgrade_v1_recovery_pin_20261218.py"
+      - "docs/ELITE-V1-RECOVERY-PIN-UPGRADE-20261218.md"
       - "tests/test_elite_fast_release*.py"
       - "docs/ELITE-UNIVERSAL-FAST-RELEASE.md"
       - ".github/workflows/elite-fast-release-guard.yml"
@@ -32,7 +38,9 @@ jobs:
         run: |
           python3 -B -m py_compile scripts/production/elite_fast_release.py scripts/production/elite_fast_release_install.py
           python3 -B -m py_compile scripts/production/owner_upgrade_elite_fast_dispatcher_v3.py
+          python3 -B -m py_compile scripts/production/elite_fast_release_v1_recovery_fixed.py scripts/production/owner_upgrade_v1_recovery_pin_20261218.py
           python3 -B -m unittest discover -s tests -p 'test_elite_fast_release*.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_owner_upgrade_v1_recovery_pin_20261218.py' -v
       - name: No root/service/key/deploy mutation from CI
         run: |
           echo 'ELITE_FAST_RELEASE=SOURCE_TEST_ONLY'
