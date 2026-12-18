@@ -71,10 +71,10 @@ class OwnerRecoveryPinUpgradeTest(unittest.TestCase):
                     upgrade.NEW_OPERATOR, upgrade.NEW_HELPER)
         def action(path, *args):
             operations.append(("backup" if len(args) == 2 else "replace", path))
-        with patch.object(upgrade, "release_lock", side_effect=lambda: os.open(os.devnull, os.O_RDONLY)), \\
-             patch.object(upgrade, "state", side_effect=before_and_after), \\
-             patch.object(upgrade, "backup_once", side_effect=action), \\
-             patch.object(upgrade, "atomic_replace", side_effect=action), \\
+        with patch.object(upgrade, "release_lock", side_effect=lambda: os.open(os.devnull, os.O_RDONLY)), \
+             patch.object(upgrade, "state", side_effect=before_and_after), \
+             patch.object(upgrade, "backup_once", side_effect=action), \
+             patch.object(upgrade, "atomic_replace", side_effect=action), \
              patch.object(upgrade.subprocess, "run",
                           return_value=subprocess.CompletedProcess(
                               [], 0, stdout="FAST_RELEASE=MAIN_PLATFORM_ADAPTER_READY_READ_ONLY")):
@@ -88,10 +88,10 @@ class OwnerRecoveryPinUpgradeTest(unittest.TestCase):
         )
 
     def test_partial_state_requires_verified_backup(self):
-        with patch.object(upgrade, "release_lock", side_effect=lambda: os.open(os.devnull, os.O_RDONLY)), \\
+        with patch.object(upgrade, "release_lock", side_effect=lambda: os.open(os.devnull, os.O_RDONLY)), \
              patch.object(upgrade, "state",
                           return_value=((b"old", 0o644), (b"new", 0o644),
-                                        upgrade.OLD_OPERATOR, upgrade.NEW_HELPER)), \\
+                                        upgrade.OLD_OPERATOR, upgrade.NEW_HELPER)), \
              patch.object(upgrade, "read_trusted",
                           side_effect=upgrade.Blocked("ROOT_FILE_UNTRUSTED")):
             with self.assertRaisesRegex(upgrade.Blocked, "ROOT_FILE_UNTRUSTED"):
