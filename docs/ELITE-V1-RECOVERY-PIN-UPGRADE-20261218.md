@@ -65,8 +65,7 @@ commit. Do not execute raw GitHub URLs or an unreviewed PR.
    owner can separately run with `--apply` and
    `--confirm-owner-reviewed-v1-recovery-pin-upgrade`. Require
    `V1_RECOVERY_PIN_UPGRADE=PASS_INSPECT_ONLY` and recheck the installed
-   SHA-256 pair and read-only `kmj-fast-release --project main-platform
-   --action inspect`.
+   SHA-256 pair. Then require the fixed read-only Main Platform `inspect` result.
 3. **Do not** immediately replay a previously failed prepare or use this
    upgrade as a release approval. First reconcile the independent historic V2
    journal and protected admission under the currently installed owner policy,
