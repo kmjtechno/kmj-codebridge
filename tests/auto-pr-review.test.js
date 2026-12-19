@@ -58,9 +58,12 @@ test("reviewPullRequestDiff flags shell:true and missing tests", () => {
 
 test("extractAddedLines ignores diff headers and removed lines", () => {
   const lines = extractAddedLines(
-    ["--- a/src/a.js", "+++ b/src/a.js", "-const old = 1;", "+const x = 2;"].join(
-      "\n",
-    ),
+    [
+      "--- a/src/a.js",
+      "+++ b/src/a.js",
+      "-const old = 1;",
+      "+const x = 2;",
+    ].join("\n"),
   );
   assert.deepEqual(lines, [{ file: "src/a.js", text: "const x = 2;" }]);
 });
