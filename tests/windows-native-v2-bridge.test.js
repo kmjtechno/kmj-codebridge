@@ -52,13 +52,15 @@ test("evaluateWindowsV2Readiness stays BLOCKED for dormant V2 service", () => {
   assert.equal(view.updateSupported, false);
   assert.equal(view.restartAuthorized, false);
   assert.equal(view.rollbackSupported, false);
-  assert.ok(view.blockers.includes("WINDOWS_V2_SERVICE_NOT_ACTIVE_AND_ATTESTED"));
+  assert.ok(
+    view.blockers.includes("WINDOWS_V2_SERVICE_NOT_ACTIVE_AND_ATTESTED"),
+  );
   assert.ok(view.blockers.includes("WINDOWS_SIGNED_CANDIDATE_NOT_ATTESTED"));
   assert.ok(view.blockers.includes("WINDOWS_DURABLE_ROLLBACK_NOT_ATTESTED"));
   assert.ok(view.blockers.includes("WINDOWS_PROCESS_RUNTIME_NOT_ATTESTED"));
 });
 
-test("evaluateWindowsV2Readiness returns READY_ATTESTED only when all 4 proofs hold", () => {
+test("evaluateWindowsV2Readiness returns READY_ATTESTED when all proofs hold", () => {
   const ctlStatus = parseWindowsV2CtlStatus(
     "SUPERVISOR_V2_SCM_STATE=RUNNING\nSUPERVISOR_V2_PATH_CORRELATED_READ_ONLY=YES\nSUPERVISOR_V2_PID_CORRELATED=4242\nACTIVATION_VERIFIED=YES",
   );
@@ -90,7 +92,7 @@ test("evaluateWindowsV2Readiness returns READY_ATTESTED only when all 4 proofs h
   assert.deepEqual(view.blockers, []);
 });
 
-test("evaluateWindowsV2Readiness fails closed on stale health or non-monotonic rollback", () => {
+test("evaluateWindowsV2Readiness fails closed on stale health or bad rollback", () => {
   const ctlStatus = parseWindowsV2CtlStatus(
     "SUPERVISOR_V2_SCM_STATE=RUNNING\nSUPERVISOR_V2_PATH_CORRELATED_READ_ONLY=YES\nSUPERVISOR_V2_PID_CORRELATED=4242\nACTIVATION_VERIFIED=YES",
   );
@@ -103,7 +105,7 @@ test("evaluateWindowsV2Readiness fails closed on stale health or non-monotonic r
       ed25519Verified: true,
     },
     rollbackState: {
-      previousHealthySequence: 62, // Not strictly less than candidate sequence 62.
+      previousHealthySequence: 62,
       previousRevision: REV_PREV,
       journalDurable: true,
     },
@@ -111,7 +113,7 @@ test("evaluateWindowsV2Readiness fails closed on stale health or non-monotonic r
       authenticatedAgentRuntime: true,
       fixedGatewayHealth: true,
       processIdentityVerified: true,
-      observationAgeMs: 5001, // Stale!
+      observationAgeMs: 5001,
     },
   });
   assert.equal(stale.state, "BLOCKED");
@@ -119,7 +121,7 @@ test("evaluateWindowsV2Readiness fails closed on stale health or non-monotonic r
   assert.ok(stale.blockers.includes("WINDOWS_PROCESS_RUNTIME_NOT_ATTESTED"));
 });
 
-test("inspectWindowsV2ControlStatus invokes only fixed binary path and status arg", async () => {
+test("inspectWindowsV2ControlStatus invokes only fixed path and status", async () => {
   let calledPath = null;
   let calledArgs = null;
   const fakeExec = (file, args, _opts, cb) => {
