@@ -2,6 +2,14 @@ name: Automated PR Review
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "plugin/**"
+      - ".github/workflows/**"
+      - "package.json"
+      - "package-lock.json"
+      - "server.json"
 
 permissions:
   contents: read
