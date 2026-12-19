@@ -7,9 +7,7 @@ import {
   evaluateHyperSpeedConcurrency,
   scheduleHyperSpeedDagWaves,
 } from "../src/hyperspeed-parallel-executor.js";
-import {
-  evaluateWindowsHyperIndexAdmission,
-} from "../src/windows-hyperindex-acl-gate.js";
+import { evaluateWindowsHyperIndexAdmission } from "../src/windows-hyperindex-acl-gate.js";
 
 const OWNER_SID = "S-1-5-21-1000000000-2000000000-3000000000-1001";
 const NOW_MS = Date.parse("2026-12-19T12:00:00Z");
@@ -128,7 +126,10 @@ test("HyperSpeed DAG scheduler respects deps, priorities, and locks", () => {
     ],
     4,
   );
-  assert.deepEqual(plan.waves, [["t1", "t2"], ["t3", "t4"]]);
+  assert.deepEqual(plan.waves, [
+    ["t1", "t2"],
+    ["t3", "t4"],
+  ]);
 });
 
 test("HyperSpeed DAG scheduler detects cycles and orphan leases", () => {
