@@ -202,9 +202,7 @@ export function scheduleHyperSpeedDagWaves(tasks, maxConcurrent) {
       priority: Number(task.priority ?? 50),
       dependsOn: Array.isArray(task.dependsOn) ? [...task.dependsOn] : [],
       paths:
-        Array.isArray(task.paths) && task.paths.length > 0
-          ? task.paths
-          : ["*"],
+        Array.isArray(task.paths) && task.paths.length > 0 ? task.paths : ["*"],
     });
   }
 
