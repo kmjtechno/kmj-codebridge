@@ -11,7 +11,8 @@ import {
 import { commitUniversalWindowsOwnerStage } from "../src/windows-universal-owner-commit.js";
 
 const OWNER_SID = "S-1-5-21-3623811015-3361044348-30300820-1001";
-const SERVICE_SID = "S-1-5-80-123456789-987654321-111111111-222222222-333333333";
+const SERVICE_SID =
+  "S-1-5-80-123456789-987654321-111111111-222222222-333333333";
 const SHA = (data) => createHash("sha256").update(data).digest("hex");
 
 function cleanAcl(overrides = {}) {
