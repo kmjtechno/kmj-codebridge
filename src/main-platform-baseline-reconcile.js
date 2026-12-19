@@ -1,5 +1,4 @@
-export const EXPECTED_READBACK_SCHEMA =
-  "kmj.elite.release-receipt-readback.v1";
+export const EXPECTED_READBACK_SCHEMA = "kmj.elite.release-receipt-readback.v1";
 
 export const DEFAULT_READBACK_DIR = "/opt/kmj-main-platform-receipt-readback";
 
@@ -43,8 +42,8 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
 
   const baselineDrift = Boolean(
     liveRelease &&
-      expectedCurrentRelease &&
-      liveRelease !== expectedCurrentRelease,
+    expectedCurrentRelease &&
+    liveRelease !== expectedCurrentRelease,
   );
 
   const alreadyLiveWithDrift =
