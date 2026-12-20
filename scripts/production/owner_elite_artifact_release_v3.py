@@ -68,6 +68,34 @@ class Blocked(Exception):
     pass
 
 
+class SignerDeferred(Exception):
+    """An exact-source admission gate has not yet passed."""
+
+
+def signer_tick_state(result):
+    # The child receipt is diagnostic evidence only, never release authority.
+    # A deferred result must not allow a retained bundle to look like a new tick.
+    need(result.returncode in (0, 3) and 0 < len(result.stdout) <= 4096,
+         "V3_SIGNER_NOT_READY")
+    try:
+        receipt = json.loads(result.stdout)
+    except (ValueError, UnicodeError):
+        raise Blocked("V3_SIGNER_RECEIPT_INVALID") from None
+    need(type(receipt) is dict and receipt.get("publicationAttempted") is False
+         and receipt.get("deploymentAttempted") is False, "V3_SIGNER_RECEIPT_INVALID")
+    if receipt.get("state") == "DEFERRED":
+        need(receipt.get("reason") == "V3_EXACT_MAIN_CI_REQUIRED",
+             "V3_SIGNER_RECEIPT_INVALID")
+        raise SignerDeferred()
+    need(result.returncode == 0 and receipt.get("state") in
+         ("PRIVATE_BUNDLE_STAGED_NOT_PUBLISHED", "ALREADY_CURRENT"),
+         "V3_SIGNER_RECEIPT_INVALID")
+    need(type(receipt.get("revision")) is str and SHA.fullmatch(receipt["revision"])
+         and type(receipt.get("sequence")) is int and 1 <= receipt["sequence"] <= 99999,
+         "V3_SIGNER_RECEIPT_INVALID")
+    return receipt["state"]
+
+
 def need(value, code):
     if not value:
         raise Blocked(code)
@@ -379,7 +407,10 @@ def cycle(adapter, state, now, persist):
             need(adapter.is_live(state["release"]), "V3_LIVE_RUNTIME_DRIFT")
         if state["lastCutoverAt"] and now - state["lastCutoverAt"] < COOLDOWN_SECONDS:
             return "COOLDOWN", state
-        release = adapter.next_release()
+        try:
+            release = adapter.next_release()
+        except SignerDeferred:
+            return "DEFERRED_EXACT_MAIN_CI_REQUIRED", state
         if release is None:
             return "NO_READY_RELEASE", state
         validate_release_id(release)
@@ -671,14 +702,15 @@ class HostAdapter:
 
     def next_release(self):
         # Full exact-SHA evidence is acquired by the installed nonroot signer.
-        # Its stdout is never authorization or copied into this process's output.
+        # Its bounded receipt selects a diagnostic outcome; it cannot authorize
+        # publication, and it is never copied into the controller's journal.
         verified_sources()
         self.r.verified_live_release()
         p = subprocess.run(["/usr/sbin/runuser", "-u", "kmjsigner", "--", self.r.NODE,
-                            str(SIGNER), "--once"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            str(SIGNER), "--once"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                            timeout=600, check=False, cwd="/",
                            env={"PATH": "/usr/bin:/bin", "HOME": str(SIGNER_HOME), "LC_ALL": "C"})
-        need(p.returncode in (0, 3), "V3_SIGNER_NOT_READY")
+        signer_tick_state(p)
         candidate = self.bundle()
         return candidate[0] if candidate is not None else None
 
