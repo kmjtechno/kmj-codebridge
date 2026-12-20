@@ -44,6 +44,7 @@ PUBLIC = "https://kmjtechno.com/codebridge/releases/stable"
 PUBLIC_HOST = "kmjtechno.com"
 STATIC_ROOT = pathlib.Path("/var/lib/kmj-codebridge-releases/stable")
 CFG = "/etc/kmj-codebridge-update/stable-update.json"
+ARTIFACT_V3_POLICY = pathlib.Path("/etc/kmj-codebridge-release/artifact-v3-policy.json")
 NODE = "/opt/kmj-codebridge-node/bin/node"
 KEY_ID = "kmj-release-2026"
 SPKI_PIN = "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8"
@@ -273,6 +274,33 @@ def signed_release(rev, approved_sha256, key, tmp):
     return release, {"release-manifest.json": manifest,
                      "release-manifest.sig": signature,
                      release["archive"]: archive}
+
+
+def verified_release_acquisition(rev, approved_sha256, key, tmp, *, acquire_release=None):
+    """Keep the signed-byte gate identical for legacy and installed V3 sources."""
+    if acquire_release is None:
+        return signed_release(rev, approved_sha256, key, tmp)
+    # Only an installed trusted local adapter can supply this acquisition
+    # hook; it is never a CLI/MCP parameter. Reverify its bytes here so a
+    # different artifact source cannot relax the existing signed gate.
+    need(callable(acquire_release), "RELEASE_ACQUISITION_INVALID")
+    acquired, blobs = acquire_release(rev, approved_sha256, key, tmp)
+    need(isinstance(blobs, dict), "RELEASE_ACQUISITION_INVALID")
+    manifest = blobs.get("release-manifest.json")
+    signature = blobs.get("release-manifest.sig")
+    need(isinstance(manifest, bytes) and 1 <= len(manifest) <= 65536
+         and isinstance(signature, bytes) and 1 <= len(signature) <= 4096,
+         "RELEASE_ACQUISITION_INVALID")
+    need(hashlib.sha256(manifest).hexdigest() == approved_sha256,
+         "OWNER_MANIFEST_HASH_MISMATCH")
+    release = parse_manifest(manifest, rev)
+    verify_signing(manifest, signature, key)
+    archive = blobs.get(release["archive"])
+    need(isinstance(archive, bytes) and len(archive) == release["bytes"]
+         and hashlib.sha256(archive).hexdigest() == release["sha256"],
+         "SIGNED_RELEASE_BYTES_INVALID")
+    need(acquired == release, "RELEASE_ACQUISITION_METADATA_MISMATCH")
+    return release, blobs
 
 
 # ------------------------------------------------------------------- publish
@@ -510,17 +538,55 @@ def wait_for_runtime(release, apply):
         time.sleep(10)
 
 
-def step_cutover(args, tmp):
+def verified_live_release(*, attest_recovery_lock=None):
+    """Prove the configured release is the running, healthy gateway, not a filename."""
+    def lock_attested():
+        if attest_recovery_lock is None:
+            return not os.path.lexists(LOCK)
+        # Trusted installed V3 recovery may attest its exact dead-owner fence.
+        # This is not a CLI/MCP argument and never removes or changes the lock.
+        try:
+            return callable(attest_recovery_lock) and attest_recovery_lock() is True
+        except Exception:
+            return False
+
+    require_root_parent(DIR / "x")
+    need(lock_attested(), "GATEWAY_OWNER_LOCK_PRESENT")
+    selected = newest_conf(os.listdir(DIR))
+    sequence, _, name = selected
+    override = DIR / name
+    raw = regular_owner_file(override, max_size=16384)
+    directory, revision, config = parse_override(raw.decode("utf-8"))
+    release = {"runtime_dir": directory}
+    before = retention_snapshot(revision, release)
+    need(str(override) in before["paths"], "SIGNED_DROPIN_NOT_LOADED")
+    port = gateway_port(config)
+    direct = origin_probe("DIRECT", port)
+    need(direct["commit"] == revision, "DIRECT_RUNTIME_COMMIT_UNVERIFIED")
+    local = origin_probe("LOCAL_NGINX", port, baseline=direct["names"])
+    need(local["commit"] == revision, "LOCAL_NGINX_RUNTIME_COMMIT_UNVERIFIED")
+    after = retention_snapshot(revision, release)
+    need(before == after and regular_owner_file(override, max_size=16384) == raw
+         and newest_conf(os.listdir(DIR)) == selected
+         and lock_attested(), "GATEWAY_LIVE_CHANGED_DURING_PROOF")
+    return {"sequence": sequence, "revision": revision,
+            "runtime_dir": directory, "pid": after["pid"]}
+
+
+def step_cutover(args, tmp, *, acquire_release=None, before_mutation=None):
     rev = args["rev"]
     key = trust_key()
-    release, _ = signed_release(rev, args["manifest_sha256"], key, tmp)
+    release, _ = verified_release_acquisition(
+        rev, args["manifest_sha256"], key, tmp, acquire_release=acquire_release)
+    need(before_mutation is None or callable(before_mutation), "MUTATION_FENCE_INVALID")
     need(pathlib.Path(NODE).is_file() and os.access(NODE, os.X_OK), "NODE_UNAVAILABLE")
     require_root_parent(DIR / "x")
     seq_old, z_old, old_name = newest_conf(os.listdir(DIR))
     old_conf = DIR / old_name
     if seq_old == release["sequence"]:
-        _, live_sha, _ = parse_override(regular_owner_file(old_conf, max_size=16384).decode("utf-8"))
-        need(live_sha == rev, "OVERRIDE_SEQUENCE_CONFLICT")
+        live = verified_live_release()
+        need(live["sequence"] == release["sequence"] and live["revision"] == rev
+             and live["runtime_dir"] == release["runtime_dir"], "OVERRIDE_SEQUENCE_CONFLICT")
         print("CUTOVER=ALREADY_LIVE_UNCHANGED")
         return
     need(release["sequence"] > seq_old, "SEQUENCE_NOT_MONOTONIC")
@@ -579,6 +645,8 @@ def step_cutover(args, tmp):
              and int(show("MainPID")) == oldpid
              and regular_owner_file(old_conf, max_size=16384) == old_data
              and not os.path.lexists(new_conf), "GATEWAY_BASELINE_CHANGED")
+        if before_mutation is not None:
+            before_mutation()
         write_new(new_conf, new_content)
         created = True
         cmd("systemctl", "daemon-reload", timeout=40)
@@ -723,9 +791,11 @@ def retention_snapshot(revision, release):
     return {"pid": pid, "paths": paths, "effective": effective}
 
 
-def step_retention(args, key, tmp):
+def step_retention(args, key, tmp, *, acquire_release=None, before_mutation=None):
+    need(before_mutation is None or callable(before_mutation), "MUTATION_FENCE_INVALID")
     revision = args["rev"]
-    release, _ = signed_release(revision, args["manifest_sha256"], key, tmp)
+    release, _ = verified_release_acquisition(
+        revision, args["manifest_sha256"], key, tmp, acquire_release=acquire_release)
     require_root_parent(DIR / "x")
     baseline = retention_snapshot(revision, release)
     records = {}
@@ -773,6 +843,8 @@ def step_retention(args, key, tmp):
         for name, raw in records.items():
             need(regular_owner_file(DIR / name, max_size=16384) == raw,
                  "RETENTION_OVERRIDE_CHANGED")
+        if before_mutation is not None:
+            before_mutation()
         archive = pathlib.Path(tempfile.mkdtemp(prefix=".kmj-superseded-signed-", dir=DIR))
         os.chmod(archive, 0o700)
         manifest = {"state": "PLANNED", "activeRevision": revision,
@@ -835,6 +907,12 @@ def run(argv):
     args = parse_args(argv)
     need(getattr(os, "geteuid", lambda: 1)() == 0 and socket.gethostname().split(".")[0].lower() == "kmj-elite",
          "WRONG_ROOT_OR_HOST")
+    # Presence is a handoff barrier, never V3 publication authority. Even an
+    # invalid/dangling marker prevents this legacy CLI from racing the owner
+    # installed V3 publisher. Imported verified operations remain available.
+    if os.path.lexists(ARTIFACT_V3_POLICY):
+        print("ELITE_RELEASE=DEFERRED_TO_ARTIFACT_V3")
+        return
     need(os.path.isfile(NODE) and os.access(NODE, os.X_OK), "PINNED_NODE_MISSING")
     key = trust_key()
     print("MODE=" + ("APPLY" if args["apply"] else "DRY_RUN"))

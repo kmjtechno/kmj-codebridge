@@ -32,6 +32,7 @@ const base = {
 test("command presets are fixed, bounded and never expose a shell profile", () => {
   assert.deepEqual(COMMAND_PRESET_IDS, [
     "node-standard",
+    "codebridge-isolated-dev",
     "main-platform-ui-ci",
     "python-standard",
     "cargo-standard",
@@ -503,4 +504,40 @@ test("owner can require an exact isolated lane for native IDE commands", () => {
     "test",
   ]);
   assert.equal(project.commands.local_debug.command, "node");
+});
+
+test("CodeBridge development profiles are explicit, pinned and non-deploying", () => {
+  const defaults = agentSchema.parse(base).projects[0];
+  assert.equal(defaults.commands.codebridge_dev_deps, undefined);
+  const selected = agentSchema.parse({
+    ...base,
+    projects: [
+      {
+        ...base.projects[0],
+        commandPresets: ["codebridge-isolated-dev"],
+      },
+    ],
+  }).projects[0];
+  assert.deepEqual(Object.keys(selected.commands), [
+    "codebridge_dev_deps",
+    "codebridge_dev_verify",
+  ]);
+  for (const [id, profile] of Object.entries(selected.commands)) {
+    assert.equal(profile.requireIsolatedLane, true);
+    assert.equal(commandRequiresIsolatedLane(id), true);
+    assert.equal(profile.command, "npm");
+    assert.equal(profile.variants.deploy, undefined);
+    assert.equal(profile.variants.publish, undefined);
+  }
+  assert.deepEqual(selected.commands.codebridge_dev_deps.variants.locked.args, [
+    "ci",
+    "--ignore-scripts",
+    "--no-audit",
+    "--no-fund",
+    "--prefer-offline",
+  ]);
+  assert.deepEqual(
+    Object.keys(selected.commands.codebridge_dev_verify.variants),
+    ["check", "test", "fast_check", "fast_test"],
+  );
 });

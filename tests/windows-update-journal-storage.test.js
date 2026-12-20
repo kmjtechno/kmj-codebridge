@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   appendWindowsUpdateJournalFile,
   readWindowsUpdateJournalFile,
+  readWindowsNativeRetainedIdentities,
 } from "../src/windows-update-journal-storage.js";
 import {
   finishWindowsUpdateJournal,
@@ -65,6 +66,60 @@ test("existing journal appends and reads back an exact reservation and rollback"
   assert.throws(() =>
     appendWindowsUpdateJournalFile(root, finished.sha256, pending),
   );
+});
+
+test("retained identity follows only accepted native journal transitions", (t) => {
+  const { root } = fixture(t);
+  const native = {
+    ...candidate,
+    nativePairManifestSha256: "e".repeat(64),
+    nativePairCandidateName: "candidate-" + candidate.revision + "-A1b2C3",
+    nativeRuntimeCandidateName: "candidate-" + candidate.revision + "-D4e5F6",
+  };
+  const append = (row) =>
+    appendWindowsUpdateJournalFile(
+      root,
+      readWindowsUpdateJournalFile(root).sha256,
+      row,
+    );
+  const identity = () => readWindowsNativeRetainedIdentities(root);
+  assert.equal(identity().active, null);
+  const pending = reserveWindowsUpdateJournal(baseline, native);
+  append(pending);
+  assert.equal(identity().active, null);
+  assert.deepEqual(identity().pending, pending.candidate);
+  const accepted = finishWindowsUpdateJournal(pending, {
+    state: "ACTIVATED",
+    active: pending.candidate,
+    device: baseline.device,
+    project: baseline.project,
+  });
+  append(accepted);
+  assert.deepEqual(identity().active, pending.candidate);
+  assert.equal(identity().pending, null);
+  const revision = "f".repeat(40);
+  const second = reserveWindowsUpdateJournal(accepted, {
+    ...native,
+    sequence: 44,
+    revision,
+    nativePairManifestSha256: "a".repeat(64),
+    nativePairCandidateName: "candidate-" + revision + "-A1b2C3",
+    nativeRuntimeCandidateName: "candidate-" + revision + "-D4e5F6",
+  });
+  append(second);
+  assert.deepEqual(identity().active, pending.candidate);
+  assert.deepEqual(identity().pending, second.candidate);
+  append(
+    finishWindowsUpdateJournal(second, {
+      state: "ROLLED_BACK",
+      active: accepted.active,
+      device: baseline.device,
+      project: baseline.project,
+    }),
+  );
+  assert.deepEqual(identity().active, pending.candidate);
+  assert.equal(identity().pending, null);
+  assert.equal(identity().state, "ROLLED_BACK");
 });
 
 test("stale snapshot and illegal transition leave journal bytes unchanged", (t) => {

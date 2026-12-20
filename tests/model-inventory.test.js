@@ -113,3 +113,41 @@ test("input errors fail closed", () => {
     buildRoutingInventory({ ownerRegistry: "x", nowMs: NOW }),
   );
 });
+
+test("duplicate live ModelFabric IDs fail closed regardless of catalog order", () => {
+  const good = row("vendor/model-a:free", "ready");
+  const bad = row("vendor/model-a:free", "exhausted");
+  for (const data of [
+    [good, bad],
+    [bad, good],
+    [good, good],
+    [good, bad, good],
+  ]) {
+    const out = buildRoutingInventory({
+      ownerRegistry: registry,
+      catalog: { data: [...data, row("llama-x", "ready")] },
+      nowMs: NOW,
+    });
+    const by = Object.fromEntries(out.models.map((m) => [m.id, m]));
+    assert.equal(by["vendor/model-a:free"].available, false);
+    assert.equal(by["vendor/model-a:free"].health, "error");
+    assert.equal(by["llama-x"].available, true);
+    assert.equal(by["gemini-y"].available, false);
+    const plan = planSmartModelRoute({
+      models: out.models,
+      task: {
+        capability: "coding",
+        strategy: "verified-free-cloud-only",
+        cloudApproved: true,
+        privateCode: false,
+        inputTokens: 1000,
+        maxOutputTokens: 500,
+      },
+      state: {},
+      nowMs: NOW,
+    });
+    assert.equal(plan.outcome, "ROUTE_PLAN_READY");
+    assert.equal(plan.selected.modelId, "llama-x");
+    assert.deepEqual(plan.fallbacks, []);
+  }
+});

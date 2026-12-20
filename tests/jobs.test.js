@@ -317,6 +317,57 @@ test("capacity preserves configured concurrency when resources are healthy", asy
   assert.equal(capacity.effectiveMaxConcurrent, 4);
 });
 
+test("four independently queued jobs overlap and retain separate output without exceeding signed slots", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-owner-four-"));
+  const runner = new JobRunner(root, {
+    maxConcurrent: 4,
+    resourceProbe: () => ({
+      cpuCount: 8,
+      loadOne: 0,
+      totalMemoryBytes: 16 * 1024 ** 3,
+      freeMemoryBytes: 12 * 1024 ** 3,
+      freeDiskBytes: 50 * 1024 ** 3,
+    }),
+  });
+  t.after(async () => {
+    await runner.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const jobs = Array.from({ length: 4 }, (_, i) =>
+    runner.run(
+      opts(
+        root,
+        "owner-lane-" + i,
+        'setTimeout(()=>require("node:fs").writeFileSync("lane-' +
+          i +
+          '.txt","verified-' +
+          i +
+          '"),250)',
+      ),
+    ),
+  );
+  assert.ok(jobs.every((job) => job.state === "running"));
+  const atFour = runner.capacity(root);
+  assert.equal(atFour.configuredMaxConcurrent, 4);
+  assert.equal(atFour.effectiveMaxConcurrent, 4);
+  assert.equal(atFour.activeJobs, 4);
+  const fifth = runner.run(
+    opts(root, "owner-overflow", 'console.log("fifth")'),
+  );
+  assert.equal(fifth.state, "queued");
+  assert.equal(runner.capacity(root).queuedJobs, 1);
+  for (const job of jobs) {
+    assert.equal((await finished(runner, job.id)).state, "succeeded");
+  }
+  assert.equal((await finished(runner, fifth.id)).state, "succeeded");
+  for (let i = 0; i < 4; i++) {
+    assert.equal(
+      fs.readFileSync(path.join(root, "lane-" + i + ".txt"), "utf8"),
+      "verified-" + i,
+    );
+  }
+});
+
 test("approved Composer CI gets a private home without inherited environment", async (t) => {
   const { root, runner } = fixture(t);
   const script = [
@@ -432,4 +483,66 @@ test("Composer private home uses the current agent UID", async (t) => {
   assert.equal(homes.length, 1);
   assert.equal(fs.statSync(parent).uid, process.getuid());
   assert.equal(fs.statSync(path.join(parent, homes[0])).uid, process.getuid());
+});
+
+test("Windows CPU pressure limits parallel admission without changing license", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-windows-cpu-"));
+  let windowsCpu = { state: "WARMUP", busyRatio: null };
+  const runner = new JobRunner(root, {
+    maxConcurrent: 4,
+    resourceProbe: () => ({
+      cpuCount: 8,
+      loadOne: 0,
+      totalMemoryBytes: 16 * 1024 ** 3,
+      freeMemoryBytes: 12 * 1024 ** 3,
+      freeDiskBytes: 50 * 1024 ** 3,
+      windowsCpu,
+    }),
+  });
+  t.after(async () => {
+    await runner.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  assert.equal(runner.capacity(root).effectiveMaxConcurrent, 1);
+  windowsCpu = { state: "MEASURED", busyRatio: 0.95 };
+  assert.equal(runner.capacity(root).effectiveMaxConcurrent, 1);
+  windowsCpu = { state: "MEASURED", busyRatio: 0.2 };
+  assert.equal(runner.capacity(root).effectiveMaxConcurrent, 4);
+  assert.equal(runner.capacity(root).configuredMaxConcurrent, 4);
+});
+
+test("adaptive capacity never exceeds licensed CPU or memory ceilings", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-jobs-ceilings-"));
+  let cpuCount = 2;
+  let freeMemoryBytes = 12 * 1024 ** 3;
+  const runner = new JobRunner(root, {
+    maxConcurrent: 16,
+    resourceProbe: () => ({
+      cpuCount,
+      loadOne: 0,
+      totalMemoryBytes: 16 * 1024 ** 3,
+      freeMemoryBytes,
+      freeDiskBytes: 50 * 1024 ** 3,
+    }),
+  });
+  t.after(async () => {
+    await runner.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  assert.equal(runner.capacity(root).configuredMaxConcurrent, 16);
+  assert.equal(runner.capacity(root).effectiveMaxConcurrent, 2);
+  cpuCount = 16;
+  freeMemoryBytes = 3 * 1024 ** 3;
+  assert.equal(runner.capacity(root).effectiveMaxConcurrent, 2);
+  for (const cpu of [1, 2, 4, 16, 32]) {
+    for (const freeGiB of [0, 0.25, 2, 4, 12, 16]) {
+      cpuCount = cpu;
+      freeMemoryBytes = freeGiB * 1024 ** 3;
+      const cap = runner.capacity(root);
+      assert.ok(cap.effectiveMaxConcurrent <= cpu);
+      assert.ok(cap.effectiveMaxConcurrent <= 16);
+      assert.ok(cap.effectiveMaxConcurrent >= 0);
+      if (cap.blocked) assert.equal(cap.effectiveMaxConcurrent, 0);
+    }
+  }
 });

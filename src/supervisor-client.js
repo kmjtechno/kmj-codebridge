@@ -1,7 +1,12 @@
 import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
-import { createHmac } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import {
+  windowsPipeMacMatches,
+  windowsPipeRequestMac,
+  windowsPipeResponseMac,
+} from "./windows-pipe-auth.js";
 import { CodeBridgeError, fail } from "./errors.js";
 
 export const SUPERVISOR_SOCKET = "/run/kmj-codebridge/supervisor.sock";
@@ -14,16 +19,23 @@ export const ELITE_CLOUDOS_SUPERVISOR_SOCKET =
 // listen on this exact dedicated socket.
 export const ELITE_DEV_SUPERVISOR_SOCKET =
   "/run/kmj-codebridge-dev/supervisor.sock";
+// The separately enrolled Mail Engine agent must never reuse the Main
+// Platform, CloudOS or development root socket. Source allowlisting alone
+// never installs or authorizes the separately reviewed root Supervisor.
+export const ELITE_MAIL_SUPERVISOR_SOCKET =
+  "/run/kmj-codebridge-mail/supervisor.sock";
 export function isAuthorizedSupervisorSocket(
   socketPath,
   platform = process.platform,
 ) {
   return (
     platform !== "win32" &&
+    (socketPath !== ELITE_MAIL_SUPERVISOR_SOCKET || platform === "linux") &&
     path.posix.isAbsolute(String(socketPath)) &&
     (socketPath === SUPERVISOR_SOCKET ||
       socketPath === ELITE_CLOUDOS_SUPERVISOR_SOCKET ||
-      socketPath === ELITE_DEV_SUPERVISOR_SOCKET)
+      socketPath === ELITE_DEV_SUPERVISOR_SOCKET ||
+      socketPath === ELITE_MAIL_SUPERVISOR_SOCKET)
   );
 }
 const MAX_RESPONSE_BYTES = 65536;
@@ -69,8 +81,16 @@ export async function supervisorRequest(
       const newline = received.indexOf(10);
       if (newline < 0) return;
       try {
-        const body = JSON.parse(received.subarray(0, newline).toString("utf8"));
-        if (!body?.ok) {
+        if (newline !== received.length - 1)
+          throw new Error("INVALID_SUPERVISOR_FRAME");
+        const body = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(
+            received.subarray(0, newline),
+          ),
+        );
+        if (typeof body?.ok !== "boolean")
+          throw new Error("INVALID_SUPERVISOR_FRAME");
+        if (!body.ok) {
           const code =
             typeof body?.error === "string" &&
             /^SUPERVISOR_[A-Z_]+$/.test(body.error)
@@ -87,6 +107,12 @@ export async function supervisorRequest(
     socket.on("error", () => {
       done(reject, new CodeBridgeError("SUPERVISOR_UNAVAILABLE"));
     });
+    socket.on("end", () =>
+      done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE")),
+    );
+    socket.on("close", () =>
+      done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE")),
+    );
   });
 }
 
@@ -130,6 +156,9 @@ export async function challengeResponseRequest({
     let settled = false;
     let received = Buffer.alloc(0);
     let sent = false;
+    const clientNonce = randomBytes(16).toString("hex");
+    let serverNonce;
+    let requestMac;
     const timer = setTimeout(
       () => done(reject, new CodeBridgeError("SUPERVISOR_TIMEOUT")),
       Math.max(100, Math.min(timeoutMs, 10000)),
@@ -151,7 +180,11 @@ export async function challengeResponseRequest({
       if (newline < 0) return;
       let body;
       try {
-        body = JSON.parse(received.subarray(0, newline).toString("utf8"));
+        body = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(
+            received.subarray(0, newline),
+          ),
+        );
       } catch {
         done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE"));
         return;
@@ -166,11 +199,47 @@ export async function challengeResponseRequest({
         }
         sent = true;
         received = received.subarray(newline + 1);
-        const requestJson = JSON.stringify(request);
-        const mac = createHmac("sha256", token)
-          .update(`${body.nonce}\n${requestJson}`)
-          .digest("hex");
-        socket.write(JSON.stringify({ request, mac }) + "\n");
+        serverNonce = body.nonce;
+        requestMac = windowsPipeRequestMac(
+          token,
+          serverNonce,
+          clientNonce,
+          request,
+        );
+        // Reject unsolicited data accompanying the challenge. The response
+        // must be bound to our fresh random challenge and exact request.
+        if (received.length !== 0) {
+          done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE"));
+          return;
+        }
+        socket.write(
+          JSON.stringify({ request, clientNonce, mac: requestMac }) + "\n",
+        );
+        return;
+      }
+      if (
+        newline !== received.length - 1 ||
+        typeof body?.payload !== "string" ||
+        !windowsPipeMacMatches(
+          windowsPipeResponseMac(
+            token,
+            serverNonce,
+            clientNonce,
+            requestMac,
+            body.payload,
+          ),
+          body.mac,
+        )
+      ) {
+        done(reject, new CodeBridgeError("SUPERVISOR_UNAUTHENTICATED"));
+        return;
+      }
+      try {
+        body = JSON.parse(body.payload);
+        if (typeof body?.ok !== "boolean")
+          throw new Error("INVALID_SUPERVISOR_FRAME");
+      } catch {
+        done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE"));
         return;
       }
       if (!body?.ok) {
@@ -186,6 +255,15 @@ export async function challengeResponseRequest({
     });
     socket.on("error", () =>
       done(reject, new CodeBridgeError("SUPERVISOR_UNAVAILABLE")),
+    );
+    // EOF cannot complete a missing/truncated authenticated frame. Settle now
+    // rather than misreporting a closed peer as a later timeout. done() keeps
+    // successful authenticated replies and earlier failures single-settlement.
+    socket.on("end", () =>
+      done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE")),
+    );
+    socket.on("close", () =>
+      done(reject, new CodeBridgeError("SUPERVISOR_INVALID_RESPONSE")),
     );
   });
 }

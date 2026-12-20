@@ -20,9 +20,9 @@ BACKUP = ROOT / 'elite_fast_release.py.pre-signer-pin-20261125'
 WRAPPER = Path('/usr/local/libexec/kmj-codebridge-elite-signer/production/elite-onehost-release.mjs')
 GATE = WRAPPER.parent.parent / 'release-ci-gate.mjs'
 OLD = '321f1a8e299200027288f045c5d18e0f4b8c4e71a13e7eee154d97e5f991215a'
-NEW = '21433d147dcd26ce16cfa7cb7dc05ada9a23e05a8e79258888e7287f2efc839b'
+NEW = '0075d5b2a14036f4225eb6326abbd103e9696dec7f377c1f7f2ac383d0f78b0f'
 OLD_WRAPPER = 'cd3198b1f07ea5d24d4ac07c003a314fb76d7fdfea6bfa7c5cc4bf86dd2836c9'
-NEW_WRAPPER = '9b291b59d5be85c1b050c89b8ec79b2ca8cb1ccdf59055717ecb54e068bcdc1e'
+NEW_WRAPPER = '880a8d807910097f298603b2bb71a62bb72efa2a33c62833812d2c4c85aee59c'
 NEW_GATE = '74014d9ca667d73997f0286cabf294679906317916892784ce9d9e7da1338bea'
 CONFIRM = '--confirm-owner-reviewed-fast-release-pin-upgrade'
 

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { WorktreeLanes } from "../src/worktree-lanes.js";
-import { definitions } from "../src/tools.js";
+import { definitions, reviewedPinnedMainUrl } from "../src/tools.js";
 
 function git(root, ...args) {
   return execFileSync("git", args, {
@@ -296,6 +296,11 @@ test("cleanup refuses tracked content in the reserved build directory", (t) => {
   const lane = lanes.prepare("project1", x.repo, "trackedBuild", head);
   const tracked = path.join(lane.path, ".kmj-codebridge-build", "tracked.txt");
   fs.writeFileSync(tracked, "unsaved owner work\n");
+  assert.equal(lanes.status("project1", x.repo).lanes[0].dirty, true);
+  assert.equal(lanes.diagnose("project1", x.repo).lanes[0].dirty, true);
+  git(lane.path, "add", ".kmj-codebridge-build/tracked.txt");
+  assert.equal(lanes.status("project1", x.repo).lanes[0].dirty, true);
+  assert.equal(lanes.diagnose("project1", x.repo).lanes[0].dirty, true);
   assert.throws(
     () => lanes.cleanup("project1", x.repo, "trackedBuild", head),
     /WORKTREE_HAS_UNSAVED_WORK/,
@@ -346,6 +351,122 @@ test("read-only worktree doctor reports empty state without creating a lane fold
   assert.equal(result.mayPrepare, false);
   assert.equal(fs.existsSync(privateRoot), false);
   assert.equal(definitions.worktree_lane_diagnose.access, "read");
+});
+
+test("broken registered QA sibling is quarantined without deleting it or blocking a fresh lane", (t) => {
+  const x = fixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const damaged = lanes.prepare("project1", x.repo, "broken", x.head);
+  const note = path.join(damaged.path, "owner-note.txt");
+  fs.writeFileSync(note, "PRESERVE OWNER WORK\\n");
+  const originalLink = path.join(damaged.path, ".git");
+  const disabledLink = path.join(damaged.path, ".git.disabled");
+  fs.renameSync(originalLink, disabledLink);
+
+  // The known broken lane can neither be reused nor silently cleaned.
+  assert.throws(
+    () => lanes.prepare("project1", x.repo, "broken", x.head),
+    /WORKTREE_HEAD_MISMATCH/,
+  );
+  assert.throws(
+    () => lanes.cleanup("project1", x.repo, "broken", x.head),
+    /WORKTREE_HAS_UNSAVED_WORK/,
+  );
+  const quarantined = lanes
+    .entries("project1", x.repo)
+    .find((row) => row.laneId === "broken");
+  assert.equal(quarantined.broken, true);
+  assert.equal(quarantined.head, null);
+  assert.equal(quarantined.dirty, true);
+  const fresh = lanes.prepare("project1", x.repo, "freshQa", x.head);
+  assert.equal(fresh.head, x.head);
+  assert.equal(fresh.dirty, false);
+  assert.equal(git(fresh.path, "rev-parse", "HEAD"), x.head);
+  assert.equal(fs.readFileSync(note, "utf8"), "PRESERVE OWNER WORK\\n");
+  assert.equal(fs.existsSync(disabledLink), true);
+  assert.equal(fs.existsSync(originalLink), false);
+  assert.throws(() => lanes.status("project1", x.repo), /WORKTREE_GIT_FAILED/);
+  const doctor = lanes.diagnose("project1", x.repo);
+  assert.deepEqual(
+    doctor.lanes.map(({ laneId, status }) => [laneId, status]),
+    [
+      ["broken", "LANE_GIT_LINK_INVALID_REVIEW_REQUIRED"],
+      ["freshQa", "INSPECTED"],
+    ],
+  );
+});
+
+test("auto QA selects one deterministic alternate pinned lane if preferred is damaged", (t) => {
+  const x = fixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const old = lanes.prepareCurrentHead("project1", x.repo, "studio_qa");
+  const owner = path.join(old.path, "preserve-owner.txt");
+  fs.writeFileSync(owner, "KEEP\\n");
+  fs.renameSync(
+    path.join(old.path, ".git"),
+    path.join(old.path, ".git.disabled"),
+  );
+  const fresh = lanes.prepareCurrentHead("project1", x.repo, "studio_qa");
+  assert.equal(fresh.laneId, `studio_qa_alt_${x.head.slice(0, 12)}`);
+  assert.equal(fresh.head, x.head);
+  assert.equal(fresh.dirty, false);
+  assert.equal(git(fresh.path, "rev-parse", "HEAD"), x.head);
+  assert.equal(
+    lanes.prepareCurrentHead("project1", x.repo, "studio_qa").reused,
+    true,
+  );
+  assert.equal(fs.readFileSync(owner, "utf8"), "KEEP\\n");
+  assert.equal(fs.existsSync(path.join(old.path, ".git.disabled")), true);
+  assert.equal(fs.existsSync(path.join(old.path, ".git")), false);
+  assert.throws(() => lanes.status("project1", x.repo), /WORKTREE_GIT_FAILED/);
+});
+
+test("unregistered private directory must never be quarantined", (t) => {
+  const x = fixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const parent = path.join(x.state, "isolated-worktrees", "project1");
+  fs.mkdirSync(path.join(parent, "notRegistered"), { recursive: true });
+  assert.throws(
+    () => lanes.prepare("project1", x.repo, "freshQa", x.head),
+    /WORKTREE_GIT_FAILED/,
+  );
+  assert.equal(fs.existsSync(path.join(parent, "freshQa")), false);
+});
+
+test("missing registered sibling blocks quarantined-lane recovery", (t) => {
+  const x = fixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const broken = lanes.prepare("project1", x.repo, "broken", x.head);
+  const missing = lanes.prepare("project1", x.repo, "missing", x.head);
+  const ownerPreserved = path.join(x.state, "owner-missing-lane-preserved");
+  fs.renameSync(missing.path, ownerPreserved);
+  fs.renameSync(
+    path.join(broken.path, ".git"),
+    path.join(broken.path, ".git.disabled"),
+  );
+  assert.throws(
+    () => lanes.prepare("project1", x.repo, "freshQa", x.head),
+    /WORKTREE_GIT_FAILED/,
+  );
+  assert.equal(fs.existsSync(ownerPreserved), true);
+  assert.equal(fs.existsSync(path.join(broken.path, ".git.disabled")), true);
+});
+
+test("damaged lane still counts toward four-lane quota", (t) => {
+  const x = fixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const damaged = lanes.prepare("project1", x.repo, "broken", x.head);
+  for (const name of ["one", "two", "three"])
+    lanes.prepare("project1", x.repo, name, x.head);
+  fs.renameSync(
+    path.join(damaged.path, ".git"),
+    path.join(damaged.path, ".git.disabled"),
+  );
+  assert.throws(
+    () => lanes.prepare("project1", x.repo, "fifth", x.head),
+    /WORKTREE_LIMIT_EXCEEDED/,
+  );
+  assert.equal(fs.existsSync(path.join(damaged.path, ".git.disabled")), true);
 });
 
 test("read-only worktree doctor isolates a broken git link without hiding other dirty lanes", (t) => {
@@ -568,4 +689,289 @@ test("cleanup doctor reports ignored owner data without exposing or removing it"
     /WORKTREE_HAS_UNSAVED_WORK/,
   );
   assert.equal(fs.readFileSync(file, "utf8"), "preserve\n");
+});
+
+function remoteMainFixture(t) {
+  const x = fixture(t);
+  git(x.repo, "branch", "-M", "main");
+  const bare = path.join(path.dirname(x.repo), "origin.git");
+  const builder = path.join(path.dirname(x.repo), "builder");
+  git(x.repo, "clone", "--bare", x.repo, bare);
+  git(x.repo, "remote", "add", "origin", bare);
+  git(x.repo, "fetch", "origin", "refs/heads/main:refs/remotes/origin/main");
+  git(x.repo, "clone", bare, builder);
+  git(builder, "config", "user.name", "KMJ CI Fixture");
+  git(builder, "config", "user.email", "test@example.invalid");
+  git(builder, "config", "core.autocrlf", "false");
+  fs.writeFileSync(path.join(builder, "README.md"), "new main revision\n");
+  git(builder, "add", "README.md");
+  git(builder, "commit", "-qm", "new main");
+  git(builder, "push", "origin", "HEAD:main");
+  const expected = git(builder, "rev-parse", "HEAD");
+  // Both tracked and untracked owner work must survive a refresh unchanged.
+  fs.writeFileSync(path.join(x.repo, "README.md"), "OWNER UNSAVED EDIT\n");
+  fs.writeFileSync(
+    path.join(x.repo, "OWNER-NOTES.txt"),
+    "PRESERVE OWNER DATA\n",
+  );
+  const fetchLocalOnly = (root, remote, ref) =>
+    git(
+      root,
+      "-c",
+      "protocol.file.allow=always",
+      "fetch",
+      "--no-tags",
+      "--no-write-fetch-head",
+      remote,
+      "refs/heads/main:" + ref,
+    );
+  return { ...x, bare, builder, expected, fetchLocalOnly };
+}
+
+test("pinned ref refresh preserves every owner file and enables exact detached QA", (t) => {
+  const x = remoteMainFixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const oldRef = git(x.repo, "rev-parse", "refs/remotes/origin/main");
+  assert.equal(oldRef, x.head);
+  const result = lanes.refreshPinnedRemoteMain(
+    "project1",
+    x.repo,
+    x.expected,
+    x.bare,
+    x.fetchLocalOnly,
+  );
+  assert.equal(result.previousCachedHead, x.head);
+  assert.equal(result.verifiedRemoteHead, x.expected);
+  assert.equal(result.checkoutPreserved, true);
+  assert.equal(git(x.repo, "rev-parse", "HEAD"), x.head);
+  assert.equal(
+    git(x.repo, "rev-parse", "refs/remotes/origin/main"),
+    x.expected,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "README.md"), "utf8"),
+    "OWNER UNSAVED EDIT\n",
+  );
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
+    "PRESERVE OWNER DATA\n",
+  );
+  assert.equal(
+    git(x.repo, "for-each-ref", "--format=%(refname)", "refs/kmj-codebridge/"),
+    "",
+  );
+  const lane = lanes.prepareCachedRemoteMain(
+    "project1",
+    x.repo,
+    "qaNew",
+    x.expected,
+  );
+  assert.equal(lane.head, x.expected);
+  assert.equal(
+    fs.readFileSync(path.join(lane.path, "README.md"), "utf8"),
+    "new main revision\n",
+  );
+});
+
+test("wrong exact expected head refuses ref mutation and clears unique temporary ref", (t) => {
+  const x = remoteMainFixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  assert.throws(
+    () =>
+      lanes.refreshPinnedRemoteMain(
+        "project1",
+        x.repo,
+        x.head,
+        x.bare,
+        x.fetchLocalOnly,
+      ),
+    /WORKTREE_FETCHED_HEAD_MISMATCH/,
+  );
+  assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
+  assert.equal(
+    git(x.repo, "for-each-ref", "--format=%(refname)", "refs/kmj-codebridge/"),
+    "",
+  );
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "README.md"), "utf8"),
+    "OWNER UNSAVED EDIT\n",
+  );
+});
+
+test("remote rebased to unrelated history cannot advance cached origin/main", (t) => {
+  const x = remoteMainFixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  git(x.builder, "checkout", "--orphan", "independent");
+  git(x.builder, "rm", "-rf", ".");
+  fs.writeFileSync(
+    path.join(x.builder, "README.md"),
+    "new unrelated history\n",
+  );
+  git(x.builder, "add", "README.md");
+  git(x.builder, "commit", "-qm", "unrelated");
+  git(x.builder, "push", "--force", "origin", "HEAD:main");
+  const unrelated = git(x.builder, "rev-parse", "HEAD");
+  assert.throws(
+    () =>
+      lanes.refreshPinnedRemoteMain(
+        "project1",
+        x.repo,
+        unrelated,
+        x.bare,
+        x.fetchLocalOnly,
+      ),
+    /WORKTREE_REMOTE_NON_FAST_FORWARD/,
+  );
+  assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
+    "PRESERVE OWNER DATA\n",
+  );
+});
+
+test("configured Git URL rewrite is denied before any external fetch", (t) => {
+  const x = remoteMainFixture(t);
+  git(
+    x.repo,
+    "config",
+    "url.https://untrusted.example.invalid/.insteadOf",
+    "https://github.com/",
+  );
+  const lanes = new WorktreeLanes(x.state);
+  let fetchAttempted = false;
+  assert.throws(
+    () =>
+      lanes.refreshPinnedRemoteMain(
+        "project1",
+        x.repo,
+        x.expected,
+        x.bare,
+        () => {
+          fetchAttempted = true;
+        },
+      ),
+    /WORKTREE_REMOTE_REWRITE_UNSAFE/,
+  );
+  assert.equal(fetchAttempted, false);
+  assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
+    "PRESERVE OWNER DATA\n",
+  );
+});
+
+test("pinned HTTPS fetch accepts exact first-party SSH clone identity without changing owner files", (t) => {
+  const x = remoteMainFixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const reviewed = "https://github.com/kmjtechno/kmj-main-platform.git";
+  let fetches = 0;
+  for (const remote of [
+    "git@github.com:kmjtechno/kmj-main-platform.git",
+    "ssh://git@github.com/kmjtechno/kmj-main-platform.git",
+  ]) {
+    git(x.repo, "remote", "set-url", "origin", remote);
+    const result = lanes.refreshPinnedRemoteMain(
+      "project1",
+      x.repo,
+      x.expected,
+      reviewed,
+      (root, url, temporary) => {
+        fetches += 1;
+        assert.equal(url, reviewed, "fetch URL must stay canonical HTTPS");
+        x.fetchLocalOnly(root, x.bare, temporary);
+      },
+    );
+    assert.equal(result.verifiedRemoteHead, x.expected);
+    assert.equal(git(x.repo, "rev-parse", "HEAD"), x.head);
+    assert.equal(
+      fs.readFileSync(path.join(x.repo, "README.md"), "utf8"),
+      "OWNER UNSAVED EDIT\n",
+    );
+    assert.equal(
+      fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
+      "PRESERVE OWNER DATA\n",
+    );
+  }
+  assert.equal(fetches, 2);
+});
+
+test("SSH origin alias rejects other repositories and hosts before any fetch", (t) => {
+  const x = remoteMainFixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  const reviewed = "https://github.com/kmjtechno/kmj-main-platform.git";
+  let fetchAttempted = false;
+  for (const remote of [
+    "git@github.com:kmjtechno/kmj-codebridge.git",
+    "ssh://git@github.com/other/kmj-main-platform.git",
+    "ssh://git@github.com.evil.invalid/kmjtechno/kmj-main-platform.git",
+    "https://github.com/kmjtechno/kmj-main-platform.git/",
+    "https://github.com/other/kmj-main-platform.git",
+    "https://credential@github.com/kmjtechno/kmj-main-platform.git",
+  ]) {
+    git(x.repo, "remote", "set-url", "origin", remote);
+    assert.throws(
+      () =>
+        lanes.refreshPinnedRemoteMain(
+          "project1",
+          x.repo,
+          x.expected,
+          reviewed,
+          () => {
+            fetchAttempted = true;
+          },
+        ),
+      /WORKTREE_REMOTE_IDENTITY_MISMATCH/,
+    );
+    assert.equal(fetchAttempted, false);
+    assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
+  }
+  assert.equal(
+    fs.readFileSync(path.join(x.repo, "OWNER-NOTES.txt"), "utf8"),
+    "PRESERVE OWNER DATA\n",
+  );
+});
+
+test("pinned main fetch is separately opted in and rejects untrusted configured origin", (t) => {
+  const x = remoteMainFixture(t);
+  const lanes = new WorktreeLanes(x.state);
+  assert.throws(
+    () =>
+      lanes.refreshPinnedRemoteMain(
+        "project1",
+        x.repo,
+        x.expected,
+        x.bare + ".other",
+        x.fetchLocalOnly,
+      ),
+    /WORKTREE_REMOTE_IDENTITY_MISMATCH/,
+  );
+  assert.equal(git(x.repo, "rev-parse", "refs/remotes/origin/main"), x.head);
+  assert.equal(definitions.worktree_lane_refresh_pinned_main.access, "execute");
+  assert.equal(
+    definitions.worktree_lane_refresh_pinned_main.input.approveNetworkFetch.safeParse(
+      undefined,
+    ).success,
+    false,
+  );
+});
+
+test("pinned refresh grants only the fixed CodeBridge ELITE device and project", () => {
+  assert.equal(
+    reviewedPinnedMainUrl("kmj-codebridge-elite", "kmj-codebridge"),
+    "https://github.com/kmjtechno/kmj-codebridge.git",
+  );
+  assert.equal(
+    reviewedPinnedMainUrl("kmj-elite-main-platform", "kmj-main-platform"),
+    "https://github.com/kmjtechno/kmj-main-platform.git",
+  );
+  for (const [device, project] of [
+    ["another-device", "kmj-codebridge"],
+    ["kmj-codebridge-elite", "kmj-mail-engine"],
+    ["kmj-codebridge-elite", "https://github.com/example/repo"],
+  ]) {
+    assert.throws(
+      () => reviewedPinnedMainUrl(device, project),
+      /WORKTREE_FETCH_PROJECT_NOT_ALLOWLISTED/,
+    );
+  }
 });

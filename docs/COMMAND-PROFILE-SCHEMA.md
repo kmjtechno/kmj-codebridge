@@ -92,6 +92,27 @@ Timeouts are per variant, in ms. "Lane" = must run in a pinned isolated lane.
 | `go-standard`                   | `go_verify`                | build    | `go`                         | `test`, `vet`, `build` (300000)                                         | no      |
 | `go-standard`                   | `go_format`                | write    | `gofmt`                      | `write` = `-w .` (300000)                                               | no      |
 
+The `codebridge-isolated-dev` owner opt-in preset provides
+`codebridge_dev_deps` (`locked`: npm ci with lifecycle scripts, audit and
+funding requests disabled) and `codebridge_dev_verify` (`check`, `test`,
+`fast_check`, `fast_test`). Both require an explicit clean isolated lane
+and exact commit SHA. The dispatcher accepts these profiles only on device
+`kmj-codebridge-elite` for project `kmj-codebridge`. The protected agent
+configuration must explicitly enroll the preset; source merge alone does
+not grant commands or restart the service. Existing fixed profile and
+execute permissions still apply. No signing, deployment, package publishing,
+arbitrary shell, caller-supplied arguments, or new privileged operation is
+included. Isolated worktrees are not an OS sandbox or additional licensed
+workers.
+
+The existing `worktree_lane_refresh_pinned_main` operation also supports
+the same ELITE CodeBridge device/project, using its fixed public GitHub main
+origin. It requires a separately witnessed commit SHA and explicit network
+fetch approval. It updates only verified fast-forward Git metadata, preserving
+the working tree, other lanes, and uncommitted source. The existing Main
+Platform grant is unchanged. A spare lane and actual runtime readback remain
+necessary before claiming local QA.
+
 Additional opt-in native IDE presets: `dotnet-standard` provides
 `dotnet_restore` (locked restore) and `dotnet_verify` (build/test without
 restore). `java-maven-standard` provides `maven_verify` (offline compile,

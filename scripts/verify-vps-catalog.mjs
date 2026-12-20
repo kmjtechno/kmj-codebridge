@@ -28,23 +28,68 @@ export function assertVpsDeployedCommit(commit, expected = "") {
   return commit;
 }
 
-export async function verifyVpsPublicMcp() {
-  const catalog = await probeWithWarmup(
-    ENDPOINTS.production,
-    fetch,
-    undefined,
-    { withSchemas: true },
-  );
+// A signed latest feed can move ahead of a draining gateway for a few
+// seconds. Retry only a valid, full-SHA commit mismatch; never retry missing
+// identity, malformed metadata or catalog/schema errors into a false PASS.
+// Once a mismatch was observed, require two consecutive matching receipts.
+export async function probeVpsDeployedCommit(
+  expected = "",
+  {
+    probe = () => probeServerCommit(ENDPOINTS.production),
+    pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  } = {},
+) {
+  let previous = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const observed = await probe();
+    assertVpsDeployedCommit(observed);
+    if (expected === "") return observed;
+    if (!FULL_SHA.test(expected))
+      return assertVpsDeployedCommit(observed, expected);
+    if (observed === expected) {
+      if (previous === null || previous === expected) return observed;
+    } else if (attempt === 3) {
+      return assertVpsDeployedCommit(observed, expected);
+    }
+    if (attempt < 3) {
+      previous = observed;
+      await pause(3000);
+    } else {
+      throw new Error("VPS_COMMIT_UNSTABLE");
+    }
+  }
+}
+
+// Never credit a catalog captured before the expected gateway revision
+// was observed. Require the same exact revision after schema validation,
+// without retrying a post-catalog revision change into a false PASS.
+export async function verifyRevisionBracket(
+  expected,
+  {
+    probe = () => probeServerCommit(ENDPOINTS.production),
+    pause,
+    readCatalog = () =>
+      probeWithWarmup(ENDPOINTS.production, fetch, undefined, {
+        withSchemas: true,
+      }),
+    verifySchemas = verifyCriticalToolSchemas,
+  } = {},
+) {
+  const commit = await probeVpsDeployedCommit(expected, { probe, pause });
+  const catalog = await readCatalog();
   if (!(catalog?.names instanceof Set) || catalog.names.size < 100) {
     throw new Error("VPS_CATALOG_INCOMPLETE");
   }
   if (REQUIRED_TOOLS.some((name) => !catalog.names.has(name))) {
     throw new Error("VPS_REQUIRED_TOOL_MISSING");
   }
-  verifyCriticalToolSchemas(catalog);
+  verifySchemas(catalog);
+  assertVpsDeployedCommit(await probe(), commit);
+  return { catalog, commit };
+}
 
-  const commit = assertVpsDeployedCommit(
-    await probeServerCommit(ENDPOINTS.production),
+export async function verifyVpsPublicMcp() {
+  const { catalog, commit } = await verifyRevisionBracket(
     process.env.EXPECT_DEPLOYED_COMMIT ?? "",
   );
   const pushed = process.env.GITHUB_SHA ?? "";
@@ -72,6 +117,7 @@ if (
     const known = new Set([
       "VPS_COMMIT_UNVERIFIED",
       "VPS_COMMIT_MISMATCH",
+      "VPS_COMMIT_UNSTABLE",
       "VPS_CATALOG_INCOMPLETE",
       "VPS_REQUIRED_TOOL_MISSING",
       "MCP_CATALOG_PROBE_UNAVAILABLE",

@@ -3,7 +3,7 @@
 
 Issue #723. Reads the running gateway's own credential from /proc/<MainPID>/environ
 (root only), then makes ONLY authenticated GETs to https://api.github.com
-(/rate_limit and /repos/<owner>/<repo> for two fixed repositories). It never
+(/rate_limit and /repos/<owner>/<repo> for three fixed repositories). It never
 prints the token, variable names, headers or response bodies; never changes
 anything on the host or any grant. Output is fixed-field tokens only.
 
@@ -23,7 +23,8 @@ UNIT = "kmj-codebridge-gateway-stage.service"
 GATEWAY_JSON = pathlib.Path("/etc/kmj-codebridge-stage/gateway.json")
 FIXED_VARS = ("CODEBRIDGE_GITHUB_PROXY_TOKEN", "KMJ_CODEBRIDGE_GITHUB_TOKEN")
 VAR_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
-REPOS = ("kmjtechno/kmj-codebridge", "kmjtechno/kmj-main-platform")
+REPOS = ("kmjtechno/kmj-codebridge", "kmjtechno/kmj-main-platform",
+         "kmjtechno/kmj-omnidesk")
 API = "https://api.github.com"
 
 

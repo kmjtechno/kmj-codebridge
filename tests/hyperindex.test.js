@@ -26,6 +26,7 @@ import os from "node:os";
 import path from "node:path";
 import { ProjectFiles } from "../src/policy.js";
 import { HyperIndex } from "../src/hyperindex.js";
+import { hyperIndexOperation } from "../src/hyperindex-service.js";
 function fixture(t) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "cb-hyper-"));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -159,4 +160,202 @@ test("private key redaction preserves original line numbers and excludes key bod
   t.after(() => index.close());
   assert.equal(index.search("needle").matches[0].line, 5);
   assert.equal(index.search("private-body").matches.length, 0);
+});
+
+nodeTest(
+  "lexical fallback verifies one file once for many matching lines",
+  (t) => {
+    const f = fixture(t);
+    fs.writeFileSync(path.join(f.root, "many.js"), "needle\n".repeat(30));
+    const read = f.files.read.bind(f.files);
+    let reads = 0;
+    f.files.read = (...args) => {
+      reads++;
+      return read(...args);
+    };
+    const result = hyperIndexOperation("hyperindex_search", {
+      files: f.files,
+      stateDir: null,
+      project: "fixture",
+      query: "needle",
+      maxResults: 100,
+    });
+    assert.equal(result.fallback, true);
+    assert.equal(result.matches.length, 30);
+    assert.equal(reads, 2);
+    assert.equal(result.matches[29].line, 30);
+  },
+);
+
+test("unreadable indexed files cannot be reported as complete coverage", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, "a.js"), "needle");
+  fs.writeFileSync(path.join(f.root, "b.js"), "needle");
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  assert.equal(index.search("needle").matches.length, 2);
+  const read = f.files.read.bind(f.files);
+  f.files.read = (relative, ...args) => {
+    if (relative === "b.js") throw Error("fixture read unavailable");
+    return read(relative, ...args);
+  };
+  const result = index.search("needle");
+  assert.equal(result.truncated, true);
+  assert.equal(result.coverage.skipped, 1);
+  assert.deepEqual(
+    result.matches.map((row) => row.path),
+    ["a.js"],
+  );
+});
+
+test("duplicate or orphaned FTS rows never produce extra or complete hits", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, "a.js"), "needle");
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  index.refresh();
+  const insert = index.db.prepare("INSERT INTO search VALUES (?,?)");
+  insert.run("a.js", "needle");
+  insert.run("missing.js", "needle");
+  const result = index.search("needle");
+  assert.equal(result.truncated, true);
+  assert.deepEqual(
+    result.matches.map((row) => row.path),
+    ["a.js"],
+  );
+});
+
+test("explicit index build verifies physical and logical integrity and repairs missing derived rows", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, "a.js"), "const uniqueNeedle = 1;");
+  const options = { files: f.files, stateDir: f.state, project: "fixture" };
+  const built = hyperIndexOperation("hyperindex_build", options);
+  assert.equal(built.integrityVerified, true);
+  assert.equal(built.derivedRowsRepaired, false);
+  assert.equal(built.integrityScope, "SQLITE_AND_FTS_RECONCILED_SNAPSHOT");
+  const privateDir = path.join(f.state, "hyperindex");
+  const index = new HyperIndex(
+    f.files,
+    path.join(privateDir, fs.readdirSync(privateDir)[0]),
+  );
+  try {
+    index.db.exec("DELETE FROM search;");
+    const incomplete = index.search("uniqueNeedle");
+    assert.equal(incomplete.indexConsistencyVerified, false);
+    assert.equal(incomplete.truncated, true);
+  } finally {
+    index.close();
+  }
+  const recovered = hyperIndexOperation("hyperindex_search", {
+    ...options,
+    query: "uniqueNeedle",
+  });
+  assert.equal(recovered.fallback, true);
+  assert.equal(recovered.matches.length, 1);
+  const repaired = hyperIndexOperation("hyperindex_build", options);
+  assert.equal(repaired.integrityVerified, true);
+  assert.equal(repaired.derivedRowsRepaired, true);
+  const hit = hyperIndexOperation("hyperindex_search", {
+    ...options,
+    query: "uniqueNeedle",
+  });
+  assert.equal(hit.fallback, false);
+  assert.equal(hit.indexConsistencyVerified, true);
+  assert.equal(hit.matches.length, 1);
+  const status = hyperIndexOperation("hyperindex_status", options);
+  assert.equal(status.state, "present_unverified");
+  assert.equal(status.integrityVerified, false);
+});
+
+test("missing FTS candidates fail closed even when content rows agree", (t) => {
+  const f = fixture(t);
+  fs.writeFileSync(path.join(f.root, "a.js"), "uniqueNeedle");
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  assert.equal(index.search("uniqueNeedle").matches.length, 1);
+  assert.equal(index.rowParity(), true);
+  const db = index.db;
+  // Simulate an incomplete posting-list result without mutating SQLite's
+  // internal tables or the indexed project.
+  index.db = {
+    exec: db.exec.bind(db),
+    prepare(sql) {
+      if (sql.includes("WHERE search MATCH ?")) return { all: () => [] };
+      return db.prepare(sql);
+    },
+    close: db.close.bind(db),
+  };
+  assert.equal(index.rowParity(), true);
+  const result = index.search("uniqueNeedle");
+  assert.equal(result.matches.length, 0);
+  assert.equal(result.indexConsistencyVerified, false);
+  assert.equal(result.truncated, true);
+  const absent = index.search("notPresent");
+  assert.equal(absent.indexConsistencyVerified, true);
+  assert.equal(absent.truncated, false);
+});
+
+test("index traversal stops globally when a nested directory reaches its budget", (t) => {
+  const f = fixture(t);
+  const directories = Array.from({ length: 8 }, (_, n) => ({
+    name: "dir-" + n,
+    type: "directory",
+  }));
+  const entries = Array.from({ length: 500 }, (_, n) => ({
+    name: "file-" + n + ".js",
+    type: "file",
+  }));
+  let reads = 0;
+  let listed = 0;
+  f.files.list = (dir) => {
+    listed++;
+    return { entries: dir === "" ? directories : entries, truncated: false };
+  };
+  f.files.read = () => {
+    reads++;
+    return { bytes: 6, sha256: "a".repeat(64), content: "needle" };
+  };
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  const coverage = index.refresh();
+  assert.equal(coverage.visited, 2000);
+  assert.equal(coverage.truncated, true);
+  assert.equal(coverage.bytes, reads * 6);
+  assert.equal(listed, 5);
+  assert.equal(reads, 1996);
+  assert.equal(index.rowParity(), true);
+});
+
+test("index raw byte budget never persists a file that crosses the cap", (t) => {
+  const f = fixture(t);
+  let reads = 0;
+  f.files.list = () => ({
+    entries: [
+      { name: "first.js", type: "file" },
+      { name: "large.js", type: "file" },
+      { name: "later.js", type: "file" },
+    ],
+    truncated: false,
+  });
+  f.files.read = (name) => {
+    reads++;
+    return {
+      bytes: name === "first.js" ? 6 : 8 * 1024 * 1024,
+      sha256: "a".repeat(64),
+      content: "needle",
+    };
+  };
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  const coverage = index.refresh();
+  assert.equal(coverage.truncated, true);
+  assert.equal(coverage.bytes, 6);
+  assert.equal(reads, 2);
+  assert.deepEqual(
+    index.db
+      .prepare("SELECT path FROM files ORDER BY path")
+      .all()
+      .map((row) => row.path),
+    ["first.js"],
+  );
 });

@@ -14,6 +14,14 @@ function receipt(options) {
       policy: "strict-free-cloud",
       native_admission: {
         source: "kmj_native_provider_admission",
+        route_model: "modelfabric-auto",
+        route_kind: "verified-free-cloud",
+        account_no_charge_verified: true,
+        exact_route_binding_verified: true,
+        no_paid_fallback: true,
+        private_source_approved: true,
+        input_price_usd_per_token: 0,
+        output_price_usd_per_token: 0,
         request_digest: options.headers["X-ModelFabric-Request-Digest"],
         ticket: "t".repeat(64),
         requests_remaining: 1,
@@ -90,5 +98,27 @@ test("planning, expired quota and upstream errors never pass admission", async (
       await checkNativeAdmission({ args, token, now, request }),
       "FREE_ADMISSION_NOT_VERIFIED",
     );
+  }
+});
+
+test("operator admission denies unverified account pricing or paid fallback", async () => {
+  for (const mutation of [
+    { account_no_charge_verified: false },
+    { no_paid_fallback: undefined },
+    { input_price_usd_per_token: 0.000001 },
+    { output_price_usd_per_token: 0.000001 },
+    { exact_route_binding_verified: false },
+  ]) {
+    const status = await checkNativeAdmission({
+      args,
+      token,
+      now,
+      request: async (_, options) => {
+        const body = await receipt(options).json();
+        Object.assign(body.modelfabric.native_admission, mutation);
+        return Response.json(body);
+      },
+    });
+    assert.equal(status, "FREE_ADMISSION_NOT_VERIFIED");
   }
 });

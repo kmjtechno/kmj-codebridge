@@ -14,6 +14,15 @@ import { inspectWindowsRuntimeArchive } from "../../src/windows-runtime-archive.
 const DEVICE = "kmj-kmj-calibration-studio-desktop-5fvjmet";
 const PROJECT = "kmj-calibration-studio";
 
+// Only the original and owner-declared migrated checkout are admitted.
+// Never derive a new scope from a caller-supplied arbitrary directory.
+export function approvedP520ProjectRoot(value) {
+  if (typeof value !== "string") return false;
+  return ["D:\\KMJ Calibration Studio", "F:\\KMJ Calibration Studio"].some(
+    (root) => root.toLowerCase() === value.toLowerCase(),
+  );
+}
+
 const RELEASE_FEED = "https://kmjtechno.com/codebridge/releases/stable";
 const RELEASE_KID = "kmj-release-2026";
 const RELEASE_KEY_FINGERPRINT =
@@ -252,7 +261,7 @@ if (
   path.resolve(process.argv[1]) === path.resolve(import.meta.filename)
 ) {
   try {
-    requireFact(process.platform === "win32" && process.argv.length === 10);
+    requireFact(process.platform === "win32" && process.argv.length === 11);
     const [
       cfgFile,
       keysFile,
@@ -262,6 +271,7 @@ if (
       runtime,
       revision,
       releaseKeyFile,
+      expectedProjectRoot,
     ] = process.argv.slice(2);
     const base = path.join(
       process.env.LOCALAPPDATA,
@@ -280,6 +290,7 @@ if (
           state.toLowerCase(),
     );
     requireFact(path.win32.isAbsolute(runtime));
+    requireFact(approvedP520ProjectRoot(expectedProjectRoot));
     await verifyInstalledSignedRuntime({
       runtime,
       revision,
@@ -291,7 +302,7 @@ if (
       keysText: fs.readFileSync(keysFile, "utf8"),
       keysSha256: pin,
       expectedStateDir: state,
-      expectedProjectRoot: "D:\\KMJ Calibration Studio",
+      expectedProjectRoot,
     });
     writeStage(leaseStage, prepared.token);
     writeStage(configStage, prepared.config);

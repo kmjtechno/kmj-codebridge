@@ -5,6 +5,7 @@ import { makeSignedRelease } from "../scripts/production/owner-auto-sign-stable-
 import { REQUIRED_RELEASE_CHECKS } from "../scripts/release-ci-gate.mjs";
 import {
   assessEliteArtifactPublication,
+  evaluateArtifactSourceAdmission,
   evaluateArtifactPublication,
 } from "../scripts/production/elite-artifact-publication-v3.mjs";
 
@@ -120,6 +121,29 @@ test("V3 admits only the exact reviewed source and immutable signed bytes", () =
   assert.equal(r.publicationAttempted, false);
   assert.equal(r.deploymentAttempted, false);
   assert.equal(assessEliteArtifactPublication(f.evidence).ready, false);
+});
+
+test("V3 pre-key admission verifies source without accessing signed bytes or keys", () => {
+  const f = fixture();
+  const evidence = {
+    policy: f.evidence.policy,
+    snapshot: f.evidence.snapshot,
+    get candidate() {
+      throw Error("candidate must not be read before signing");
+    },
+    get privateKey() {
+      throw Error("private key must remain unread");
+    },
+  };
+  assert.deepEqual(evaluateArtifactSourceAdmission(evidence, { now: NOW }), {
+    ready: true,
+    reason: "SOURCE_ADMISSION_PASS",
+    revision: SOURCE,
+  });
+  f.evidence.snapshot.reviews[0].commit_id = OLD;
+  const denied = evaluateArtifactSourceAdmission(evidence, { now: NOW });
+  assert.equal(denied.reason, "V3_INDEPENDENT_REVIEW_REQUIRED");
+  assert.deepEqual(f.assess(), denied);
 });
 
 test("V3 denies expired, disabled, oversized or exhausted owner policy", () => {

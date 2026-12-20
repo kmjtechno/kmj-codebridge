@@ -9,6 +9,15 @@ const HEAD = "c".repeat(40);
 const REPO = "kmjtechno/kmj-codebridge";
 const NOW = 1760000000000;
 
+function compareCommits(count) {
+  return [
+    ...Array.from({ length: count - 1 }, (_, i) => ({
+      sha: (i + 1).toString(16).padStart(40, "0"),
+    })),
+    { sha: SOURCE },
+  ];
+}
+
 function fixture() {
   const main = { ref: "refs/heads/main", object: { sha: SOURCE } };
   const pr = {
@@ -34,7 +43,10 @@ function fixture() {
     status: "ahead",
     behind_by: 0,
     ahead_by: 10,
+    total_commits: 10,
+    base_commit: { sha: PREVIOUS },
     merge_base_commit: { sha: PREVIOUS },
+    commits: compareCommits(10),
   };
   const replies = [
     main,
@@ -52,9 +64,14 @@ function fixture() {
     previousRevision: PREVIOUS,
     token: "fixture-token-not-real",
     now: () => NOW,
-    localAncestry: async ({ expectedSha, previousRevision }) => {
+    localAncestry: async ({
+      expectedSha,
+      previousRevision,
+      expectedCommitShas,
+    }) => {
       assert.equal(expectedSha, SOURCE);
       assert.equal(previousRevision, PREVIOUS);
+      assert.equal(expectedCommitShas.at(-1), SOURCE);
       return true;
     },
     request: async (url, init) => {
@@ -91,7 +108,7 @@ test("V3 refuses main drift, mismatched source, ambiguous PR, CI red and ancestr
     (r) => (r[3].merged = false),
     (r) => (r[5].check_runs[0].conclusion = "failure"),
     (r) => (r[6].status = "diverged"),
-    (r) => (r[6].ahead_by = 101),
+    (r) => (r[6].ahead_by = 513),
     (r) => (r[7].object.sha = HEAD),
   ]) {
     const f = fixture();
@@ -149,5 +166,70 @@ test("V3 refuses missing or negative independent local ancestry", async () => {
     );
     // Local denial happens before the final GitHub main re-read.
     assert.equal(f.calls.length, 7);
+  }
+});
+
+function paginatedFixture(count = 157) {
+  const f = fixture();
+  const all = compareCommits(count);
+  const first = {
+    ...f.replies[6],
+    ahead_by: count,
+    total_commits: count,
+    commits: all.slice(0, 100),
+  };
+  const second = { ...first, commits: all.slice(100) };
+  f.replies.splice(
+    6,
+    1,
+    Response.json(first, {
+      headers: { link: '<https://example.invalid/not-followed>; rel="next"' },
+    }),
+    second,
+  );
+  return { ...f, all, first, second };
+}
+
+test("V3 independently proves all 157 commits over fixed compare pages", async () => {
+  const f = paginatedFixture();
+  f.options.localAncestry = async ({ expectedCommitShas }) => {
+    assert.deepEqual(
+      expectedCommitShas,
+      f.all.map(({ sha }) => sha),
+    );
+    return true;
+  };
+  const evidence = await acquireEliteArtifactEvidence(f.options);
+  assert.equal(evidence.ancestorVerified, true);
+  assert.ok(f.calls[6].endsWith("per_page=100&page=1"));
+  assert.ok(f.calls[7].endsWith("per_page=100&page=2"));
+  assert.equal(f.calls.length, 9);
+});
+
+test("V3 fails closed on incomplete, duplicate, changed or excessive compare pages", async () => {
+  for (const change of [
+    (f) => (f.replies[6] = Response.json(f.first)),
+    (f) => f.second.commits.pop(),
+    (f) => (f.second.commits[0] = f.first.commits[0]),
+    (f) => (f.second.total_commits = 158),
+    (f) => (f.second.base_commit.sha = HEAD),
+    (f) =>
+      (f.replies[7] = Response.json(f.second, {
+        headers: { link: '<https://example.invalid>; rel="next"' },
+      })),
+    (f) => {
+      f.replies[6] = Response.json({
+        ...f.first,
+        ahead_by: 513,
+        total_commits: 513,
+      });
+    },
+  ]) {
+    const f = paginatedFixture();
+    change(f);
+    await assert.rejects(
+      acquireEliteArtifactEvidence(f.options),
+      /V3_GITHUB_EVIDENCE_UNVERIFIED/,
+    );
   }
 });

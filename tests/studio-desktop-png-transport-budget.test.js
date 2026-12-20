@@ -21,8 +21,11 @@ test("Studio capture has a transport-sized private PNG envelope", () => {
   assert.match(source, /DESKTOP_CAPTURE_TRANSPORT_BUDGET/);
   assert.match(
     source,
-    /\$again=ApprovedAppWindow \$Path \(AssertInteractive\)/,
+    /\$again=VerifyApprovedHandle \$Target.Handle \$Path \(AssertInteractive\)/,
   );
+  assert.match(source, /\$again.Handle -eq \$Target.Handle/);
+  assert.match(source, /\$again.Pid -eq \$Target.Pid/);
+  assert.match(source, /\$again.Started -eq \$Target.Started/);
   assert.match(source, /DESKTOP_CAPTURE=LOCAL_PNG_ONLY/);
   assert.match(source, /DESKTOP_SCREENSHOT_TRANSFER=NOT_ATTEMPTED/);
   assert.doesNotMatch(source, /SendInput|mouse_event|keybd_event/);

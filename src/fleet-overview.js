@@ -66,14 +66,27 @@ export function fleetLane(
     ]),
   );
   const cap = capacity.value;
+  // Reject malformed or contradictory capacity evidence. Effective slots
+  // may be reduced by load, but must never exceed an available signed cap.
+  // Missing configuredMaxConcurrent is permitted for legacy read-only
+  // summaries; actual job admission still independently enforces licensing.
+  const configured = cap?.configuredMaxConcurrent;
   if (
     !Number.isSafeInteger(cap?.effectiveMaxConcurrent) ||
-    !Number.isSafeInteger(cap?.activeJobs)
+    cap.effectiveMaxConcurrent < 0 ||
+    !Number.isSafeInteger(cap?.activeJobs) ||
+    cap.activeJobs < 0 ||
+    (configured !== undefined &&
+      (!Number.isSafeInteger(configured) || configured < 0))
   ) {
     lane.nextAction = "DIAGNOSE_CAPACITY_REPORT";
     return lane;
   }
-  const slots = Math.min(16, Math.max(0, cap.effectiveMaxConcurrent));
+  const slots = Math.min(
+    16,
+    cap.effectiveMaxConcurrent,
+    configured ?? cap.effectiveMaxConcurrent,
+  );
   lane.taskCounts = counts;
   lane.nextReadyTaskId = autopilot.value?.next?.id ?? null;
   lane.availableSlots = cap.blocked ? 0 : Math.max(0, slots - cap.activeJobs);

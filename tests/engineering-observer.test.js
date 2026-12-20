@@ -158,3 +158,90 @@ test("different causes are never incorrectly merged as one systemic failure", ()
     r.proposals.every((proposal) => proposal.stage === "EVIDENCE_COLLECTION"),
   );
 });
+
+test("only independently asserted skill gaps reach new-skill design review", () => {
+  const signals = [
+    make(),
+    make({
+      eventId: "evt-00000002",
+      sessionId: "chat-00000002",
+    }),
+    make({
+      eventId: "evt-00000003",
+      sessionId: "chat-00000003",
+      kind: "skill_gap",
+      evidence: "UNVERIFIED",
+    }),
+  ];
+  const partial = evaluateEngineeringObservations({
+    project,
+    observations: signals,
+  });
+  assert.equal(partial.proposals[0].stage, "STRUCTURAL_GUARD_REVIEW");
+  assert.equal(partial.newSkillCandidates[0].stage, "EVIDENCE_COLLECTION");
+  assert.equal(partial.newSkillCandidates[0].sessionsWithAssertedEvidence, 0);
+
+  const gaps = [
+    make({ kind: "skill_gap" }),
+    make({
+      eventId: "evt-00000002",
+      sessionId: "chat-00000002",
+      kind: "skill_gap",
+      evidence: "USER_CONFIRMED",
+    }),
+  ];
+  const result = evaluateEngineeringObservations({
+    project,
+    observations: gaps,
+  });
+  const candidate = result.newSkillCandidates[0];
+  assert.equal(candidate.stage, "NEW_SKILL_DESIGN_REVIEW");
+  assert.equal(candidate.externalEvidenceVerified, false);
+  assert.equal(candidate.status, "PROPOSED_NOT_INSTALLED");
+  assert.equal(result.liveSkillsChanged, false);
+  assert.deepEqual(
+    result,
+    evaluateEngineeringObservations({
+      project,
+      observations: [...gaps].reverse(),
+    }),
+  );
+});
+
+test("cross-cutting candidates require two skills and independent asserted sessions", () => {
+  const first = make();
+  const sameSession = make({
+    eventId: "evt-00000002",
+    skill: "security-hardening",
+  });
+  const distinct = { ...sameSession, sessionId: "chat-00000002" };
+  for (const other of [sameSession, { ...distinct, evidence: "UNVERIFIED" }]) {
+    const result = evaluateEngineeringObservations({
+      project,
+      observations: [first, other],
+    });
+    assert.equal(result.crossCuttingCandidates[0].stage, "EVIDENCE_COLLECTION");
+  }
+  const result = evaluateEngineeringObservations({
+    project,
+    observations: [first, distinct],
+  });
+  const candidate = result.crossCuttingCandidates[0];
+  assert.equal(candidate.stage, "CROSS_SKILL_REVIEW");
+  assert.deepEqual(candidate.affectedSkills, [
+    "debugging",
+    "security-hardening",
+  ]);
+  assert.equal(candidate.externalEvidenceVerified, false);
+  assert.equal(result.durableStateSaved, false);
+  assert.equal(result.automaticExecution, false);
+  const replay = evaluateEngineeringObservations({
+    project,
+    observations: [distinct, first, distinct],
+  });
+  assert.equal(replay.idempotentReplays, 1);
+  assert.deepEqual(
+    replay.crossCuttingCandidates,
+    result.crossCuttingCandidates,
+  );
+});

@@ -25,11 +25,11 @@ CONFIRM = "--confirm-elite-nonroot-signer-owner-go"
 PINNED = {
     ("production", "owner-auto-sign-stable.mjs"): (
         HERE / "owner-auto-sign-stable.mjs",
-        "b6cc130f933c29b5f8bbf94dc83742bad53e3fdcbfd20ad43bb941ec8d92d0f1",
+        "3f151c9e1bc51aa337bd8c67f9c82ea6ed1614000264a3d5cd1c8b3a4107eec9",
     ),
     ("production", "elite-onehost-release.mjs"): (
         HERE / "elite-onehost-release.mjs",
-        "9b291b59d5be85c1b050c89b8ec79b2ca8cb1ccdf59055717ecb54e068bcdc1e",
+        "880a8d807910097f298603b2bb71a62bb72efa2a33c62833812d2c4c85aee59c",
     ),
     ("", "release-ci-gate.mjs"): (
         SRC_ROOT / "release-ci-gate.mjs",

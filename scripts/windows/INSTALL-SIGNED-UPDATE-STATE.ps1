@@ -16,6 +16,12 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# ACL-at-creation overloads are provided by Windows PowerShell 5.1's
+# .NET Framework. PowerShell 7 cannot safely substitute CreateDirectory
+# followed by Set-Acl. Fail before filesystem mutation and retain policy.
+if ($Apply -and $PSVersionTable.PSEdition -ne 'Desktop') {
+  throw 'WINDOWS_UPDATE_SETUP_REQUIRES_WINDOWS_POWERSHELL_51'
+}
 
 $adminSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
 $systemSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')

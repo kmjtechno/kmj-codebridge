@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 CODEBRIDGE_REPO = 'kmjtechno/kmj-codebridge'
 CODEBRIDGE_OPERATOR = 'scripts/production/elite_fast_release_v2.py'
 # Change together with the reviewed program source. NEVER accept a caller hash.
-CODEBRIDGE_OPERATOR_SHA256 = '4d1a04ce2381e8bb88243fc1f804c25c6ffd46c1e4d298cb974b3726fef60183'
+CODEBRIDGE_OPERATOR_SHA256 = '447f0585d607f6d631c03ddef686d579c1b532019e3c60afffb6ea9ea67270c5'
 MAIN_COMMIT = '7d8cc8d9e5c5a3d94bcaad520674c1e596730470'
 MAIN_FILE = 'scripts/operations/owner-release-main-platform.sh'
 MAIN_SHA256 = '325b24d32ebcf01b42994276a7beb550ed72c69cb044f8ffab03db6f1e218cec'
@@ -34,10 +34,10 @@ WRAPPER_TEXT = ("#!/bin/sh\nexec /usr/bin/python3 -I -B "
 SIGNER_ROOT = Path('/usr/local/libexec/kmj-codebridge-elite-signer')
 SIGNER_SOURCES = (
     ('scripts/production/owner-auto-sign-stable-v2.mjs',
-     '86ad48d666eeecbf7cac955011b59397c91cef52f32e3deb80fa321c349b37bf',
+     '179ede9ecb483ad802fd962d212ced71648b3e3421b7fbc8984148ad77e8aa41',
      SIGNER_ROOT / 'production/owner-auto-sign-stable-v2.mjs'),
     ('scripts/production/elite-onehost-release-v2.mjs',
-     '14e88fdaa761cad4f1e37db5f543666d10499c45f231ee5960a11d74f7b0d6b6',
+     '3f86748f560427f7d6cc70cc049d1180506d79f0349c2d11e45a3e86535bbec3',
      SIGNER_ROOT / 'production/elite-onehost-release-v2.mjs'),
     ('scripts/release-ci-gate.mjs',
      '74014d9ca667d73997f0286cabf294679906317916892784ce9d9e7da1338bea',

@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { withWindowsUpdateLock } from "../src/windows-update-lock.js";
+import {
+  assertWindowsUpdateLockHeld,
+  withWindowsUpdateLock,
+} from "../src/windows-update-lock.js";
 
 function fixture(t) {
   const root = fs.mkdtempSync(
@@ -62,4 +65,47 @@ test("invalid roots and non-directory collisions never run work", async (t) => {
     /WINDOWS_UPDATE_LOCK_BUSY_OR_STALE/,
   );
   assert.equal(fs.readFileSync(collision, "utf8"), "keep");
+});
+
+test("lock capability is valid only for its root and owning callback", async (t) => {
+  const root = fixture(t);
+  const other = fixture(t);
+  let saved;
+  await withWindowsUpdateLock(root, async (capability) => {
+    saved = capability;
+    assertWindowsUpdateLockHeld(root, capability);
+    assert.throws(
+      () => assertWindowsUpdateLockHeld(other, capability),
+      /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+    );
+    assert.throws(
+      () => assertWindowsUpdateLockHeld(root, {}),
+      /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+    );
+    await withWindowsUpdateLock(other, (second) => {
+      assertWindowsUpdateLockHeld(other, second);
+      assertWindowsUpdateLockHeld(root, capability);
+    });
+  });
+  assert.throws(
+    () => assertWindowsUpdateLockHeld(root, saved),
+    /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+  );
+});
+
+test("failed callback invalidates capability but retains sticky lock", async (t) => {
+  const root = fixture(t);
+  let saved;
+  await assert.rejects(
+    withWindowsUpdateLock(root, (capability) => {
+      saved = capability;
+      throw new Error("ambiguous activation");
+    }),
+    /ambiguous activation/,
+  );
+  assert.throws(
+    () => assertWindowsUpdateLockHeld(root, saved),
+    /WINDOWS_UPDATE_LOCK_OWNERSHIP_REQUIRED/,
+  );
+  assert.ok(fs.existsSync(path.join(root, "update-transaction.lock")));
 });

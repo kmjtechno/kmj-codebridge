@@ -207,8 +207,16 @@ function inspectVault(root, uid, now) {
     ) {
       const stamp = name.slice(0, -7);
       const content = readBounded(path.join(root, name), uid, 91);
+      // Node ASCII decoding strips the high bit (e.g. 0x8a becomes LF).
+      // A forged non-ASCII byte must never masquerade as a canonical SHA256
+      // sidecar or contribute to an attested backup pair.
       const match = SIDECAR.exec(content.toString("ascii"));
-      if (!match || match[2] !== stamp + ".tar.age") reject();
+      if (
+        !match ||
+        match[2] !== stamp + ".tar.age" ||
+        !content.equals(Buffer.from(match[0], "ascii"))
+      )
+        reject();
       sidecarStamps.add(stamp);
     }
   }

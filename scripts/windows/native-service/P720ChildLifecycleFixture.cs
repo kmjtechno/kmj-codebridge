@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace KmjCodeBridge.P720 {
   internal static class P720ChildLifecycleFixture {
@@ -69,6 +70,10 @@ namespace KmjCodeBridge.P720 {
           try {
             started = child.Start();
             if (!started) return Error(13);
+            // Read both redirected pipes concurrently. Even after process exit,
+            // EOF is separate evidence and must not become an unbounded wait.
+            Task<string> stdout = child.StandardOutput.ReadToEndAsync();
+            Task<string> stderr = child.StandardError.ReadToEndAsync();
             // ManualReset event keeps a STOP signal even if the fixture child
             // hasn't yet finished opening its handle; no stdin/console codecs.
             stop.Set();
@@ -86,9 +91,11 @@ namespace KmjCodeBridge.P720 {
                 return Error(code >= 1 && code <= 9 ? 20 + code : 17);
               }
             }
-            // The fixture writes one fixed, short stdout line. Read it only
-            // after child exit, avoiding blocking on redirected output.
-            string receipt = child.StandardOutput.ReadToEnd().Trim();
+            // The fixture writes one fixed, short stdout line. Require bounded
+            // completion of both streams before using the exact receipt.
+            if (!Task.WaitAll(new Task[] { stdout, stderr }, 3000))
+              return Error(30);
+            string receipt = stdout.Result.Trim();
             if (!String.Equals(receipt, Ready, StringComparison.Ordinal))
               return Error(19);
             Console.WriteLine(expectTimeout ? Timeout : Graceful);

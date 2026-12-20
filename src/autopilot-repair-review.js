@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { fail } from "./errors.js";
 import { reviewHarnessGuard, reviewHandoff } from "./agent-harness-guard.js";
 import { redact } from "./jobs.js";
+import { normalizeModelReceipt } from "./model-attribution.js";
 import {
   parseRepairTask,
   verifyRepairCandidate,
@@ -14,6 +15,17 @@ import {
 } from "./autopilot-coding-worker.js";
 
 const MAX_PREVIEW_CHARS = 24000;
+
+// Never infer the generating model from the current recipe or provider config.
+// Only the persisted, validated coding receipt establishes attribution.
+function reviewCodingModelUsage(value) {
+  try {
+    const receipt = normalizeModelReceipt(value);
+    return receipt?.operation === "autopilot_coding_worker" ? receipt : null;
+  } catch {
+    return null;
+  }
+}
 
 // Never run a formatter, stage, commit or push. Read a candidate only when
 // current worktree bytes still match a persisted post-verification SHA-256.
@@ -140,15 +152,23 @@ export function reviewRepairCandidate({
     verificationJobId: evidence.verificationJobId,
     guard,
   });
+  const modelUsage = repairSpec
+    ? null
+    : reviewCodingModelUsage(task.checkpoint?.modelUsage);
+  const candidateType = repairSpec
+    ? "deterministic-repair"
+    : modelUsage?.provider === "local-ollama"
+      ? "local-first-code"
+      : modelUsage?.provider === "freellmapi-loopback" ||
+          modelUsage?.provider === "kmj-modelfabric"
+        ? "verified-free-cloud-code"
+        : "coding-model-unverified";
   return {
     task: task.id,
     project: project.id,
     recipe: spec.recipe,
-    candidateType: repairSpec
-      ? "deterministic-repair"
-      : task.checkpoint?.modelUsage?.provider === "freellmapi-loopback"
-        ? "verified-free-cloud-code"
-        : "local-first-code",
+    candidateType,
+    modelUsage,
     laneId: evidence.laneId,
     expectedHead: spec.expectedHead,
     files: patch.files,

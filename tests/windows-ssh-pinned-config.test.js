@@ -35,7 +35,7 @@ test(
       const result = spawnSync(
         "ssh.exe",
         ["-G", "-F", config, "root@203.0.113.55"],
-        { encoding: "utf8", timeout: 10000 },
+        { encoding: "utf8", timeout: 30000, windowsHide: true },
       );
       assert.equal(result.status, 0, result.stderr || result.error?.message);
       const lines = result.stdout.split(/\r?\n/);

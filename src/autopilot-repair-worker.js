@@ -129,6 +129,30 @@ export class IsolatedRepairWorker {
     for (const project of this.projects) {
       const existing = this.active.get(project.id);
       if (existing) {
+        const ownsLease = () => {
+          try {
+            const task = this.journal.get(existing.taskId, project.id);
+            if (task.state !== "running" || !task.lease) return false;
+            this.journal.assertLease(task, existing.leaseToken);
+            return true;
+          } catch (error) {
+            if (
+              error?.code === "AUTOPILOT_LEASE_LOST" ||
+              error?.code === "AUTOPILOT_TASK_NOT_FOUND"
+            )
+              return false;
+            throw error;
+          }
+        };
+        const wait = (reason) => {
+          if (ownsLease())
+            this.journal.wait(
+              existing.taskId,
+              project.id,
+              reason,
+              existing.leaseToken,
+            );
+        };
         let job;
         try {
           job = this.runner.get(existing.jobId, project.id);
@@ -140,19 +164,16 @@ export class IsolatedRepairWorker {
           // changed an isolated lane. Never replay or infer a valid patch.
           // Fence the original lease before releasing the stale active slot.
           try {
-            this.journal.wait(
-              existing.taskId,
-              project.id,
-              "ISOLATED_REPAIR_JOB_RESULT_UNAVAILABLE_REVIEW_REQUIRED",
-              existing.leaseToken,
-            );
-          } catch {
-            // Another claimant may own the lease; do not overwrite it.
+            wait("ISOLATED_REPAIR_JOB_RESULT_UNAVAILABLE_REVIEW_REQUIRED");
+          } finally {
+            this.active.delete(project.id);
           }
-          this.active.delete(project.id);
           continue;
         }
         if (ACTIVE.has(job.state)) {
+          // Keep the actual job tracked during a drain, but never renew a
+          // lease the owner reassigned while this command was running.
+          if (!ownsLease()) continue;
           // Gate execution has a hard 300-second command cap, well under the
           // journal's standard 30-minute lease; refresh only near expiry.
           const task = this.journal.get(existing.taskId, project.id);
@@ -168,13 +189,7 @@ export class IsolatedRepairWorker {
           continue;
         }
         this.active.delete(project.id);
-        const wait = (reason) =>
-          this.journal.wait(
-            existing.taskId,
-            project.id,
-            reason,
-            existing.leaseToken,
-          );
+        if (!ownsLease()) continue;
         if (job.state !== "succeeded" || job.exitCode !== 0) {
           wait(
             existing.phase === "fix"
@@ -194,9 +209,35 @@ export class IsolatedRepairWorker {
           wait("ISOLATED_REPAIR_UNSAFE_OR_EMPTY_PATCH");
           continue;
         }
+        // Reading a patch can outlive the lease; all terminal transitions
+        // and follow-up dispatches must still belong to this worker.
+        if (!ownsLease()) continue;
         if (existing.phase === "fix") {
+          // Maintenance drains an existing repair, but every new command
+          // still needs a current signed execution entitlement.
+          try {
+            const entitlement = this.licenseProvider();
+            const limit = entitlement.limits.concurrent_jobs;
+            if (
+              !entitlement.features.includes("execute") ||
+              !Number.isSafeInteger(limit) ||
+              limit < 1
+            )
+              throw new Error("ISOLATED_VERIFY_ENTITLEMENT_UNAVAILABLE");
+            this.runner.maxConcurrent = limit;
+          } catch {
+            wait("ISOLATED_VERIFY_ENTITLEMENT_UNAVAILABLE_REVIEW_REQUIRED");
+            continue;
+          }
           try {
             const gate = project.gates[recipe.verifyGate];
+            // Prove and persist ownership before dispatch, so a stale fixer
+            // cannot launch verification for a task another worker claimed.
+            this.journal.checkpoint(existing.taskId, project.id, {
+              summary: "ISOLATED_PATCH_VERIFY_PREPARED",
+              next: "VERIFY_DISPATCH_MAY_HAVE_STARTED",
+              leaseToken: existing.leaseToken,
+            });
             const verify = this.runner.run({
               project: project.id,
               gate: recipe.verifyGate,
@@ -206,17 +247,20 @@ export class IsolatedRepairWorker {
               args: gate.args,
               timeoutMs: gate.timeoutMs,
             });
-            this.journal.checkpoint(existing.taskId, project.id, {
-              summary: "ISOLATED_PATCH_VERIFY_RUNNING",
-              next: "AWAIT_VERIFY_JOB",
-              leaseToken: existing.leaseToken,
-            });
+            // Once the runner accepted a job, track it even if the next
+            // durable checkpoint fails. A drain must not report false idle.
             this.active.set(project.id, {
               ...existing,
               jobId: verify.id,
               phase: "verify",
             });
+            this.journal.checkpoint(existing.taskId, project.id, {
+              summary: "ISOLATED_PATCH_VERIFY_RUNNING",
+              next: "AWAIT_VERIFY_JOB",
+              leaseToken: existing.leaseToken,
+            });
           } catch {
+            if (this.active.has(project.id)) continue;
             wait("ISOLATED_VERIFY_START_FAILED_REVIEW_REQUIRED");
           }
         } else {

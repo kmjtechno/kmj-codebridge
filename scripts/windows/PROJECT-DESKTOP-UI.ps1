@@ -75,36 +75,50 @@ function ApprovedAppWindow([string]$Path,[int]$Session) {
     Require ($null -ne $element -and $element.Current.ProcessId -eq $targetPid) 'DESKTOP_UIA_ROOT_UNVERIFIED'
     return @{Handle=$handle;Pid=$targetPid;Element=$element;Started=$p.StartTime.ToUniversalTime().Ticks}
 }
-function FocusApprovedWindow([string]$Path,[int]$Session) {
+# Verify an exact top-level app window without changing desktop focus.
+# Read-only Inspect/Capture use this path, never invoke or inject input.
+function VerifyApprovedHandle([IntPtr]$Handle,[string]$Path,[int]$Session) {
+    Require ($Handle -ne [IntPtr]::Zero) 'DESKTOP_TARGET_CHANGED'
+    [uint32]$windowProcessId=0
+    [void][KMJDesktopNative]::GetWindowThreadProcessId($Handle,[ref]$windowProcessId)
+    Require ($windowProcessId -gt 0) 'DESKTOP_PID_UNVERIFIED'
+    $p=Get-Process -Id $windowProcessId -ErrorAction Stop
+    Require ($p.SessionId -eq $Session -and $p.Path -ieq $Path) 'DESKTOP_TARGET_CHANGED'
+    $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+$windowProcessId)
+    Require ($null -ne $process) 'DESKTOP_PID_UNVERIFIED'
+    $owner=Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid
+    Require ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) 'DESKTOP_OWNER_MISMATCH'
+    Require ([KMJDesktopNative]::IsWindowVisible($Handle) -and ![KMJDesktopNative]::IsIconic($Handle)) 'DESKTOP_WINDOW_NOT_VISIBLE'
+    $ui=[Windows.Automation.AutomationElement]::FromHandle($Handle)
+    Require ($null -ne $ui -and $ui.Current.ProcessId -eq $windowProcessId) 'DESKTOP_UIA_ROOT_UNVERIFIED'
+    return @{Handle=$Handle;Pid=$windowProcessId;Element=$ui;Started=$p.StartTime.ToUniversalTime().Ticks}
+}
+# Opt-in selection of a single, visible, same-owner, same-executable window.
+# No SetForegroundWindow/ShowWindow, foreground stealing or input injection.
+function SelectApprovedWindow([string]$Path,[int]$Session) {
     $matches=New-Object 'System.Collections.Generic.List[object]'
+    $observed=0
     foreach($handle in [KMJDesktopNative]::TopLevelWindows()){
+        $observed++
+        Require ($observed -le 200) 'DESKTOP_WINDOW_ENUM_LIMIT'
         [uint32]$candidatePid=0
         [void][KMJDesktopNative]::GetWindowThreadProcessId($handle,[ref]$candidatePid)
         if($candidatePid -eq 0){continue}
         try{
-            $process=Get-Process -Id $candidatePid -ErrorAction Stop
-            if($process.SessionId -ne $Session -or $process.Path -ine $Path){continue}
-            $ui=[Windows.Automation.AutomationElement]::FromHandle($handle)
-            if($null -eq $ui -or $ui.Current.ProcessId -ne $candidatePid){continue}
-            $ownerProcess=Get-CimInstance Win32_Process -Filter ('ProcessId='+$candidatePid)
-            if($null -eq $ownerProcess){continue}
-            $owner=Invoke-CimMethod -InputObject $ownerProcess -MethodName GetOwnerSid
-            if($owner.ReturnValue -ne 0 -or $owner.Sid -cne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){continue}
-            $matches.Add(@{Handle=$handle;Pid=$candidatePid;Started=$process.StartTime.ToUniversalTime().Ticks})
+            $candidate=Get-Process -Id $candidatePid -ErrorAction Stop
+            if($candidate.SessionId -ne $Session -or $candidate.Path -ine $Path){continue}
+            $verified=VerifyApprovedHandle $handle $Path $Session
+            $matches.Add($verified)
         }catch{
-            # Ignore unrelated or inaccessible windows without leaking titles.
+            # Ignore unrelated or inaccessible windows without exposing details.
         }
     }
-    Require ($matches.Count -eq 1) 'DESKTOP_FOCUS_TARGET_NOT_UNIQUE'
+    Require ($matches.Count -eq 1) 'DESKTOP_APPROVED_WINDOW_NOT_UNIQUE'
     $selected=$matches[0]
-    if([KMJDesktopNative]::IsIconic($selected.Handle)){
-        [void][KMJDesktopNative]::ShowWindow($selected.Handle,9)
-    }
-    Require ([KMJDesktopNative]::SetForegroundWindow($selected.Handle)) 'DESKTOP_FOCUS_DENIED'
-    Start-Sleep -Milliseconds 150
-    $verified=TargetWindow $Path (AssertInteractive)
-    Require ($verified.Handle -eq $selected.Handle -and $verified.Pid -eq $selected.Pid -and $verified.Started -eq $selected.Started) 'DESKTOP_FOCUS_IDENTITY_CHANGED'
-    return $verified
+    # Re-check PID and start-time after enumeration, before exposing metadata.
+    $again=VerifyApprovedHandle $selected.Handle $Path (AssertInteractive)
+    Require ($again.Handle -eq $selected.Handle -and $again.Pid -eq $selected.Pid -and $again.Started -eq $selected.Started) 'DESKTOP_TARGET_CHANGED'
+    return $again
 }
 # The MCP agent/result transport is capped at 2 MiB JSON; its image payload
 # is base64-encoded. Never create a Studio screenshot larger than the
@@ -177,7 +191,7 @@ function CaptureEvidence($Target,[string]$Path,[string]$Directory,[int]$Session)
             try{Require ([KMJDesktopNative]::PrintWindow($Target.Handle,$dc,2)) 'DESKTOP_CAPTURE_FAILED'}
             finally{$graphics.ReleaseHdc($dc)}
         }finally{$graphics.Dispose()}
-        $again=ApprovedAppWindow $Path (AssertInteractive)
+        $again=VerifyApprovedHandle $Target.Handle $Path (AssertInteractive)
         Require ($again.Handle -eq $Target.Handle -and $again.Pid -eq $Target.Pid -and $again.Started -eq $Target.Started -and $Session -eq [Diagnostics.Process]::GetCurrentProcess().SessionId) 'DESKTOP_TARGET_CHANGED'
         $memory=EncodeBoundedStudioPng $bitmap
         Require ($memory.Length -gt 32 -and $memory.Length -le 1200000) 'DESKTOP_CAPTURE_SIZE'
@@ -243,8 +257,10 @@ public static class KMJDesktopNative {
         try{$target=ApprovedAppWindow $approved $session}
         catch{
             $reason=$_.Exception.Message
+            # Recovery is opt-in for Inspect/Capture only. Select the
+            # uniquely authorized Studio window without switching focus.
             if(!$RecoverForeground -or $reason -notin @('DESKTOP_APPROVED_WINDOW_NOT_UNIQUE','DESKTOP_WINDOW_NOT_VISIBLE')){throw}
-            $target=FocusApprovedWindow $approved $session
+            $target=SelectApprovedWindow $approved $session
         }
     }
     if($Mode -eq 'Capture'){
@@ -282,6 +298,8 @@ public static class KMJDesktopNative {
         }
     }
     if($Mode -eq 'Inspect'){
+        $again=VerifyApprovedHandle $target.Handle $approved (AssertInteractive)
+        Require ($again.Handle -eq $target.Handle -and $again.Pid -eq $target.Pid -and $again.Started -eq $target.Started) 'DESKTOP_TARGET_CHANGED'
         Write-Output ('DESKTOP_CONTROLS='+$seen)
         Write-Output ('DESKTOP_INVOKABLE_CONTROLS='+$invokable)
         Write-Output ('DESKTOP_COVERAGE_PARTIAL='+[int]$partial)

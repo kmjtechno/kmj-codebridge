@@ -2,7 +2,27 @@ import { reviewHarnessGuard } from "./agent-harness-guard.js";
 
 const SHA = /^[a-f0-9]{40}$/;
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const BASE_REF = /^[A-Za-z0-9._/-]{1,255}$/;
 const DOC = /^docs\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.md$/;
+
+const record = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+const matches = (pattern, value) =>
+  typeof value === "string" && pattern.exec(value)?.[0] === value;
+const repository = (value) =>
+  matches(REPOSITORY, value) &&
+  value.length <= 255 &&
+  value.split("/").every((part) => part !== "." && part !== "..");
+const baseRef = (value) =>
+  matches(BASE_REF, value) &&
+  value !== "HEAD" &&
+  !value.startsWith("-") &&
+  !value.endsWith(".") &&
+  !value.includes("..") &&
+  value
+    .split("/")
+    .every((part) => part && !part.startsWith(".") && !part.endsWith(".lock"));
 
 function decision(state, details = {}) {
   return {
@@ -15,22 +35,20 @@ function decision(state, details = {}) {
 
 // This is a read-only review routing decision, not a GitHub approval.
 // Inputs must be collected by a trusted adapter, not taken from PR content.
-export function planIndependentReview({
-  pr,
-  evidence,
-  policy,
-  identity,
-  now = Date.now(),
-}) {
+export function planIndependentReview(input) {
+  if (!record(input)) return decision("OWNER_POLICY_OR_PR_UNVERIFIED");
+  const { pr, evidence, policy, identity, now = Date.now() } = input;
   if (
-    !pr ||
+    !record(pr) ||
     pr.state !== "open" ||
     pr.draft !== false ||
     !Number.isSafeInteger(pr.number) ||
     pr.number < 1 ||
-    !SHA.test(pr.head ?? "") ||
-    !SHA.test(pr.base ?? "") ||
-    !policy ||
+    !matches(SHA, pr.head) ||
+    !matches(SHA, pr.base) ||
+    !repository(pr.repository) ||
+    !baseRef(pr.baseRef) ||
+    !record(policy) ||
     policy.enabled !== true ||
     policy.repository !== pr.repository ||
     policy.baseRef !== pr.baseRef ||
@@ -40,7 +58,7 @@ export function planIndependentReview({
   )
     return decision("OWNER_POLICY_OR_PR_UNVERIFIED");
   if (
-    !evidence ||
+    !record(evidence) ||
     evidence.complete !== true ||
     evidence.head !== pr.head ||
     evidence.base !== pr.base ||
@@ -49,10 +67,16 @@ export function planIndependentReview({
     !Number.isFinite(evidence.observedAt) ||
     evidence.observedAt > now ||
     now - evidence.observedAt > 120000 ||
+    !Number.isSafeInteger(pr.changedFiles) ||
+    pr.changedFiles < 1 ||
     !Array.isArray(evidence.files) ||
     evidence.files.length !== pr.changedFiles ||
     evidence.files.some(
-      (file) => file.status !== "modified" && file.status !== "added",
+      (file) =>
+        !record(file) ||
+        typeof file.path !== "string" ||
+        file.path.trim() !== file.path ||
+        (file.status !== "modified" && file.status !== "added"),
     ) ||
     typeof evidence.patch !== "string" ||
     evidence.patch.length === 0
@@ -78,7 +102,7 @@ export function planIndependentReview({
   // Never treat a regex risk screen as a semantic security review.
   if (
     guard.risk !== "STANDARD_MANUAL_REVIEW" ||
-    !evidence.files.every((file) => DOC.test(file.path))
+    !evidence.files.every((file) => matches(DOC, file.path))
   )
     return decision("PROTECTED_OWNER_OR_CODEOWNER_REVIEW", common);
 
@@ -93,13 +117,14 @@ export function planIndependentReview({
     return decision("OWNER_REVIEW_REQUIRED", common);
 
   if (
-    !identity ||
+    !record(identity) ||
     identity.verified !== true ||
     identity.enrolled !== true ||
     identity.repository !== pr.repository ||
-    !LOGIN.test(identity.login ?? "") ||
-    !LOGIN.test(pr.author ?? "") ||
-    !LOGIN.test(pr.executor ?? "") ||
+    !matches(LOGIN, identity.login) ||
+    !matches(LOGIN, pr.author) ||
+    !matches(LOGIN, pr.executor) ||
+    !matches(LOGIN, policy.reviewerLogin) ||
     identity.login.toLowerCase() === pr.author.toLowerCase() ||
     identity.login.toLowerCase() === pr.executor.toLowerCase() ||
     identity.login !== policy.reviewerLogin

@@ -12,8 +12,10 @@ const script = fs.readFileSync(
 const dir = `releases/stable/${REV}/`;
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+
 test("script compiles and defaults to a dry run that writes nothing", () => {
-  const result = spawnSync("python3", [
+  const result = spawnSync(PYTHON, [
     "-I",
     "-B",
     "-c",

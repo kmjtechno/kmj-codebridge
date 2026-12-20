@@ -536,7 +536,7 @@ try {
     Require (@($cfg.projects).Count -eq 1 -and $cfg.projects[0].id -ceq $project -and $cfg.projects[0].writable -ceq $true) 'STUDIO_PROJECT_SCOPE_MISMATCH'
     $p=$cfg.projects[0]
     $root=[IO.Path]::GetFullPath([string]$p.root)
-    Require ($root -ieq 'D:\KMJ Calibration Studio') 'STUDIO_ROOT_MISMATCH'
+    Require ($root -in @('D:\KMJ Calibration Studio', 'F:\KMJ Calibration Studio')) 'STUDIO_ROOT_MISMATCH'
     GitScope $root $studioOrigins
 
     # The actual, already enrolled agent must identify exactly one active

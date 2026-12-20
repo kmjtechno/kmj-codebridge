@@ -35,8 +35,17 @@ export function buildRoutingInventory({
     throw new Error("INVENTORY_BAD_TIME");
   if (!Array.isArray(ownerRegistry)) throw new Error("INVENTORY_BAD_REGISTRY");
   const live = new Map();
+  const ambiguous = new Set();
   for (const row of Array.isArray(catalog?.data) ? catalog.data : []) {
-    if (row && typeof row.id === "string") live.set(row.id, row);
+    if (!row || typeof row.id !== "string") continue;
+    // A duplicate router ID cannot attest which readiness applies. Never
+    // let a later "ready" row overwrite an earlier exhausted/unknown row.
+    if (live.has(row.id) || ambiguous.has(row.id)) {
+      live.delete(row.id);
+      ambiguous.add(row.id);
+    } else {
+      live.set(row.id, row);
+    }
   }
   const seen = new Set();
   const models = [];

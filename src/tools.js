@@ -1,7 +1,15 @@
 import { hyperIndexOperation } from "./hyperindex-service.js";
 import { batchHyperSearch } from "./hyperindex-batch.js";
+import {
+  contextSourceParity,
+  graphFileMatches,
+  graphMicroExcerptLimit,
+  graphQueryTerms,
+  prioritizeGraphContext,
+} from "./repo-intelligence.js";
 import { CLOUDOS_N2_READINESS_PYTHON } from "./cloudos-n2-readiness.js";
 import { verifiedFastReceipt } from "./browser-fast-receipt.js";
+import { compareVisualReceipts } from "./browser-visual-baseline.js";
 import { browserRuntimeStatus } from "./browser-runtime.js";
 import { browserAgenticReadiness } from "./browser-agentic.js";
 import { buildChatWorkspaceOpen } from "./chat-workspace-open.js";
@@ -16,6 +24,9 @@ import { identifier } from "./config.js";
 import { commandRequiresIsolatedLane } from "./command-presets.js";
 import { approvedPowerShellInvocation } from "./windows-powershell-profile.js";
 import { compactIdeJobReceipt } from "./ide-job-receipt.js";
+import { sampleAgentProcessMetrics } from "./agent-process-metrics.js";
+import { readEliteAutoOps } from "./autoops-readback.js";
+import { requestAutoOpsFixedMaintenance } from "./autoops-fixed-request.js";
 import { auditFreeFirst } from "./free-first.js";
 import { ProjectFiles } from "./policy.js";
 import { FileCheckpoints } from "./checkpoints.js";
@@ -27,12 +38,14 @@ import {
 import { WRITER_IDENTITY_INSPECT_CONFIRMATION } from "./main-platform-writer-identity-policy.js";
 import { validateReceiptReadback } from "./main-platform-receipt-readback-policy.js";
 import { redact } from "./jobs.js";
+import { authorizedJobConcurrency } from "./licensed-job-concurrency.js";
 import { VERSION } from "./version.js";
 import { runtimeRevision } from "./runtime-revision.js";
 import { boundedWindowsUpdaterStatus } from "./windows-update-readiness.js";
 import { readStudioDesktopEvidence } from "./studio-desktop-evidence.js";
 import { inspectDevelopmentReadiness } from "./development-readiness.js";
 import { observeSupervisorSocket } from "./supervisor-socket-observation.js";
+import { ELITE_DEV_SUPERVISOR_SOCKET } from "./supervisor-client.js";
 import { selectSkillPacks } from "./skill-packs.js";
 import {
   planAutomaticFabricWork,
@@ -46,27 +59,47 @@ import { evaluateEngineeringObservations } from "./engineering-observer.js";
 import { planSmartModelRoute } from "./smart-model-router.js";
 import { buildRoutingInventory } from "./model-inventory.js";
 import { BrowserGrantRegistry } from "./browser-grants.js";
+import {
+  compactSemanticReceipt,
+  compareSemanticReceipts,
+} from "./browser-semantic-qa.js";
 import { planHyperSpeed } from "./hyperspeed-plan.js";
+import { preCodingDiagnostics } from "./pre-coding-diagnostics.js";
 import { planLargePrompt } from "./large-prompt-plan.js";
 import { buildProjectProgress } from "./project-progress.js";
 import { ChatLaneRegistry } from "./chat-lanes.js";
 import { ChatContinuity } from "./chat-continuity.js";
 import { CompactSessionStore } from "./compact-session.js";
 import {
+  missionContainsTask,
+  parseMissionBinding,
+  reviewMissionBinding,
+} from "./mission-context-binding.js";
+import {
   HarnessLearningStore,
   reviewHarnessEvidence,
 } from "./harness-learning.js";
 import { AgentCoordination } from "./agent-coordination.js";
-import { createLocalModelClient } from "./local-model.js";
-import { createConfiguredFreeLlmApiClient } from "./freellmapi-runtime.js";
+import {
+  createDisabledLocalModel,
+  createDisabledLegacyRouter,
+} from "./modelfabric-only-disabled-inference.js";
 import { localModelReceipt, unknownModelReceipt } from "./model-attribution.js";
-import { WorktreeLanes } from "./worktree-lanes.js";
-import { canQueueAutopilotGate } from "./autopilot-gate-worker.js";
+import {
+  configuredWorktreeLaneLimit,
+  WorktreeLanes,
+} from "./worktree-lanes.js";
+import {
+  canQueueAutopilotGate,
+  canQueueMissionTasks,
+} from "./autopilot-gate-worker.js";
 import { reviewRepairCandidate } from "./autopilot-repair-review.js";
 import { codingRouteApproved } from "./autopilot-coding-worker.js";
 import {
   inspectBlockers,
   isTrustedWindowsSupervisorStatus,
+  scopedSupervisorDoctorRequest,
+  isTrustedMailSupervisorDeviceStatus,
   safeSupervisorRpcFailure,
   BLOCKER_CODES,
   remediationTaskForBlocker,
@@ -86,11 +119,20 @@ import {
 // jobs.js exactly (same text, same flags) so a value only ever counts as
 // "sensitive" here when redact() would also mask it there.
 const BEARER_BINDING = /Bearer\s+([A-Za-z0-9._~+\/-]+)/gi;
-const NATIVE_TOKEN_BINDING = /kmjmf_[A-Za-z0-9]{48,}/g;
+const NATIVE_TOKEN_BINDING = /kmjm[fd]_[A-Za-z0-9]{48,}/g;
 const KEY_VALUE_BINDING =
   /(password|secret|token|api[_-]?key)\s*[=:]\s*([^\s,;]+)/gi;
 const PRIVATE_KEY_BINDING =
   /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g;
+
+// Fixed Git origins only. Never accept a repository URL from a tool caller.
+export function reviewedPinnedMainUrl(device, project) {
+  if (project === "kmj-main-platform")
+    return "https://github.com/kmjtechno/kmj-main-platform.git";
+  if (device === "kmj-codebridge-elite" && project === "kmj-codebridge")
+    return "https://github.com/kmjtechno/kmj-codebridge.git";
+  fail("WORKTREE_FETCH_PROJECT_NOT_ALLOWLISTED");
+}
 
 export function sensitiveBindings(text) {
   const bindings = [];
@@ -249,19 +291,27 @@ const SOURCE_EXTENSIONS = new Set([
   ".c",
   ".cc",
   ".cpp",
+  ".cxx",
   ".cs",
   ".css",
+  ".cjs",
+  ".cts",
   ".go",
   ".h",
   ".hpp",
+  ".hh",
+  ".hxx",
   ".html",
   ".java",
   ".js",
   ".jsx",
   ".kt",
   ".kts",
+  ".mjs",
+  ".mts",
   ".php",
   ".py",
+  ".pyi",
   ".rb",
   ".rs",
   ".scss",
@@ -285,6 +335,15 @@ const CONFIG_BASENAMES = new Set([
   "cargo.lock",
   "pyproject.toml",
   "requirements.txt",
+  "uv.lock",
+  "poetry.lock",
+  "pdm.lock",
+  "tox.ini",
+  "cmakelists.txt",
+  "cmakepresets.json",
+  "meson.build",
+  "meson_options.txt",
+  "makefile",
   "pipfile",
   "pipfile.lock",
   "go.mod",
@@ -308,23 +367,29 @@ function classifyChangedPath(relative) {
   if (
     normalized.startsWith(".github/") ||
     normalized.startsWith(".gitlab/") ||
-    normalized.includes("/.github/")
+    normalized.includes("/.github/") ||
+    normalized.includes("/.gitlab/") ||
+    base === ".gitlab-ci.yml" ||
+    base === "jenkinsfile" ||
+    base === "azure-pipelines.yml"
   )
     return "ci";
   if (
     CONFIG_BASENAMES.has(base) ||
+    /^(?:tsconfig|jsconfig)(?:\.[^.]+)*\.json$/.test(base) ||
+    /^(?:eslint|prettier|vite|vitest|webpack|rollup|jest|next)\.config\./.test(
+      base,
+    ) ||
+    /^(?:requirements|constraints)(?:[-_.][^.]+)?\.txt$/.test(base) ||
+    ext === ".cmake" ||
+    normalized.startsWith("scripts/") ||
     normalized.startsWith("config/") ||
     normalized.includes("/config/") ||
     normalized.startsWith("migrations/") ||
     normalized.includes("/migrations/")
   )
     return "config";
-  if (
-    normalized.startsWith("docs/") ||
-    normalized.includes("/docs/") ||
-    DOC_EXTENSIONS.has(ext)
-  )
-    return "docs";
+  if (DOC_EXTENSIONS.has(ext)) return "docs";
   if (
     normalized.startsWith("test/") ||
     normalized.startsWith("tests/") ||
@@ -412,7 +477,7 @@ export function selectVerificationPlan({
     if (counts.source > 0) {
       reasonCodes.push("SOURCE_CHANGE");
       recommendedGates.push(
-        ...byRoles("lint", "type", "unit", "test", "check"),
+        ...byRoles("lint", "type", "unit", "test", "check", "security"),
       );
     }
     if (counts.tests > 0) {
@@ -614,7 +679,8 @@ function toolRisk(name, definition) {
   if (definition.access === "read") return "READ";
   if (
     name === "supervisor_main_platform_production_activate" ||
-    name === "supervisor_main_platform_staging_deploy"
+    name === "supervisor_main_platform_staging_deploy" ||
+    name === "supervisor_codebridge_v3_exact_request"
   )
     return "DEPLOY";
   if (
@@ -622,13 +688,15 @@ function toolRisk(name, definition) {
     name === "supervisor_main_platform_recovery_receipt_refresh" ||
     name === "supervisor_development_ci_start" ||
     name === "supervisor_main_platform_offsite_diagnostic" ||
-    name === "supervisor_main_platform_writer_identity_inspect"
+    name === "supervisor_main_platform_writer_identity_inspect" ||
+    name === "autoops_fixed_maintenance_request"
   )
     return "PRIVILEGED";
   if (name === "run_quality_gate") return "TEST";
   if (
     name === "worktree_lane_prepare" ||
-    name === "worktree_lane_prepare_cached_main"
+    name === "worktree_lane_prepare_cached_main" ||
+    name === "worktree_lane_refresh_pinned_main"
   )
     return "GIT_WRITE";
   if (name === "worktree_lane_cleanup") return "DESTRUCTIVE";
@@ -650,7 +718,7 @@ const scoped = { device: identifier, project: identifier };
 // Same lane id grammar as src/worktree-lanes.js.
 const laneIdentifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/);
 const supervisorService = z.enum(["agent", "gateway"]);
-const contextBudget = z.enum(["small", "medium", "deep"]);
+const contextBudget = z.enum(["micro", "small", "medium", "deep"]);
 export const FAST_READ_TOOLS = [
   "inspect_project",
   "connection_doctor",
@@ -928,12 +996,17 @@ export const definitions = {
   coordination_list: {
     title: "Read project agent coordination mailbox",
     description:
-      "List bounded notes and replies from authorized project agents: issues, blockers, proposals, handoffs and reported test outcomes. Set latest=true for the newest page in one call; do not combine with after. Actor names and PASS/FAIL are caller-reported, not attested. No background work or worker starts.",
+      "List bounded notes and replies from authorized project agents. Set latest=true for the newest page, or messageId to read one exact live or archived note with its integrity digest. Do not combine messageId with latest or after. Actor names and PASS/FAIL are caller-reported, not attested. No background work or worker starts.",
     input: {
       ...scoped,
       limit: z.number().int().min(1).max(50).default(25),
       latest: z.boolean().default(false),
       after: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .nullable()
+        .default(null),
+      messageId: z
         .string()
         .regex(/^[a-f0-9]{64}$/)
         .nullable()
@@ -1018,7 +1091,7 @@ export const definitions = {
   compact_session_save: {
     title: "Compact current engineering session (durable checkpoint)",
     description:
-      "Save a bounded structured, caller-authored session handoff for one authorized project/chat lane. Keeps objective, locked decisions and constraints, unverified evidence references, blockers and next steps. Rejects secrets, transcript dumps and stale revisions. Does not alter ChatGPT's model context window or automatically read chat history.",
+      "Save a bounded caller-authored, untrusted project/chat-lane handoff. Preserve reported objective, decisions, constraints, evidence and blockers; they are NOT verified owner-locked policy or execution authority. Reject secrets, transcript dumps and stale revisions. Does not extend ChatGPT context or automatically read chat history.",
     input: {
       ...scoped,
       lane: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/),
@@ -1034,6 +1107,14 @@ export const definitions = {
       evidence: z.array(z.string().min(1).max(180)).max(10).default([]),
       blockers: z.array(z.string().min(1).max(160)).max(8).default([]),
       nextSteps: z.array(z.string().min(1).max(180)).min(1).max(6),
+      missionBinding: z
+        .strictObject({
+          missionId: z.string().uuid(),
+          taskId: z.string().uuid(),
+          sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+          policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .optional(),
     },
     access: "write",
   },
@@ -1106,16 +1187,16 @@ export const definitions = {
     access: "write",
   },
   local_model_status: {
-    title: "Check offline AI model runtime",
+    title: "Retired local model status (compatibility)",
     description:
-      "Probe only the current device's loopback Ollama API, report bounded installed local models and readiness; never downloads models, contacts external AI providers or starts a service.",
+      "Retired. ModelFabric-only runtime returns disabled status without local inference or network access.",
     input: scoped,
     access: "read",
   },
   local_model_generate: {
-    title: "Generate with a locally installed offline model",
+    title: "Retired local generation (compatibility)",
     description:
-      "Opt-in bounded prompt to an already-running loopback Ollama model on the authorized device, with no cloud or paid fallback. The model is unloaded after generation; output is untrusted text, not executable code.",
+      "Retired. Do not use for coding; ModelFabric-only runtime rejects local generation.",
     input: {
       ...scoped,
       model: z.string().regex(/^[A-Za-z0-9._:/-]{1,96}$/),
@@ -1138,10 +1219,21 @@ export const definitions = {
     },
     access: "execute",
   },
-  freellmapi_status: {
-    title: "Inspect the FreeLLMAPI Model Fabric workflow",
+  worktree_lane_refresh_pinned_main: {
+    title: "Safely refresh an approved KMJ cached origin/main",
     description:
-      "Read-only, scoped loopback router catalog, approved profile health and smart task-route preview. Optional sanitized gateway usage counters are not billing proof; no provider keys, prompts, remote generation or service mutation.",
+      "Fetch only the fixed reviewed public Main Platform or ELITE CodeBridge main ref into a private temporary Git ref. Verify the caller-independently-witnessed SHA, insist on fast-forward history and atomically advance only origin/main. Never resets, cleans, checks out, or modifies the owner worktree; this does not run tests, approve a release, or bypass branch protection.",
+    input: {
+      ...scoped,
+      expectedRemoteHead: z.string().regex(/^[a-f0-9]{40}$/),
+      approveNetworkFetch: z.literal(true),
+    },
+    access: "execute",
+  },
+  freellmapi_status: {
+    title: "Retired external router status (compatibility)",
+    description:
+      "Retired. ModelFabric-only runtime reports disabled without contacting the external router.",
     input: {
       ...scoped,
       includeUsage: z.boolean().default(false),
@@ -1149,9 +1241,9 @@ export const definitions = {
     access: "read",
   },
   freellmapi_generate: {
-    title: "Generate through the local FreeLLMAPI router",
+    title: "Retired external router generation (compatibility)",
     description:
-      "Opt-in generation only through the device FreeLLMAPI Model Fabric. Optional reviewed KMJ skillId applies bounded workflow guidance; independent zero-cost chain proof and explicit cloud consent remain mandatory. Output is untrusted.",
+      "Retired. Do not use; ModelFabric-only runtime rejects legacy generation.",
     input: {
       ...scoped,
       prompt: z.string().min(1).max(4096),
@@ -1222,8 +1314,15 @@ export const definitions = {
   verification_plan: {
     title: "Smart verification plan",
     description:
-      "Select deterministic targeted or full configured quality gates from bounded Git change classes and detected project stacks without executing repository code.",
-    input: scoped,
+      "Select deterministic targeted or full configured quality gates from bounded Git change classes and detected project stacks. Optionally inspect up to eight selected files for strict manifest errors and possible merge markers before coding. Returns digests and issue codes, no source excerpts or repository execution.",
+    input: {
+      ...scoped,
+      preflightPaths: z
+        .array(z.string().min(1).max(240))
+        .min(1)
+        .max(8)
+        .optional(),
+    },
     access: "read",
   },
   project_snapshot: {
@@ -1437,8 +1536,8 @@ export const definitions = {
   browser_qa_receipt: {
     title: "Browser QA evidence receipt",
     description:
-      "Read a finished private browser QA receipt from a known job. Returns fixed public routes, viewport result codes and SHA-256 screenshot hashes, not image contents, browser cookies or credentials.",
-    input: { ...scoped, job: identifier },
+      "Read a finished private browser QA receipt from a known job: fixed public routes, viewport result codes and screenshot hashes or bounded semantic diagnostics. An optional earlier same-engine job returns same-route semantic count deltas or bounded PNG pixel-difference evidence. No image bytes, page text, browser cookies or credentials.",
+    input: { ...scoped, job: identifier, baselineJob: identifier.optional() },
     access: "read",
   },
   list_project_jobs: {
@@ -1488,6 +1587,14 @@ export const definitions = {
     input: {
       ...scoped,
       query: z.string().max(120).default(""),
+      // Optional strict subtree for multi-pass audits; no traversal/links.
+      // Older clients still map the entire authorized project by default.
+      pathPrefix: z.string().max(120).default(""),
+      pageOffset: z.number().int().min(0).max(999).default(0),
+      expectedInventoryDigest: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
       maxFiles: z.number().int().min(1).max(200).default(80),
       maxSymbolsPerFile: z.number().int().min(1).max(50).default(12),
     },
@@ -1496,11 +1603,15 @@ export const definitions = {
   context_pack: {
     title: "Context pack",
     description:
-      "Build a deterministic delta-first coding context pack from Git changes, repository relevance and bounded file excerpts.",
+      "Build a deterministic delta-first coding context pack from Git changes, repository relevance and bounded file excerpts. Micro caps source excerpts at 4 KiB. Supply responseDigest from the last full authorized response as ifNoneMatch for an unchanged-only reply after fresh revalidation.",
     input: {
       ...scoped,
       query: z.string().max(120).default(""),
       budget: contextBudget.default("medium"),
+      ifNoneMatch: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
     },
     access: "read",
   },
@@ -1914,6 +2025,27 @@ export const definitions = {
         .max(50),
       ownerGates: z.array(z.string().min(1).max(1024)).max(20).default([]),
       definitionOfDone: z.string().min(1).max(4096),
+      specification: z
+        .object({
+          mode: z.enum(["feature", "bug"]),
+          sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+          policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+          constitution: z.array(z.string().min(1).max(512)).min(1).max(20),
+          taskCriteria: z
+            .array(
+              z.object({
+                key: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
+                criteria: z
+                  .array(z.number().int().min(0).max(29))
+                  .min(1)
+                  .max(30),
+              }),
+            )
+            .min(1)
+            .max(50),
+        })
+        .strict()
+        .optional(),
       aiBudget: z
         .enum(["economical", "balanced", "maximum_assurance"])
         .default("balanced"),
@@ -1925,6 +2057,52 @@ export const definitions = {
     description:
       "Read one persisted mission, task DAG state, acceptance criteria and mapped evidence.",
     input: { ...scoped, mission: identifier },
+    access: "read",
+  },
+  mission_context_review: {
+    title:
+      "Review exact source and policy-catalog freshness for a saved mission",
+    description:
+      "Read-only same-project verification of mission task, stable Git HEAD, clean checkout and current policy-catalog digest. A matching result is not owner approval, a permission grant, an executable lease or signed runtime proof.",
+    input: {
+      ...scoped,
+      binding: z
+        .object({
+          missionId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          taskId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+          policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .strict(),
+    },
+    access: "read",
+  },
+  mission_action_preflight: {
+    title: "Preview the next action against the exact mission task",
+    description:
+      "Read-only, non-authorizing intent preflight. Compare proposed edit, test or publish action, exact task ID and pinned SHA256 of the canonical task objective to the live same-project mission, Git HEAD, clean worktree and policy catalogue. Stale or foreign task context cannot be called ready. Never claims an executable lease, owner approval, source-processing consent, signed runtime or ChatGPT host control; does not start work.",
+    input: {
+      ...scoped,
+      binding: z
+        .object({
+          missionId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          taskId: z
+            .string()
+            .regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/),
+          sourceSha: z.string().regex(/^[a-f0-9]{40}$/),
+          policyDigest: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .strict(),
+      requestedTaskId: z.string().uuid(),
+      expectedObjectiveSha256: z.string().regex(/^[a-f0-9]{64}$/),
+      requestedAction: z.enum(["edit", "test", "publish"]),
+    },
     access: "read",
   },
   mission_evidence: {
@@ -1967,10 +2145,20 @@ export const definitions = {
     },
     access: "read",
   },
+  autoops_fixed_maintenance_request: {
+    title: "Run the owner-enrolled fixed Elite AutoOps maintenance job",
+    description:
+      "Run only the existing pinned maintenance playbook via the root-owned host socket after explicit owner confirmation. Requires existing execute permission. No shell, path, unit selection, job parameters, signing or production deployment. Returns only a bounded independently checked receipt; a request is not proof of autonomous operation.",
+    input: {
+      ...scoped,
+      confirmation: z.literal("RUN_FIXED_KMJ_AUTOOPS_MAINTENANCE"),
+    },
+    access: "execute",
+  },
   autopilot_worker_runtime_status: {
     title: "Read real agent worker startup status",
     description:
-      "Report configured versus actually started CodeBridge gate, isolated repair, GitHub CI watcher, offline draft and local-first coding worker loops for this enrolled project. No secrets, tokens, commands or false deployment claims.",
+      "Report configured versus actually started CodeBridge gate, isolated repair, GitHub CI watcher, offline draft and local-first coding worker loops for this enrolled project. Dedicated single-project agents also report current process memory and lifetime CPU counters. No secrets, tokens, commands or false deployment claims.",
     input: scoped,
     access: "read",
   },
@@ -2002,9 +2190,9 @@ export const definitions = {
     access: "write",
   },
   autopilot_local_draft: {
-    title: "Draft Autopilot task with local AI and checkpoint",
+    title: "Retired local AI draft (compatibility)",
     description:
-      "Generate one bounded, review-only proposal for an already claimed Autopilot task using an installed loopback local model. Persist a safe checkpoint for retries; no shell, file writes, external models, paid inference or automatic deployment.",
+      "Retired. ModelFabric-only runtime does not generate local drafts. Existing authorized draft checkpoints may still be read.",
     input: {
       ...scoped,
       task: z.string().uuid(),
@@ -2344,6 +2532,17 @@ export const definitions = {
     input: scoped,
     access: "execute",
   },
+  supervisor_codebridge_v3_exact_request: {
+    title: "Request reviewed exact-source V3 release",
+    description:
+      "Start only the SHA-pinned existing V3 controller through the separately enrolled ELITE Main Platform ROOT Supervisor after the owner's CodeBridge and Main Platform project-scoped execute grants. The unprivileged development Supervisor cannot execute root V3. Request ACK never proves LIVE; no arbitrary executable, unit, path, policy or bypass.",
+    input: {
+      ...scoped,
+      revision: z.string().regex(/^[a-f0-9]{40}$/),
+      confirmation: z.literal("RELEASE_CURRENT_HEAD_V3_EXACT"),
+    },
+    access: "execute",
+  },
   supervisor_update_now: {
     title: "Run guarded auto-update",
     description:
@@ -2476,10 +2675,10 @@ export function createDispatcher(
   autopilot = null,
   supervisor = null,
   audit = null,
-  localModelFactory = createLocalModelClient,
+  localModelFactory = createDisabledLocalModel,
   workerRuntimeSource = null,
   toolGuardHost = null,
-  freeLlmApiFactory = createConfiguredFreeLlmApiClient,
+  freeLlmApiFactory = createDisabledLegacyRouter,
 ) {
   const projects = new Map(
     config.projects.map((p) => [
@@ -2530,16 +2729,26 @@ export function createDispatcher(
   let worktrees;
   const worktreeLanes = () => {
     if (!laneStateDir) fail("WORKTREE_STATE_UNAVAILABLE");
-    return (worktrees ??= new WorktreeLanes(laneStateDir, config.laneBaseDir));
+    return (worktrees ??= new WorktreeLanes(
+      laneStateDir,
+      config.laneBaseDir,
+      configuredWorktreeLaneLimit(config),
+    ));
   };
   let checkpointStore;
   const checkpoints = () =>
     (checkpointStore ??= new FileCheckpoints(config.stateDir));
+  const strictSchemas = new Map(
+    Object.entries(definitions).map(([key, def]) => [
+      key,
+      z.object(def.input).strict(),
+    ]),
+  );
   let jobWaiters = 0;
   const dispatchCore = async function dispatchCore(name, input, permissions) {
     const definition = definitions[name];
     if (!definition || name === "list_devices") fail("UNKNOWN_TOOL");
-    const a = z.object(definition.input).strict().parse(input);
+    const a = strictSchemas.get(name).parse(input);
     if (a.device !== config.id || !permissions.includes(definition.access))
       fail("ACCESS_DENIED");
     const p = projects.get(a.project);
@@ -2557,7 +2766,7 @@ export function createDispatcher(
       const entitlement = licenseProvider();
       if (!entitlement.features.includes(definition.access))
         fail("FEATURE_UNAVAILABLE");
-      runner.maxConcurrent = entitlement.limits.concurrent_jobs;
+      runner.maxConcurrent = authorizedJobConcurrency(entitlement);
     }
     // The trusted Harness-style extension seam runs AFTER the existing
     // device, project, permission and entitlement checks. Guard plugins see
@@ -2604,6 +2813,13 @@ export function createDispatcher(
     if (name === "inspect_project" || name === "connection_doctor") {
       // Only a trusted read-only RPC can verify reachability.
       // Windows HMAC named pipes are independent of the Linux socket probe.
+      const doctorProbe = scopedSupervisorDoctorRequest({
+        platform: process.platform,
+        device: config.id,
+        project: p.id,
+        supervisorSocket: config.supervisorSocket,
+        enrolledProjects: config.projects,
+      });
       const doctorSocketObservation =
         name !== "connection_doctor"
           ? null
@@ -2620,6 +2836,15 @@ export function createDispatcher(
               }
             : observeSupervisorSocket({
                 configured: Boolean(config.supervisorSocket),
+                fixedProfile:
+                  doctorProbe.op === "device_status"
+                    ? "mail"
+                    : process.platform === "linux" &&
+                        config.id === "kmj-codebridge-elite" &&
+                        p.id === "kmj-codebridge" &&
+                        config.supervisorSocket === ELITE_DEV_SUPERVISOR_SOCKET
+                      ? "elite-dev"
+                      : "default",
               });
       let doctorSupervisorVerified = false;
       let doctorWindowsSupervisorStatus = null;
@@ -2632,18 +2857,17 @@ export function createDispatcher(
         typeof supervisor?.request === "function"
       ) {
         try {
-          const status = await supervisor.request({
-            op: "status",
-            service: "agent",
-          });
+          const status = await supervisor.request(doctorProbe);
           doctorSupervisorVerified =
-            doctorSocketObservation?.state ===
-            "WINDOWS_PIPE_CONFIGURED_UNVERIFIED"
-              ? isTrustedWindowsSupervisorStatus(status)
-              : status?.activeState === "active" &&
-                status?.subState === "running" &&
-                Number.isSafeInteger(status?.mainPid) &&
-                status.mainPid > 0;
+            doctorProbe.op === "device_status"
+              ? isTrustedMailSupervisorDeviceStatus(status)
+              : doctorSocketObservation?.state ===
+                  "WINDOWS_PIPE_CONFIGURED_UNVERIFIED"
+                ? isTrustedWindowsSupervisorStatus(status)
+                : status?.activeState === "active" &&
+                  status?.subState === "running" &&
+                  Number.isSafeInteger(status?.mainPid) &&
+                  status.mainPid > 0;
           if (
             doctorSupervisorVerified &&
             doctorSocketObservation.state ===
@@ -2688,6 +2912,11 @@ export function createDispatcher(
           writeGranted: granted("write"),
           revision: runtimeRevision(),
           supervisorVerified: doctorSupervisorVerified,
+          eliteDevReadOnlySupervisor:
+            process.platform === "linux" &&
+            config.id === "kmj-codebridge-elite" &&
+            p.id === "kmj-codebridge" &&
+            config.supervisorSocket === ELITE_DEV_SUPERVISOR_SOCKET,
           windowsSupervisor: doctorWindowsSupervisorStatus,
           commands,
           capacity,
@@ -2752,7 +2981,9 @@ export function createDispatcher(
                 workerConfiguration: {
                   gate: p.autopilotGateWorker?.enabled === true,
                   repair: p.autopilotRepairWorker?.enabled === true,
-                  githubCiWatch: p.autopilotCiWatch?.enabled === true,
+                  githubCiWatch:
+                    p.autopilotCiWatch?.enabled === true ||
+                    p.ownerCiObserve?.enabled === true,
                   localDraft: p.autopilotLocalWorker?.enabled === true,
                   coding: codingRouteApproved(p.autopilotCodingWorker),
                 },
@@ -2853,6 +3084,23 @@ export function createDispatcher(
         ),
       };
     }
+    if (name === "worktree_lane_refresh_pinned_main") {
+      if (!p.writable) fail("READ_ONLY_PROJECT");
+      const reviewedUrl = reviewedPinnedMainUrl(config.id, p.id);
+      const capacity = runner.capacity(p.files.root);
+      if (capacity.blocked || capacity.effectiveMaxConcurrent < 1)
+        fail("WORKTREE_CAPACITY_BLOCKED");
+      return {
+        device: config.id,
+        project: p.id,
+        ...worktreeLanes().refreshPinnedRemoteMain(
+          p.id,
+          p.files.root,
+          a.expectedRemoteHead,
+          reviewedUrl,
+        ),
+      };
+    }
     if (name === "worktree_lane_cleanup") {
       if (!p.writable) fail("READ_ONLY_PROJECT");
       if (a.laneId !== a.confirmLaneId) fail("WORKTREE_CONFIRMATION_MISMATCH");
@@ -2950,6 +3198,7 @@ export function createDispatcher(
           limit: a.limit,
           after: a.after,
           latest: a.latest,
+          messageId: a.messageId,
         }),
       };
     if (name === "coordination_post")
@@ -2988,7 +3237,16 @@ export function createDispatcher(
         evidence,
         blockers,
         nextSteps,
+        missionBinding,
       } = a;
+      if (missionBinding !== undefined) {
+        const binding = parseMissionBinding(missionBinding);
+        if (!binding) fail("COMPACT_SESSION_INVALID_MISSION_BINDING");
+        if (!autopilot) fail("AUTOPILOT_UNAVAILABLE");
+        const mission = autopilot.missionStatus(binding.missionId, p.id);
+        if (!missionContainsTask(mission, p.id, binding))
+          fail("COMPACT_SESSION_MISSION_TASK_MISMATCH");
+      }
       const saved = new CompactSessionStore(config.stateDir).save(
         p.id,
         a.lane,
@@ -3002,6 +3260,7 @@ export function createDispatcher(
           evidence,
           blockers,
           nextSteps,
+          missionBinding,
         },
       );
       return {
@@ -3191,6 +3450,9 @@ export function createDispatcher(
           truncated: changes.truncated,
           environment,
         }),
+        ...(a.preflightPaths
+          ? { preflight: preCodingDiagnostics(p.files, a.preflightPaths) }
+          : {}),
       };
     }
     if (name === "chat_workspace_open") {
@@ -3354,9 +3616,23 @@ export function createDispatcher(
         a.maxResults,
       );
     if (name === "repo_map")
-      return p.files.repoMap(a.query, a.maxFiles, a.maxSymbolsPerFile);
+      return p.files.repoMap(
+        a.query,
+        a.maxFiles,
+        a.maxSymbolsPerFile,
+        a.pathPrefix,
+        a.pageOffset,
+        a.expectedInventoryDigest ?? null,
+      );
     if (name === "context_pack") {
       const budgets = {
+        micro: {
+          maxBytes: 4096,
+          maxFiles: 2,
+          maxLines: 40,
+          mapFiles: 12,
+          symbols: 4,
+        },
         small: {
           maxBytes: 12288,
           maxFiles: 4,
@@ -3440,6 +3716,8 @@ export function createDispatcher(
 
       const changedFiles = [];
       const changedSet = new Set();
+      let changedFilesTruncated = false;
+      let changeReads = 0;
       if (gitAvailable) {
         for (const line of statusRaw.split("\n")) {
           if (line.length < 4) continue;
@@ -3448,6 +3726,11 @@ export function createDispatcher(
           if (rename >= 0) relative = relative.slice(rename + 4);
           relative = relative.replaceAll("\\", "/");
           if (!relative || changedSet.has(relative)) continue;
+          if (a.budget === "micro" && changeReads >= 16) {
+            changedFilesTruncated = true;
+            break;
+          }
+          changeReads++;
           try {
             p.files.read(relative);
           } catch {
@@ -3460,17 +3743,15 @@ export function createDispatcher(
 
       const map = p.files.repoMap(a.query, budget.mapFiles, budget.symbols);
       const mapByPath = new Map(map.files.map((file) => [file.path, file]));
-      const candidates = [];
-      const seen = new Set();
-      for (const relative of changedFiles) {
-        candidates.push(relative);
-        seen.add(relative);
-      }
-      for (const file of map.files) {
-        if (seen.has(file.path)) continue;
-        candidates.push(file.path);
-        seen.add(file.path);
-      }
+      const candidates = prioritizeGraphContext(map, changedFiles, a.query);
+      const terms = graphQueryTerms(a.query);
+      const relevantTarget =
+        a.budget === "micro"
+          ? candidates.find((relative) => {
+              const entry = mapByPath.get(relative);
+              return entry && graphFileMatches(entry, a.query, terms);
+            })
+          : undefined;
 
       const excerpts = [];
       let bytes = 0;
@@ -3485,10 +3766,12 @@ export function createDispatcher(
                 symbol.name.toLowerCase().includes(query),
               )
             : null;
+        const matchLine = matchingSymbol?.line ?? mapEntry?.queryMatch?.line;
         const startLine = Math.max(
           1,
-          matchingSymbol
-            ? matchingSymbol.line - Math.floor(budget.maxLines / 4)
+          matchLine
+            ? matchLine -
+                (a.budget === "micro" ? 0 : Math.floor(budget.maxLines / 4))
             : 1,
         );
 
@@ -3501,7 +3784,12 @@ export function createDispatcher(
         const redactedContent = redact(file.content);
         const wasRedacted = redactedContent !== file.content;
         let text = redactedContent;
-        const remaining = budget.maxBytes - bytes;
+        const remaining = graphMicroExcerptLimit(
+          budget.maxBytes - bytes,
+          excerpts.length === 0 && a.budget === "micro",
+          relative,
+          relevantTarget,
+        );
         let excerptTruncated = false;
         if (Buffer.byteLength(text, "utf8") > remaining) {
           const buffer = Buffer.from(text, "utf8");
@@ -3545,7 +3833,13 @@ export function createDispatcher(
         )
         .digest("hex");
 
-      return {
+      const observedRuntime = runtimeRevision();
+      const runtimeCommit =
+        typeof observedRuntime.commit === "string" &&
+        /^[a-f0-9]{40}$/.test(observedRuntime.commit)
+          ? observedRuntime.commit
+          : null;
+      const response = {
         query: a.query,
         budget: a.budget,
         budgetBytes: budget.maxBytes,
@@ -3557,8 +3851,18 @@ export function createDispatcher(
           head,
           dirty: statusRaw.trim().length > 0,
           statusHash,
+          runtimeCommit,
+          runtimeSource: observedRuntime.source ?? null,
+          sourceParity: contextSourceParity(
+            gitAvailable,
+            head,
+            statusRaw.trim().length > 0,
+            observedRuntime,
+          ),
+          runtimeMarkerNotSignature: true,
         },
         changedFiles,
+        ...(a.budget === "micro" ? { changedFilesTruncated } : {}),
         files: excerpts,
         count: excerpts.length,
         map: {
@@ -3567,6 +3871,19 @@ export function createDispatcher(
           truncated: map.truncated,
         },
       };
+      // Unlike the historical contextKey, this digest covers the entire
+      // returned payload and its authorized device/project. No stale cache.
+      const responseDigest = createHash("sha256")
+        .update(JSON.stringify([config.id, p.id, response]))
+        .digest("hex");
+      if (a.ifNoneMatch === responseDigest)
+        return {
+          unchanged: true,
+          responseDigest,
+          contextKey,
+          revalidated: true,
+        };
+      return { ...response, responseDigest };
     }
     if (name === "studio_desktop_evidence_image") {
       // Only an existing owner-private PNG created by the separately approved
@@ -3582,10 +3899,11 @@ export function createDispatcher(
     }
     if (name === "read_file") {
       const r = p.files.read(a.path);
+      const content = redact(r.content);
       return {
         ...r,
-        content: redact(r.content),
-        redacted: redact(r.content) !== r.content,
+        content,
+        redacted: content !== r.content,
       };
     }
     if (name === "read_file_tail") {
@@ -3595,10 +3913,11 @@ export function createDispatcher(
     }
     if (name === "read_file_range") {
       const r = p.files.readRange(a.path, a.startLine, a.maxLines);
+      const content = redact(r.content);
       return {
         ...r,
-        content: redact(r.content),
-        redacted: redact(r.content) !== r.content,
+        content,
+        redacted: content !== r.content,
       };
     }
     if (name === "read_files_batch") {
@@ -3738,7 +4057,8 @@ export function createDispatcher(
       };
     if (name.startsWith("mission_") && !autopilot)
       fail("AUTOPILOT_UNAVAILABLE");
-    if (name === "mission_compile")
+    if (name === "mission_compile") {
+      if (!canQueueMissionTasks(a.tasks, permissions)) fail("ACCESS_DENIED");
       return autopilot.compileMission({
         project: p.id,
         key: a.key,
@@ -3749,9 +4069,144 @@ export function createDispatcher(
         ownerGates: a.ownerGates,
         definitionOfDone: a.definitionOfDone,
         aiBudget: a.aiBudget,
+        specification: a.specification,
       });
+    }
     if (name === "mission_status")
       return autopilot.missionStatus(a.mission, p.id);
+    if (name === "mission_context_review") {
+      const binding = parseMissionBinding(a.binding);
+      if (!binding) fail("COMPACT_SESSION_INVALID_MISSION_BINDING");
+      const scope = { device: a.device, project: p.id };
+      const readHead = async () => {
+        const { log } = await dispatchCore(
+          "git_log",
+          { ...scope, limit: 1 },
+          permissions,
+        );
+        const sha = typeof log === "string" ? log.slice(0, 40) : "";
+        return /^[a-f0-9]{40}$/.test(sha) && log.charCodeAt(40) === 9
+          ? sha
+          : null;
+      };
+      // A read-only double observation detects ordinary concurrent ref
+      // changes without trusting a caller's reported source SHA.
+      const sourceBefore = await readHead();
+      const { status: gitStatus } = await dispatchCore(
+        "git_status",
+        scope,
+        permissions,
+      );
+      const catalogue = await dispatchCore(
+        "policy_catalog",
+        scope,
+        permissions,
+      );
+      const sourceAfter = await readHead();
+      const sourceDirty = gitStatus
+        .split(String.fromCharCode(10))
+        .some(
+          (line) =>
+            /^[ MADRCUT?!]{2} /.test(line) && line.slice(0, 2).trim() !== "",
+        );
+      const policyCatalogDigest = createHash("sha256")
+        .update(
+          JSON.stringify({
+            riskClasses: catalogue.riskClasses,
+            approvalRequiredFor: catalogue.approvalRequiredFor,
+            tools: catalogue.tools,
+            commands: catalogue.commands,
+          }),
+        )
+        .digest("hex");
+      const mission = autopilot.missionStatus(binding.missionId, p.id);
+      return {
+        ...reviewMissionBinding({
+          project: p.id,
+          binding,
+          mission,
+          sourceBefore,
+          sourceAfter,
+          sourceDirty,
+          policyCatalogDigest,
+        }),
+        device: config.id,
+      };
+    }
+    if (name === "mission_action_preflight") {
+      const review = await dispatchCore(
+        "mission_context_review",
+        {
+          device: a.device,
+          project: p.id,
+          binding: a.binding,
+        },
+        permissions,
+      );
+      const taskScopeMatched =
+        review.missionTaskVerified === true &&
+        a.requestedTaskId === a.binding.taskId;
+      // Task identity alone is insufficient: a client retaining the same
+      // task ID must also pin the exact reviewed objective. This hash is a
+      // caller-held comparison, NOT a signed owner goal or grant.
+      const current = autopilot
+        .missionStatus(a.binding.missionId, p.id)
+        .tasks.find((task) => task.taskId === a.requestedTaskId);
+      const objectiveDigest =
+        typeof current?.objective === "string"
+          ? createHash("sha256").update(current.objective).digest("hex")
+          : null;
+      const objectiveMatched =
+        taskScopeMatched &&
+        objectiveDigest !== null &&
+        objectiveDigest === a.expectedObjectiveSha256;
+      let status;
+      if (!taskScopeMatched) status = "ACTION_TASK_MISMATCH";
+      else if (!objectiveMatched) status = "ACTION_OBJECTIVE_DRIFT";
+      else if (!review.contextMatched) status = "CONTEXT_REVIEW_REQUIRED";
+      else if (review.taskState !== "running") status = "TASK_LEASE_REQUIRED";
+      else if (a.requestedAction === "publish")
+        status = "PROTECTED_RELEASE_ADMISSION_REQUIRED";
+      else status = "LEASE_AND_OWNER_GATES_REQUIRED";
+      // Never upgrade a read-only observation into execution authority.
+      // The real action still needs its own lease, owner/tenant grants,
+      // source-processing consent, license and signed release gates.
+      return {
+        kind: "codebridge.mission_action_preflight",
+        version: 1,
+        device: config.id,
+        project: p.id,
+        requestedTaskId: a.requestedTaskId,
+        requestedAction: a.requestedAction,
+        referenceStatus: review.status,
+        observedTaskState: review.taskState,
+        taskScopeMatched,
+        objectiveMatched,
+        // Never present a caller-supplied goal hash as owner approval.
+        objectiveDigestIsNotOwnerGrant: true,
+        contextMatched:
+          taskScopeMatched && objectiveMatched && review.contextMatched,
+        status,
+        recommendedAction:
+          status === "ACTION_TASK_MISMATCH"
+            ? "REVIEW_PROPOSED_TASK_SCOPE"
+            : status === "ACTION_OBJECTIVE_DRIFT"
+              ? "REVERIFY_CANONICAL_MISSION_OBJECTIVE"
+              : status === "CONTEXT_REVIEW_REQUIRED"
+                ? "REVALIDATE_EXACT_MISSION_CONTEXT"
+                : status === "TASK_LEASE_REQUIRED"
+                  ? "VERIFY_LEASE_AND_TASK_DEPENDENCIES"
+                  : status === "PROTECTED_RELEASE_ADMISSION_REQUIRED"
+                    ? "VERIFY_INDEPENDENT_PROTECTED_RELEASE_GATES"
+                    : "VERIFY_LEASE_OWNER_POLICY_AND_SOURCE_CONSENT",
+        workAuthorized: false,
+        leaseVerified: false,
+        ownerApprovalVerified: false,
+        signedRuntimeVerified: false,
+        actionExecuted: false,
+        hostChatControlled: false,
+      };
+    }
     if (name === "mission_evidence")
       return autopilot.missionEvidence(
         a.mission,
@@ -3761,6 +4216,17 @@ export function createDispatcher(
       );
     if (name.startsWith("autopilot_") && !autopilot)
       fail("AUTOPILOT_UNAVAILABLE");
+    if (name === "autoops_fixed_maintenance_request") {
+      if (!p.writable) fail("ACCESS_DENIED");
+      const received = await requestAutoOpsFixedMaintenance(a);
+      return {
+        device: config.id,
+        project: p.id,
+        ...received,
+        rootShellGranted: false,
+        productionReleaseApproved: false,
+      };
+    }
     if (name === "autopilot_worker_runtime_status") {
       const source =
         typeof workerRuntimeSource === "function"
@@ -3788,6 +4254,9 @@ export function createDispatcher(
               "BUSY",
               "FREE_ADMISSION_CACHED",
               "NOT_VERIFIED",
+              "PILOT_ELIGIBLE_NOT_ADMITTED",
+              "PILOT_EXCHANGE_COOLDOWN",
+              "PILOT_ATTEMPT_CONSUMED",
             ].includes(state)
           )
             nativeReadiness = state;
@@ -3795,6 +4264,12 @@ export function createDispatcher(
           nativeReadiness = "NOT_VERIFIED";
         }
       }
+      const processMetrics = sampleAgentProcessMetrics({
+        projects: config.projects,
+        project: p.id,
+        running: source?.agentRunning === true,
+      });
+      const autoOps = await readEliteAutoOps(config.id, p.id);
       return {
         device: config.id,
         project: p.id,
@@ -3802,6 +4277,8 @@ export function createDispatcher(
         processAvailable: source !== null && source.agentRunning === true,
         evidence:
           source === null ? "NOT_INSTRUMENTED" : "ACTIVE_AGENT_WORKER_HANDLES",
+        ...(processMetrics ? { processMetrics } : {}),
+        ...(autoOps ? { autoOps } : {}),
         workers: {
           gate: {
             configured: p.autopilotGateWorker?.enabled === true,
@@ -3812,7 +4289,9 @@ export function createDispatcher(
             loopStarted: observed("repair"),
           },
           githubCiWatch: {
-            configured: p.autopilotCiWatch?.enabled === true,
+            configured:
+              p.autopilotCiWatch?.enabled === true ||
+              p.ownerCiObserve?.enabled === true,
             loopStarted: observed("githubCiWatch"),
           },
           localDraft: {
@@ -4003,7 +4482,11 @@ export function createDispatcher(
         };
       }
     }
-    if (name === "autopilot_resume") return autopilot.resume(a.task, p.id);
+    if (name === "autopilot_resume") {
+      const task = autopilot.get(a.task, p.id);
+      if (!canQueueAutopilotGate(task.key, permissions)) fail("ACCESS_DENIED");
+      return autopilot.resume(a.task, p.id);
+    }
     if (name === "autopilot_complete")
       return autopilot.complete(a.task, p.id, {
         state: a.state,
@@ -4343,6 +4826,18 @@ export function createDispatcher(
       return await supervisor.request({ op: "release_history" });
     if (name === "supervisor_update_rollback")
       return await supervisor.request({ op: "update_rollback" });
+    if (name === "supervisor_codebridge_v3_exact_request") {
+      if (
+        config.id !== "kmj-elite-main-platform" ||
+        a.project !== "kmj-main-platform"
+      )
+        fail("ACCESS_DENIED");
+      return await supervisor.request({
+        op: "artifact_v3_exact_request",
+        revision: a.revision,
+        confirmation: a.confirmation,
+      });
+    }
     if (name === "supervisor_update_now")
       return await supervisor.request({ op: "update_now" });
     if (name === "supervisor_restart")
@@ -4684,22 +5179,41 @@ export function createDispatcher(
                     "--branch",
                     "--untracked-files=normal",
                   ];
-        const output = execFileSync("git", args, {
-          cwd: p.files.root,
-          encoding: "utf8",
-          timeout: 5000,
-          maxBuffer:
-            name === "git_diff" || name === "git_show" ? 131072 : 32768,
-          env: {
-            PATH: process.env.PATH,
-            SystemRoot: process.env.SystemRoot,
-            GIT_CONFIG_NOSYSTEM: "1",
-            GIT_CONFIG_GLOBAL:
-              process.platform === "win32" ? "NUL" : "/dev/null",
-            GIT_TERMINAL_PROMPT: "0",
-            GIT_OPTIONAL_LOCKS: "0",
-          },
-        });
+        const runGit = (argv) =>
+          execFileSync("git", argv, {
+            cwd: p.files.root,
+            encoding: "utf8",
+            timeout: 5000,
+            maxBuffer:
+              name === "git_diff" || name === "git_show" ? 131072 : 32768,
+            env: {
+              PATH: process.env.PATH,
+              SystemRoot: process.env.SystemRoot,
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_CONFIG_GLOBAL:
+                process.platform === "win32" ? "NUL" : "/dev/null",
+              GIT_TERMINAL_PROMPT: "0",
+              GIT_OPTIONAL_LOCKS: "0",
+            },
+          });
+        // Observe the commit on both sides of status. A moving or unborn
+        // HEAD is not a verified source identity.
+        const readHead = () => {
+          try {
+            const head = runGit([
+              ...common,
+              "rev-parse",
+              "--verify",
+              "HEAD",
+            ]).trim();
+            return /^[a-f0-9]{40}$/.test(head) ? head : null;
+          } catch {
+            return null;
+          }
+        };
+        const before = name === "git_status" ? readHead() : null;
+        const output = runGit(args);
+        const after = name === "git_status" ? readHead() : null;
         const redacted = redact(output);
         if (name === "git_diff" || name === "git_show") {
           const bytes = Buffer.from(redacted);
@@ -4712,7 +5226,10 @@ export function createDispatcher(
             : { show: text, truncated };
         }
         if (name === "git_log") return { log: redacted };
-        return { status: redacted };
+        return {
+          status: redacted,
+          head: before !== null && before === after ? after : null,
+        };
       } catch {
         fail(
           name === "git_diff"
@@ -4741,6 +5258,23 @@ export function createDispatcher(
               : {}),
             variants: Object.keys(profile.variants),
           })),
+          // Legacy captured clients already expose this bounded operation.
+          ...(p.id === "kmj-codebridge" &&
+          config.id === "kmj-codebridge-elite" &&
+          p.writable
+            ? [
+                {
+                  id: "autoops_fixed_maintenance_request",
+                  invocationTool: "run_project_command",
+                  category: "fixed_maintenance",
+                  description:
+                    "Explicitly request only the owner-enrolled fixed AutoOps maintenance socket, with pinned host policy, one-minute rate limit and a bounded execution receipt. No shell or production release.",
+                  risk: "PRIVILEGED",
+                  approvalRequired: true,
+                  variants: ["RUN_FIXED_KMJ_AUTOOPS_MAINTENANCE"],
+                },
+              ]
+            : []),
           // First-party compatibility profile for clients whose captured MCP
           // tool list omits the newer browser_qa_start operation.
           ...(p.id === "kmj-main-platform" && p.writable
@@ -4750,10 +5284,10 @@ export function createDispatcher(
                   invocationTool: "run_project_command",
                   category: "build",
                   description:
-                    "Start fixed-origin anonymous Chrome QA via the existing run_project_command tool. Nine private screenshots and SHA-256 receipts; no arbitrary URL, login, shell, or sandbox bypass.",
+                    "Fixed-origin anonymous Chrome QA: start captures private screenshots; semantic returns bounded layout/accessibility diagnostics without screenshots. No arbitrary URL, login, shell, or sandbox bypass.",
                   risk: "TEST",
                   approvalRequired: false,
-                  variants: ["start"],
+                  variants: ["start", "semantic"],
                 },
                 {
                   id: "main_platform_ui_deps",
@@ -4919,6 +5453,9 @@ export function createDispatcher(
         .entries(p.id, p.files.root)
         .find((row) => row.laneId === laneId);
       if (!lane) fail("WORKTREE_NOT_FOUND");
+      // A quarantined Git link is never a valid working directory, even for
+      // an otherwise approved non-pinned command.
+      if (lane.broken) fail("WORKTREE_GIT_FAILED");
       return lane.path;
     };
     const laneLabel = (label, laneId) =>
@@ -4975,6 +5512,34 @@ export function createDispatcher(
       return compactIdeJobReceipt(state);
     }
     if (name === "run_project_command") {
+      // Exact owner-confirmed fallback for older MCP catalogs. All accepted
+      // parameters are fixed; requestKey is transport metadata, not a command.
+      if (a.command === "autoops_fixed_maintenance_request") {
+        if (
+          a.variant !== "RUN_FIXED_KMJ_AUTOOPS_MAINTENANCE" ||
+          a.laneId !== undefined ||
+          a.expectedHead !== undefined
+        )
+          fail("COMMAND_NOT_ALLOWED");
+        if (
+          p.id !== "kmj-codebridge" ||
+          config.id !== "kmj-codebridge-elite" ||
+          !p.writable
+        )
+          fail("ACCESS_DENIED");
+        const result = await requestAutoOpsFixedMaintenance({
+          device: a.device,
+          project: p.id,
+          confirmation: a.variant,
+        });
+        return {
+          command: a.command,
+          variant: a.variant,
+          ...result,
+          rootShellGranted: false,
+          productionReleaseApproved: false,
+        };
+      }
       // The CloudOS project has no administrator-configured command profiles
       // on its existing enrolled VPS, while the shared libvirt checkout is
       // dirty. Keep this compatible with older MCP clients and require the
@@ -5085,7 +5650,18 @@ export function createDispatcher(
         const exit255Observed =
           diagnostic.exec_main_status === "255" &&
           diagnostic.result === "exit-code";
-        if (
+        if (diagnostic.failure_class === "NOT_EXIT_255") {
+          const non255Observed =
+            /^[0-9]{1,3}$/.test(diagnostic.exec_main_status) &&
+            Number(diagnostic.exec_main_status) <= 254 &&
+            diagnostic.load_state === "loaded" &&
+            ["inactive/dead", "failed/failed"].includes(
+              diagnostic.active_state,
+            ) &&
+            diagnostic.journal_scope === "UNAVAILABLE";
+          if (!non255Observed)
+            fail("MAIN_PLATFORM_OFFSITE_DIAGNOSTIC_UNVERIFIED");
+        } else if (
           diagnostic.failure_class !== "UNKNOWN_EXIT_255_NEEDS_LOG" &&
           (!exit255Observed || diagnostic.journal_scope !== "EXACT_INVOCATION")
         )
@@ -5127,6 +5703,8 @@ export function createDispatcher(
         const service = state?.services?.offsiteBackup;
         const timer = state?.services?.offsiteBackupTimer;
         const health = state?.services?.healthCheck;
+        const v3Service = state?.services?.v3DualLocalBackupService;
+        const v3Timer = state?.services?.v3DualLocalBackupTimer;
         const safe = (unit) => ({
           installed: unit?.installed === true,
           activeState: ["active", "inactive", "failed"].includes(
@@ -5151,6 +5729,10 @@ export function createDispatcher(
           backupService: safe(service),
           backupTimer: safe(timer),
           healthCheck: safe(health),
+          // Fixed V3 schedule is separate from the legacy offsite timer.
+          // Unknown/missing fields are explicitly unverified, never healthy.
+          v3BackupService: safe(v3Service),
+          v3BackupTimer: safe(v3Timer),
           // Always explicitly distinguish service success from independent
           // proof of the current candidate's encrypted remote recovery.
           candidateEncryptedOffsiteVerified: false,
@@ -5499,22 +6081,26 @@ export function createDispatcher(
         });
       }
       // Dependency setup is a separate opt-in action, not implicit CI logic.
-      // The immutable HEAD is derived from the authorized checkout; npm only
-      // runs in the existing private SHA-pinned detached lane.
+      // The immutable HEAD is derived from the authorized checkout or an
+      // existing private SHA-pinned detached lane selected with its exact SHA.
       if (a.command === "main_platform_ui_deps") {
         if (
           a.variant !== "ci" ||
-          a.laneId !== undefined ||
-          a.expectedHead !== undefined
+          (a.laneId === undefined) !== (a.expectedHead === undefined)
         )
           fail("COMMAND_NOT_ALLOWED");
         if (p.id !== "kmj-main-platform" || !p.writable)
           fail("READ_ONLY_PROJECT");
-        const lane = worktreeLanes().prepareCurrentHead(
-          p.id,
-          p.files.root,
-          "mainplatform_ci",
-        );
+        // Explicit selection reuses only a registered project-private lane.
+        // No caller path, ref checkout, or shared worktree is accepted.
+        const lane =
+          a.laneId === undefined
+            ? worktreeLanes().prepareCurrentHead(
+                p.id,
+                p.files.root,
+                "mainplatform_ci",
+              )
+            : { laneId: a.laneId, head: a.expectedHead };
         const validate = () => {
           const row = worktreeLanes()
             .entries(p.id, p.files.root)
@@ -5594,21 +6180,25 @@ export function createDispatcher(
       }
       // Separate explicit opt-in PHP setup for the SAME SHA-pinned, isolated
       // Main Platform CI lane used by the npm profile. Never use the shared
-      // checkout and never accept caller-selected paths, refs or env vars.
+      // checkout or accept caller-selected paths, new refs or env vars.
       if (a.command === "main_platform_php_deps") {
         if (
           !["ci", "routes", "test"].includes(a.variant) ||
-          a.laneId !== undefined ||
-          a.expectedHead !== undefined
+          (a.laneId === undefined) !== (a.expectedHead === undefined)
         )
           fail("COMMAND_NOT_ALLOWED");
         if (p.id !== "kmj-main-platform" || !p.writable)
           fail("READ_ONLY_PROJECT");
-        const lane = worktreeLanes().prepareCurrentHead(
-          p.id,
-          p.files.root,
-          "mainplatform_ci",
-        );
+        // Explicit selection reuses only a registered project-private lane.
+        // No caller path, ref checkout, or shared worktree is accepted.
+        const lane =
+          a.laneId === undefined
+            ? worktreeLanes().prepareCurrentHead(
+                p.id,
+                p.files.root,
+                "mainplatform_ci",
+              )
+            : { laneId: a.laneId, head: a.expectedHead };
         const validate = () => {
           const row = worktreeLanes()
             .entries(p.id, p.files.root)
@@ -5718,7 +6308,7 @@ export function createDispatcher(
       // browser job; no arbitrary scripts, paths, URL or terminal execution.
       if (a.command === "browser_public_qa") {
         if (
-          a.variant !== "start" ||
+          !["start", "semantic"].includes(a.variant) ||
           a.laneId !== undefined ||
           a.expectedHead !== undefined
         )
@@ -5733,6 +6323,22 @@ export function createDispatcher(
         const receiptKey = createHash("sha256")
           .update(p.id + ":" + a.requestKey)
           .digest("hex");
+        if (a.variant === "semantic") {
+          return runner.run({
+            project: p.id,
+            gate: "browser-semantic:kmj-public",
+            key: a.requestKey,
+            cwd: p.files.root,
+            command: process.execPath,
+            args: [
+              script,
+              "kmj_public",
+              path.join(laneStateDir, "browser-semantic", receiptKey),
+              "semantic",
+            ],
+            timeoutMs: 120000,
+          });
+        }
         return runner.run({
           project: p.id,
           gate: "browser-qa:kmj-public",
@@ -5749,6 +6355,15 @@ export function createDispatcher(
       }
       const profile = (p.commands ?? {})[a.command];
       const variant = profile?.variants?.[a.variant];
+      const codebridgeDevProfile = [
+        "codebridge_dev_deps",
+        "codebridge_dev_verify",
+      ].includes(a.command);
+      if (
+        codebridgeDevProfile &&
+        (config.id !== "kmj-codebridge-elite" || p.id !== "kmj-codebridge")
+      )
+        fail("CODEBRIDGE_DEV_PROFILE_NOT_ALLOWLISTED");
       if (!profile || !variant) fail("COMMAND_NOT_ALLOWED");
       // Legacy Studio profiles have fixed shared checkout/build paths in argv.
       // Changing cwd alone cannot isolate them. Never issue a false lane receipt.
@@ -5821,6 +6436,22 @@ export function createDispatcher(
         return lane.path;
       };
       const cwd = pinned ? verify() : laneCwd(selectedLaneId);
+      // The rootless job environment does not inherit HOME. Use the fixed
+      // private agent-state cache, rather than a read-only service home or
+      // a caller-selected path. The exact lane SHA is already verified.
+      let commandArgs = variant.args;
+      if (codebridgeDevProfile) {
+        if (!laneStateDir || profile.command !== "npm")
+          fail("CODEBRIDGE_DEV_PROFILE_CONFIG_INVALID");
+        const npmCache = path.join(
+          laneStateDir,
+          "npm-cache",
+          createHash("sha256")
+            .update(p.id + ":" + selectedHead)
+            .digest("hex"),
+        );
+        commandArgs = ["--cache", npmCache, ...variant.args];
+      }
       const approvedPowerShell = isPinnedPowerShell
         ? approvedPowerShellInvocation({ cwd, profile, variant })
         : null;
@@ -5856,7 +6487,7 @@ export function createDispatcher(
         cwd,
         ...(pinned || isPinnedPowerShell ? { beforeStart } : {}),
         command: approvedPowerShell?.command ?? profile.command,
-        args: approvedPowerShell?.args ?? variant.args,
+        args: approvedPowerShell?.args ?? commandArgs,
         timeoutMs: variant.timeoutMs,
         ...(variant.artifacts ? { artifacts: variant.artifacts } : {}),
       });
@@ -5966,7 +6597,12 @@ export function createDispatcher(
     if (name === "browser_qa_receipt") {
       if (p.id !== "kmj-main-platform") fail("BROWSER_QA_PROJECT_NOT_ALLOWED");
       const job = runner.get(a.job, p.id);
-      if (!job || job.gate !== "browser-qa:kmj-public")
+      if (
+        !job ||
+        !["browser-qa:kmj-public", "browser-semantic:kmj-public"].includes(
+          job.gate,
+        )
+      )
         fail("BROWSER_QA_JOB_NOT_FOUND");
       if (!["succeeded", "failed"].includes(job.state))
         return { job: a.job, state: job.state, ready: false };
@@ -5976,20 +6612,122 @@ export function createDispatcher(
       const receiptKey = createHash("sha256")
         .update(p.id + ":" + internalJob.key)
         .digest("hex");
+      const semantic = job.gate === "browser-semantic:kmj-public";
       const reportPath = path.join(
         laneStateDir,
-        "browser-qa",
+        semantic ? "browser-semantic" : "browser-qa",
         receiptKey,
         "receipt.json",
       );
       let data;
       try {
         const stat = fs.lstatSync(reportPath);
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 32768)
+        if (
+          !stat.isFile() ||
+          stat.isSymbolicLink() ||
+          stat.nlink !== 1 ||
+          stat.size > 32768
+        )
           fail("BROWSER_QA_RECEIPT_INVALID");
         data = JSON.parse(fs.readFileSync(reportPath, "utf8"));
       } catch {
         fail("BROWSER_QA_RECEIPT_NOT_AVAILABLE");
+      }
+      if (semantic) {
+        try {
+          const proof = compactSemanticReceipt(data);
+          if (
+            (job.state === "succeeded") !==
+            (proof.verdict === "SEMANTIC_HEALTH_PASS")
+          )
+            fail("BROWSER_QA_RECEIPT_INVALID");
+          if (a.baselineJob === undefined)
+            return { job: a.job, state: job.state, ...proof };
+        } catch {
+          fail("BROWSER_QA_RECEIPT_INVALID");
+        }
+        if (a.baselineJob === a.job) fail("BROWSER_SEMANTIC_BASELINE_INVALID");
+        const baseline = runner.get(a.baselineJob, p.id);
+        const internal =
+          runner.jobs.get(a.baselineJob) ?? runner.archive.get(a.baselineJob);
+        if (
+          baseline?.gate !== "browser-semantic:kmj-public" ||
+          baseline.state !== "succeeded" ||
+          typeof internal?.key !== "string"
+        )
+          fail("BROWSER_SEMANTIC_BASELINE_INVALID");
+        const baselineKey = createHash("sha256")
+          .update(p.id + ":" + internal.key)
+          .digest("hex");
+        const baselinePath = path.join(
+          laneStateDir,
+          "browser-semantic",
+          baselineKey,
+          "receipt.json",
+        );
+        try {
+          const stat = fs.lstatSync(baselinePath);
+          if (
+            !stat.isFile() ||
+            stat.isSymbolicLink() ||
+            stat.nlink !== 1 ||
+            stat.size > 32768
+          )
+            fail("BROWSER_SEMANTIC_BASELINE_INVALID");
+          const prior = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
+          return {
+            job: a.job,
+            state: job.state,
+            baselineJob: a.baselineJob,
+            ...compareSemanticReceipts(prior, data),
+          };
+        } catch {
+          fail("BROWSER_SEMANTIC_BASELINE_INVALID");
+        }
+      }
+      if (a.baselineJob !== undefined) {
+        if (a.baselineJob === a.job || job.state !== "succeeded")
+          fail("BROWSER_VISUAL_BASELINE_INVALID");
+        const baseline = runner.get(a.baselineJob, p.id);
+        const baselineInternal =
+          runner.jobs.get(a.baselineJob) ?? runner.archive.get(a.baselineJob);
+        if (
+          baseline?.gate !== "browser-qa:kmj-public" ||
+          baseline.state !== "succeeded" ||
+          typeof baselineInternal?.key !== "string"
+        )
+          fail("BROWSER_VISUAL_BASELINE_INVALID");
+        const key = createHash("sha256")
+          .update(p.id + ":" + baselineInternal.key)
+          .digest("hex");
+        const baselineDirectory = path.join(laneStateDir, "browser-qa", key);
+        const priorPath = path.join(baselineDirectory, "receipt.json");
+        let prior;
+        try {
+          const stat = fs.lstatSync(priorPath);
+          if (
+            !stat.isFile() ||
+            stat.isSymbolicLink() ||
+            stat.nlink !== 1 ||
+            stat.size < 2 ||
+            stat.size > 32768
+          )
+            fail("BROWSER_VISUAL_BASELINE_INVALID");
+          prior = JSON.parse(fs.readFileSync(priorPath, "utf8"));
+          return {
+            job: a.job,
+            state: job.state,
+            baselineJob: a.baselineJob,
+            ...compareVisualReceipts(
+              prior,
+              data,
+              baselineDirectory,
+              path.dirname(reportPath),
+            ),
+          };
+        } catch {
+          fail("BROWSER_VISUAL_BASELINE_INVALID");
+        }
       }
       if (
         data.schema !== "kmj-browser-v1" ||
@@ -6160,7 +6898,9 @@ export function createDispatcher(
       // A failed/absent receipt never becomes a false PASS and must not mask
       // the ordinary terminal job status or safe diagnostic output.
       if (
-        job.gate === "browser-qa:kmj-public" &&
+        ["browser-qa:kmj-public", "browser-semantic:kmj-public"].includes(
+          job.gate,
+        ) &&
         ["succeeded", "failed"].includes(job.state)
       ) {
         try {
@@ -6201,7 +6941,7 @@ export function createDispatcher(
 
     let a;
     try {
-      a = z.object(definition.input).strict().parse(input);
+      a = strictSchemas.get(name).parse(input);
     } catch {
       return dispatchCore(name, input, permissions);
     }

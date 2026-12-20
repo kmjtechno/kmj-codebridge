@@ -18,7 +18,14 @@ import {
   defaultDeviceStatus,
 } from "./supervisor.js";
 import { runtimeRevision } from "./runtime-revision.js";
-import { windowsNativeUpdateReadiness } from "./windows-update-readiness.js";
+import {
+  boundedWindowsIdentityObservation,
+  windowsNativeUpdateReadiness,
+} from "./windows-update-readiness.js";
+import {
+  windowsPipeRequestMac,
+  windowsPipeResponseMac,
+} from "./windows-pipe-auth.js";
 
 // Windows-native local supervisor.
 //
@@ -320,6 +327,7 @@ export function createWindowsSupervisorHandler({
   env = process.env,
   now = () => new Date(),
   observeP520Identity = null,
+  observeWindowsIdentity = null,
 } = {}) {
   let busy = false;
   let terminationUnverified = false;
@@ -456,10 +464,25 @@ export function createWindowsSupervisorHandler({
       const task = await agentTaskState();
       const identity = agentProcessIdentity();
       const rev = revision(config.agent.installDir);
-      const observation =
-        typeof observeP520Identity === "function"
-          ? observeP520Identity()
-          : null;
+      let observation = null;
+      // Legacy P520 observer is preserved. The generic callback supports
+      // scoped, read-only process correlation on any enrolled Windows PC.
+      const identityObserver =
+        typeof observeWindowsIdentity === "function"
+          ? observeWindowsIdentity
+          : observeP520Identity;
+      if (typeof identityObserver === "function") {
+        try {
+          observation = boundedWindowsIdentityObservation(identityObserver());
+        } catch {
+          // A failed optional readback must not hide authenticated health.
+          // Never return raw observer errors, paths or process arguments.
+          observation = {
+            state: "OBSERVATION_FAILED",
+            processIdentityCorrelated: false,
+          };
+        }
+      }
       return {
         response: {
           service: "agent",
@@ -884,6 +907,7 @@ export async function startWindowsSupervisor({
   if (typeof handler !== "function" || !pipePath)
     fail("SUPERVISOR_LISTENER_REQUIRED");
   let active = 0;
+  const runningHandlers = new Set();
   const server = net.createServer((socket) => {
     if (active >= MAX_CONNECTIONS) {
       socket.destroy();
@@ -893,6 +917,12 @@ export async function startWindowsSupervisor({
     const nonce = randomBytes(16).toString("hex");
     let received = Buffer.alloc(0);
     let handled = false;
+    // Inactivity alone can be reset forever by unauthenticated partial frames.
+    // Keep the existing idle limit and bound total authentication time too.
+    const authenticationDeadline = setTimeout(
+      () => socket.destroy(),
+      Math.max(500, idleMs),
+    );
     socket.setTimeout(Math.max(500, idleMs), () => socket.destroy());
     socket.write(JSON.stringify({ nonce }) + "\n");
     socket.on("data", async (chunk) => {
@@ -906,19 +936,55 @@ export async function startWindowsSupervisor({
       if (newline < 0) return;
       handled = true;
       socket.pause();
+      let responseAuth = null;
+      const encodeResponse = (value) => {
+        const payload = JSON.stringify(value);
+        if (!responseAuth) return payload + "\n";
+        return (
+          JSON.stringify({
+            payload,
+            mac: windowsPipeResponseMac(
+              token,
+              nonce,
+              responseAuth.clientNonce,
+              responseAuth.requestMac,
+              payload,
+            ),
+          }) + "\n"
+        );
+      };
       try {
+        if (newline !== received.length - 1) fail("SUPERVISOR_UNAUTHENTICATED");
         const envelope = JSON.parse(
-          received.subarray(0, newline).toString("utf8"),
+          new TextDecoder("utf-8", { fatal: true }).decode(
+            received.subarray(0, newline),
+          ),
         );
         if (
           !envelope ||
           typeof envelope.request !== "object" ||
+          envelope.request === null ||
+          Array.isArray(envelope.request) ||
           typeof envelope.mac !== "string" ||
           !/^[a-f0-9]{64}$/.test(envelope.mac)
         )
           fail("SUPERVISOR_UNAUTHENTICATED");
+        const v2 = Object.hasOwn(envelope, "clientNonce");
+        if (
+          v2 &&
+          (typeof envelope.clientNonce !== "string" ||
+            !/^[a-f0-9]{32}$/.test(envelope.clientNonce))
+        )
+          fail("SUPERVISOR_UNAUTHENTICATED");
         const expected = Buffer.from(
-          macFor(token, nonce, JSON.stringify(envelope.request)),
+          v2
+            ? windowsPipeRequestMac(
+                token,
+                nonce,
+                envelope.clientNonce,
+                envelope.request,
+              )
+            : macFor(token, nonce, JSON.stringify(envelope.request)),
           "hex",
         );
         const given = Buffer.from(envelope.mac, "hex");
@@ -927,26 +993,44 @@ export async function startWindowsSupervisor({
           !timingSafeEqual(expected, given)
         )
           fail("SUPERVISOR_UNAUTHENTICATED");
-        const { response, afterSend } = await handler(envelope.request);
-        socket.end(
-          JSON.stringify({ ok: true, result: response }) + "\n",
-          () => {
-            if (afterSend)
-              setTimeout(
-                () => Promise.resolve(afterSend()).catch(() => {}),
-                750,
-              ).unref?.();
-          },
-        );
+        clearTimeout(authenticationDeadline);
+        // Old clients may still use the old protocol during migration.
+        // New clients require mutual authentication with no downgrade.
+        if (v2)
+          responseAuth = {
+            clientNonce: envelope.clientNonce,
+            requestMac: envelope.mac,
+          };
+        let finish;
+        const completion = new Promise((resolve) => {
+          finish = resolve;
+        });
+        runningHandlers.add(completion);
+        let result;
+        try {
+          result = await handler(envelope.request);
+        } finally {
+          runningHandlers.delete(completion);
+          finish();
+        }
+        const { response, afterSend } = result;
+        socket.end(encodeResponse({ ok: true, result: response }), () => {
+          if (afterSend)
+            setTimeout(
+              () => Promise.resolve(afterSend()).catch(() => {}),
+              750,
+            ).unref?.();
+        });
       } catch (error) {
         const code =
           error instanceof CodeBridgeError
             ? publicError(error).error
             : "SUPERVISOR_REQUEST_FAILED";
-        socket.end(JSON.stringify({ ok: false, error: code }) + "\n");
+        socket.end(encodeResponse({ ok: false, error: code }));
       }
     });
     socket.once("close", () => {
+      clearTimeout(authenticationDeadline);
       active = Math.max(0, active - 1);
     });
     socket.once("error", () => {});
@@ -958,5 +1042,12 @@ export async function startWindowsSupervisor({
       resolve();
     });
   });
-  return { close: () => new Promise((resolve) => server.close(resolve)) };
+  return {
+    close: async () => {
+      await new Promise((resolve) => server.close(resolve));
+      // Socket closure does not mean an already admitted operation has ended.
+      // No new connections can be admitted after server.close completes.
+      await Promise.all([...runningHandlers]);
+    },
+  };
 }

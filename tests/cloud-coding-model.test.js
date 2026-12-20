@@ -315,3 +315,187 @@ test("cloud consent is checked after billing proof and before any private POST",
     assert.equal(proofs, 1);
   }
 });
+
+test("unreadable cloud discovery data fails closed before verification", async () => {
+  const { proxy: revoked, revoke } = Proxy.revocable([], {});
+  revoke();
+  const malformed = [
+    Object.defineProperty({}, "available", {
+      get() {
+        throw new Error("UNREADABLE_AVAILABLE");
+      },
+    }),
+    Object.defineProperty({ available: true }, "approvedFreeChains", {
+      get() {
+        throw new Error("UNREADABLE_CATALOG");
+      },
+    }),
+    { available: true, approvedFreeChains: revoked },
+    {
+      available: true,
+      approvedFreeChains: new Proxy(["auto:code"], {
+        get(target, key, receiver) {
+          if (key === "0") throw new Error("UNREADABLE_ENTRY");
+          return Reflect.get(target, key, receiver);
+        },
+      }),
+    },
+    {
+      available: true,
+      approvedFreeChains: new Proxy([], {
+        get(target, key, receiver) {
+          if (key === "length") return Infinity;
+          return Reflect.get(target, key, receiver);
+        },
+      }),
+    },
+  ];
+  for (const status of malformed) {
+    let verified = 0;
+    const model = createVerifiedFreeCloudCodingModel({
+      authorized: () => true,
+      createClient: () => ({
+        status: async () => status,
+        checkZeroCostChain: async ({ chain }) => {
+          verified++;
+          return { admitted: true, chain };
+        },
+      }),
+    });
+    assert.deepEqual(await model.status(), {
+      available: false,
+      activeRequest: false,
+      models: [],
+    });
+    assert.equal(verified, 0);
+  }
+});
+
+test("cloud catalog uses bounded distinct entries without discovery-owned methods", async () => {
+  const names = Array.from({ length: 40 }, (_, i) => `auto:route${i}`);
+  const chains = [names[0], null, names[0], ...names];
+  Object.defineProperty(chains, "slice", {
+    get() {
+      throw new Error("MUST_NOT_USE_DISCOVERY_METHOD");
+    },
+  });
+  const checked = [];
+  const model = createVerifiedFreeCloudCodingModel({
+    authorized: () => true,
+    createClient: () => ({
+      status: async () => ({ available: true, approvedFreeChains: chains }),
+      checkZeroCostChain: async ({ chain }) => {
+        checked.push(chain);
+        return { admitted: true, chain };
+      },
+    }),
+  });
+  assert.deepEqual((await model.status()).models, names.slice(0, 32));
+  assert.deepEqual(checked, names.slice(0, 32));
+
+  const sparse = Array(257).fill(null);
+  sparse[256] = "auto:outside";
+  const bounded = createVerifiedFreeCloudCodingModel({
+    authorized: () => true,
+    createClient: () => ({
+      status: async () => ({ available: true, approvedFreeChains: sparse }),
+      checkZeroCostChain: async ({ chain }) => {
+        checked.push(chain);
+        return { admitted: true, chain };
+      },
+    }),
+  });
+  assert.equal((await bounded.status()).available, false);
+  assert.equal(checked.length, 32);
+});
+
+test("cloud discovery and failing verifiers stop immediately on revoked consent", async () => {
+  let consent = true;
+  const checked = [];
+  const revoked = createVerifiedFreeCloudCodingModel({
+    authorized: () => consent,
+    createClient: () => ({
+      status: async () => ({
+        available: true,
+        get approvedFreeChains() {
+          consent = false;
+          return ["auto:first"];
+        },
+      }),
+      checkZeroCostChain: async ({ chain }) => {
+        checked.push(chain);
+        return { admitted: true, chain };
+      },
+    }),
+  });
+  assert.equal((await revoked.status()).available, false);
+  assert.deepEqual(checked, []);
+  consent = true;
+  const failed = createVerifiedFreeCloudCodingModel({
+    authorized: () => consent,
+    createClient: () => ({
+      status: async () => ({
+        available: true,
+        approvedFreeChains: ["auto:first", "auto:second"],
+      }),
+      checkZeroCostChain: async ({ chain }) => {
+        checked.push(chain);
+        consent = false;
+        throw new Error("VERIFIER_STOPPED");
+      },
+    }),
+  });
+  assert.deepEqual(await failed.status(), {
+    available: false,
+    activeRequest: false,
+    models: [],
+  });
+  assert.deepEqual(checked, ["auto:first"]);
+});
+
+test("cloud receipt exceptions are normalized and validated response is read once", async () => {
+  const generate = (result) =>
+    createVerifiedFreeCloudCodingModel({
+      authorized: () => true,
+      createClient: () => ({ generate: async () => result }),
+    }).generate({ model: "auto:code", prompt: "fixture" });
+  for (const field of ["provider", "response", "hitTokenLimit", "truncated"]) {
+    const result = Object.defineProperty(receipt(), field, {
+      get() {
+        throw new Error("UNREADABLE_RECEIPT");
+      },
+    });
+    await assert.rejects(generate(result), /CLOUD_CODING_ATTESTATION_INVALID/);
+  }
+  let reads = 0;
+  const result = Object.defineProperty(receipt(), "response", {
+    get() {
+      reads++;
+      return reads === 1 ? "validated fixture" : "different\0response";
+    },
+  });
+  assert.equal((await generate(result)).response, "validated fixture");
+  assert.equal(reads, 1);
+});
+
+test("cloud receipt read cannot revive a revoked request", async () => {
+  let consent = true;
+  const result = Object.defineProperty(receipt(), "truncated", {
+    get() {
+      consent = false;
+      return false;
+    },
+  });
+  const model = createVerifiedFreeCloudCodingModel({
+    authorized: () => true,
+    createClient: () => ({ generate: async () => result }),
+  });
+  await assert.rejects(
+    model.generate({
+      model: "auto:code",
+      prompt: "fixture",
+      authorizeRequest: () => consent,
+    }),
+    /CLOUD_CODING_NOT_AUTHORIZED/,
+  );
+});

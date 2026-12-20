@@ -10,6 +10,7 @@ import {
 import { VERSION } from "./version.js";
 import { readCiLogDiagnostics } from "./ci-log-stream.js";
 import { readLogTail } from "./ci-log-tail.js";
+import { UNIVERSAL_RELEASE_PROJECTS } from "./universal-release-plan.js";
 
 // GitHub REST list payloads embed full repository/user objects. Thirty pull
 // requests or fifty workflow runs routinely exceed 256 KiB of raw JSON even
@@ -137,7 +138,7 @@ export const githubDefinitions = {
   github_pull_request_files: {
     title: "GitHub pull request files",
     description:
-      "Read up to 100 changed files for one pull request without exposing server credentials.",
+      "Read up to 100 changed files with bounded redacted patch previews and explicit pagination, missing-patch and truncation evidence. This mutable PR view does not attest an exact-head/base complete diff.",
     input: { repository: repoName, number: issueNumber },
     access: "read",
   },
@@ -328,11 +329,71 @@ function bounded(value, max = 65536) {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   const redacted = redact(text);
   const bytes = Buffer.from(redacted);
+  let end = Math.min(bytes.length, max);
+  // Do not split a UTF-8 sequence: decoding a partial character inserts a
+  // replacement character whose bytes can exceed the advertised byte limit.
+  while (end > 0 && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
   return {
     text:
-      bytes.length > max ? bytes.subarray(0, max).toString("utf8") : redacted,
+      bytes.length > max ? bytes.subarray(0, end).toString("utf8") : redacted,
     truncated: bytes.length > max,
   };
+}
+
+// GitHub Actions can cancel an older same-SHA push run when the same
+// workflow's PR run supersedes it. Ignore ONLY that older cancellation when
+// authenticated GitHub metadata proves a strictly newer completed success
+// for the exact same workflow ID/HEAD. Never forgive failed, pending, stale,
+// unrelated, duplicate or metadata-ambiguous runs.
+function githubUtcRunTime(raw) {
+  if (
+    typeof raw !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(raw)
+  )
+    return null;
+  const value = Date.parse(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+function supersededCancelledWorkflowIds(runs, head) {
+  const ignored = new Set();
+  if (
+    !Array.isArray(runs) ||
+    new Set(runs.map((run) => run?.id)).size !== runs.length
+  )
+    return ignored;
+
+  for (const old of runs) {
+    if (
+      old?.head_sha !== head ||
+      old.status !== "completed" ||
+      old.conclusion !== "cancelled" ||
+      !["push", "pull_request"].includes(old.event) ||
+      !Number.isSafeInteger(old.id) ||
+      old.id < 1 ||
+      !Number.isSafeInteger(old.workflow_id) ||
+      old.workflow_id < 1
+    )
+      continue;
+    const before = githubUtcRunTime(old.created_at);
+    if (before === null) continue;
+    const superseded = runs.some((newer) => {
+      if (
+        newer?.head_sha !== head ||
+        newer.workflow_id !== old.workflow_id ||
+        newer.status !== "completed" ||
+        newer.conclusion !== "success" ||
+        newer.event !== "pull_request" ||
+        !Number.isSafeInteger(newer.id) ||
+        newer.id <= old.id
+      )
+        return false;
+      const after = githubUtcRunTime(newer.created_at);
+      return after !== null && after > before;
+    });
+    if (superseded) ignored.add(old.id);
+  }
+  return ignored;
 }
 
 export function createGitHubBridge(config) {
@@ -379,6 +440,10 @@ export function createGitHubBridge(config) {
       forget(cache.keys().next().value);
   };
   const pendingReads = new Map();
+  // Retain page coverage beside the cached parsed value, including after a
+  // 304. Never follow or expose upstream Link URLs. A first-page Link header
+  // makes coverage incomplete even if its relation is malformed or unknown.
+  const paginatedReads = new WeakSet();
   let cacheEpoch = 0;
   // Shared free-tier anonymous GitHub egress can exhaust its hourly quota.
   // Suppress pointless follow-up requests, not errors or authorization checks.
@@ -519,8 +584,32 @@ export function createGitHubBridge(config) {
     }
     if (method === "POST" && suffix === "pulls")
       return id(value.number) && sha(value.head?.sha);
-    if (method === "POST" && /^pulls\/\d+\/reviews$/.test(suffix))
-      return id(value.id);
+    if (method === "POST" && /^pulls\/\d+\/reviews$/.test(suffix)) {
+      const number = suffix.split("/")[1];
+      const expectedPullUrl = new URL(
+        `repos/${safePath(repository)}/pulls/${number}`,
+        config.apiBase,
+      ).href;
+      const expectedState =
+        requestBody?.event === "COMMENT"
+          ? "COMMENTED"
+          : requestBody?.event === "REQUEST_CHANGES"
+            ? "CHANGES_REQUESTED"
+            : null;
+      // An unrelated review ID, pending draft or different event is not a
+      // receipt for this mutation. Unpinned comments still need a real commit;
+      // an expected head additionally binds the exact reviewed revision.
+      return (
+        id(value.id) &&
+        expectedState !== null &&
+        value.state === expectedState &&
+        value.pull_request_url === expectedPullUrl &&
+        sha(value.commit_id) &&
+        value.commit_id.length === 40 &&
+        (requestBody.commit_id === undefined ||
+          value.commit_id === requestBody.commit_id)
+      );
+    }
     if (
       method === "POST" &&
       /^pulls\/\d+\/comments\/\d+\/replies$/.test(suffix)
@@ -618,6 +707,12 @@ export function createGitHubBridge(config) {
         // cached representation. Do not report rate-limit/authorization
         // failures as success or serve stale data beyond a failed probe.
         if (!key || !cached) fail("GITHUB_RESPONSE_INVALID");
+        if (
+          cached.value &&
+          typeof cached.value === "object" &&
+          response.headers.has("link")
+        )
+          paginatedReads.add(cached.value);
         if (requestEpoch === cacheEpoch)
           remember(key, { ...cached, at: Date.now() });
         return cached.value;
@@ -675,6 +770,13 @@ export function createGitHubBridge(config) {
       } catch {
         fail("GITHUB_RESPONSE_INVALID");
       }
+      if (
+        method === "GET" &&
+        value &&
+        typeof value === "object" &&
+        response.headers.has("link")
+      )
+        paginatedReads.add(value);
       if (key) {
         if (requestEpoch === cacheEpoch)
           remember(key, {
@@ -787,7 +889,7 @@ export function createGitHubBridge(config) {
       : safe;
   };
 
-  return async function dispatch(name, input) {
+  const dispatch = async function dispatch(name, input) {
     const definition = githubDefinitions[name];
     if (!definition) fail("UNKNOWN_TOOL");
     const a = z.object(definition.input).strict().parse(input);
@@ -969,13 +1071,33 @@ export function createGitHubBridge(config) {
         workflowResult.total_count > 0 &&
         workflowResult.total_count <= 100 &&
         runs.length === workflowResult.total_count &&
-        runs.every((run) => run.head_sha === head);
-      const pending = [...checks, ...runs].some(
-        (entry) => entry.status !== "completed",
-      );
-      const failed = [...checks, ...runs].some(
+        runs.every(
+          (run) =>
+            run?.head_sha === head &&
+            Number.isSafeInteger(run.id) &&
+            run.id > 0,
+        ) &&
+        new Set(runs.map((run) => run.id)).size === runs.length;
+      const superseded = workflowsComplete
+        ? supersededCancelledWorkflowIds(runs, head)
+        : new Set();
+      const current = [
+        ...checks,
+        ...runs.filter((run) => !superseded.has(run.id)),
+      ];
+      const pending = current.some((entry) => entry.status !== "completed");
+      // A skipped conditional job is neither an executed test failure nor
+      // proof that the required verification ran. Read-only status must
+      // preserve that distinction; protected merge stays fail-closed.
+      const skipped = current.some(
         (entry) =>
-          entry.status === "completed" && entry.conclusion !== "success",
+          entry.status === "completed" && entry.conclusion === "skipped",
+      );
+      const failed = current.some(
+        (entry) =>
+          entry.status === "completed" &&
+          entry.conclusion !== "success" &&
+          entry.conclusion !== "skipped",
       );
       const fullyObserved = checksComplete && workflowsComplete;
       const anyDenied = checkOutcome.denied || workflowOutcome.denied;
@@ -987,7 +1109,9 @@ export function createGitHubBridge(config) {
           ? "pending"
           : failed
             ? "failed"
-            : "green"
+            : skipped
+              ? "unverified"
+              : "green"
         : anyDenied && failed
           ? "failed"
           : anyDenied && pending
@@ -1013,6 +1137,12 @@ export function createGitHubBridge(config) {
         verdict,
         verifiedComplete: verdict === "green",
         evidenceComplete: fullyObserved,
+        // Show that the run did not execute. Do not grant CI or merge credit.
+        skippedCount: current.filter(
+          (entry) =>
+            entry.status === "completed" && entry.conclusion === "skipped",
+        ).length,
+        skippedIsUnverified: skipped,
         evidenceSources,
         checks: checks.slice(0, 100).map((check) => ({
           name: check.name,
@@ -1025,6 +1155,7 @@ export function createGitHubBridge(config) {
           status: run.status,
           conclusion: run.conclusion,
           head_sha: run.head_sha,
+          supersededCancelled: superseded.has(run.id),
         })),
         limits: {
           checkTotal: checkResult.total_count ?? null,
@@ -1165,16 +1296,51 @@ export function createGitHubBridge(config) {
         undefined,
         `pr-files:${a.number}`,
       );
-      return {
-        files: data.slice(0, 100).map((file) => ({
+      if (
+        !Array.isArray(data) ||
+        data.some(
+          (file) =>
+            !file ||
+            typeof file !== "object" ||
+            Array.isArray(file) ||
+            typeof file.filename !== "string" ||
+            typeof file.status !== "string" ||
+            (file.patch !== undefined &&
+              file.patch !== null &&
+              typeof file.patch !== "string"),
+        )
+      )
+        fail("GITHUB_RESPONSE_INVALID");
+      const files = data.slice(0, 100).map((file) => {
+        const rawPatch = file.patch ?? "";
+        const patch = bounded(rawPatch, 12000);
+        return {
           filename: file.filename,
           status: file.status,
           additions: file.additions,
           deletions: file.deletions,
           changes: file.changes,
-          patch: bounded(file.patch ?? "", 12000).text,
-        })),
-        truncated: data.length > 100,
+          patch: patch.text,
+          patchAvailable: rawPatch.length > 0,
+          // Redaction can shrink an oversized upstream patch. Preserve that
+          // original byte-limit signal as well as the displayed cutoff.
+          patchTruncated:
+            patch.truncated || Buffer.byteLength(rawPatch, "utf8") > 12000,
+          patchRedacted: redact(rawPatch) !== rawPatch,
+        };
+      });
+      const filesTruncated = data.length >= 100 || paginatedReads.has(data);
+      const patchesTruncated = files.some((file) => file.patchTruncated);
+      return {
+        files,
+        truncated: filesTruncated || patchesTruncated,
+        filesTruncated,
+        patchesTruncated,
+        patchesUnavailable: files.filter((file) => !file.patchAvailable).length,
+        patchesRedacted: files.filter((file) => file.patchRedacted).length,
+        // This endpoint is bounded, cached, redacted and mutable. These flags
+        // describe preview coverage, never a trusted exact-head/base diff.
+        evidenceComplete: false,
       };
     }
 
@@ -1587,7 +1753,12 @@ export function createGitHubBridge(config) {
           ...(a.expectedHeadSha ? { commit_id: a.expectedHeadSha } : {}),
         },
       );
-      return { id: data.id, state: data.state, url: data.html_url };
+      return {
+        id: data.id,
+        state: data.state,
+        commit_id: data.commit_id,
+        url: data.html_url,
+      };
     }
 
     if (name === "github_reply_review_comment") {
@@ -1602,4 +1773,36 @@ export function createGitHubBridge(config) {
 
     fail("UNKNOWN_TOOL");
   };
+
+  // Internal only. No generic GitHub ref/URL or extra public GitHub tool.
+  // This always uses a fresh fixed-origin read through the existing allowlist.
+  dispatch.observeReleaseSource = async (projectId) => {
+    const spec = UNIVERSAL_RELEASE_PROJECTS.find((p) => p.id === projectId);
+    if (
+      (!spec?.adapter && spec?.id !== "mail-engine") ||
+      new URL(config.apiBase).href !== "https://api.github.com/"
+    )
+      fail("RELEASE_INTENT_SOURCE_UNAVAILABLE");
+    const observedAt = Date.now();
+    const ref = await request(
+      "GET",
+      spec.repository,
+      "git/ref/heads/" + safePath(spec.branch),
+    );
+    if (
+      ref?.ref !== "refs/heads/" + spec.branch ||
+      ref.object?.type !== "commit" ||
+      typeof ref.object.sha !== "string" ||
+      !/^[a-f0-9]{40}$/.test(ref.object.sha) ||
+      paginatedReads.has(ref)
+    )
+      fail("RELEASE_INTENT_SOURCE_UNVERIFIED");
+    return {
+      repository: spec.repository,
+      branch: spec.branch,
+      revision: ref.object.sha,
+      observedAt,
+    };
+  };
+  return dispatch;
 }

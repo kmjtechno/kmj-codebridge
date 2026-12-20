@@ -1,0 +1,2 @@
+# WiX/Windows Installer XML is not JavaScript; validated by native package tests.
+scripts/windows/native-supervisor-v2/*.wxs

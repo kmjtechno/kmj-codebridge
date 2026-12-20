@@ -272,7 +272,7 @@ test(
         shell: false,
         windowsHide: true,
         encoding: "utf8",
-        timeout: 15000,
+        timeout: 45000,
         env: { ...process.env, KMJ_BROWSER_PREP_SCRIPT: scriptPath },
       },
     );

@@ -132,3 +132,58 @@ test("duplicate job IDs and impossible totals fail closed", () => {
     );
   }
 });
+
+test("exact-head isolated lane receipts preserve the full bounded gate", () => {
+  const jobs = receipts();
+  const gate = "command:node_verify:test:build@qa-lane#" + "a".repeat(40);
+  jobs.value.jobs[0].gate = gate;
+  const activity = buildMissionActivity({ project: "project1", jobs, now });
+  assert.equal(activity.status, "AVAILABLE");
+  assert.equal(activity.items[0].gate, gate);
+  for (const bad of [
+    "command@../outside#" + "a".repeat(40),
+    "command@qa#not-a-head",
+    "command@" + "x".repeat(49),
+    "x".repeat(100) + "@qa#" + "a".repeat(40),
+  ]) {
+    jobs.value.jobs[0].gate = bad;
+    assert.equal(
+      buildMissionActivity({ project: "project1", jobs, now }).status,
+      "UNAVAILABLE",
+    );
+  }
+});
+
+test("activity rejects noncanonical or normalized job timestamps", () => {
+  for (const endedAt of [
+    "0",
+    "2026-10-16",
+    "2026-10-16T01:59:25Z",
+    "2026-10-16T03:59:25.000+02:00",
+    "2026-09-31T01:59:25.000Z",
+  ]) {
+    const jobs = receipts();
+    jobs.value.jobs[0].endedAt = endedAt;
+    const result = buildMissionActivity({ project: "project1", jobs, now });
+    assert.equal(result.status, "UNAVAILABLE", endedAt);
+    assert.deepEqual(result.items, []);
+  }
+});
+
+test("activity never reports success without a numeric zero exit code", () => {
+  for (const exitCode of [undefined, null, 1, -1, "0"]) {
+    const jobs = receipts();
+    jobs.value.jobs[0].exitCode = exitCode;
+    const result = buildMissionActivity({ project: "project1", jobs, now });
+    assert.equal(result.status, "UNAVAILABLE");
+    assert.deepEqual(result.items, []);
+  }
+  const result = buildMissionActivity({
+    project: "project1",
+    jobs: receipts(),
+    now,
+  });
+  assert.equal(result.status, "AVAILABLE");
+  assert.equal(result.items[0].state, "succeeded");
+  assert.equal(result.items[0].exitCode, 0);
+});

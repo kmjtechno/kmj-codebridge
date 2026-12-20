@@ -93,9 +93,16 @@ function cronFinding(file, lineNo, cron, text) {
   };
 }
 
+function isPushOrPr(event) {
+  const name = event.trim().replace(/^(['"])(.*)\1$/, "$2");
+  return name === "push" || name === "pull_request";
+}
+
 function auditGitHubWorkflow(file, content, findings, counters) {
   const lines = content.split(/\r?\n/);
   let inJobs = false;
+  let inTriggers = false;
+  let inWorkflowConcurrency = false;
   let job = null;
   const jobs = [];
   let hasTriggerPushOrPr = false;
@@ -109,12 +116,33 @@ function auditGitHubWorkflow(file, content, findings, counters) {
       return;
     }
     const line = stripComment(raw);
-    if (/^on:/.test(line) || /^\s{2}(push|pull_request)\s*:/.test(line))
-      hasTriggerPushOrPr ||= /(push|pull_request)/.test(line);
-    if (/^on:\s*\[?.*\b(push|pull_request)\b/.test(line))
-      hasTriggerPushOrPr = true;
-    if (/^concurrency:/.test(line)) concurrencyLine = lineNo;
-    if (/^\s+cancel-in-progress:\s*\S/.test(line)) cancelInProgress = true;
+    // Only top-level workflow triggers/concurrency count. A job called push,
+    // a comment, or a nested job-level concurrency setting is not evidence.
+    if (!line.trim() || /^\s*#/.test(line)) return;
+    if (/^\S/.test(line)) {
+      inTriggers = /^(?:on|"on"|'on'):\s*$/.test(line);
+      inWorkflowConcurrency =
+        /^(?:concurrency|"concurrency"|'concurrency'):\s*$/.test(line);
+      const trigger = /^(?:on|"on"|'on'):\s*(.+?)\s*$/.exec(line)?.[1];
+      if (trigger) {
+        const events =
+          trigger.startsWith("[") && trigger.endsWith("]")
+            ? trigger.slice(1, -1).split(",")
+            : [trigger];
+        hasTriggerPushOrPr ||= events.some(isPushOrPr);
+      }
+      if (/^(?:concurrency|"concurrency"|'concurrency'):/.test(line))
+        concurrencyLine = lineNo;
+    }
+    if (inTriggers) {
+      const event = /^ {2}(?:(\S+?)\s*:|-\s+(.+?)\s*$)/.exec(line);
+      if (event && isPushOrPr(event[1] ?? event[2])) hasTriggerPushOrPr = true;
+    }
+    if (
+      inWorkflowConcurrency &&
+      /^ {2}cancel-in-progress:\s*true\s*$/i.test(line)
+    )
+      cancelInProgress = true;
 
     const cron = /^\s*-\s*cron:\s*['"]?([^'"]+?)['"]?\s*$/.exec(line);
     if (cron) {
@@ -175,7 +203,7 @@ function auditGitHubWorkflow(file, content, findings, counters) {
         line: lineNo,
         message: `Workflow references a credential name for a metered or paid service (${PAID_CREDENTIAL.exec(line)[1]}). Calls made with it may be billed to the account that owns the key.`,
         freeAlternative:
-          "Use a local model or a free-tier/offline test double for CI, and make a paid call opt-in and budget-capped by its owner.",
+          "Use a deterministic offline test double for CI or a separately approved and verified no-charge ModelFabric route. Never infer zero cost from a credential name.",
         evidence: PAID_CREDENTIAL.exec(line)[1],
       });
     }
@@ -195,14 +223,14 @@ function auditGitHubWorkflow(file, content, findings, counters) {
     if (j.runsOn && j.matrix && !j.maxParallel)
       add(findings, {
         id: "MATRIX_NO_MAX_PARALLEL",
-        severity: "low",
+        severity: j.selfHosted ? "low" : "info",
         file,
         line: j.line,
         message: j.selfHosted
           ? `Job "${j.id}" fans out a matrix with no max-parallel, so every combination can run at once on your own machine and saturate it.`
-          : `Job "${j.id}" fans out a matrix with no max-parallel, so every combination can start at once and multiply the minutes used.`,
+          : `Job "${j.id}" has no matrix parallelism cap. This controls concurrent execution, not total billed minutes by itself.`,
         freeAlternative:
-          "Add strategy.max-parallel (1–2 on a self-hosted runner) and trim matrix entries you do not need.",
+          "Set strategy.max-parallel according to measured runner capacity; preserve every required test and platform.",
         evidence: `${j.id}: strategy.matrix`,
       });
 
@@ -228,7 +256,7 @@ function auditGitHubWorkflow(file, content, findings, counters) {
       message:
         "Push/pull_request workflow without a concurrency group: superseded commits keep running to completion.",
       freeAlternative:
-        "Add a concurrency group with cancel-in-progress: true so only the newest commit's run is kept.",
+        "For supersedable CI, use a source-branch or PR-scoped concurrency group; never blindly cancel deployment, signing or recovery jobs.",
       evidence: "concurrency: (missing)",
     });
   else if (concurrencyLine && !cancelInProgress)
@@ -238,8 +266,9 @@ function auditGitHubWorkflow(file, content, findings, counters) {
       file,
       line: concurrencyLine,
       message:
-        "Concurrency group without cancel-in-progress: an older run still finishes before the newer one starts.",
-      freeAlternative: "Set cancel-in-progress: true for CI (not for deploys).",
+        "The bounded audit did not establish unconditional workflow-level cancellation of older runs.",
+      freeAlternative:
+        "For supersedable CI only, review workflow-level cancel-in-progress; preserve deployment and recovery safety.",
       evidence: "concurrency:",
     });
 }
@@ -288,7 +317,7 @@ function auditCircle(file, content, findings, counters) {
         line: index + 1,
         message: `Configuration references a credential name for a metered or paid service (${PAID_CREDENTIAL.exec(line)[1]}).`,
         freeAlternative:
-          "Use a local model or an offline test double, and make paid calls opt-in with a budget cap.",
+          "Use a deterministic offline test double or a separately approved and verified no-charge ModelFabric route.",
         evidence: PAID_CREDENTIAL.exec(line)[1],
       });
   });
@@ -319,6 +348,6 @@ export function auditFreeFirst(files) {
     summary,
     spendRisk,
     advisory:
-      "Advisory only. This reads configuration text; it cannot see your billing plan, repository visibility or provider quotas, so a finding means 'may cost money under that condition', not 'will'. Alternatives are limited to your own hardware, local models and free tiers used within their terms.",
+      "Advisory only. This reads configuration text; it cannot see your billing plan, repository visibility or provider quotas, so a finding means 'may cost money under that condition', not 'will'. Alternatives use authorized hardware, deterministic test doubles and verified free tiers within their terms. No billing or model admission is established by this scan.",
   };
 }

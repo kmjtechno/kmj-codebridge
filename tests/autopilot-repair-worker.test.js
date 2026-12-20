@@ -484,6 +484,153 @@ test("maintenance allows verification of an existing repair while stopping new c
   );
 });
 
+for (const revoked of ["missing", "expired", "invalid-limit"]) {
+  test(`repair does not dispatch verification with ${revoked} execute entitlement`, (t) => {
+    const f = fixture(t);
+    const task = f.enqueue();
+    f.worker.tick();
+    const lane = f.starts[0].cwd;
+    fs.writeFileSync(path.join(lane, "src", "format.js"), "const x = 1;\n");
+    f.jobs.get("job-1").state = "succeeded";
+    f.jobs.get("job-1").exitCode = 0;
+    f.worker.licenseProvider = () => {
+      if (revoked === "expired") throw new Error("LICENSE_EXPIRED");
+      return {
+        features: revoked === "missing" ? ["read"] : ["execute"],
+        limits: { concurrent_jobs: 0 },
+      };
+    };
+    f.worker.tick();
+    assert.equal(f.starts.length, 1);
+    assert.equal(f.worker.active.size, 0);
+    assert.equal(f.journal.get(task.id, "repo").state, "waiting");
+    assert.equal(
+      f.journal.get(task.id, "repo").lastReason,
+      "ISOLATED_VERIFY_ENTITLEMENT_UNAVAILABLE_REVIEW_REQUIRED",
+    );
+    assert.equal(
+      fs.readFileSync(path.join(lane, "src", "format.js"), "utf8"),
+      "const x = 1;\n",
+    );
+    f.worker.tick();
+    assert.equal(
+      f.starts.length,
+      1,
+      "revoked verification never replays the fix",
+    );
+  });
+}
+
+test("stale repair lease cannot start verification or overwrite the new holder", (t) => {
+  const f = fixture(t);
+  const task = f.enqueue();
+  f.worker.tick();
+  const previous = f.worker.active.get("repo");
+  fs.writeFileSync(
+    path.join(f.starts[0].cwd, "src", "format.js"),
+    "const x = 1;\n",
+  );
+  f.jobs.get("job-1").state = "succeeded";
+  f.jobs.get("job-1").exitCode = 0;
+  f.journal.wait(task.id, "repo", "OWNER_REASSIGNED", previous.leaseToken);
+  f.journal.resume(task.id, "repo");
+  const current = f.journal.claim("repo", { holder: "another-worker" });
+  assert.doesNotThrow(() => f.worker.tick());
+  assert.equal(f.starts.length, 1);
+  assert.equal(f.worker.active.size, 0);
+  assert.equal(f.journal.get(task.id, "repo").lease.token, current.leaseToken);
+  assert.equal(f.journal.get(task.id, "repo").state, "running");
+});
+
+for (const outcome of ["revoked", "failed", "empty", "verified"]) {
+  test(`repair ignores ${outcome} terminal receipt after its task lease changes`, (t) => {
+    const f = fixture(t);
+    const task = f.enqueue();
+    f.worker.tick();
+    if (outcome !== "empty")
+      fs.writeFileSync(
+        path.join(f.starts[0].cwd, "src", "format.js"),
+        "const x = 1;\n",
+      );
+    f.jobs.get("job-1").state = outcome === "failed" ? "failed" : "succeeded";
+    f.jobs.get("job-1").exitCode = outcome === "failed" ? 1 : 0;
+    if (outcome === "verified") {
+      f.worker.tick();
+      f.jobs.get("job-2").state = "succeeded";
+      f.jobs.get("job-2").exitCode = 0;
+    }
+    const previous = f.worker.active.get("repo");
+    f.journal.wait(task.id, "repo", "OWNER_REASSIGNED", previous.leaseToken);
+    f.journal.resume(task.id, "repo");
+    const current = f.journal.claim("repo", { holder: "another-worker" });
+    if (outcome === "revoked")
+      f.worker.licenseProvider = () => {
+        throw new Error("LICENSE_REVOKED");
+      };
+    assert.doesNotThrow(() => f.worker.tick());
+    assert.equal(f.starts.length, outcome === "verified" ? 2 : 1);
+    assert.equal(f.worker.active.size, 0);
+    assert.equal(
+      f.journal.get(task.id, "repo").lease.token,
+      current.leaseToken,
+    );
+    assert.equal(f.journal.get(task.id, "repo").state, "running");
+  });
+}
+
+test("running repair keeps job tracking but cannot renew another holder's lease", (t) => {
+  const f = fixture(t);
+  const task = f.enqueue();
+  f.worker.tick();
+  const previous = f.worker.active.get("repo");
+  f.journal.wait(task.id, "repo", "OWNER_REASSIGNED", previous.leaseToken);
+  f.journal.resume(task.id, "repo");
+  const current = f.journal.claim("repo", { holder: "another-worker" });
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  f.journal.get(task.id, "repo").lease.expiresAt = expiresAt;
+  assert.doesNotThrow(() => f.worker.tick());
+  assert.equal(
+    f.worker.active.size,
+    1,
+    "the actual running job is still tracked",
+  );
+  assert.equal(f.journal.get(task.id, "repo").lease.token, current.leaseToken);
+  assert.equal(f.journal.get(task.id, "repo").lease.expiresAt, expiresAt);
+});
+
+test("a dispatched verification stays tracked when its follow-up checkpoint fails", (t) => {
+  const f = fixture(t);
+  const task = f.enqueue();
+  f.worker.tick();
+  fs.writeFileSync(
+    path.join(f.starts[0].cwd, "src", "format.js"),
+    "const x = 1;\n",
+  );
+  f.jobs.get("job-1").state = "succeeded";
+  f.jobs.get("job-1").exitCode = 0;
+  const checkpoint = f.journal.checkpoint.bind(f.journal);
+  f.journal.checkpoint = (id, project, entry) => {
+    if (entry.summary === "ISOLATED_PATCH_VERIFY_RUNNING")
+      throw new Error("JOURNAL_PERSIST_FAILED");
+    return checkpoint(id, project, entry);
+  };
+  f.worker.tick();
+  assert.equal(f.starts.length, 2);
+  assert.equal(f.worker.active.get("repo")?.jobId, "job-2");
+  assert.equal(f.journal.get(task.id, "repo").state, "running");
+  f.worker.tick();
+  assert.equal(f.starts.length, 2, "verification is never dispatched twice");
+  f.journal.checkpoint = checkpoint;
+  f.jobs.get("job-2").state = "succeeded";
+  f.jobs.get("job-2").exitCode = 0;
+  f.worker.tick();
+  assert.equal(f.worker.active.size, 0);
+  assert.equal(
+    f.journal.get(task.id, "repo").lastReason,
+    "VERIFIED_PATCH_AWAITING_REVIEW",
+  );
+});
+
 test("repair uses only genuinely free signed parallel slots", (t) => {
   for (const [options, expected] of [
     [{ limit: 2, effectiveMaxConcurrent: 2, activeJobs: 1 }, 1],

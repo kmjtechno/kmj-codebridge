@@ -20,6 +20,10 @@ import {
   verifyTokenFileAcl,
 } from "../src/windows-supervisor.js";
 import { runWindowsSupervisorCli } from "../src/windows-supervisor-cli.js";
+import {
+  windowsPipeRequestMac,
+  windowsPipeResponseMac,
+} from "../src/windows-pipe-auth.js";
 import { agentSchema } from "../src/config.js";
 
 const SHA = "a".repeat(40);
@@ -68,7 +72,10 @@ function tmp(t) {
   return dir;
 }
 
-function makeHandler(t, { runner, extra, exists, revision } = {}) {
+function makeHandler(
+  t,
+  { runner, extra, exists, revision, observeP520Identity } = {},
+) {
   const root = tmp(t);
   const schema = createWindowsSupervisorConfigSchema(path);
   const config = schema.parse(nativeConfig(root, extra));
@@ -94,6 +101,7 @@ function makeHandler(t, { runner, extra, exists, revision } = {}) {
     writeFile: () => {},
     revision: revision ?? (() => ({ commit: SHA, source: "release-marker" })),
     deviceStatus: () => ({ platform: "win32", arch: "x64", hostname: "P720" }),
+    observeP520Identity,
     env: { SystemRoot: "C:\\Windows" },
   });
   return { handler, calls, config, root };
@@ -241,6 +249,24 @@ test("status separates configured runtime from unverified process and blocks res
     .response;
   assert.equal(bare.restart.supported, false);
   assert.equal(bare.state, "unknown");
+});
+
+test("failed process readback preserves bounded fail-closed status", async (t) => {
+  const { handler } = makeHandler(t, {
+    observeP520Identity: () => {
+      throw new Error("private observation details");
+    },
+  });
+  const { response } = await handler({ op: "status", service: "agent" });
+  assert.equal(response.runtime.commit, SHA);
+  assert.deepEqual(response.processIdentityObservation, {
+    state: "OBSERVATION_FAILED",
+    processIdentityCorrelated: false,
+  });
+  assert.equal(response.activeProcessRuntime.verified, false);
+  assert.equal(response.restart.supported, false);
+  assert.equal(response.update.supported, false);
+  assert.ok(!JSON.stringify(response).includes("private observation details"));
 });
 
 test("status reports no runtime commit instead of guessing", async (t) => {
@@ -710,6 +736,102 @@ async function withServer(t, handler, options = {}) {
   return sock;
 }
 
+test("unauthenticated partial frames cannot hold listener slots indefinitely", async (t) => {
+  let calls = 0;
+  const sock = await withServer(
+    t,
+    async () => {
+      calls++;
+      return { response: { verified: true } };
+    },
+    { idleMs: 500 },
+  );
+  const client = net.createConnection({ path: sock });
+  t.after(() => client.destroy());
+  const closedByServer = await new Promise((resolve, reject) => {
+    let expired = false;
+    let drip;
+    const guard = setTimeout(() => {
+      expired = true;
+      client.destroy();
+    }, 1800);
+    client.once("connect", () => {
+      drip = setInterval(() => client.write(" "), 80);
+    });
+    client.on("data", () => {});
+    client.on("error", (error) => {
+      // The authentication deadline intentionally destroys unauthenticated
+      // sockets. A pending drip can hit the peer-close edge on Windows; the
+      // following close event still proves the listener released the slot.
+      if (error.code === "EPIPE" || error.code === "ECONNRESET") {
+        clearInterval(drip);
+        return;
+      }
+      reject(error);
+    });
+    client.once("close", () => {
+      clearTimeout(guard);
+      clearInterval(drip);
+      resolve(!expired);
+    });
+  });
+  assert.equal(closedByServer, true);
+  assert.equal(calls, 0);
+  assert.deepEqual(
+    await challengeResponseRequest({
+      socketPath: sock,
+      token: TOKEN,
+      request: { op: "device_status" },
+    }),
+    { verified: true },
+  );
+  assert.equal(calls, 1);
+});
+
+test("listener shutdown waits for a handler after its client disconnects", async (t) => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const sock = listenAddress(t);
+  let entered = false;
+  const server = await startWindowsSupervisor({
+    pipePath: sock,
+    token: TOKEN,
+    handler: async () => {
+      entered = true;
+      await gate;
+      return { response: { completed: true } };
+    },
+  });
+  t.after(async () => {
+    release();
+    await server.close();
+  });
+  await assert.rejects(
+    challengeResponseRequest({
+      socketPath: sock,
+      token: TOKEN,
+      request: { op: "device_status" },
+      timeoutMs: 150,
+    }),
+    /SUPERVISOR_TIMEOUT/,
+  );
+  assert.equal(entered, true);
+  let closed = false;
+  const closing = server.close().then(() => {
+    closed = true;
+  });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(closed, false);
+  } finally {
+    release();
+    await closing;
+  }
+  assert.equal(closed, true);
+});
+
 test("pipe protocol: authenticated request works, wrong secret and replay fail", async (t) => {
   const handler = async (request) => ({ response: { echoed: request.op } });
   const sock = await withServer(t, handler);
@@ -1072,4 +1194,143 @@ test("prepare and stage reject incomplete matching HEAD before verification", as
       assert.deepEqual(calls.at(-1).slice(-2), ["rev-parse", "HEAD"]);
     }
   }
+});
+
+test("mutual pipe client rejects forged unsigned health", async (t) => {
+  const sock = listenAddress(t);
+  const server = net.createServer((socket) => {
+    socket.write(JSON.stringify({ nonce: "a".repeat(32) }) + "\n");
+    socket.once("data", () => {
+      socket.end(
+        JSON.stringify({ ok: true, result: { healthy: true } }) + "\n",
+      );
+    });
+  });
+  await new Promise((resolve) => server.listen(sock, resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await assert.rejects(
+    challengeResponseRequest({
+      socketPath: sock,
+      token: TOKEN,
+      request: { op: "device_status" },
+    }),
+    /SUPERVISOR_UNAUTHENTICATED/,
+  );
+});
+
+test("authenticated Windows client rejects invalid UTF-8 and nonboolean replies", async (t) => {
+  for (const mode of ["challenge", "response", "nonboolean"]) {
+    const sock = listenAddress(t);
+    const nonce = "a".repeat(32);
+    const server = net.createServer((socket) => {
+      socket.on("error", () => {});
+      if (mode === "challenge") {
+        socket.end(
+          Buffer.concat([
+            Buffer.from('{"nonce":"' + nonce + '","ignored":"'),
+            Buffer.from([0xff]),
+            Buffer.from('"}\n'),
+          ]),
+        );
+        return;
+      }
+      socket.write(JSON.stringify({ nonce }) + "\n");
+      let input = "";
+      socket.on("data", (chunk) => {
+        input += chunk;
+        if (!input.endsWith("\n")) return;
+        const request = JSON.parse(input);
+        const payload = JSON.stringify({
+          ok: mode === "nonboolean" ? "true" : true,
+          result: { fixture: true },
+        });
+        const mac = windowsPipeResponseMac(
+          TOKEN,
+          nonce,
+          request.clientNonce,
+          request.mac,
+          payload,
+        );
+        if (mode === "response") {
+          socket.end(
+            Buffer.concat([
+              Buffer.from(
+                JSON.stringify({ payload, mac }).slice(0, -1) + ',"ignored":"',
+              ),
+              Buffer.from([0xff]),
+              Buffer.from('"}\n'),
+            ]),
+          );
+        } else {
+          socket.end(JSON.stringify({ payload, mac }) + "\n");
+        }
+      });
+    });
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(sock, resolve);
+    });
+    try {
+      await assert.rejects(
+        challengeResponseRequest({
+          socketPath: sock,
+          token: TOKEN,
+          request: { op: "status", service: "agent" },
+        }),
+        { code: "SUPERVISOR_INVALID_RESPONSE" },
+      );
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+});
+
+test("Windows Supervisor never dispatches malformed signed request shapes", async (t) => {
+  let calls = 0;
+  const sock = await withServer(t, async () => {
+    calls++;
+    return { response: { fixture: true } };
+  });
+  for (const request of [null, [], { op: "device_status" }]) {
+    const response = await new Promise((resolve, reject) => {
+      const client = net.createConnection({ path: sock });
+      let input = "";
+      let sent = false;
+      client.on("error", reject);
+      client.on("data", (chunk) => {
+        input += chunk;
+        const newline = input.indexOf("\n");
+        if (newline < 0) return;
+        const value = JSON.parse(input.slice(0, newline));
+        input = input.slice(newline + 1);
+        if (sent) {
+          resolve(value);
+          client.destroy();
+          return;
+        }
+        sent = true;
+        const clientNonce = "b".repeat(32);
+        const mac = windowsPipeRequestMac(
+          TOKEN,
+          value.nonce,
+          clientNonce,
+          request,
+        );
+        const envelope = JSON.stringify({ request, clientNonce, mac });
+        if (request === null || Array.isArray(request)) {
+          client.write(envelope + "\n");
+        } else {
+          client.write(
+            Buffer.concat([
+              Buffer.from(envelope.slice(0, -1) + ',"ignored":"'),
+              Buffer.from([0xff]),
+              Buffer.from('"}\n'),
+            ]),
+          );
+        }
+      });
+    });
+    assert.equal(response.ok, false);
+  }
+  assert.equal(calls, 0);
 });

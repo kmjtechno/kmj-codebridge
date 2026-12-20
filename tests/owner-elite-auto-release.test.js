@@ -158,8 +158,9 @@ out(lambda: [a.load_state(False, p), oct(p.stat().st_mode & 0o777)])`,
 const FAKE = (mode) => `
 class B(Exception): pass
 calls = []
-live = {"seq": 32}
+live = {"seq": 32, "rev": "${"c".repeat(40)}"}
 def newest_conf(names): return (live["seq"], 15, "x")
+def verified_live_release(): return {"sequence": live["seq"], "revision": live["rev"]}
 def fetch(url, path):
     import json
     rev = url.split("/")[-2]
@@ -172,11 +173,15 @@ def step_publish(args, key, tmp):
     if "${mode}" == "noarchive": raise B("HTTPS_DOWNLOAD_FAILED")
     return {"sequence": {"${"a".repeat(40)}": 33, "${"b".repeat(40)}": 34}[args["rev"]]}
 def step_feed(args): calls.append("feed")
-def step_cutover(args, tmp):
+def step_cutover(args, tmp, *, before_mutation=None):
     calls.append("cutover")
+    if "${mode}" == "preflight": raise B("GATEWAY_NOT_READY")
+    if "${mode}" == "waiting": return
+    if before_mutation: before_mutation()
     if "${mode}" == "fail": raise B("CUTOVER_FAILED")
-    if "${mode}" == "ok": live["seq"] = 33
+    if "${mode}" == "ok": live.update({"seq": 33, "rev": "${"a".repeat(40)}"})
 r = types.SimpleNamespace(DIR="/", RAW="https://x", Blocked=B, newest_conf=newest_conf,
+    verified_live_release=verified_live_release,
     fetch=fetch, parse_manifest=parse_manifest, step_publish=step_publish,
     step_feed=step_feed, step_cutover=step_cutover, UPDATER_WAIT_SECONDS=900)
 import os
@@ -208,14 +213,19 @@ test("orchestration: runtime not installed yet retries next tick; archive missin
     AUTO,
     FAKE("waiting") +
       `
-res = a.process(r, "k", names, 5000, state, tmp, lambda s: None)
-out(lambda: [res[0], res[1]["attempted"]])`,
+res = a.process(r, "k", names, 5000, state, tmp, lambda s: persisted.append(s))
+out(lambda: [res[0], res[1]["attempted"], len(persisted)])`,
   );
   assert.equal(waiting.ok[0], "WAITING_FOR_UPDATER");
   assert.deepEqual(
     waiting.ok[1],
     {},
     "no attempt recorded so the next tick retries",
+  );
+  assert.equal(
+    waiting.ok[2],
+    0,
+    "no durable mutation fence before runtime readiness",
   );
   const missing = py(
     AUTO,
@@ -226,6 +236,178 @@ out(lambda: [res[0], calls])`,
   );
   assert.equal(missing.ok[0], "NOT_READY_ARCHIVE_MISSING");
   assert.deepEqual(missing.ok[1], ["publish"]);
+});
+
+test("pre-cutover readiness failures remain retryable without an attempted marker", () => {
+  const r = py(
+    AUTO,
+    FAKE("preflight") +
+      `
+try:
+    a.process(r, "k", names, 5000, state, tmp, lambda s: persisted.append(s))
+except B as error:
+    result = [str(error), getattr(error, "auto_release_attempted", None)]
+out(lambda: [result, persisted, calls])`,
+  );
+  assert.deepEqual(r.ok[0], ["GATEWAY_NOT_READY", false]);
+  assert.deepEqual(r.ok[1], []);
+  assert.deepEqual(r.ok[2], ["publish", "feed", "cutover"]);
+});
+
+test("a completed cutover call without healthy target proof keeps its attempt quarantined", () => {
+  const r = py(
+    AUTO,
+    FAKE("uncertain") +
+      `
+try:
+    a.process(r, "k", names, 5000, state, tmp,
+              lambda s: persisted.append(json.loads(json.dumps(s))))
+except B as error:
+    result = [str(error), getattr(error, "auto_release_attempted", None)]
+out(lambda: [result, list(persisted[-1]["attempted"])])`,
+  );
+  assert.deepEqual(r.ok[0], ["CUTOVER_OUTCOME_UNVERIFIED", true]);
+  assert.deepEqual(r.ok[1], ["a".repeat(40)]);
+});
+
+test("unproved live runtime cannot make the timer skip or publish a release", () => {
+  const r = py(
+    AUTO,
+    FAKE("ok") +
+      `
+def unproved(): raise B("GATEWAY_RUNTIME_UNVERIFIED")
+r.verified_live_release = unproved
+try:
+    a.process(r, "k", names, 5000, state, tmp, lambda s: persisted.append(s))
+except B as error:
+    result = str(error)
+out(lambda: [result, calls, persisted])`,
+  );
+  assert.deepEqual(r.ok, ["GATEWAY_RUNTIME_UNVERIFIED", [], []]);
+});
+
+test("only attempts at or below an independently verified healthy sequence are compacted", () => {
+  const r = py(
+    AUTO,
+    FAKE("waiting") +
+      `
+state["seen"] = {"${"c".repeat(40)}": 32, "${"a".repeat(40)}": 33}
+state["attempted"] = {"${"c".repeat(40)}": 1, "${"a".repeat(40)}": 2}
+res = a.process(r, "k", [], 5000, state, tmp, lambda s: persisted.append(s))
+out(lambda: [res[0], res[1]["attempted"], calls])`,
+  );
+  assert.equal(r.ok[0], "NOTHING_TO_DO");
+  assert.deepEqual(r.ok[1], { ["a".repeat(40)]: 2 });
+  assert.deepEqual(r.ok[2], []);
+});
+
+test("state replacement syncs its parent and never truncates a pre-existing temp hardlink", (t) => {
+  if (process.platform === "win32") return t.skip("POSIX durability and links");
+  const r = py(
+    AUTO,
+    `
+import stat
+with tempfile.TemporaryDirectory(prefix="cb-auto-state-") as folder:
+    directory = pathlib.Path(folder)
+    target = directory / "state.json"
+    victim = directory / "preserved.txt"
+    victim.write_bytes(b"KEEP")
+    os.link(victim, directory / "state.json.tmp")
+    synced = []
+    real_sync = os.fsync
+    def record_sync(fd):
+        synced.append("directory" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file")
+        real_sync(fd)
+    os.fsync = record_sync
+    a.save_state({"seen": {}, "attempted": {}, "lastCutoverAt": 0}, target)
+    out(lambda: [synced, victim.read_text(), a.load_state(False, target)])`,
+  );
+  assert.deepEqual(r.ok[0], ["file", "directory"]);
+  assert.equal(r.ok[1], "KEEP");
+  assert.deepEqual(r.ok[2], { seen: {}, attempted: {}, lastCutoverAt: 0 });
+});
+
+test("oversized state is rejected before overwriting the readable prior state", (t) => {
+  if (process.platform === "win32") return t.skip("POSIX state file");
+  const r = py(
+    AUTO,
+    `
+with tempfile.TemporaryDirectory(prefix="cb-auto-size-") as folder:
+    target = pathlib.Path(folder) / "state.json"
+    original = {"seen": {}, "attempted": {}, "lastCutoverAt": 0}
+    a.save_state(original, target)
+    huge = {"seen": {format(n, "040x"): n + 1 for n in range(900)},
+            "attempted": {}, "lastCutoverAt": 0}
+    try:
+        a.save_state(huge, target)
+        reason = "WRITTEN"
+    except a.Blocked as error:
+        reason = str(error)
+    out(lambda: [reason, a.load_state(False, target)])`,
+  );
+  assert.deepEqual(r.ok, [
+    "STATE_TOO_LARGE",
+    { seen: {}, attempted: {}, lastCutoverAt: 0 },
+  ]);
+});
+
+test("shared owner-controlled state parent may be readable while state stays private", (t) => {
+  if (process.platform === "win32") return t.skip("POSIX state ownership");
+  const r = py(
+    AUTO,
+    `
+with tempfile.TemporaryDirectory(prefix="cb-auto-shared-state-") as folder:
+    directory = pathlib.Path(folder)
+    directory.chmod(0o755)
+    target = directory / "state.json"
+    a.save_state({"seen": {}, "attempted": {}, "lastCutoverAt": 0}, target)
+    out(lambda: [a.load_state(False, target), oct(target.stat().st_mode & 0o777)])`,
+  );
+  assert.deepEqual(r.ok, [
+    { seen: {}, attempted: {}, lastCutoverAt: 0 },
+    "0o600",
+  ]);
+});
+
+test("nonfinite timestamps and malformed revision identities cannot poison release state", () => {
+  for (const value of ["float('nan')", "float('inf')", "-1", "True"]) {
+    const r = py(
+      AUTO,
+      `out(lambda: a.clean_state({"seen": {}, "attempted": {}, "lastCutoverAt": ${value}}))`,
+    );
+    assert.equal(r.blocked, "STATE_INVALID");
+  }
+  assert.equal(
+    py(
+      AUTO,
+      `out(lambda: a.clean_state({"seen": {"z"*40: 1}, "attempted": {}}))`,
+    ).blocked,
+    "STATE_INVALID",
+  );
+});
+
+test("any V3 enrollment marker defers legacy release before state or network access", (t) => {
+  if (process.platform === "win32")
+    return t.skip("POSIX root service enrollment");
+  for (const kind of ["invalid-file", "dangling-link"]) {
+    const r = py(
+      AUTO,
+      `
+with tempfile.TemporaryDirectory(prefix="cb-v3-handoff-") as folder:
+    marker = pathlib.Path(folder) / "artifact-v3-policy.json"
+    if ${JSON.stringify(kind)} == "invalid-file": marker.write_bytes(b"not valid policy")
+    else: marker.symlink_to(pathlib.Path(folder) / "missing")
+    a.ARTIFACT_V3_POLICY = marker
+    a.os.geteuid = lambda: 0
+    a.socket.gethostname = lambda: "kmj-elite"
+    a.kill_switch_active = lambda: False
+    def forbidden(): raise AssertionError("LEGACY_STATE_OR_NETWORK_REACHED")
+    a.load_release = forbidden
+    a.load_state = forbidden
+    out(lambda: a.run())`,
+    );
+    assert.equal(r.ok, 0, kind);
+  }
 });
 
 test("orchestration: a failed cutover is persisted as attempted BEFORE the restart and never retried", () => {

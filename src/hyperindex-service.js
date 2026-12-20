@@ -84,29 +84,49 @@ export function hyperIndexOperation(
     )
       throw Error("INDEX_MISSING");
     index = new HyperIndex(files, dir);
-    if (name === "hyperindex_build")
+    if (name === "hyperindex_build") {
+      const coverage = index.refresh();
       return {
         built: true,
         adapter: "sqlite-trigram-v1",
-        coverage: index.refresh(),
+        coverage,
+        ...index.verifyIntegrity(),
       };
-    return { ...index.search(query, { maxResults }), fallback: false };
+    }
+    const result = index.search(query, { maxResults });
+    if (!result.indexConsistencyVerified)
+      throw Error("INDEX_ROW_PARITY_UNVERIFIED");
+    return { ...result, fallback: false };
   } catch (error) {
     if (name === "hyperindex_build") throw error;
     const result = files.search(query, { maxResults });
+    let previousPath = null;
+    let checkedLines = [];
+    let incomplete = result.truncated;
+    // Search returns matches grouped by file. Revalidate each file once,
+    // not once per matching line; never cache across calls or projects.
+    const matches = result.matches.flatMap((match) => {
+      if (match.path !== previousPath) {
+        previousPath = match.path;
+        try {
+          checkedLines = safeIndexContent(files.read(match.path).content).split(
+            "\n",
+          );
+        } catch {
+          checkedLines = [];
+        }
+      }
+      const line = checkedLines[match.line - 1];
+      if (typeof line !== "string" || !line.includes(query)) {
+        incomplete = true;
+        return [];
+      }
+      return [{ ...match, text: line.slice(0, 500) }];
+    });
     return {
       ...result,
-      matches: result.matches.flatMap((m) => {
-        try {
-          const file = files.read(m.path);
-          const line = safeIndexContent(file.content).split("\n")[m.line - 1];
-          return typeof line === "string" && line.includes(query)
-            ? [{ ...m, text: line.slice(0, 500) }]
-            : [];
-        } catch {
-          return [];
-        }
-      }),
+      matches,
+      truncated: incomplete,
       adapter: "bounded-lexical-v1",
       fallback: true,
       fallbackReason: "INDEX_UNAVAILABLE",

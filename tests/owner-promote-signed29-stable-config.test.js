@@ -9,8 +9,10 @@ const file =
 const script = fs.readFileSync(file, "utf8");
 const manifestPath = `releases/stable/${REV}/release-manifest.json`;
 
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+
 test("script is valid Python and is a dry run unless --apply is given", () => {
-  const result = spawnSync("python3", [
+  const result = spawnSync(PYTHON, [
     "-I",
     "-B",
     "-c",

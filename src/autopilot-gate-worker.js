@@ -2,7 +2,8 @@ import { gitChildEnvironment } from "./git-child-env.js";
 import { execFileSync } from "node:child_process";
 import { waitForTaskChange } from "./autopilot-continuation.js";
 
-const GATE_TASK = /^auto-gate:([A-Za-z0-9_-]{1,64}):([a-f0-9]{40})$/;
+const GATE_TASK =
+  /^auto-gate:([A-Za-z0-9_-]{1,64}):([a-f0-9]{40})(?::([A-Za-z0-9][A-Za-z0-9_-]{0,47}))?$/;
 const TERMINAL = new Set([
   "succeeded",
   "failed",
@@ -22,8 +23,20 @@ export function canQueueAutopilotGate(key, permissions) {
     ((!key.startsWith("auto-gate:") &&
       !key.startsWith("auto-draft:") &&
       !key.startsWith("auto-repair:") &&
-      !key.startsWith("auto-code:")) ||
+      !key.startsWith("auto-code:") &&
+      !/^mission:[a-f0-9]{12}:code\./.test(key)) ||
       permissions.includes("execute"))
+  );
+}
+
+// Reserve the executable mission namespace even when no recipe is currently
+// configured. Future recipe enrollment must not activate write-only requests.
+export function canQueueMissionTasks(tasks, permissions) {
+  return (
+    Array.isArray(tasks) &&
+    Array.isArray(permissions) &&
+    (permissions.includes("execute") ||
+      tasks.every((task) => !task.key.startsWith("code.")))
   );
 }
 
@@ -32,7 +45,11 @@ export function canQueueAutopilotGate(key, permissions) {
 export function parseAutopilotGateTask(key, allowedGates) {
   const match = typeof key === "string" ? GATE_TASK.exec(key) : null;
   return match && allowedGates.includes(match[1])
-    ? { gate: match[1], expectedHead: match[2] }
+    ? {
+        gate: match[1],
+        expectedHead: match[2],
+        ...(match[3] ? { existingLaneId: match[3] } : {}),
+      }
     : null;
 }
 
@@ -92,6 +109,21 @@ export class AutopilotGateWorker {
     for (const project of this.projects) {
       const current = this.active.get(project.id);
       if (current) {
+        const ownsLease = () => {
+          try {
+            const task = this.journal.get(current.taskId, project.id);
+            if (task.state !== "running" || !task.lease) return false;
+            this.journal.assertLease(task, current.leaseToken);
+            return true;
+          } catch (error) {
+            if (
+              error?.code === "AUTOPILOT_LEASE_LOST" ||
+              error?.code === "AUTOPILOT_TASK_NOT_FOUND"
+            )
+              return false;
+            throw error;
+          }
+        };
         let result;
         try {
           result = this.runner.get(current.jobId, project.id);
@@ -107,12 +139,13 @@ export class AutopilotGateWorker {
           // NEVER retry its command automatically; an earlier job may still
           // have executed. A stale lease must not clobber a new task owner.
           try {
-            this.journal.wait(
-              current.taskId,
-              project.id,
-              "APPROVED_GATE_JOB_RESULT_UNAVAILABLE_REVIEW_REQUIRED",
-              current.leaseToken,
-            );
+            if (ownsLease())
+              this.journal.wait(
+                current.taskId,
+                project.id,
+                "APPROVED_GATE_JOB_RESULT_UNAVAILABLE_REVIEW_REQUIRED",
+                current.leaseToken,
+              );
           } catch {
             // The journal owns durable lease recovery and fencing.
           }
@@ -120,56 +153,99 @@ export class AutopilotGateWorker {
           continue;
         }
         if (TERMINAL.has(result.state)) {
-          if (result.state === "succeeded" && result.exitCode === 0) {
-            this.journal.complete(current.taskId, project.id, {
-              state: "succeeded",
-              result: "ADMIN_APPROVED_GATE_SUCCEEDED",
-              leaseToken: current.leaseToken,
-            });
-          } else {
-            // No false success or unbounded retry. An administrator may
-            // explicitly map this failed gate to one deterministic isolated
-            // repair recipe. The repair worker still enforces SHA and scope.
-            this.journal.wait(
-              current.taskId,
-              project.id,
-              "ADMIN_APPROVED_GATE_FAILED_REVIEW_REQUIRED",
-              current.leaseToken,
-            );
-            const recipeConfig = project.autopilotRepairWorker;
-            if (recipeConfig?.enabled) {
-              const candidate = Object.entries(recipeConfig.recipes).find(
-                ([, recipe]) => recipe.triggerGate === current.gate,
-              );
-              if (candidate) {
+          // The runner's terminal outcome releases execution tracking even
+          // if journal persistence fails. It cannot authorize modifying a
+          // task whose lease changed while the command was running.
+          this.active.delete(project.id);
+          try {
+            if (!ownsLease()) continue;
+            if (result.state === "succeeded" && result.exitCode === 0) {
+              let existingLaneStillVerified = true;
+              if (current.existingLaneId) {
+                // Exit 0 is not enough if a concurrently owned worktree was
+                // changed while the check ran. Revalidate exact lane, path,
+                // immutable SHA and cleanliness before claiming a PASS.
                 try {
-                  this.journal.enqueue({
-                    project: project.id,
-                    key: `auto-repair:${candidate[0]}:${current.expectedHead}`,
-                    objective:
-                      "Auto-repair after approved quality gate failure; isolated deterministic recipe only",
-                    priority: 0,
-                  });
+                  const row = this.lanes
+                    .status(project.id, project.root)
+                    .lanes.find(
+                      (item) => item.laneId === current.existingLaneId,
+                    );
+                  existingLaneStillVerified =
+                    Boolean(row) &&
+                    row.path === current.checkout &&
+                    row.head === current.expectedHead &&
+                    !row.dirty &&
+                    this.checkoutClean(row.path, current.expectedHead);
                 } catch {
-                  // Failed auto-enqueue never bypasses the review-required
-                  // failed gate or invents a fix completion.
+                  existingLaneStillVerified = false;
+                }
+              }
+              if (existingLaneStillVerified) {
+                this.journal.complete(current.taskId, project.id, {
+                  state: "succeeded",
+                  result: "ADMIN_APPROVED_GATE_SUCCEEDED",
+                  leaseToken: current.leaseToken,
+                });
+              } else {
+                this.journal.wait(
+                  current.taskId,
+                  project.id,
+                  "ISOLATED_GATE_EXISTING_LANE_CHANGED_REVIEW_REQUIRED",
+                  current.leaseToken,
+                );
+              }
+            } else {
+              // No false success or unbounded retry. An administrator may
+              // explicitly map this failed gate to one deterministic isolated
+              // repair recipe. The repair worker still enforces SHA and scope.
+              this.journal.wait(
+                current.taskId,
+                project.id,
+                "ADMIN_APPROVED_GATE_FAILED_REVIEW_REQUIRED",
+                current.leaseToken,
+              );
+              const recipeConfig = project.autopilotRepairWorker;
+              if (recipeConfig?.enabled) {
+                const candidate = Object.entries(recipeConfig.recipes).find(
+                  ([, recipe]) => recipe.triggerGate === current.gate,
+                );
+                if (candidate) {
+                  try {
+                    this.journal.enqueue({
+                      project: project.id,
+                      key: `auto-repair:${candidate[0]}:${current.expectedHead}`,
+                      objective:
+                        "Auto-repair after approved quality gate failure; isolated deterministic recipe only",
+                      priority: 0,
+                    });
+                  } catch {
+                    // Failed auto-enqueue never bypasses the review-required
+                    // failed gate or invents a fix completion.
+                  }
                 }
               }
             }
+          } catch {
+            // The durable journal retains its own recovery/fencing state.
+            // One failed transition must not pin every project's drain.
+            continue;
           }
-          this.active.delete(project.id);
-        } else if (result) {
+        } else {
           // Renew only near lease expiration; no constant journal writes.
-          const task = this.journal.get(current.taskId, project.id);
-          if (
-            task.lease &&
-            Date.parse(task.lease.expiresAt) - this.now() < 120_000
-          )
-            this.journal.checkpoint(current.taskId, project.id, {
-              summary: "APPROVED_GATE_RUNNING",
-              next: "AWAIT_JOB_RESULT",
-              leaseToken: current.leaseToken,
-            });
+          // Lease loss never cancels or forgets the actual running command.
+          try {
+            if (!ownsLease()) continue;
+            const task = this.journal.get(current.taskId, project.id);
+            if (Date.parse(task.lease.expiresAt) - this.now() < 120_000)
+              this.journal.checkpoint(current.taskId, project.id, {
+                summary: "APPROVED_GATE_RUNNING",
+                next: "AWAIT_JOB_RESULT",
+                leaseToken: current.leaseToken,
+              });
+          } catch {
+            continue;
+          }
         }
         // If a gate finished, its completed journal state can immediately
         // release a dependency-ready successor in this same tick. A running
@@ -212,10 +288,48 @@ export class AutopilotGateWorker {
 
       try {
         let checkout = project.root;
-        if (project.autopilotGateWorker.isolatedWorktree === true) {
-          // Never fall back to the dirty main checkout when isolated mode is
-          // explicitly selected. WorktreeLanes validates source HEAD, limits
-          // lanes to four, rejects path tricks and never force-cleans changes.
+        if (spec.existingLaneId) {
+          // Reuse is a distinct administrator-approved execution scope. The
+          // task key never supplies a path, Git ref, gate command or grant.
+          // A populated lane pool is not permission to select someone else's
+          // worktree. No create, cleanup, checkout or force is attempted.
+          const reuse = project.autopilotGateWorker.existingLaneReuse;
+          if (
+            project.autopilotGateWorker.isolatedWorktree !== true ||
+            !this.lanes ||
+            !reuse?.laneIds.includes(spec.existingLaneId) ||
+            !reuse.gates.includes(spec.gate)
+          ) {
+            pause("ISOLATED_GATE_EXISTING_LANE_NOT_APPROVED");
+            continue;
+          }
+          // Lane reuse deliberately has a separate owner attestation from
+          // general gate execute rights and coding-verification rights.
+          // The command is an administrator-controlled immutable profile;
+          // no caller-provided shell, path or mutating recipe is accepted.
+          if (gate.autopilotExistingLaneSafe !== true) {
+            pause("ISOLATED_GATE_EXISTING_LANE_UNSAFE_COMMAND");
+            continue;
+          }
+          // WorktreeLanes.status verifies each private lane's Git linkage,
+          // project root, head and dirty status before returning a path.
+          // Unlike prepare(), no source checkout HEAD match is demanded:
+          // the verified approved detached lane is the explicit SHA witness.
+          const rows = this.lanes.status(project.id, project.root).lanes;
+          const lane = rows.find((row) => row.laneId === spec.existingLaneId);
+          if (
+            !lane ||
+            lane.head !== spec.expectedHead ||
+            lane.dirty ||
+            !this.checkoutClean(lane.path, spec.expectedHead)
+          ) {
+            pause("ISOLATED_GATE_EXISTING_LANE_UNVERIFIED");
+            continue;
+          }
+          checkout = lane.path;
+        } else if (project.autopilotGateWorker.isolatedWorktree === true) {
+          // Default isolated mode retains exact source HEAD and bounded new
+          // lane creation with all existing worktree and quota protections.
           if (!this.lanes) {
             pause("ISOLATED_GATE_WORKTREE_UNAVAILABLE");
             continue;
@@ -250,19 +364,24 @@ export class AutopilotGateWorker {
           args: gate.args,
           timeoutMs: gate.timeoutMs,
         });
-        this.journal.checkpoint(claimed.id, project.id, {
-          summary: "APPROVED_GATE_DISPATCHED",
-          next: "AWAIT_JOB_RESULT",
-          leaseToken: claimed.leaseToken,
-        });
+        // Once the runner accepts work, a failing checkpoint must not make
+        // the worker report idle, pause an executing task or dispatch again.
         this.active.set(project.id, {
           taskId: claimed.id,
           jobId: job.id,
           gate: spec.gate,
           expectedHead: spec.expectedHead,
           leaseToken: claimed.leaseToken,
+          checkout,
+          existingLaneId: spec.existingLaneId ?? null,
+        });
+        this.journal.checkpoint(claimed.id, project.id, {
+          summary: "APPROVED_GATE_DISPATCHED",
+          next: "AWAIT_JOB_RESULT",
+          leaseToken: claimed.leaseToken,
         });
       } catch {
+        if (this.active.has(project.id)) continue;
         // No retry storm; an owner can inspect and explicitly resume.
         pause("APPROVED_GATE_START_FAILED_REVIEW_REQUIRED");
       }

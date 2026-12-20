@@ -8,6 +8,7 @@ import {
   planVerifiedWindowsRelease,
   stageWindowsSignedRuntime,
   verifyWindowsSignedStage,
+  verifyRetainedWindowsRuntime,
 } from "../src/windows-signed-feed.js";
 
 const current = "a".repeat(40);
@@ -59,6 +60,17 @@ test("same sequence is current only for the identical accepted revision", () => 
   assert.throws(
     () => planVerifiedWindowsRelease(manifest(41, current), state),
     /WINDOWS_UPDATE_SEQUENCE_REPLAY/,
+  );
+});
+
+test("new sequence cannot restage an already accepted revision", () => {
+  assert.throws(
+    () => planVerifiedWindowsRelease(manifest(43, current), state),
+    /WINDOWS_UPDATE_REVISION_REPLAY/,
+  );
+  assert.equal(
+    planVerifiedWindowsRelease(manifest(43, next), state).state,
+    "NEW_SIGNED_RELEASE_CANDIDATE",
   );
 });
 
@@ -175,5 +187,19 @@ test("offline finalization rejects untrusted candidate before feed access", asyn
       "d".repeat(64),
     ),
     /WINDOWS_UPDATE_FINALIZATION_UNAVAILABLE/,
+  );
+});
+
+test("retained runtime verification refuses an untrusted signing key offline", () => {
+  const { publicKey } = generateKeyPairSync("ed25519");
+  assert.throws(
+    () =>
+      verifyRetainedWindowsRuntime(
+        {},
+        Buffer.alloc(1),
+        {},
+        publicKey.export({ type: "spki", format: "pem" }),
+      ),
+    /WINDOWS_UPDATE_OWNER_KEY_UNTRUSTED/,
   );
 });

@@ -2,6 +2,7 @@
 // exclusive lock, durable journal, fixed process identity and verified archive.
 // Never construct it from a gateway request or a caller-selected command.
 import { verifyWindowsDrainReceipt } from "./windows-drain-receipt.js";
+import { nativePairHealthMatches } from "./windows-update-recovery.js";
 
 const SHA = /^[a-f0-9]{40}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
@@ -28,7 +29,23 @@ function healthy(receipt, release, scope) {
     receipt.processIdentityVerified === true &&
     receipt.catalogVerified === true &&
     receipt.freshObservationVerified === true &&
-    scopeMatches(receipt, scope)
+    scopeMatches(receipt, scope) &&
+    // A previously installed native pair remains the identity baseline for
+    // every later update, rollback and post-resume health observation.
+    nativePairHealthMatches(receipt, release)
+  );
+}
+
+// The candidate's exact signed artifact and native pair must agree at every
+// observation, not merely when the terminal outcome is first recorded.
+function candidateArtifactMatches(receipt, plan, pairIdentity) {
+  return (
+    receipt?.signedArtifactIdentityVerified === true &&
+    receipt.archiveSha256 === plan.archiveSha256 &&
+    receipt.manifestSha256 === plan.manifestSha256 &&
+    receipt.archiveBytes === plan.archiveBytes &&
+    (!pairIdentity ||
+      nativePairHealthMatches(receipt, { ...plan, ...pairIdentity }))
   );
 }
 
@@ -47,6 +64,9 @@ function admissionHeld(receipt, scope) {
 }
 
 export async function runWindowsUpdateTransaction(adapter) {
+  // Trusted native pair callers opt in before ANY staging/drain/reservation.
+  // Legacy runtime-only transactions retain their existing separate path.
+  const nativePairRequired = adapter.nativePairRequired === true;
   return adapter.withExclusiveLock(async () => {
     const baseline = await adapter.readProtectedBaseline();
     requireEvidence(
@@ -62,6 +82,12 @@ export async function runWindowsUpdateTransaction(adapter) {
         typeof baseline.project === "string" &&
         baseline.project.length > 0,
       "WINDOWS_UPDATE_BASELINE_UNVERIFIED",
+    );
+    // Once a native signed Supervisor/runtime pair is active, a legacy
+    // runtime-only updater cannot silently perform a partial cutover.
+    requireEvidence(
+      !baseline.nativePairManifestSha256 || nativePairRequired,
+      "WINDOWS_UPDATE_NATIVE_PAIR_REQUIRED",
     );
     const before = await adapter.readHealth();
     requireEvidence(
@@ -103,6 +129,15 @@ export async function runWindowsUpdateTransaction(adapter) {
       plan?.state === "CURRENT_ACCEPTED_REVISION" &&
       releaseMatches(plan, baseline)
     ) {
+      // Feed verification may take time. Never report the previously sampled
+      // process as healthy after network I/O without a new exact observation.
+      const current = await adapter.readHealth();
+      requireEvidence(
+        healthy(current, baseline, baseline) &&
+          current.admissionOpen === true &&
+          current.admissionClosed === false,
+        "WINDOWS_UPDATE_CURRENT_HEALTH_UNVERIFIED",
+      );
       return {
         state: "CURRENT_HEALTH_VERIFIED",
         sequence: baseline.sequence,
@@ -139,6 +174,27 @@ export async function runWindowsUpdateTransaction(adapter) {
         stage.protectedStageVerified === true,
       "WINDOWS_UPDATE_STAGE_UNVERIFIED",
     );
+    const nativePairSha = stage.nativePairManifestSha256;
+    if (nativePairRequired) {
+      requireEvidence(
+        stage.nativePairBytesVerified === true &&
+          stage.nativePairAclSnapshotVerified === true &&
+          stage.nativePairActivationAttempted === false &&
+          typeof nativePairSha === "string" &&
+          DIGEST.test(nativePairSha) &&
+          typeof stage.nativePairCandidateName === "string" &&
+          typeof stage.nativeRuntimeCandidateName === "string" &&
+          stage.nativePairCandidateName.toLowerCase() !==
+            stage.nativeRuntimeCandidateName.toLowerCase() &&
+          new RegExp("^candidate-" + plan.revision + "-[A-Za-z0-9]{6}$").test(
+            stage.nativePairCandidateName,
+          ) &&
+          new RegExp("^candidate-" + plan.revision + "-[A-Za-z0-9]{6}$").test(
+            stage.nativeRuntimeCandidateName,
+          ),
+        "WINDOWS_NATIVE_PAIR_STAGE_UNVERIFIED",
+      );
+    }
     // Drain and hold the execution gate before reserving the watermark.
     const drained = await adapter.drainJobs();
     requireEvidence(
@@ -169,7 +225,18 @@ export async function runWindowsUpdateTransaction(adapter) {
         admissionHeld(drainedHealth, baseline),
       "WINDOWS_UPDATE_DRAINED_HEALTH_UNVERIFIED",
     );
-    const reserved = await adapter.reserveSequence(baseline, plan);
+    const pairIdentity = nativePairRequired
+      ? {
+          nativePairManifestSha256: nativePairSha,
+          nativePairCandidateName: stage.nativePairCandidateName,
+          nativeRuntimeCandidateName: stage.nativeRuntimeCandidateName,
+        }
+      : undefined;
+    const reserved = await adapter.reserveSequence(
+      baseline,
+      plan,
+      pairIdentity,
+    );
     requireEvidence(
       releaseMatches(reserved, plan) &&
         scopeMatches(reserved, baseline) &&
@@ -178,19 +245,22 @@ export async function runWindowsUpdateTransaction(adapter) {
         reserved.archiveBytes === plan.archiveBytes &&
         reserved.durable === true &&
         reserved.protected === true &&
-        reserved.pending === true,
+        reserved.pending === true &&
+        (!nativePairRequired ||
+          (reserved.nativePairManifestSha256 === nativePairSha &&
+            reserved.nativePairCandidateName ===
+              stage.nativePairCandidateName &&
+            reserved.nativeRuntimeCandidateName ===
+              stage.nativeRuntimeCandidateName)),
       "WINDOWS_UPDATE_RESERVATION_UNVERIFIED",
     );
     let result;
     try {
-      await adapter.activatePreparedCandidate(plan);
+      await adapter.activatePreparedCandidate(plan, pairIdentity);
       const after = await adapter.readHealth();
       requireEvidence(
         healthy(after, plan, baseline) &&
-          after.signedArtifactIdentityVerified === true &&
-          after.archiveSha256 === plan.archiveSha256 &&
-          after.manifestSha256 === plan.manifestSha256 &&
-          after.archiveBytes === plan.archiveBytes,
+          candidateArtifactMatches(after, plan, pairIdentity),
         "WINDOWS_UPDATE_CANDIDATE_HEALTH_UNVERIFIED",
       );
       requireEvidence(
@@ -205,8 +275,13 @@ export async function runWindowsUpdateTransaction(adapter) {
         const recoveryGate = await adapter.readHealth();
         requireEvidence(
           admissionHeld(recoveryGate, baseline) &&
-            (releaseMatches(recoveryGate, baseline) ||
-              releaseMatches(recoveryGate, plan)),
+            (healthy(recoveryGate, baseline, baseline) ||
+              (healthy(recoveryGate, plan, baseline) &&
+                (!nativePairRequired ||
+                  nativePairHealthMatches(recoveryGate, {
+                    ...plan,
+                    ...pairIdentity,
+                  })))),
           "WINDOWS_UPDATE_ROLLBACK_ADMISSION_UNVERIFIED",
         );
         await adapter.restoreKnownGood(baseline);
@@ -223,7 +298,7 @@ export async function runWindowsUpdateTransaction(adapter) {
         throw new Error("WINDOWS_UPDATE_RECOVERY_REQUIRED");
       }
     }
-    const recorded = await adapter.recordOutcome(plan, result);
+    const recorded = await adapter.recordOutcome(plan, result, pairIdentity);
     requireEvidence(
       releaseMatches(recorded, result.active) &&
         scopeMatches(recorded, baseline) &&
@@ -234,8 +309,26 @@ export async function runWindowsUpdateTransaction(adapter) {
         recorded.protected === true &&
         recorded.pending === false &&
         recorded.highestAcceptedSequence === plan.sequence &&
-        recorded.state === result.state,
+        recorded.state === result.state &&
+        (!nativePairRequired ||
+          (recorded.nativePairManifestSha256 === nativePairSha &&
+            recorded.nativePairCandidateName ===
+              stage.nativePairCandidateName &&
+            recorded.nativeRuntimeCandidateName ===
+              stage.nativeRuntimeCandidateName)),
       "WINDOWS_UPDATE_OUTCOME_UNVERIFIED",
+    );
+    // A durable terminal row is not a fresh process/admission observation.
+    // If finalization changed or invalidated the observed identity, leave
+    // admission closed and preserve the recovery fence. Never retry or undo
+    // the already consumed terminal write.
+    const beforeResume = await adapter.readHealth();
+    requireEvidence(
+      healthy(beforeResume, result.active, baseline) &&
+        admissionHeld(beforeResume, baseline) &&
+        (result.state === "ROLLED_BACK" ||
+          candidateArtifactMatches(beforeResume, plan, pairIdentity)),
+      "WINDOWS_UPDATE_PRE_RESUME_HEALTH_UNVERIFIED",
     );
     const resumed = await adapter.resumeJobs();
     requireEvidence(
@@ -253,10 +346,7 @@ export async function runWindowsUpdateTransaction(adapter) {
         finalHealth.admissionOpen === true &&
         finalHealth.admissionClosed === false &&
         (result.state === "ROLLED_BACK" ||
-          (finalHealth.signedArtifactIdentityVerified === true &&
-            finalHealth.archiveSha256 === plan.archiveSha256 &&
-            finalHealth.manifestSha256 === plan.manifestSha256 &&
-            finalHealth.archiveBytes === plan.archiveBytes)),
+          candidateArtifactMatches(finalHealth, plan, pairIdentity)),
       "WINDOWS_UPDATE_RESUMED_HEALTH_UNVERIFIED",
     );
     return {
@@ -266,6 +356,8 @@ export async function runWindowsUpdateTransaction(adapter) {
       highestAcceptedSequence: plan.sequence,
       healthyActivationVerified: result.state === "ACTIVATED",
       rollbackHealthVerified: result.state === "ROLLED_BACK",
+      nativePairActivationVerified:
+        nativePairRequired && result.state === "ACTIVATED",
     };
   });
 }

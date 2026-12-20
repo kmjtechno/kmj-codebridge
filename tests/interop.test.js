@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
-import { startGateway } from "../src/gateway.js";
+import { startGateway, gatewayRequestTools } from "../src/gateway.js";
 import { startAgent } from "../src/agent.js";
 import { VERSION } from "../src/version.js";
 import { definitions } from "../src/tools.js";
@@ -42,7 +42,9 @@ async function bridge(t, extra = {}) {
   const gw = await startGateway({
     host: "127.0.0.1",
     port: 0,
-    deviceTimeoutMs: 1500,
+    // Successful interop contracts must tolerate a busy Windows runner. The
+    // offline-device test explicitly supplies its separate short deadline.
+    deviceTimeoutMs: extra.deviceTimeoutMs ?? 10000,
     users: extra.users ?? [
       {
         id: "full",
@@ -65,6 +67,32 @@ async function bridge(t, extra = {}) {
     ],
     ...(extra.oauth ? { oauth: extra.oauth } : {}),
   });
+  let delayedAgentResults = 0;
+  if (extra.delayFirstAgentResultMs || extra.resultTransport) {
+    const fetchNormally = globalThis.fetch;
+    const resultUrl = new URL("/agent/result", gw.url).href;
+    t.mock.method(globalThis, "fetch", async (input, init) => {
+      const requestUrl =
+        typeof input === "string" || input instanceof URL
+          ? String(input)
+          : input.url;
+      if (
+        requestUrl === resultUrl &&
+        extra.delayFirstAgentResultMs &&
+        delayedAgentResults === 0
+      ) {
+        delayedAgentResults++;
+        // Delay only transport delivery after the real agent has executed
+        // its first tool. No queue/journal/lease result is fabricated here.
+        await new Promise((resolve) =>
+          setTimeout(resolve, extra.delayFirstAgentResultMs),
+        );
+      }
+      if (requestUrl === resultUrl && extra.resultTransport)
+        return extra.resultTransport(() => fetchNormally(input, init), init);
+      return fetchNormally(input, init);
+    });
+  }
   const agent = await startAgent({
     gateway: gw.url,
     token: agentToken,
@@ -113,9 +141,14 @@ async function bridge(t, extra = {}) {
     clients.push(client);
     return client;
   }
-  return { gw, root, connect };
+  return { gw, root, connect, delayedAgentResults: () => delayedAgentResults };
 }
 const body = (r) => JSON.parse(r.content[0].text);
+const successfulBody = (response) => {
+  const result = body(response);
+  assert.equal(response.isError ?? false, false, JSON.stringify(result));
+  return result;
+};
 const scoped = { device: "d1", project: "p1" };
 async function expectRejected(promise, code) {
   let result;
@@ -184,8 +217,93 @@ test("tools/list exposes one canonical contract with schemas and annotations", a
   );
 });
 
-test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced lease tokens", async (t) => {
+test("native mission specification survives MCP discovery and round-trip without granting authority", async (t) => {
   const { connect } = await bridge(t);
+  const writer = await connect(fullToken, "openai-mcp");
+  const reader = await connect(readToken, "claude-code");
+  for (const client of [writer, reader]) {
+    const { tools } = await client.listTools();
+    const schema = tools.find(
+      (tool) => tool.name === "mission_compile",
+    ).inputSchema;
+    const spec = schema.properties.specification;
+    assert.equal(spec.type, "object");
+    assert.ok(!schema.required.includes("specification"));
+    assert.deepEqual(Object.keys(spec.properties).sort(), [
+      "constitution",
+      "mode",
+      "policyDigest",
+      "sourceSha",
+      "taskCriteria",
+    ]);
+  }
+
+  const args = {
+    ...scoped,
+    key: "interop-native-spec",
+    objective: "Verify a native specification round-trip.",
+    acceptanceCriteria: ["Build verified", "Review verified"],
+    requirements: {},
+    tasks: [
+      { key: "build", objective: "Build" },
+      { key: "review", objective: "Review", dependsOn: ["build"] },
+    ],
+    definitionOfDone: "Independent evidence recorded.",
+    specification: {
+      mode: "feature",
+      sourceSha: "a".repeat(40),
+      policyDigest: "b".repeat(64),
+      constitution: ["No security bypass"],
+      taskCriteria: [
+        { key: "build", criteria: [0] },
+        { key: "review", criteria: [1] },
+      ],
+    },
+  };
+  const compile = (client, input) =>
+    client.callTool({ name: "mission_compile", arguments: input });
+  await expectRejected(compile(reader, args), "ACCESS_DENIED");
+  const mission = successfulBody(await compile(writer, args));
+  assert.match(mission.specificationRevision, /^[a-f0-9]{64}$/);
+  const observed = successfulBody(
+    await reader.callTool({
+      name: "mission_status",
+      arguments: { ...scoped, mission: mission.id },
+    }),
+  );
+  assert.equal(observed.specificationRevision, mission.specificationRevision);
+  const review = observed.tasks.find((task) => task.key === "review");
+  assert.deepEqual(review.specHandoff.acceptance, ["Review verified"]);
+  assert.equal(review.specHandoff.workAuthorized, false);
+  assert.equal(observed.specificationConvergence.independentlyVerified, false);
+  assert.equal(observed.specificationConvergence.deploymentAuthorized, false);
+
+  const repeated = successfulBody(await compile(writer, args));
+  assert.equal(repeated.id, mission.id);
+  await expectRejected(
+    compile(writer, {
+      ...args,
+      specification: { ...args.specification, sourceSha: "c".repeat(40) },
+    }),
+    "MISSION_IDEMPOTENCY_CONFLICT",
+  );
+  const legacy = successfulBody(
+    await compile(writer, {
+      ...args,
+      key: "interop-legacy-mission",
+      specification: undefined,
+    }),
+  );
+  assert.equal(legacy.specificationRevision, undefined);
+});
+
+test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced lease tokens", async (t) => {
+  // Reproduce an enqueue that commits before its response arrives, slower
+  // than the former 1.5s fixture timeout. The actual gateway, agent and MCP
+  // clients must still complete the full lease-fencing contract successfully.
+  const { connect, delayedAgentResults } = await bridge(t, {
+    delayFirstAgentResultMs: 2000,
+  });
   const claude = await connect(fullToken, "claude-code");
   const chatgpt = await connect(fullToken, "openai-mcp");
   for (const client of [claude, chatgpt]) {
@@ -201,7 +319,7 @@ test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced 
     assert.equal(complete.inputSchema.properties.leaseToken.type, "string");
   }
 
-  const queued = body(
+  const queued = successfulBody(
     await claude.callTool({
       name: "autopilot_enqueue",
       arguments: {
@@ -212,7 +330,14 @@ test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced 
       },
     }),
   );
-  const claimed = body(
+  assert.match(queued.id, /^[a-f0-9-]{36}$/i);
+  assert.equal(queued.state, "queued");
+  assert.equal(
+    delayedAgentResults(),
+    1,
+    "the real enqueue response was delayed",
+  );
+  const claimed = successfulBody(
     await claude.callTool({
       name: "autopilot_claim",
       arguments: { ...scoped, holder: "Claude Code/P720 #1" },
@@ -223,7 +348,7 @@ test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced 
   assert.equal(claimed.lease.holder, "Claude Code/P720 #1");
   assert.match(claimed.leaseToken, /^[a-f0-9-]{36}$/i);
 
-  const status = body(
+  const status = successfulBody(
     await chatgpt.callTool({
       name: "autopilot_status",
       arguments: { ...scoped, limit: 2 },
@@ -243,7 +368,7 @@ test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced 
   assert.equal(refused.isError, true);
   assert.equal(body(refused).error, "AUTOPILOT_LEASE_LOST");
 
-  const done = body(
+  const done = successfulBody(
     await claude.callTool({
       name: "autopilot_complete",
       arguments: {
@@ -444,7 +569,7 @@ test("stale write preconditions conflict instead of overwriting", async (t) => {
 });
 
 test("an offline device times out with safe retry guidance", async (t) => {
-  const { connect } = await bridge(t);
+  const { connect } = await bridge(t, { deviceTimeoutMs: 1500 });
   const client = await connect(fullToken);
   const started = Date.now();
   const result = await client.callTool({
@@ -463,15 +588,34 @@ test("an offline device times out with safe retry guidance", async (t) => {
 });
 
 test("retries with the same requestKey reuse one durable job", async (t) => {
-  const { connect } = await bridge(t);
+  // This test checks durable idempotence, not the 1.5s offline-device
+  // timeout contract tested separately. A busy Windows CI runner can delay
+  // even the first successful device RPC; do not mistake that timeout for
+  // an accepted job with an undefined id.
+  const { connect } = await bridge(t, { deviceTimeoutMs: 10000 });
   const client = await connect(fullToken, "claude-desktop");
   const args = { ...scoped, gate: "unit", requestKey: "retry-contract" };
-  const first = body(
-    await client.callTool({ name: "run_quality_gate", arguments: args }),
+  const firstResponse = await client.callTool({
+    name: "run_quality_gate",
+    arguments: args,
+  });
+  assert.equal(
+    firstResponse.isError ?? false,
+    false,
+    JSON.stringify(body(firstResponse)),
   );
-  const second = body(
-    await client.callTool({ name: "run_quality_gate", arguments: args }),
+  const first = body(firstResponse);
+  assert.match(first.id, /^[a-f0-9-]{36}$/i);
+  const secondResponse = await client.callTool({
+    name: "run_quality_gate",
+    arguments: args,
+  });
+  assert.equal(
+    secondResponse.isError ?? false,
+    false,
+    JSON.stringify(body(secondResponse)),
   );
+  const second = body(secondResponse);
   assert.equal(second.id, first.id);
 });
 
@@ -685,4 +829,147 @@ test("OAuth discovery and scopes work for standards-based remote clients", async
       .device,
     "d1",
   );
+});
+
+test(
+  "a timed-out durable job acknowledges a late result without replay",
+  { timeout: 45000 },
+  async (t) => {
+    const release = Promise.withResolvers();
+    const acknowledged = Promise.withResolvers();
+    let original;
+    const { gw, connect } = await bridge(t, {
+      deviceTimeoutMs: 10000,
+      resultTransport: async (send, init) => {
+        if (original) return send();
+        original = JSON.parse(init.body);
+        await release.promise;
+        const response = await send();
+        acknowledged.resolve(await response.clone().json());
+        return response;
+      },
+    });
+    const client = await connect(fullToken);
+    const args = {
+      ...scoped,
+      gate: "unit",
+      requestKey: "late-result-contract",
+    };
+    try {
+      const timedOut = await client.callTool({
+        name: "run_quality_gate",
+        arguments: args,
+      });
+      assert.equal(timedOut.isError, true);
+      assert.equal(body(timedOut).error, "DEVICE_TIMEOUT");
+      assert.ok(original, "the real job must have been admitted before expiry");
+    } finally {
+      release.resolve();
+    }
+    assert.deepEqual(await acknowledged.promise, {
+      ok: true,
+      disposition: "CALLER_TIMEOUT_RESULT_DISCARDED",
+    });
+    // A different enrolled agent cannot acknowledge the old request.
+    const foreign = await fetch(gw.url + "/agent/result", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + "o".repeat(48),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(original),
+    });
+    assert.equal(foreign.status, 404);
+    const conflicting = await fetch(gw.url + "/agent/result", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + agentToken,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ ...original, result: { content: [] } }),
+    });
+    assert.equal(conflicting.status, 409);
+    assert.deepEqual(await conflicting.json(), {
+      error: "RESULT_ACK_CONFLICT",
+    });
+
+    const recovered = successfulBody(
+      await client.callTool({ name: "run_quality_gate", arguments: args }),
+    );
+    assert.equal(recovered.id, body(original.result).id);
+    const jobs = successfulBody(
+      await client.callTool({ name: "list_project_jobs", arguments: scoped }),
+    );
+    assert.equal(jobs.jobs.length, 1);
+    assert.equal(jobs.jobs[0].id, recovered.id);
+  },
+);
+
+test(
+  "lost result acknowledgement retries delivery without redispatch",
+  { timeout: 45000 },
+  async (t) => {
+    const retried = Promise.withResolvers();
+    let original;
+    let attempts = 0;
+    const { connect } = await bridge(t, {
+      resultTransport: async (send, init) => {
+        const response = await send();
+        attempts++;
+        if (attempts === 1) {
+          original = init.body;
+          await response.arrayBuffer();
+          throw new TypeError(
+            "simulated lost response after gateway acceptance",
+          );
+        }
+        if (attempts === 2) {
+          assert.equal(init.body, original);
+          retried.resolve(await response.clone().json());
+        }
+        return response;
+      },
+    });
+    const client = await connect(fullToken);
+    const result = successfulBody(
+      await client.callTool({
+        name: "run_quality_gate",
+        arguments: { ...scoped, gate: "unit", requestKey: "lost-ack-contract" },
+      }),
+    );
+    assert.deepEqual(await retried.promise, {
+      ok: true,
+      disposition: "RESULT_ALREADY_ACCEPTED",
+    });
+    assert.equal(attempts, 2);
+    const jobs = successfulBody(
+      await client.callTool({ name: "list_project_jobs", arguments: scoped }),
+    );
+    assert.equal(jobs.jobs.length, 1);
+    assert.equal(jobs.jobs[0].id, result.id);
+  },
+);
+
+test("known single requests register only the exact tool, discovery retains the full catalog", () => {
+  const all = [{ name: "read_file" }, { name: "write_file" }];
+  const byName = new Map(all.map((item) => [item.name, item]));
+  const call = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "read_file" },
+  };
+  assert.deepEqual(gatewayRequestTools(call, byName, all), [all[0]]);
+  for (const data of [
+    { ...call, method: "tools/list" },
+    { ...call, method: "initialize" },
+    { ...call, params: { name: "unknown" } },
+    { ...call, params: { name: "__proto__" } },
+    { ...call, jsonrpc: "invalid" },
+    { jsonrpc: "2.0", method: "tools/call", params: call.params },
+    [call],
+    null,
+  ]) {
+    assert.equal(gatewayRequestTools(data, byName, all), all);
+  }
 });

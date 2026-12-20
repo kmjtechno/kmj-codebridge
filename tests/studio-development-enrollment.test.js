@@ -42,6 +42,16 @@ test(
   },
 );
 
+test("owner development enrollment accepts only the two reviewed Studio drive roots", () => {
+  const source = readFileSync(script, "utf8");
+  assert.ok(
+    source.includes(
+      String.raw`$root -in @('D:\KMJ Calibration Studio', 'F:\KMJ Calibration Studio')`,
+    ),
+  );
+  assert.ok(source.includes("GitScope $root $studioOrigins"));
+});
+
 test("P520 full-development wrapper is current-user scoped and excludes hardware/restart", () => {
   const cmd = readFileSync(
     new URL(
