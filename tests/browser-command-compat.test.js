@@ -52,7 +52,7 @@ test("captured command browser QA is an exact fixed-origin job", async (t) => {
     listing.commands.map((command) => command.id),
     ["browser_public_qa", "main_platform_ui_deps", "main_platform_php_deps"],
   );
-  assert.deepEqual(listing.commands[0].variants, ["start"]);
+  assert.deepEqual(listing.commands[0].variants, ["start", "semantic"]);
   assert.equal(listing.commands[0].risk, "TEST");
 
   const started = await dispatch(
@@ -133,4 +133,39 @@ test("captured command browser QA denies unapproved projects or overrides", asyn
     /ACCESS_DENIED/,
   );
   assert.equal(approved.calls.length, 0);
+});
+
+test("semantic QA uses its separate fixed receipt directory and no visual mode", async (t) => {
+  const { dispatch, calls, stateDir } = make(t, "kmj-main-platform");
+  const result = await dispatch(
+    "run_project_command",
+    input("kmj-main-platform", {
+      variant: "semantic",
+      requestKey: "semantic-test",
+    }),
+    ["execute"],
+  );
+  assert.equal(result.gate, "browser-semantic:kmj-public");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args.slice(1), [
+    "kmj_public",
+    path.join(
+      stateDir,
+      "browser-semantic",
+      createHash("sha256")
+        .update("kmj-main-platform:semantic-test")
+        .digest("hex"),
+    ),
+    "semantic",
+  ]);
+  const other = make(t, "unrelated");
+  await assert.rejects(
+    other.dispatch(
+      "run_project_command",
+      input("unrelated", { variant: "semantic" }),
+      ["execute"],
+    ),
+    /BROWSER_QA_PROJECT_NOT_ALLOWED/,
+  );
+  assert.equal(other.calls.length, 0);
 });

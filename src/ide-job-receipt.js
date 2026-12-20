@@ -25,6 +25,88 @@ const EXACT_SHA = /^[a-f0-9]{40}$/;
 const MAX_MARKERS = 16;
 const MAX_OUTPUT_BYTES = 32768;
 
+// Node's spec and TAP reporters emit the same ordered numeric footer. Require
+// a complete, internally consistent block, never join counts across runs.
+function nodeTestSummary(lines, index, header) {
+  const start = /^(ℹ|#) tests (\d{1,7})$/u.exec(header);
+  if (!start) return null;
+  const fields = ["suites", "pass", "fail", "cancelled", "skipped", "todo"];
+  const counts = [];
+  for (let i = 0; i < fields.length; i++) {
+    const match =
+      /^(ℹ|#) (suites|pass|fail|cancelled|skipped|todo) (\d{1,7})$/u.exec(
+        lines[index + i + 1] ?? "",
+      );
+    if (!match || match[1] !== start[1] || match[2] !== fields[i]) return null;
+    counts.push(Number(match[3]));
+  }
+  const total = Number(start[2]);
+  const [suites, passed, failed, cancelled, skipped, todo] = counts;
+  if (total !== passed + failed + cancelled + skipped + todo) return null;
+  return {
+    framework: "node",
+    total,
+    suites,
+    passed,
+    failed,
+    cancelled,
+    skipped,
+    todo,
+  };
+}
+
+const PHPUNIT_FIELDS = {
+  Failures: "failed",
+  Errors: "errors",
+  Skipped: "skipped",
+  Incomplete: "incomplete",
+  Risky: "risky",
+  Warnings: "warnings",
+  Deprecations: "deprecations",
+  Notices: "notices",
+};
+
+function phpunitTestSummary(line) {
+  const ok = /^OK \((\d{1,7}) tests?, (\d{1,7}) assertions?\)$/.exec(line);
+  if (ok) {
+    const total = Number(ok[1]);
+    return {
+      framework: "phpunit",
+      total,
+      assertions: Number(ok[2]),
+      passed: total,
+      failed: 0,
+      errors: 0,
+    };
+  }
+  const match = /^Tests: (\d{1,7}), Assertions: (\d{1,7})(.*)$/.exec(line);
+  if (!match) return null;
+  const result = {
+    framework: "phpunit",
+    total: Number(match[1]),
+    assertions: Number(match[2]),
+  };
+  if (!match[3]) return result;
+  if (!match[3].startsWith(", ")) return null;
+  const parts = match[3].slice(2).split(", ");
+  if (parts.length > Object.keys(PHPUNIT_FIELDS).length) return null;
+  for (const part of parts) {
+    const item = /^([A-Za-z]+): (\d{1,7})$/.exec(part);
+    if (!item || !Object.hasOwn(PHPUNIT_FIELDS, item[1])) return null;
+    const key = PHPUNIT_FIELDS[item[1]];
+    if (Object.hasOwn(result, key)) return null;
+    result[key] = Number(item[2]);
+    if (
+      ["failed", "errors", "skipped", "incomplete", "risky"].includes(key) &&
+      result[key] > result.total
+    )
+      return null;
+  }
+  // A non-OK footer can include overlapping outcome categories. Never
+  // fabricate a passed count by subtracting those reported counts.
+  return result;
+}
+
 // Numeric-only, framework-specific summaries. The source is untrusted log
 // text, not an attestation of which tests actually ran. Keep the last
 // summary per framework, never sum repeated banners or copy arbitrary lines.
@@ -43,8 +125,24 @@ export function compactTestSummaries(output) {
     warning: "warnings",
     warnings: "warnings",
   };
-  for (const raw of output.slice(-MAX_OUTPUT_BYTES).split(/\r?\n/)) {
-    const line = raw.trim();
+  const lines = output
+    .slice(-MAX_OUTPUT_BYTES)
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  for (const [index, line] of lines.entries()) {
+    if (/^(?:ℹ|#) tests(?:\s|$)/u.test(line)) {
+      // An incomplete later footer invalidates an earlier reported run.
+      summaries.delete("node");
+      const summary = nodeTestSummary(lines, index, line);
+      if (summary) summaries.set("node", summary);
+      continue;
+    }
+    if (line.startsWith("Tests:") || line.startsWith("OK (")) {
+      summaries.delete("phpunit");
+      const summary = phpunitTestSummary(line);
+      if (summary) summaries.set("phpunit", summary);
+      continue;
+    }
     let match =
       /^(\d{1,3})% tests passed, (\d{1,7}) tests? failed out of (\d{1,7})$/.exec(
         line,

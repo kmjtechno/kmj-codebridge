@@ -6,6 +6,9 @@ import {
   buildRelativeDependencyGraph,
   extractLexicalSymbols,
   GraphMetadataCache,
+  graphContentMatch,
+  graphQueryTerms,
+  graphTermScore,
   findIdentifierLocations,
   languageForExtension,
   REPO_INTELLIGENCE_ADAPTER,
@@ -511,19 +514,40 @@ export class ProjectFiles {
       fs.closeSync(sourceFd);
     }
   }
-  read(relative) {
+  read(relative, { includeHash = true } = {}) {
     const target = this.resolve(relative);
     const fd = fs.openSync(
       target,
       fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0),
     );
     try {
-      const st = fs.fstatSync(fd);
-      if (!st.isFile() || st.nlink !== 1) fail("NOT_REGULAR_FILE");
-      if (st.size > MAX_FILE_BYTES) fail("FILE_TOO_LARGE");
-      const buf = Buffer.alloc(MAX_FILE_BYTES + 1);
-      const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      if (n > MAX_FILE_BYTES) fail("FILE_TOO_LARGE");
+      const st = fs.fstatSync(fd, { bigint: true });
+      if (!st.isFile() || st.nlink !== 1n) fail("NOT_REGULAR_FILE");
+      if (st.size > BigInt(MAX_FILE_BYTES)) fail("FILE_TOO_LARGE");
+      const size = Number(st.size);
+      // Keep the small allocation, but read through EOF (or the sentinel
+      // byte). A short read alone does not establish EOF or stable content.
+      const buf = Buffer.alloc(size + 1);
+      let n = 0;
+      while (n < buf.length) {
+        const read = fs.readSync(fd, buf, n, buf.length - n, n);
+        if (read === 0) break;
+        n += read;
+      }
+      const after = fs.fstatSync(fd, { bigint: true });
+      if (n > MAX_FILE_BYTES || after.size > BigInt(MAX_FILE_BYTES))
+        fail("FILE_TOO_LARGE");
+      if (
+        n !== size ||
+        !after.isFile() ||
+        after.nlink !== 1n ||
+        after.dev !== st.dev ||
+        after.ino !== st.ino ||
+        after.size !== st.size ||
+        after.mtimeNs !== st.mtimeNs ||
+        after.ctimeNs !== st.ctimeNs
+      )
+        fail("CONTENT_CONFLICT");
       const bytes = buf.subarray(0, n);
       if (bytes.includes(0)) fail("BINARY_FILE");
       let content;
@@ -532,7 +556,12 @@ export class ProjectFiles {
       } catch {
         fail("BINARY_FILE");
       }
-      return { path: relative, content, sha256: hash(bytes), bytes: n };
+      return {
+        path: relative,
+        content,
+        sha256: includeHash ? hash(bytes) : null,
+        bytes: n,
+      };
     } finally {
       fs.closeSync(fd);
     }
@@ -681,8 +710,55 @@ export class ProjectFiles {
   readTail(relative, maxLines = 40) {
     if (!Number.isInteger(maxLines) || maxLines < 1 || maxLines > 200)
       fail("INVALID_TAIL_LIMIT");
-    // Reuse standard ProjectFiles.read: 256 KiB maximum, UTF-8 only,
-    // no symlinks, hardlinks, protected paths, or out-of-root reads.
+    // A bounded tail on a large source file is read-only inspection, not a
+    // privileged full-file read. Reuse the same guarded streaming UTF-8
+    // range/digest implementation as read_file_range; no symlink/ACL bypass.
+    if (this.fileInfo(relative).bytes > MAX_FILE_BYTES) {
+      const first = this.readLargeInspectionRange(relative, 1, 1);
+      const requestedStart = Math.max(1, first.totalLines - maxLines + 1);
+      const last = this.readLargeInspectionRange(
+        relative,
+        requestedStart,
+        maxLines,
+      );
+      if (
+        first.sha256 !== last.sha256 ||
+        first.bytes !== last.bytes ||
+        first.totalLines !== last.totalLines
+      )
+        fail("CONTENT_CONFLICT");
+      // Never return half a UTF-8 code point or an oversized partial line.
+      // Preserve only complete returned lines in the existing 8192-byte cap.
+      const lines = last.returnedLineNumbers.length
+        ? last.content.split("\n")
+        : [];
+      let start = lines.length;
+      let used = 0;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const cost =
+          Buffer.byteLength(lines[i], "utf8") + (start < lines.length ? 1 : 0);
+        if (used + cost > 8192) break;
+        start = i;
+        used += cost;
+      }
+      const lineNumbers = last.returnedLineNumbers.slice(start);
+      return {
+        path: relative,
+        content: lines.slice(start).join("\n"),
+        sha256: last.sha256,
+        bytes: last.bytes,
+        startLine: lineNumbers[0] ?? requestedStart,
+        totalLines: last.totalLines,
+        linesReturned: lineNumbers.length,
+        contentTruncated:
+          last.contentTruncated ||
+          lineNumbers.length <
+            Math.min(maxLines, last.totalLines - requestedStart + 1),
+        inspectionOnly: true,
+      };
+    }
+    // Preserve the existing small-file read behavior and 256 KiB full-file
+    // read/write boundary. Large-file inspection is strictly read-only.
     const file = this.read(relative);
     const lines = file.content.split("\n");
     const first = Math.max(0, lines.length - maxLines);
@@ -1083,7 +1159,7 @@ export class ProjectFiles {
         if (!language) continue;
         let file;
         try {
-          file = this.read(relative);
+          file = this.read(relative, { includeHash: false });
         } catch {
           continue;
         }
@@ -1142,7 +1218,14 @@ export class ProjectFiles {
       truncated,
     };
   }
-  repoMap(query = "", maxFiles = 80, maxSymbolsPerFile = 12) {
+  repoMap(
+    query = "",
+    maxFiles = 80,
+    maxSymbolsPerFile = 12,
+    pathPrefix = "",
+    pageOffset = 0,
+    expectedInventoryDigest = null,
+  ) {
     if (
       typeof query !== "string" ||
       query.length > 120 ||
@@ -1151,9 +1234,35 @@ export class ProjectFiles {
       maxFiles > 200 ||
       !Number.isInteger(maxSymbolsPerFile) ||
       maxSymbolsPerFile < 1 ||
-      maxSymbolsPerFile > 50
+      maxSymbolsPerFile > 50 ||
+      typeof pathPrefix !== "string" ||
+      pathPrefix.length > 120 ||
+      !Number.isSafeInteger(pageOffset) ||
+      pageOffset < 0 ||
+      pageOffset > 999 ||
+      (expectedInventoryDigest !== null &&
+        (typeof expectedInventoryDigest !== "string" ||
+          !/^[a-f0-9]{64}$/.test(expectedInventoryDigest))) ||
+      (pageOffset !== 0 && expectedInventoryDigest === null)
     )
       fail("INVALID_REPO_MAP");
+    // Scope before traversing or hashing. Reuse the policy-checked list
+    // boundary to reject traversal, symlink directories and denied names.
+    // Unlike a ranking query, pathPrefix is a strict subtree restriction.
+    if (pathPrefix !== "") {
+      // A manually supplied subtree must not re-enter paths skipped by
+      // the normal walker, including nested generated state directories.
+      if (
+        pathPrefix
+          .split("/")
+          .some(
+            (segment) =>
+              skipped.has(segment) || segment.startsWith(".codebridge-"),
+          )
+      )
+        fail("INVALID_PATH");
+      this.list(pathPrefix);
+    }
 
     const manifests = new Set([
       "package.json",
@@ -1170,10 +1279,12 @@ export class ProjectFiles {
       "tsconfig.json",
     ]);
     const q = query.trim().toLowerCase();
+    const terms = graphQueryTerms(query);
     const candidates = [];
     let visited = 0;
     let scannedBytes = 0;
     let truncated = false;
+    let incomplete = false;
 
     const walk = (dir, depth) => {
       if (depth > 12 || truncated) {
@@ -1186,6 +1297,7 @@ export class ProjectFiles {
           withFileTypes: true,
         });
       } catch {
+        incomplete = true;
         return;
       }
       for (const item of entries) {
@@ -1215,9 +1327,15 @@ export class ProjectFiles {
 
         let file;
         try {
+          // Graph metadata is content-addressed; never skip this hash.
           file = this.read(rel);
         } catch {
+          incomplete = true;
           continue;
+        }
+        if (scannedBytes + file.bytes > 16 * 1024 * 1024) {
+          truncated = true;
+          return;
         }
         scannedBytes += file.bytes;
 
@@ -1229,11 +1347,13 @@ export class ProjectFiles {
 
         let score = manifest ? 40 : 10;
         const lowerPath = rel.toLowerCase();
+        const queryMatch = graphContentMatch(file.content, terms);
         if (q) {
           if (lowerPath.includes(q)) score += 120;
           if (symbols.some((symbol) => symbol.name.toLowerCase().includes(q)))
             score += 90;
           if (file.content.toLowerCase().includes(q)) score += 25;
+          score += graphTermScore({ path: rel, symbols, queryMatch }, terms);
         }
         if (/^(src|app|lib|packages|apps)\//.test(rel)) score += 10;
         candidates.push({
@@ -1244,6 +1364,10 @@ export class ProjectFiles {
           symbols,
           dependencyHints,
           score,
+          ...(queryMatch ? { queryMatch } : {}),
+          // Used only to reject stale cross-page inventories, not exposed
+          // in ordinary file cards. Hash is read from stable file bytes.
+          sourceSha256: file.sha256,
         });
         if (candidates.length >= 1000) {
           truncated = true;
@@ -1251,22 +1375,57 @@ export class ProjectFiles {
         }
       }
     };
-    walk("", 0);
+    walk(pathPrefix, 0);
 
     candidates.sort(
       (a, b) => b.score - a.score || a.path.localeCompare(b.path),
     );
-    const selected = selectGraphFiles(candidates, q, maxFiles);
+    // Stable ranking + source digests make each offset conditional on the
+    // same scoped content snapshot, not merely the same file count.
+    const inventoryDigest = hash(
+      JSON.stringify([
+        query,
+        pathPrefix,
+        maxSymbolsPerFile,
+        candidates.map((file) => [file.path, file.sourceSha256]),
+      ]),
+    );
+    if (
+      (expectedInventoryDigest !== null &&
+        expectedInventoryDigest !== inventoryDigest) ||
+      (pageOffset > 0 && pageOffset >= candidates.length)
+    )
+      fail("REPO_MAP_STALE_OR_INVALID_PAGE");
+    // Rank once against the complete recognized inventory. Re-ranking a
+    // sliced tail for each page can duplicate dependency neighbors and omit
+    // other files, even when the fingerprint has not changed.
+    const ordered = selectGraphFiles(candidates, q, candidates.length);
+    const selected = ordered.slice(pageOffset, pageOffset + maxFiles);
     const dependencyGraph = buildRelativeDependencyGraph(selected, candidates);
+    if (incomplete || truncated) dependencyGraph.truncated = true;
+    const inventoryComplete = !incomplete && !truncated;
+    const nextPageOffset =
+      inventoryComplete && pageOffset + selected.length < candidates.length
+        ? pageOffset + selected.length
+        : null;
     return {
       query,
-      files: selected.map(({ score, dependencyHints, ...file }) => file),
+      pathPrefix,
+      pageOffset,
+      nextPageOffset,
+      inventoryDigest,
+      inventoryComplete,
+      coverageComplete: inventoryComplete && nextPageOffset === null,
+      files: selected.map(
+        ({ score, dependencyHints, sourceSha256, ...file }) => file,
+      ),
       dependencyGraph,
       count: selected.length,
       candidateFiles: candidates.length,
       visitedEntries: visited,
       scannedBytes,
-      truncated: truncated || candidates.length > selected.length,
+      truncated:
+        !inventoryComplete || pageOffset + selected.length < candidates.length,
     };
   }
 
@@ -1352,17 +1511,36 @@ export class ProjectFiles {
           continue;
         let file;
         try {
-          file = this.read(rel);
+          const size = this.fileInfo(rel).bytes;
+          // The old 256 KiB limit excluded valid large Qt/C++ source files
+          // silently, even when a caller supplied a narrow query and suffix.
+          // The guarded 2 MiB reader never publishes whole-file contents:
+          // search_code still returns only bounded, redacted match excerpts.
+          // Count inspected bytes BEFORE any read to honor the 8 MiB scan cap.
+          if (size > MAX_LARGE_EDIT_BYTES || bytes + size > 8 * 1024 * 1024) {
+            truncated = true;
+            continue;
+          }
+          bytes += size;
+          file =
+            size > MAX_FILE_BYTES
+              ? this.readForLargeEdit(rel)
+              : this.read(rel, { includeHash: false });
         } catch {
           continue;
         }
-        bytes += file.bytes;
-        for (const [index, line] of file.content.split("\n").entries()) {
-          if ((caseSensitive ? line : line.toLowerCase()).includes(needle)) {
+        const haystack = caseSensitive
+          ? file.content
+          : file.content.toLowerCase();
+        if (!haystack.includes(needle)) continue;
+        const lines = file.content.split("\n");
+        const lowerLines = caseSensitive ? lines : haystack.split("\n");
+        for (let index = 0; index < lines.length; index++) {
+          if (lowerLines[index].includes(needle)) {
             matches.push({
               path: rel,
               line: index + 1,
-              text: line.slice(0, 500),
+              text: lines[index].slice(0, 500),
             });
             if (matches.length >= maxResults) {
               truncated = true;

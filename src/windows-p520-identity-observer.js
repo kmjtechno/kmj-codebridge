@@ -20,7 +20,7 @@ const EXPECTED = [
 ].join("\n");
 
 const SCRIPT_SHA256 =
-  "9888df61c3cc80626c807aa19ccda487cfa339d3aeb1f2f19fb2336fa6171040";
+  "24e11ca3ce64a6708ce9e7c9b6b506bfbe20e8b4da4f8772ea82ff2f91d8f3e8";
 
 // Pin the exact reviewed ASCII source, allowing only checkout line endings.
 // Execute the verified bytes themselves, not a second read of a mutable

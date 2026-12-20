@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const MAX_HOVER = 8192;
 const MAX_COMPLETIONS = 64;
+const MAX_DIAGNOSTICS = 64;
 const MAX_SYMBOLS = 128;
 const MAX_DEPTH = 6;
 const MAX_COORDINATE = 2147483647;
@@ -13,6 +14,7 @@ const METHODS = new Set([
   "textDocument/hover",
   "textDocument/completion",
   "textDocument/documentSymbol",
+  "textDocument/diagnostic",
 ]);
 
 function record(value) {
@@ -179,10 +181,40 @@ function documentSymbols(result, documentUri) {
   return result.map((item) => symbol(item, 0, null));
 }
 
+// Full, same-document pull reports only. No related-document results,
+// incremental cache tokens, code actions, links or raw server data escape.
+function diagnostics(result) {
+  if (
+    !record(result) ||
+    result.kind !== "full" ||
+    !Array.isArray(result.items) ||
+    result.items.length > MAX_DIAGNOSTICS
+  )
+    throw Error("LSP_DIAGNOSTICS_INVALID");
+  return {
+    items: result.items.map((item) => {
+      if (
+        !record(item) ||
+        (item.severity !== undefined &&
+          (!Number.isInteger(item.severity) ||
+            item.severity < 1 ||
+            item.severity > 4))
+      )
+        throw Error("LSP_DIAGNOSTICS_INVALID");
+      return {
+        range: range(item.range),
+        message: safeText(item.message, 2048),
+        ...(item.severity === undefined ? {} : { severity: item.severity }),
+      };
+    }),
+  };
+}
+
 export function sanitizeLspReadOnlyDisplay({ method, result, documentUri }) {
   if (!METHODS.has(method)) throw Error("LSP_DISPLAY_METHOD_DENIED");
   if (!canonicalFileUri(documentUri)) throw Error("LSP_DOCUMENT_UNVERIFIED");
   if (method === "textDocument/hover") return hover(result);
   if (method === "textDocument/completion") return completion(result);
+  if (method === "textDocument/diagnostic") return diagnostics(result);
   return documentSymbols(result, documentUri);
 }

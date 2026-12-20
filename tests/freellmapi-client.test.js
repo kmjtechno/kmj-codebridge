@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createFreeLlmApiClient } from "../src/freellmapi-client.js";
+const ready = (id) => ({ id, available: true, execution_status: "ready" });
 import { CodeBridgeError, publicError } from "../src/errors.js";
 
 const KEY = "freellma-test-key-0001";
@@ -164,7 +165,7 @@ test("generateRouted routes by task and retries one next chain on quota", async 
     approvedFreeChains: ["auto:default", "auto:code"],
     request: async (r) => {
       if (r.path === "/v1/models")
-        return { data: [{ id: "auto:default" }, { id: "auto:code" }] };
+        return { data: [ready("auto:default"), ready("auto:code")] };
       calls.push(r.body.model);
       if (r.body.model === "auto:code")
         throw new Error("FREELLMAPI_QUOTA_EXHAUSTED");
@@ -192,7 +193,7 @@ test("generateRouted fails closed when every chain is exhausted or task invalid"
     verifyZeroCostChain: verifiedProof,
     approvedFreeChains: ["auto:default", "auto:code"],
     request: async (r) => {
-      if (r.path === "/v1/models") return { data: [{ id: "auto:default" }] };
+      if (r.path === "/v1/models") return { data: [ready("auto:default")] };
       throw new Error("FREELLMAPI_QUOTA_EXHAUSTED");
     },
   });
@@ -217,7 +218,7 @@ test("no fallback, no cloud consent and unapproved chains never send a prompt", 
     approvedFreeChains: ["auto:code"],
     request: async (r) => {
       if (r.path === "/v1/models")
-        return { data: [{ id: "auto:default" }, { id: "auto:code" }] };
+        return { data: [ready("auto:default"), ready("auto:code")] };
       sent.push(r.body);
       return { choices: [{ message: { content: "unexpected" } }] };
     },
@@ -256,7 +257,7 @@ test("no owner-approved chains means no cloud processing", async () => {
     apiKey: KEY,
     request: async (r) =>
       r.path === "/v1/models"
-        ? { data: [{ id: "auto:default" }] }
+        ? { data: [ready("auto:default")] }
         : assert.fail("must never generate"),
   });
   await assert.rejects(
@@ -279,7 +280,7 @@ test("429 fallback shares one bounded timeout across both chains", async () => {
     approvedFreeChains: ["auto:code", "auto:default"],
     request: async (r) => {
       if (r.path === "/v1/models")
-        return { data: [{ id: "auto:code" }, { id: "auto:default" }] };
+        return { data: [ready("auto:code"), ready("auto:default")] };
       calls.push({ chain: r.body.model, timeoutMs: r.timeoutMs });
       if (calls.length === 1) {
         clock += 20000;
@@ -314,7 +315,7 @@ test("429 after exhausted deadline never sends prompt to another cloud chain", a
     approvedFreeChains: ["auto:code", "auto:default"],
     request: async (r) => {
       if (r.path === "/v1/models")
-        return { data: [{ id: "auto:code" }, { id: "auto:default" }] };
+        return { data: [ready("auto:code"), ready("auto:default")] };
       sent.push(r.body.model);
       clock += 27000;
       throw new Error("FREELLMAPI_QUOTA_EXHAUSTED");
@@ -344,7 +345,7 @@ test("catalog discovery consumes the same generation deadline", async () => {
     request: async (r) => {
       if (r.path === "/v1/models") {
         clock += 27000;
-        return { data: [{ id: "auto:default" }] };
+        return { data: [ready("auto:default")] };
       }
       promptsSent += 1;
       return { choices: [{ message: { content: "unreachable" } }] };
@@ -369,7 +370,7 @@ test("without independent zero-charge route proof no prompt is sent", async () =
     approvedFreeChains: ["auto:default"],
     request: async (request) => {
       if (request.path === "/v1/models")
-        return { data: [{ id: "auto:default" }] };
+        return { data: [ready("auto:default")] };
       sent.push(request.body);
       return { choices: [{ message: { content: "not allowed" } }] };
     },
@@ -513,7 +514,7 @@ test("billing attestation consumes the remaining transport budget", async () => 
     request: async (r) => {
       if (r.path === "/v1/models") {
         clock += 1000;
-        return { data: [{ id: "auto:default" }] };
+        return { data: [ready("auto:default")] };
       }
       calls.push(r.timeoutMs);
       return {

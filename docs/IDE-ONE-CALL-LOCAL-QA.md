@@ -21,6 +21,20 @@ From a **trusted, clean, fully installed** CodeBridge checkout on `DESKTOP-5FVJM
 
 Receipts include local job ID, state, exit code, `executionSucceeded`, up to 16 simple allowlisted QA markers and a SHA-256 checksum of the bounded log tail. They _never_ echo raw log text or credentials; if deeper debugging is necessary, the already existing bounded/redacted `get_job_status` tool remains available. Printed markers are **untrusted claims by the test executable**, not proof that actual hardware, product safety or a release passed. `approvalOrDeploymentProven=false` always.
 
+Numeric test summaries cover CTest, Cargo, pytest, complete Node.js spec/TAP footers and supported PHPUnit text footers. Repeated Node/PHPUnit runs use the latest complete consistent report; an incomplete later footer suppresses the previous summary. These counts are reported-only (`testSummariesVerified=false`), not independently verified individual test outcomes or release evidence. No test names, arbitrary log text, rerun commands or private paths are exposed.
+
+Mission Control's Work panel can explicitly browse a bounded, read-only `project_tree` of the authorized project's `tests` directory. Test-file names can be filtered and paged locally without reading file contents or executing a test. Common JS/TS, Python, C/C++, PHPUnit and CTest file patterns are recognized. Only 200 entries are examined, and truncated listings are visibly labelled. This is not full individual-test discovery, test selection or failed-test rerun; the host's separately approved execution profiles remain authoritative.
+
+The optional QA profile runner lists already-approved test/check profiles without executing them. A separate explicit **Prepare isolated lane and run selected QA** click performs a fresh exact-head read, requests a new isolated `worktree_lane_prepare` with local checkout consent, then invokes exactly the named `ide_run_project_task` with its original SHA and fresh idempotency key. No caller-selected shell, raw argv, fallback shared checkout, automatic retry, force cleanup or release approval. When the existing isolated-lane capacity is full, no job is requested.
+
+Mission Control's Work panel can inspect an existing authorized recent job
+using `ide_job_receipt`. The job is correlated to the selected device, project
+and full gate label, including a bounded isolated-lane and exact-head suffix.
+It shows the runner state and exit code separately from supported numeric
+test summaries; raw output and test names are not rendered. Refreshing the
+project snapshot invalidates old receipt selections. This is a read-only
+result inspector, not test discovery, failed-test rerun or release approval.
+
 ## Example intended conversation workflow
 
 > Check the Home Office CodeBridge connection status. If READY, run the `calibration_v4_qa:full` approved profile via `ide_run_project_task`, then read `ide_job_receipt` for the resulting job. Show exact Git SHA, explicit PASS/FAIL, and only the most important failure if present. Do not enable projectors or deploy anything.

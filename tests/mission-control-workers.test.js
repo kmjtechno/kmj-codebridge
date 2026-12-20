@@ -42,3 +42,84 @@ test("foreign, stopped and incomplete worker observations fail closed", () => {
     );
   }
 });
+
+test("native coding readiness preserves only the bounded cached observation", () => {
+  const report = fixture();
+  const coding = report.value.workers.coding;
+  coding.loopStarted = true;
+  coding.nativeModelFabric = {
+    readiness: "FREE_ADMISSION_CACHED",
+    evidence: "CACHED_OBSERVATION_ONLY",
+    liveInferenceVerified: false,
+    token: "PRIVATE",
+  };
+  const value = buildMissionWorkers({ ...scope, report });
+  assert.deepEqual(value.items[4].nativeModelFabric, {
+    readiness: "FREE_ADMISSION_CACHED",
+    evidence: "CACHED_OBSERVATION_ONLY",
+    liveInferenceVerified: false,
+  });
+  assert.doesNotMatch(JSON.stringify(value), /PRIVATE|token/);
+});
+
+test("missing, malformed and contradictory native status cannot claim readiness", () => {
+  const report = fixture();
+  assert.equal(
+    buildMissionWorkers({ ...scope, report }).items[4].nativeModelFabric,
+    undefined,
+  );
+  const coding = report.value.workers.coding;
+  for (const invalid of [
+    null,
+    { readiness: "FREE_ADMISSION_CACHED" },
+    {
+      readiness: "FREE_ADMISSION_CACHED",
+      evidence: "CACHED_OBSERVATION_ONLY",
+      liveInferenceVerified: false,
+    },
+    {
+      readiness: "UNKNOWN_TOKEN",
+      evidence: "CACHED_OBSERVATION_ONLY",
+      liveInferenceVerified: true,
+    },
+  ]) {
+    coding.nativeModelFabric = invalid;
+    assert.deepEqual(
+      buildMissionWorkers({ ...scope, report }).items[4].nativeModelFabric,
+      {
+        readiness: "NOT_VERIFIED",
+        evidence: "CACHED_OBSERVATION_ONLY",
+        liveInferenceVerified: false,
+      },
+    );
+  }
+});
+
+test("Mission Control forwards only authenticated bounded dedicated metrics", () => {
+  const report = fixture();
+  const metrics = {
+    scope: "DEDICATED_AGENT_PROCESS",
+    uptimeSeconds: 10,
+    cpuUserMs: 120,
+    cpuSystemMs: 20,
+    rssBytes: 80,
+    heapUsedBytes: 40,
+    heapTotalBytes: 60,
+  };
+  report.value.processMetrics = { ...metrics, privatePath: "PRIVATE" };
+  assert.deepEqual(
+    buildMissionWorkers({ ...scope, report }).processMetrics,
+    metrics,
+  );
+  report.value.processMetrics.cpuUserMs = -1;
+  assert.equal(
+    buildMissionWorkers({ ...scope, report }).processMetrics,
+    undefined,
+  );
+  report.value.processMetrics = metrics;
+  report.value.device = "other";
+  assert.equal(
+    buildMissionWorkers({ ...scope, report }).processMetrics,
+    undefined,
+  );
+});

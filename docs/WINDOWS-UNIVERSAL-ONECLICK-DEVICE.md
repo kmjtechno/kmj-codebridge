@@ -38,3 +38,26 @@ For existing Home Office and P720 devices, the previously tested specialized one
 The signed installer should discover platform/toolchain and enrolled devices, select only compatible reviewed capability profiles, stage changes with protected backups, drain active work, verify the exact configuration and signed runtime, reload only the affected agent, prove fresh authenticated gateway readiness and actual capability execution, and automatically roll back a failed change. If prerequisites or authorization are missing, present one specific action in the same UI; never hide failed gates behind a successful installer exit. Preserve dirty/untracked project files and existing grants. An existing already-running process is not a new heartbeat and must be verified in the dashboard.
 
 This PR implements the connection selector, native ancestry fix, and existing-agent owner/lock check. It does not yet implement a generalized signed native setup/recovery orchestrator, automatic development profile enrollment, Windows update drain/rollback, packaging, entitlement upgrades or hardware activation. Each must pass real device acceptance before customer-ready release; P520-specific helper scripts are not a generic customer installer.
+
+## Windows-wide native Supervisor updater readiness
+
+The HMAC-authenticated Windows Supervisor can report **blocked, read-only**
+native update readiness for any strictly configured Windows CMake, Rust or
+read-only project, not only a P520 or Calibration Studio pipe. The source
+uses the actual protected Supervisor config to derive the generic
+`windows-configured-readonly` scope without accepting caller-supplied
+paths, commands, hostnames or enrollment claims. A legacy
+`p520-studio` diagnostic is retained for compatible installed clients.
+
+This **does not enable the Windows signed updater**: a configured process,
+a read-only PID observation and a release marker are not enough. The
+native signed adapter, owner-key verification, protected install ACLs,
+drain/rollback and real process identity must still pass before an update
+can be executed. Unsupported `update_now`, restart and other unauthorized
+operations continue to fail closed. No manual source replacement, existing
+enrollment migration or privileged service start is implied.
+
+CI includes fixture coverage for Windows CMake, Rust, arbitrary read-only
+customer projects, malformed pipe/project identities, secret redaction and
+forged activation reports. Actual installation and cross-PC acceptance
+remain independent signed-release gates.

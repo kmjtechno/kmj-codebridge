@@ -12,8 +12,13 @@ function deny() {
   throw new Error("NATIVE_MODEL_FABRIC_NOT_AUTHORIZED");
 }
 
+function validClock(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
 function proofValid(proof, requestDigest, now) {
   return (
+    validClock(now) &&
     proof?.source === "trusted_native_account_and_route_verifier" &&
     proof.requestDigest === requestDigest &&
     proof.endpoint === ENDPOINT &&
@@ -31,6 +36,7 @@ function proofValid(proof, requestDigest, now) {
     proof.requestsRemaining > 0 &&
     Number.isSafeInteger(proof.observedAtEpochMs) &&
     Number.isSafeInteger(proof.expiresAtEpochMs) &&
+    proof.observedAtEpochMs > 0 &&
     proof.observedAtEpochMs <= now &&
     proof.expiresAtEpochMs > now &&
     proof.expiresAtEpochMs - proof.observedAtEpochMs <= MAX_PROOF_AGE
@@ -97,13 +103,21 @@ export function createNativeModelFabricGeneration({
         .update(body)
         .digest("hex");
       try {
+        const startedAt = now();
+        if (!validClock(startedAt)) deny();
         const proof = await verifyAdmission({
           endpoint: ENDPOINT,
           policy: POLICY,
           requestDigest,
           maxTokens,
         });
-        if (!approved() || !proofValid(proof, requestDigest, now())) deny();
+        const admittedAt = now();
+        if (
+          !approved() ||
+          admittedAt < startedAt ||
+          !proofValid(proof, requestDigest, admittedAt)
+        )
+          deny();
 
         const response = await request(ENDPOINT, {
           method: "POST",
@@ -124,19 +138,25 @@ export function createNativeModelFabricGeneration({
         const decoder = new TextDecoder("utf-8", { fatal: true });
         let bytes = 0;
         let raw = "";
+        let finished = false;
         try {
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
             bytes += value.byteLength;
-            if (bytes > MAX_BODY || !approved()) {
-              await reader.cancel();
-              deny();
-            }
+            if (bytes > MAX_BODY || !approved()) deny();
             raw += decoder.decode(value, { stream: true });
           }
           raw += decoder.decode();
+          finished = true;
         } finally {
+          // All incomplete reads, including decoding or transport failures,
+          // must abandon the body without waiting for remote cancellation.
+          if (!finished) {
+            try {
+              void reader.cancel().catch(() => {});
+            } catch {}
+          }
           reader.releaseLock();
         }
         const payload = JSON.parse(raw);

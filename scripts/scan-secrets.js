@@ -6,14 +6,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { isMainModule } from "../src/is-main-module.js";
 
 export const patterns = [
   ["private key", /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/],
   ["bearer credential", /Bearer\s+(?!\$\{)[A-Za-z0-9._~+/-]{24,}={0,2}/],
   ["Anthropic/OpenAI key", /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{24,}/],
   ["GitHub token", /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,})/],
-  ["KMJ ModelFabric token", /\bkmjmf_[A-Za-z0-9]{48,}/],
+  ["KMJ ModelFabric token", /\bkmjm[fd]_[A-Za-z0-9]{48,}/],
   ["AWS access key", /\bAKIA[0-9A-Z]{16}\b/],
   ["Slack token", /\bxox[abprs]-[A-Za-z0-9-]{20,}/],
 ];
@@ -49,10 +49,7 @@ export function scanDirectory(dir) {
     });
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (isMainModule(import.meta.url)) {
   const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
     .split("\0")
     .filter(Boolean)

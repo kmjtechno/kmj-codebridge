@@ -245,3 +245,19 @@ test("embedded native credentials are redacted and protected without a word boun
     assert.equal(preservesSensitiveBindings(prefix + value, prefix), false);
   }
 });
+
+test("scoped device credentials receive the same redaction and binding protection", () => {
+  const value = "kmjmd_" + "b".repeat(48);
+  for (const prefix of ["", "prefix", "log_"]) {
+    assert.equal(redact(prefix + value), prefix + "[REDACTED]");
+    assert.deepEqual(sensitiveBindings(prefix + value), [
+      ["native-token", value],
+    ]);
+    assert.equal(preservesSensitiveBindings(prefix + value, prefix), false);
+    assert.equal(
+      preservesSensitiveBindings(prefix + value, prefix + value),
+      true,
+    );
+  }
+  assert.equal(redact("kmjmd_"), "kmjmd_");
+});

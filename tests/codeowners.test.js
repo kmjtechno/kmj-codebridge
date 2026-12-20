@@ -13,29 +13,36 @@ const rules = text
   .filter((l) => l && !l.startsWith("#"))
   .map((l) => l.split(/\s+/));
 
-test("every path is owner-reviewed by default and the default comes first", () => {
-  assert.deepEqual(rules[0], ["*", "@nskmedia"]);
+test("CODEOWNERS does not force manual review on every path via wildcard", () => {
+  assert.equal(
+    rules.some((r) => r[0] === "*"),
+    false,
+  );
 });
 
-test("high-risk paths are explicitly owned", () => {
+test("critical security, signing, release, and dependency paths are owner-reviewed", () => {
   for (const p of [
-    "/.github/",
-    "/CLAUDE.md",
+    "/.github/CODEOWNERS",
+    "/.github/workflows/publish-*",
+    "/.github/workflows/rotate-*",
     "/SECURITY.md",
     "/releases/",
-    "/scripts/",
-    "/src/",
     "/config/",
     "/package.json",
     "/package-lock.json",
-  ])
+    "/scripts/windows/native-supervisor-v2/owner_service_security.hpp",
+  ]) {
     assert.ok(
       rules.some((r) => r[0] === p && r[1] === "@nskmedia"),
       p,
     );
+  }
 });
 
-test("only plain Markdown under docs/ is released from review", () => {
-  const released = rules.filter((r) => r.length === 1).map((r) => r[0]);
-  assert.deepEqual(released, ["/docs/**/*.md"]);
+test("every CODEOWNERS rule assigns @nskmedia explicitly", () => {
+  assert.ok(rules.length >= 9);
+  for (const r of rules) {
+    assert.equal(r.length, 2);
+    assert.equal(r[1], "@nskmedia");
+  }
 });

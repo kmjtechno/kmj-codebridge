@@ -73,8 +73,16 @@ test("agent close awaits the coding loop before closing jobs or releasing its lo
           writable: true,
           autopilotCodingWorker: {
             enabled: true,
-            localProcessingApproved: true,
-            model: "qwen3:4b",
+            // The signed agent intentionally excludes local/legacy coding.
+            // Exercise shutdown custody using an owner-approved native route
+            // without issuing any live ModelFabric inference request.
+            inferenceRoute: "native-verified-free-cloud-only",
+            nativeModelFabricApproved: true,
+            cloudSourceTransferApproved: true,
+            cloudProxyApproved: false,
+            localProcessingApproved: false,
+            model: "modelfabric-auto",
+            nativeTokenEnv: "CODEBRIDGE_KMJ_MODELFABRIC_TOKEN",
             recipes: {
               feature: {
                 verifyGate: "check",
@@ -106,6 +114,11 @@ test("agent close awaits the coding loop before closing jobs or releasing its lo
     },
   );
   await entered.promise;
+  assert.equal(coding.projects.length, 1);
+  assert.equal(
+    coding.projects[0].autopilotCodingWorker.inferenceRoute,
+    "native-verified-free-cloud-only",
+  );
   let closed = false;
   const closing = agent.close();
   void closing.then(() => {

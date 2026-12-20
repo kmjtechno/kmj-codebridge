@@ -46,8 +46,10 @@ constexpr bool native_scm_identity_state_gate(
   if (reported_pid <= 4) return false;
   if (purpose == NativeScmIdentityPurpose::running_only)
     return state == SERVICE_RUNNING;
-  return state == SERVICE_START_PENDING && self_pid > 4 &&
-         reported_pid == self_pid;
+  if (purpose == NativeScmIdentityPurpose::own_start_pending)
+    return state == SERVICE_START_PENDING && self_pid > 4 &&
+           reported_pid == self_pid;
+  return false;  // Unknown purposes never relax the RUNNING-only gate.
 }
 
 // Read-only prerequisite for sending the fixed owner SCM manual-update
@@ -56,7 +58,7 @@ constexpr bool native_scm_identity_state_gate(
 // the owner account or rollback; the service must enforce those independently.
 constexpr bool native_scm_update_path_gate(
     DWORD scm_state, DWORD scm_pid, NativeImageReadback observation) noexcept {
-  return scm_state == SERVICE_RUNNING && scm_pid != 0 &&
+  return scm_state == SERVICE_RUNNING && scm_pid > 4 &&
          observation.state == NativeImageObservation::path_correlated_only &&
          observation.correlated_pid == scm_pid &&
          observation.creation_time != 0;

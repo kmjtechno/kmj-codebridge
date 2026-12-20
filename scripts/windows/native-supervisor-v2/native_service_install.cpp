@@ -1,4 +1,5 @@
 #include "native_service_install.hpp"
+#include "native_service_status_readback.hpp"
 #include "owner_control.hpp"
 #include "owner_service_security.hpp"
 #include "native_component_digest.hpp"
@@ -504,11 +505,7 @@ NativeServiceProvisionResult provision_native_service(
             NativeServiceStartExpectation::provisioned_dormant) ==
             ServiceReadback::verified) {
       SERVICE_STATUS_PROCESS status{};
-      DWORD bytes = 0;
-      complete = QueryServiceStatusEx(
-          created.get(), SC_STATUS_PROCESS_INFO,
-          reinterpret_cast<BYTE*>(&status), sizeof(status), &bytes) &&
-          bytes >= sizeof(status) &&
+      complete = read_native_service_status(created.get(), status) &&
           status.dwServiceType == SERVICE_WIN32_OWN_PROCESS &&
           status.dwCurrentState == SERVICE_STOPPED &&
           status.dwProcessId == 0;

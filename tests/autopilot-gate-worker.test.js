@@ -441,6 +441,175 @@ test("dirty isolated worktree remains reviewable and never runs a gate", (t) => 
   );
 });
 
+test("explicit existing-lane task reuses a saturated clean pool without touching owner work", (t) => {
+  const f = fixture(t, { isolatedWorktree: true });
+  const lanes = new WorktreeLanes(f.journal.dir);
+  const selected = lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  for (const name of ["other_agent_1", "other_agent_2", "other_agent_3"])
+    lanes.prepare("repo", f.root, name, f.head);
+  const original = path.join(f.root, "owner-work.txt");
+  fs.writeFileSync(original, "precious uncommitted changes");
+  f.p.gates.fast.autopilotExistingLaneSafe = true;
+  f.p.autopilotGateWorker.existingLaneReuse = {
+    laneIds: ["dedicated_gate"],
+    gates: ["fast"],
+  };
+  const task = f.enqueue(`auto-gate:fast:${f.head}:dedicated_gate`);
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "running");
+  assert.equal(f.count(), 1);
+  assert.equal(f.lastRun().cwd, selected.path);
+  assert.equal(lanes.status("repo", f.root).lanes.length, 4);
+  assert.equal(
+    fs.readFileSync(original, "utf8"),
+    "precious uncommitted changes",
+  );
+  f.jobs.get("job-1").state = "succeeded";
+  f.jobs.get("job-1").exitCode = 0;
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "succeeded");
+  assert.equal(
+    fs.readFileSync(original, "utf8"),
+    "precious uncommitted changes",
+  );
+});
+
+test("reused lane changes during a successful gate require review rather than false PASS", (t) => {
+  const f = fixture(t, { isolatedWorktree: true });
+  const lanes = new WorktreeLanes(f.journal.dir);
+  const selected = lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  f.p.gates.fast.autopilotExistingLaneSafe = true;
+  f.p.autopilotGateWorker.existingLaneReuse = {
+    laneIds: ["dedicated_gate"],
+    gates: ["fast"],
+  };
+  const task = f.enqueue(`auto-gate:fast:${f.head}:dedicated_gate`);
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "running");
+  const otherOwner = path.join(selected.path, "owner-new-work.txt");
+  fs.writeFileSync(otherOwner, "must not be discarded");
+  f.jobs.get("job-1").state = "succeeded";
+  f.jobs.get("job-1").exitCode = 0;
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "waiting");
+  assert.equal(
+    f.journal.get(task.id, "repo").lastReason,
+    "ISOLATED_GATE_EXISTING_LANE_CHANGED_REVIEW_REQUIRED",
+  );
+  assert.equal(fs.readFileSync(otherOwner, "utf8"), "must not be discarded");
+  assert.equal(f.count(), 1);
+});
+
+test("existing-lane task refuses an unreviewed modifying gate even if the lane is allowlisted", (t) => {
+  const f = fixture(t, { isolatedWorktree: true });
+  const lanes = new WorktreeLanes(f.journal.dir);
+  const lane = lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  f.p.gates.fast.command = "node";
+  f.p.gates.fast.args = ["--version"];
+  f.p.autopilotGateWorker.existingLaneReuse = {
+    laneIds: ["dedicated_gate"],
+    gates: ["fast"],
+  };
+  const task = f.enqueue(`auto-gate:fast:${f.head}:dedicated_gate`);
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "waiting");
+  assert.equal(
+    f.journal.get(task.id, "repo").lastReason,
+    "ISOLATED_GATE_EXISTING_LANE_UNSAFE_COMMAND",
+  );
+  assert.equal(f.count(), 0);
+  assert.equal(lanes.status("repo", f.root).lanes[0].path, lane.path);
+  assert.equal(verifyCleanGateCheckout(lane.path, f.head), true);
+});
+
+test("existing-lane task requires separately enabled isolated mode and exact owner allowlist", (t) => {
+  const f = fixture(t);
+  const lanes = new WorktreeLanes(f.journal.dir);
+  lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  const task = f.enqueue(`auto-gate:fast:${f.head}:dedicated_gate`);
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "waiting");
+  assert.equal(
+    f.journal.get(task.id, "repo").lastReason,
+    "ISOLATED_GATE_EXISTING_LANE_NOT_APPROVED",
+  );
+  assert.equal(f.count(), 0);
+});
+
+test("existing-lane task refuses a wrong SHA or dirty dedicated worktree without changing files", (t) => {
+  const f = fixture(t, { isolatedWorktree: true });
+  const lanes = new WorktreeLanes(f.journal.dir);
+  const selected = lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  f.p.gates.fast.autopilotExistingLaneSafe = true;
+  f.p.autopilotGateWorker.existingLaneReuse = {
+    laneIds: ["dedicated_gate"],
+    gates: ["fast"],
+  };
+  const wrong = f.enqueue(`auto-gate:fast:${"f".repeat(40)}:dedicated_gate`);
+  f.worker.tick();
+  assert.equal(f.journal.get(wrong.id, "repo").state, "waiting");
+  assert.equal(
+    f.journal.get(wrong.id, "repo").lastReason,
+    "ISOLATED_GATE_EXISTING_LANE_UNVERIFIED",
+  );
+  const artifact = path.join(selected.path, "other-agent.txt");
+  fs.writeFileSync(artifact, "preserve existing lane data");
+  const dirty = f.enqueue(`auto-gate:fast:${f.head}:dedicated_gate`);
+  f.worker.tick();
+  assert.equal(f.journal.get(dirty.id, "repo").state, "waiting");
+  assert.equal(
+    f.journal.get(dirty.id, "repo").lastReason,
+    "ISOLATED_GATE_EXISTING_LANE_UNVERIFIED",
+  );
+  assert.equal(f.count(), 0);
+  assert.equal(
+    fs.readFileSync(artifact, "utf8"),
+    "preserve existing lane data",
+  );
+});
+
+test("existing-lane task rejects unapproved gate, lane and path trick before execution", (t) => {
+  const f = fixture(t, { isolatedWorktree: true });
+  const lanes = new WorktreeLanes(f.journal.dir);
+  lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  f.p.autopilotGateWorker.existingLaneReuse = {
+    laneIds: ["another_lane"],
+    gates: ["other_gate"],
+  };
+  const task = f.enqueue(`auto-gate:fast:${f.head}:dedicated_gate`);
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "waiting");
+  assert.equal(
+    f.journal.get(task.id, "repo").lastReason,
+    "ISOLATED_GATE_EXISTING_LANE_NOT_APPROVED",
+  );
+  assert.equal(
+    parseAutopilotGateTask(`auto-gate:fast:${f.head}:../secret`, ["fast"]),
+    null,
+  );
+  assert.equal(f.count(), 0);
+});
+
+test("existing-lane dispatch remains fenced by signed execute entitlement", (t) => {
+  const f = fixture(t, {
+    isolatedWorktree: true,
+    licenseProvider: () => ({
+      features: ["read", "write"],
+      limits: { concurrent_jobs: 1 },
+    }),
+  });
+  const lanes = new WorktreeLanes(f.journal.dir);
+  lanes.prepare("repo", f.root, "dedicated_gate", f.head);
+  f.p.autopilotGateWorker.existingLaneReuse = {
+    laneIds: ["dedicated_gate"],
+    gates: ["fast"],
+  };
+  const task = f.enqueue(`auto-gate:fast:${f.head}:dedicated_gate`);
+  f.worker.tick();
+  assert.equal(f.journal.get(task.id, "repo").state, "queued");
+  assert.equal(f.count(), 0);
+});
+
 test("isolated opt-in without a worktree manager fails closed, never runs root", (t) => {
   const f = fixture(t, { isolatedWorktree: true, lanes: false });
   const task = f.enqueue();

@@ -9,6 +9,34 @@ constexpr auto owner = L"S-1-5-21-123-456-789-1001";
 void require(bool value) {
   if (!value) throw std::runtime_error("SERVICE_DACL_TEST_FAILED");
 }
+void verify_dormant_service_state() {
+  SERVICE_STATUS_PROCESS status{};
+  status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+  status.dwCurrentState = SERVICE_STOPPED;
+  status.dwProcessId = 0;
+  require(valid_dormant_service_status(status));
+  status.dwCurrentState = SERVICE_RUNNING;
+  require(!valid_dormant_service_status(status));
+  status.dwCurrentState = SERVICE_STOP_PENDING;
+  require(!valid_dormant_service_status(status));
+  status.dwCurrentState = SERVICE_START_PENDING;
+  require(!valid_dormant_service_status(status));
+  status.dwCurrentState = SERVICE_PAUSED;
+  require(!valid_dormant_service_status(status));
+  status.dwCurrentState = SERVICE_STOPPED;
+  status.dwProcessId = 1234;
+  require(!valid_dormant_service_status(status));
+  status.dwProcessId = 0;
+  status.dwWin32ExitCode = ERROR_SERVICE_SPECIFIC_ERROR;
+  require(!valid_dormant_service_status(status));
+  status.dwWin32ExitCode = NO_ERROR;
+  status.dwServiceSpecificExitCode = 7;
+  require(!valid_dormant_service_status(status));
+  status.dwServiceSpecificExitCode = 0;
+  require(valid_dormant_service_status(status));
+  status.dwServiceType = SERVICE_WIN32_SHARE_PROCESS;
+  require(!valid_dormant_service_status(status));
+}
 void verify_service_config() {
   wchar_t image[] = L"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe";
   wchar_t command[] = L"\"C:\\Program Files\\KMJ\\kmj-supervisor-v2.exe\"";
@@ -20,6 +48,8 @@ void verify_service_config() {
   config.lpBinaryPathName = command;
   config.lpServiceStartName = account;
   require(valid_supervisor_service_config(config, image, account));
+  require(!valid_supervisor_service_config(config, image, account,
+      static_cast<NativeServiceStartExpectation>(255)));
   config.dwServiceType |= SERVICE_INTERACTIVE_PROCESS;
   require(!valid_supervisor_service_config(config, image, account));
   config.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
@@ -63,6 +93,7 @@ void reject(const wchar_t* sddl) {
 int main() {
   try {
     verify_service_config();
+    verify_dormant_service_state();
     OwnerServiceSecurity security(owner);
     require(verify_owner_service_dacl(security.descriptor(), owner));
     require(!verify_owner_service_dacl(security.descriptor(),

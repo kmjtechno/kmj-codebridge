@@ -119,6 +119,7 @@ export function createDapConnection({
   let seq = 0;
   let closed = false;
   let eventOverflow = false;
+  let transportCloseFailed = false;
   const close = () => {
     if (closed) return;
     closed = true;
@@ -128,7 +129,12 @@ export function createDapConnection({
     }
     pending.clear();
     events.length = 0;
-    closeTransport();
+    try {
+      closeTransport();
+    } catch {
+      // Cleanup failure cannot reopen a closed session or escape a timer.
+      transportCloseFailed = true;
+    }
   };
   function receive(chunk) {
     if (closed) return;
@@ -158,7 +164,17 @@ export function createDapConnection({
             eventOverflow = true;
             events.shift();
           }
-          events.push({ event: message.event });
+          const threadId = message.body?.threadId;
+          events.push({
+            event: message.event,
+            ...((message.event === "stopped" ||
+              message.event === "continued") &&
+            Number.isSafeInteger(threadId) &&
+            threadId > 0 &&
+            threadId <= 2147483647
+              ? { threadId }
+              : {}),
+          });
         } else {
           // Reverse requests (e.g. runInTerminal) are never executed.
           throw Error("DAP_MESSAGE_UNSUPPORTED");
@@ -174,6 +190,8 @@ export function createDapConnection({
     if (closed) return Promise.reject(Error("DAP_CONNECTION_CLOSED"));
     if (pending.size >= MAX_PENDING)
       return Promise.reject(Error("DAP_PENDING_LIMIT"));
+    if (seq >= Number.MAX_SAFE_INTEGER)
+      return Promise.reject(Error("DAP_SEQUENCE_EXHAUSTED"));
     const id = ++seq;
     let frame;
     try {
@@ -204,7 +222,12 @@ export function createDapConnection({
     receive,
     close,
     status() {
-      return { closed, pending: pending.size, eventOverflow };
+      return {
+        closed,
+        pending: pending.size,
+        eventOverflow,
+        transportCloseFailed,
+      };
     },
     drainEvents() {
       return { events: events.splice(0), eventOverflow };

@@ -78,13 +78,23 @@ export function compactWorkBrief({
     capacity.value.effectiveMaxConcurrent >= 0 &&
     Number.isSafeInteger(capacity.value?.activeJobs) &&
     capacity.value.activeJobs >= 0 &&
+    (capacity.value.configuredMaxConcurrent === undefined ||
+      (Number.isSafeInteger(capacity.value.configuredMaxConcurrent) &&
+        capacity.value.configuredMaxConcurrent >= 0)) &&
     typeof capacity.value.blocked === "boolean"
   ) {
     brief.evidence.capacity = true;
     const cap = capacity.value;
+    // Effective capacity never overrides the signed configured ceiling.
+    // Legacy reporters without configured capacity remain readable.
+    const slots = Math.min(
+      16,
+      cap.effectiveMaxConcurrent,
+      cap.configuredMaxConcurrent ?? cap.effectiveMaxConcurrent,
+    );
     brief.availableAuthorizedSlots = cap.blocked
       ? 0
-      : Math.max(0, Math.min(16, cap.effectiveMaxConcurrent) - cap.activeJobs);
+      : Math.max(0, slots - cap.activeJobs);
   }
   if (brief.tasks && brief.availableAuthorizedSlots !== null) {
     brief.action =

@@ -28,6 +28,52 @@ const KEYS = [
   "zeroAdditionalCostVerified",
 ];
 
+// The root approval is a fixed flat object of strings and booleans.
+// JSON.parse alone silently accepts duplicate keys, including escaped aliases.
+// Tokenize only the allowed scalar grammar and reject ambiguity before using
+// any field as evidence. No generic nested or executable input is accepted.
+function parseApproval(raw) {
+  const scalar =
+    /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|true|false/y;
+  const whitespace = /[ \t\r\n]*/y;
+  let offset = 0;
+  const skip = () => {
+    whitespace.lastIndex = offset;
+    offset += whitespace.exec(raw)[0].length;
+  };
+  const take = (char) => {
+    skip();
+    if (raw[offset] !== char) throw Error("INVALID_APPROVAL");
+    offset++;
+  };
+  const read = () => {
+    skip();
+    scalar.lastIndex = offset;
+    const match = scalar.exec(raw);
+    if (!match) throw Error("INVALID_APPROVAL");
+    offset = scalar.lastIndex;
+    return JSON.parse(match[0]);
+  };
+  const result = Object.create(null);
+  take("{");
+  for (let i = 0; i < KEYS.length; i++) {
+    if (i) take(",");
+    const key = read();
+    if (
+      typeof key !== "string" ||
+      !KEYS.includes(key) ||
+      Object.hasOwn(result, key)
+    )
+      throw Error("INVALID_APPROVAL");
+    take(":");
+    result[key] = read();
+  }
+  take("}");
+  skip();
+  if (offset !== raw.length) throw Error("INVALID_APPROVAL");
+  return result;
+}
+
 // systemctl is an attestation input, not a best-effort status parser.
 // Duplicate, missing, extra or malformed properties must never turn an
 // ambiguous response into permission to start the privileged staging unit.
@@ -110,7 +156,12 @@ function pointerSha(
   try {
     if (!lstat(link).isSymbolicLink()) return null;
     const target = readlink(link);
-    if (typeof target !== "string" || target.length > 240) return null;
+    if (
+      typeof target !== "string" ||
+      target.length > 240 ||
+      /[\u0000-\u001f\u007f]/.test(target)
+    )
+      return null;
     return (
       absolutePattern.exec(target)?.[1] ??
       relativePattern.exec(target)?.[1] ??
@@ -154,7 +205,7 @@ export function attestMainPlatformStaging({
   let approval = null;
   if (raw !== null) {
     try {
-      const value = JSON.parse(raw);
+      const value = parseApproval(raw);
       if (
         value &&
         typeof value === "object" &&
@@ -162,11 +213,21 @@ export function attestMainPlatformStaging({
         Object.keys(value).length === KEYS.length &&
         Object.keys(value).every((key) => KEYS.includes(key)) &&
         value.schema === "kmj.main-platform.staging-approval.v1" &&
+        typeof value.approvedSha === "string" &&
+        value.approvedSha.length === 40 &&
         SHA.test(value.approvedSha) &&
+        typeof value.expectedCurrentSha === "string" &&
+        value.expectedCurrentSha.length === 40 &&
         SHA.test(value.expectedCurrentSha) &&
         value.approvedSha !== value.expectedCurrentSha &&
+        typeof value.expectedProductionRelease === "string" &&
+        !/[\u0000-\u001f\u007f]/.test(value.expectedProductionRelease) &&
         RELEASE.test(value.expectedProductionRelease) &&
+        typeof value.runnerSha256 === "string" &&
+        value.runnerSha256.length === 64 &&
         DIGEST.test(value.runnerSha256) &&
+        typeof value.unitSha256 === "string" &&
+        value.unitSha256.length === 64 &&
         DIGEST.test(value.unitSha256) &&
         value.backupVerified === true &&
         value.rollbackVerified === true &&
@@ -244,8 +305,11 @@ export function attestMainPlatformStaging({
 
   return {
     approvedSha: approval?.approvedSha ?? null,
+    approvalDigest: approval ? digest(raw) : null,
     expectedCurrentSha: approval?.expectedCurrentSha ?? null,
     currentSha: stageSha,
+    expectedProductionRelease: approval?.expectedProductionRelease ?? null,
+    currentProductionRelease: prodRelease,
     productionUnchanged: Boolean(
       approval && prodRelease === approval.expectedProductionRelease,
     ),

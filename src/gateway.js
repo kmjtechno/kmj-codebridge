@@ -63,6 +63,16 @@ import { runtimeRevision } from "./runtime-revision.js";
 import { buildContextResume, unchangedResume } from "./context-resume.js";
 import { buildDevelopmentFlow } from "./development-flow.js";
 import { createGatewayReleaseDrain } from "./gateway-release-drain.js";
+import { createResultAcknowledgements } from "./result-acknowledgements.js";
+import {
+  createReleaseIntentIngress,
+  releaseRequestDefinitions,
+} from "./universal-release-ingress.js";
+import {
+  mayDeliverToAgentPoller,
+  targetedClaimEvidence,
+  targetedClaimReady,
+} from "./agent-tool-capability.js";
 const GIT_SHA = /^[0-9a-f]{7,40}$/;
 // The critical workflow and lease tools reject extra top-level arguments
 // at runtime, exactly as both public MCP catalogs advertise.
@@ -74,7 +84,26 @@ const CRITICAL_CLOSED_TOOLS = new Set([
   "autopilot_checkpoint",
   "autopilot_wait",
   "autopilot_complete",
+  "release_request",
+  "release_status",
+  "release_one_click",
+  "supervisor_codebridge_v3_exact_request",
 ]);
+// Each HTTP request creates a stateless MCP server. A known single call
+// needs only its own registration, not every unrelated tool handler. Keep
+// discovery, unknown requests and protocol errors on the legacy full path.
+export function gatewayRequestTools(data, byName, all) {
+  if (
+    data?.jsonrpc === "2.0" &&
+    data.method === "tools/call" &&
+    Object.hasOwn(data, "id") &&
+    typeof data.params?.name === "string" &&
+    byName.has(data.params.name)
+  )
+    return [byName.get(data.params.name)];
+  return all;
+}
+
 function toolInputContract(name, definition) {
   return CRITICAL_CLOSED_TOOLS.has(name)
     ? z.strictObject(definition.input)
@@ -325,6 +354,28 @@ export async function startGateway(
     : null;
   const githubDispatch = createGitHubBridge(config.github);
   const ciDispatch = createCiFailureReader(config.github?.circleci);
+  const releaseIngress = config.releaseIntentIngress
+    ? createReleaseIntentIngress({
+        config: config.releaseIntentIngress,
+        authorize,
+        observeSource: githubDispatch.observeReleaseSource,
+        dispatchExact: async (user, revision) => {
+          const envelope = await forward(
+            user,
+            "supervisor_codebridge_v3_exact_request",
+            {
+              device: "kmj-elite-main-platform",
+              project: "kmj-main-platform",
+              revision,
+              confirmation: "RELEASE_CURRENT_HEAD_V3_EXACT",
+            },
+          );
+          const decoded = decodeForwardedResult(envelope);
+          if (!decoded.ok) fail("RELEASE_EXACT_DISPATCH_UNVERIFIED");
+          return decoded.value;
+        },
+      })
+    : null;
   const enabledGitHubDefinitions = config.github?.publicReadOnly
     ? Object.fromEntries(
         Object.entries(githubDefinitions).filter(
@@ -336,7 +387,70 @@ export async function startGateway(
     ...definitions,
     ...(githubDispatch ? enabledGitHubDefinitions : {}),
     ...(ciDispatch ? ciFailureDefinitions : {}),
+    ...(releaseIngress
+      ? Object.fromEntries(
+          Object.entries(releaseRequestDefinitions).filter(
+            ([name]) =>
+              name !== "release_one_click" ||
+              config.releaseIntentIngress?.enableExactDispatch === true,
+          ),
+        )
+      : {}),
   };
+  const precomputedTools = Object.entries(allDefinitions).map(([name, d]) => {
+    const contract = toolInputContract(name, d);
+    const icons = iconsFor(name);
+    const security = toolSecurityMeta(config.oauth, d.access, name);
+    const annotations = {
+      title: d.title,
+      readOnlyHint: d.access === "read",
+      destructiveHint: d.access !== "read",
+      idempotentHint: d.access === "read",
+      openWorldHint: name === "run_quality_gate" || name.startsWith("github_"),
+    };
+    const normalizedInput = normalizeObjectSchema(contract);
+    return {
+      name,
+      definition: d,
+      registerConfig: {
+        title: d.title,
+        description: d.description,
+        inputSchema: contract,
+        icons,
+        ...security,
+        annotations,
+      },
+      listEntry: {
+        name,
+        title: d.title,
+        description: d.description,
+        inputSchema: normalizedInput
+          ? toJsonSchemaCompat(normalizedInput, {
+              strictUnions: true,
+              pipeStrategy: "input",
+            })
+          : { type: "object", properties: {} },
+        icons,
+        annotations,
+        ...security,
+        ...(name === "render_codebridge_status"
+          ? {
+              _meta: {
+                ...security._meta,
+                ui: { resourceUri: KMJ_STATUS_RESOURCE_URI },
+                "openai/outputTemplate": KMJ_STATUS_RESOURCE_URI,
+              },
+            }
+          : {}),
+      },
+    };
+  });
+  const cachedListToolsResponse = {
+    tools: precomputedTools.map((item) => item.listEntry),
+  };
+  const precomputedByName = new Map(
+    precomputedTools.map((item) => [item.name, item]),
+  );
   const probeGitHub = createGitHubReadiness(
     githubDispatch
       ? () =>
@@ -353,7 +467,9 @@ export async function startGateway(
     lastSeen = new Map(),
     agentHealth = new Map(),
     nativeResumeAgents = new Map(),
+    targetedClaimAgents = new Map(),
     rate = new Map();
+  const resultAcknowledgements = createResultAcknowledgements();
   const releaseDrain = releaseDrainFactory({
     revision: deployedCommit(),
     pendingRequests: () => pending.size,
@@ -367,6 +483,21 @@ export async function startGateway(
     if (membership.devices !== undefined) {
       if (!Object.hasOwn(membership.devices, agent.id)) return undefined;
       const granted = membership.devices[agent.id];
+      // Fleet authority is server-introspected and device-enrollment scoped.
+      // Dynamic agent grants remain the project boundary, including pauses.
+      // Static agents have no independently attested project inventory and
+      // therefore continue to require their exact explicit project ACL.
+      if (
+        user.dynamic === true &&
+        membership.ownerFleet === true &&
+        agent.dynamic === true &&
+        granted.length > 0
+      )
+        return (agent.projects ?? []).filter((project) =>
+          agent.projectGrants?.some(
+            (grant) => grant.id === project && grant.status === "active",
+          ),
+        );
       return agent.dynamic
         ? granted.filter((project) => agent.projects?.includes(project))
         : granted;
@@ -532,7 +663,14 @@ export async function startGateway(
       dynamic: true,
     };
     agents.set(agent.id, agent);
-    dynamicByToken.set(tokenHash, { agent, verifiedAt: Date.now() });
+    const now = Date.now();
+    if (dynamicByToken.size > 256) {
+      const ttlMs = config.agentIntrospection.cacheSeconds * 1000;
+      for (const [key, entry] of dynamicByToken) {
+        if (now - entry.verifiedAt >= ttlMs) dynamicByToken.delete(key);
+      }
+    }
+    dynamicByToken.set(tokenHash, { agent, verifiedAt: now });
     return agent;
   }
 
@@ -551,14 +689,16 @@ export async function startGateway(
       fail("ACCESS_DENIED");
     return a;
   }
-  function next(agent) {
+  function next(agent, targetedClaimSignal = null) {
     for (const job of pending.values())
       if (
         job.agent === agent.id &&
         job.tenant === agent.tenant &&
-        !job.delivered
+        !job.delivered &&
+        mayDeliverToAgentPoller(job, targetedClaimSignal)
       ) {
         job.delivered = true;
+        job.credentialHash = agent.tokenHash;
         return {
           id: job.id,
           tool: job.tool,
@@ -571,6 +711,15 @@ export async function startGateway(
   }
   async function forward(user, name, args) {
     const a = authorize(user, args, definitions[name].access);
+    // Prevent a modern MCP client from sending selected-task claims to an
+    // old installed agent whose tool schema cannot honor the task UUID.
+    // Even if a new agent shares the device id, next() checks the poller.
+    if (
+      name === "autopilot_claim" &&
+      args.task !== undefined &&
+      !targetedClaimReady(targetedClaimAgents.get(a.id), a.tokenHash)
+    )
+      fail("AGENT_TARGETED_CLAIM_CAPABILITY_UNVERIFIED");
     if (
       pending.size >= 256 ||
       [...pending.values()].filter((p) => p.agent === a.id).length >= 16
@@ -589,6 +738,12 @@ export async function startGateway(
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
         () => {
+          const job = pending.get(id);
+          if (job)
+            resultAcknowledgements.remember(
+              job,
+              "CALLER_TIMEOUT_RESULT_DISCARDED",
+            );
           pending.delete(id);
           reject(Object.assign(new Error(), { code: "DEVICE_TIMEOUT" }));
         },
@@ -600,6 +755,7 @@ export async function startGateway(
         tenant: a.tenant,
         metering,
         tool: name,
+        access: definitions[name].access,
         args,
         permissions: allowedPermissions(user, a).filter(
           (permission) =>
@@ -942,7 +1098,10 @@ export async function startGateway(
     // compact checkpoint on this lane while legacy continuity *does* exist.
     // Fall back for absent/empty compact state; never claim a transcript or
     // permission grant based on caller-authored handoff data.
-    const legacyCheckpoint = needsLegacyContinuity(checkpoint, scope)
+    const legacyCheckpoint = needsLegacyContinuity(checkpoint, {
+      ...scope,
+      lane: args.lane,
+    })
       ? await read("chat_continuity_read", { ...scope, lane: args.lane })
       : null;
     const restored = resolveChatWorkspaceCheckpoint({
@@ -982,21 +1141,27 @@ export async function startGateway(
     const scope = { device: args.device, project: args.project };
     // Request in parallel; a slow or temporarily offline lane should not
     // invent successful state or block the truthfulness of other evidence.
-    const [context, continuity] = await Promise.all([
+    const laneScope = { ...scope, lane: args.lane };
+    const read = async (name) => {
+      try {
+        return decodeForwardedResult(await forward(user, name, laneScope));
+      } catch (error) {
+        return { ok: false, error: publicError(error).error };
+      }
+    };
+    const [context, compact] = await Promise.all([
       getContextResume(user, scope),
-      (async () => {
-        try {
-          return decodeForwardedResult(
-            await forward(user, "chat_continuity_read", {
-              ...scope,
-              lane: args.lane,
-            }),
-          );
-        } catch (error) {
-          return { ok: false, error: publicError(error).error };
-        }
-      })(),
+      read("compact_session_resume"),
     ]);
+    const legacy = needsLegacyContinuity(compact, laneScope)
+      ? await read("chat_continuity_read")
+      : null;
+    const restored = resolveChatWorkspaceCheckpoint({
+      compact,
+      legacy,
+      scope: laneScope,
+    });
+    const checkpoint = restored.checkpoint;
     const summary = {
       version: 1,
       kind: "codebridge.multi_chat_sync",
@@ -1004,10 +1169,8 @@ export async function startGateway(
       project: args.project,
       lane: args.lane,
       contextDigest: context.digest,
-      checkpointRevision: continuity.ok
-        ? (continuity.value?.revision ?? null)
-        : "UNKNOWN",
-      checkpointAvailable: continuity.ok,
+      checkpointRevision: checkpoint ? checkpoint.revision : "UNKNOWN",
+      checkpointAvailable: checkpoint !== null,
     };
     const digest = createHash("sha256")
       .update(JSON.stringify(summary))
@@ -1025,17 +1188,11 @@ export async function startGateway(
       ...summary,
       digest,
       context,
-      checkpoint: continuity.ok
-        ? continuity.value
-        : { status: "UNKNOWN", error: continuity.error },
+      checkpoint: checkpoint ?? { status: "UNKNOWN" },
       developmentFlow: buildDevelopmentFlow({
         ...scope,
         lane: args.lane,
-        checkpoint: resolveChatWorkspaceCheckpoint({
-          compact: null,
-          legacy: continuity,
-          scope: { ...scope, lane: args.lane },
-        }).checkpoint,
+        checkpoint,
         progress:
           context.evidence?.tasks === true && context.tasks !== "UNKNOWN"
             ? {
@@ -1276,6 +1433,13 @@ export async function startGateway(
           lastSeen.set(a.id, now);
           const previous = agentHealth.get(a.id);
           agentHealth.set(a.id, recordSessionStart(previous, now));
+          const targeted = targetedClaimEvidence(
+            data?.targetedAutopilotClaim,
+            a.tokenHash,
+            now,
+          );
+          if (targeted) targetedClaimAgents.set(a.id, targeted);
+          else targetedClaimAgents.delete(a.id);
           if (data?.nativeContextResume === 1)
             nativeResumeAgents.set(a.id, a.tokenHash);
           else nativeResumeAgents.delete(a.id);
@@ -1287,13 +1451,21 @@ export async function startGateway(
             json(res, 409, { error: "POLL_ALREADY_OPEN" });
             return;
           }
-          lastSeen.set(a.id, Date.now());
+          const now = Date.now();
+          lastSeen.set(a.id, now);
+          const targeted = targetedClaimEvidence(
+            data?.targetedAutopilotClaim,
+            a.tokenHash,
+            now,
+          );
+          if (targeted) targetedClaimAgents.set(a.id, targeted);
+          else targetedClaimAgents.delete(a.id);
           // Repeat on polls so a restarted gateway negotiates without
           // requiring the device to reconnect or re-enroll.
           if (data?.nativeContextResume === 1)
             nativeResumeAgents.set(a.id, a.tokenHash);
           else nativeResumeAgents.delete(a.id);
-          const immediate = next(a);
+          const immediate = next(a, data?.targetedAutopilotClaim);
           if (immediate) {
             json(res, 200, immediate);
             return;
@@ -1306,7 +1478,8 @@ export async function startGateway(
               settled = true;
               clearTimeout(timer);
               waiting.delete(a.id);
-              if (!res.destroyed) json(res, 200, next(a));
+              if (!res.destroyed)
+                json(res, 200, next(a, data?.targetedAutopilotClaim));
               resolve();
             };
             waiting.set(a.id, finish);
@@ -1320,7 +1493,21 @@ export async function startGateway(
         }
         if (req.url === "/agent/result") {
           const p = pending.get(data?.id);
-          if (!p || p.agent !== a.id || p.tenant !== a.tenant || !p.delivered) {
+          const previous = p ? null : resultAcknowledgements.find(data?.id, a);
+          const previousAuthorized =
+            previous &&
+            (!a.dynamic || a.projects?.includes(previous.project)) &&
+            agentProjectPermissions(a, previous.project).includes(
+              previous.access,
+            );
+          if (
+            p
+              ? p.agent !== a.id ||
+                p.tenant !== a.tenant ||
+                p.credentialHash !== a.tokenHash ||
+                !p.delivered
+              : !previousAuthorized
+          ) {
             json(res, 404, { error: "REQUEST_NOT_FOUND" });
             return;
           }
@@ -1330,6 +1517,22 @@ export async function startGateway(
             !Array.isArray(data.result.content)
           ) {
             json(res, 400, { error: "INVALID_RESULT" });
+            return;
+          }
+          if (previous) {
+            const disposition = resultAcknowledgements.acknowledge(
+              previous,
+              data.result,
+            );
+            if (disposition === null) {
+              json(res, 409, { error: "RESULT_ACK_CONFLICT" });
+              return;
+            }
+            lastSeen.set(a.id, Date.now());
+            // This only acknowledges transport. An expired caller still
+            // receives DEVICE_TIMEOUT; no result or successful execution
+            // is inferred from an acknowledgement of discarded bytes.
+            json(res, 200, { ok: true, disposition });
             return;
           }
           if (p.settling) {
@@ -1349,6 +1552,11 @@ export async function startGateway(
             }
           }
           lastSeen.set(a.id, Date.now());
+          resultAcknowledgements.remember(
+            p,
+            "RESULT_ALREADY_ACCEPTED",
+            data.result,
+          );
           p.resolve(data.result);
           json(res, 200, { ok: true });
           return;
@@ -1397,6 +1605,11 @@ export async function startGateway(
       }
       if (user) {
         const minute = Math.floor(Date.now() / 60000);
+        if (rate.size > 1000) {
+          for (const [id, entry] of rate) {
+            if (entry.minute !== minute) rate.delete(id);
+          }
+        }
         let quota = rate.get(user.id);
         if (!quota || quota.minute !== minute) {
           quota = { minute, count: 0 };
@@ -1435,507 +1648,468 @@ export async function startGateway(
         // Rendering/permission-dialog appearance is controlled by the host.
         icons: clientIcons,
       });
-      for (const [name, d] of Object.entries(allDefinitions))
-        mcp.registerTool(
-          name,
-          {
-            title: d.title,
-            description: d.description,
-            inputSchema: toolInputContract(name, d),
-            // Category glyphs for native chat activity; brand fallback.
-            icons: iconsFor(name),
-            ...toolSecurityMeta(config.oauth, d.access, name),
-            annotations: {
-              title: d.title,
-              readOnlyHint: d.access === "read",
-              destructiveHint: d.access !== "read",
-              idempotentHint: d.access === "read",
-              openWorldHint:
-                name === "run_quality_gate" || name.startsWith("github_"),
-            },
-          },
-          async (args, extra) => {
-            let finishReleaseActivity;
-            try {
-              if (!user) {
-                const authenticate = config.oauth
-                  ? [
-                      oauthChallenge(
-                        config.oauth,
-                        signInScope(config.oauth, `codebridge:${d.access}`),
-                      ) +
-                        ', error="invalid_token", error_description="Sign in to KMJ CodeBridge to continue"',
-                    ]
-                  : null;
-                return {
-                  isError: true,
-                  content: [{ type: "text", text: '{"error":"UNAUTHORIZED"}' }],
-                  ...(authenticate
-                    ? { _meta: { "mcp/www_authenticate": authenticate } }
-                    : {}),
-                };
-              }
-              if (!user.permissions.includes(d.access))
-                return {
-                  isError: true,
-                  content: [
-                    {
-                      type: "text",
-                      text: JSON.stringify({
-                        error: "ACCESS_DENIED",
-                        reason: accessDenialReason(
-                          user,
-                          d.access,
-                          Boolean(config.oauth),
-                        ),
-                        requiredPermission: d.access,
-                      }),
-                    },
-                  ],
-                  ...insufficientScopeMeta(config.oauth, user, d.access),
-                };
-              // A settled mutation still needs its HTTP/SSE response flushed.
-              // A closed client alone cannot release a running async handler.
-              finishReleaseActivity = trackReleaseResponse(releaseDrain, res);
-              const withProgress = async (operation) => {
-                if (!streamProgress) return operation();
-                authorize(user, args, "read");
-                await notifyProgress(extra, 1, "Collecting project evidence");
-                const result = await operation();
-                await notifyProgress(extra, 2, "Project evidence returned");
-                return result;
+      const requestTools = gatewayRequestTools(
+        data,
+        precomputedByName,
+        precomputedTools,
+      );
+      for (const { name, definition: d, registerConfig } of requestTools)
+        mcp.registerTool(name, registerConfig, async (args, extra) => {
+          let finishReleaseActivity;
+          try {
+            if (!user) {
+              const authenticate = config.oauth
+                ? [
+                    oauthChallenge(
+                      config.oauth,
+                      signInScope(config.oauth, `codebridge:${d.access}`),
+                    ) +
+                      ', error="invalid_token", error_description="Sign in to KMJ CodeBridge to continue"',
+                  ]
+                : null;
+              return {
+                isError: true,
+                content: [{ type: "text", text: '{"error":"UNAUTHORIZED"}' }],
+                ...(authenticate
+                  ? { _meta: { "mcp/www_authenticate": authenticate } }
+                  : {}),
               };
-              if (name === "connection_overview") {
-                const memberships = user.memberships?.length
-                  ? user.memberships
-                  : [user];
-                const devices = [];
-                const addDeviceProjects = (membership, device, projects) => {
-                  if (args.expectedDevice && args.expectedDevice !== device)
-                    return;
-                  const agent = agents.get(device);
-                  const registered =
-                    agent !== undefined && agent.tenant === membership.tenant;
-                  const health = registered
-                    ? connectionHealth(
-                        lastSeen.get(device),
-                        agentHealth.get(device),
-                      )
-                    : null;
-                  for (const project of projects) {
-                    if (
-                      args.expectedProject &&
-                      args.expectedProject !== project
-                    )
-                      continue;
-                    const activeProject =
-                      registered &&
-                      (!agent.dynamic || agent.projects?.includes(project));
-                    const status = !registered
-                      ? "GATEWAY_REGISTRATION_MISSING"
-                      : !activeProject
-                        ? "PROJECT_SCOPE_MISMATCH"
-                        : health.online
-                          ? "READY"
-                          : health.connectionState === "never_seen"
-                            ? "AGENT_NEVER_ONLINE"
-                            : "AGENT_OFFLINE";
-                    const nextAction = {
-                      READY: "NONE",
-                      GATEWAY_REGISTRATION_MISSING: "RUN_VM_CONNECTION_DOCTOR",
-                      PROJECT_SCOPE_MISMATCH:
-                        "VERIFY_ENROLLED_PROJECT_AND_GRANT",
-                      AGENT_NEVER_ONLINE: "CHECK_AGENT_SERVICE_LOGS",
-                      AGENT_OFFLINE: "CHECK_AGENT_SERVICE_LOGS",
-                    }[status];
-                    devices.push({
-                      device,
-                      project,
-                      status,
-                      nextAction,
-                      ...(health
-                        ? { connectionState: health.connectionState }
-                        : {}),
-                      ...(registered &&
-                      sessionChurn(agentHealth.get(device)).sessionChurn ===
-                        "flapping"
-                        ? {
-                            sessionChurn: "flapping",
-                            stabilityHint: "CHECK_PROXY_AND_POLL_TIMEOUTS",
-                          }
-                        : {}),
-                    });
-                  }
-                };
-                for (const membership of memberships) {
-                  if (!membership?.tenant) continue;
-                  if (membership.devices !== undefined) {
-                    for (const [device, projects] of Object.entries(
-                      membership.devices,
-                    ))
-                      addDeviceProjects(membership, device, projects);
-                    continue;
-                  }
-                  for (const agent of agents.values()) {
-                    if (agent.tenant !== membership.tenant) continue;
-                    addDeviceProjects(
-                      membership,
-                      agent.id,
-                      allowedProjects(user, agent) ?? [],
-                    );
-                  }
-                }
-                devices.sort(
-                  (a, b) =>
-                    a.device.localeCompare(b.device) ||
-                    a.project.localeCompare(b.project),
-                );
-                const expectedNotGranted =
-                  Boolean(args.expectedDevice || args.expectedProject) &&
-                  devices.length === 0;
-                const overview = {
-                  overallStatus: expectedNotGranted
-                    ? args.expectedProject && !args.expectedDevice
-                      ? "ACCOUNT_PROJECT_GRANT_MISSING"
-                      : "ACCOUNT_GRANT_MISSING"
-                    : !devices.length
-                      ? "NO_GRANTED_DEVICES"
-                      : devices.every((entry) => entry.status === "READY")
-                        ? "READY"
-                        : "NEEDS_ATTENTION",
-                  ...(expectedNotGranted
-                    ? {
-                        ...(args.expectedDevice
-                          ? { expectedDevice: args.expectedDevice }
-                          : {}),
-                        ...(args.expectedProject
-                          ? { expectedProject: args.expectedProject }
-                          : {}),
-                        nextAction:
-                          "CHECK_MAIN_PLATFORM_ACCOUNT_AND_DEVICE_PAIRING",
-                      }
-                    : {}),
-                  readyCount: devices.filter(
-                    (entry) => entry.status === "READY",
-                  ).length,
-                  attentionCount: devices.filter(
-                    (entry) => entry.status !== "READY",
-                  ).length,
-                  devices,
-                };
-                return {
-                  content: [{ type: "text", text: JSON.stringify(overview) }],
-                  structuredContent: overview,
-                };
-              }
-              if (name === "account_diagnostics") {
-                const memberships = (
-                  user.memberships?.length ? user.memberships : [user]
-                ).map((membership) => ({
-                  tenant: membership.tenant,
-                  permissions: [...(membership.permissions ?? [])].sort(),
-                  devices:
-                    membership.devices === undefined
-                      ? null
-                      : Object.fromEntries(
-                          Object.entries(membership.devices)
-                            .sort(([a], [b]) => a.localeCompare(b))
-                            .map(([device, projects]) => [
-                              device,
-                              [...projects].sort(),
-                            ]),
-                        ),
-                }));
-                const visibleAgents = [...agents.values()]
-                  .filter((agent) => allowedProjects(user, agent)?.length)
-                  .map((agent) => ({
-                    id: agent.id,
-                    tenant: agent.tenant,
-                    projects: (agent.projects ?? [])
-                      .filter((project) =>
-                        allowedProjects(user, agent)?.includes(project),
-                      )
-                      .sort(),
-                    ...connectionHealth(
-                      lastSeen.get(agent.id),
-                      agentHealth.get(agent.id),
-                    ),
-                    ...sessionChurn(agentHealth.get(agent.id)),
-                    dynamic: Boolean(agent.dynamic),
-                  }))
-                  .sort((a, b) => a.id.localeCompare(b.id));
-                return {
-                  content: [
-                    {
-                      type: "text",
-                      text: JSON.stringify({
-                        subject: user.subject ?? null,
-                        dynamic: Boolean(user.dynamic),
-                        access: accessSummary(user, Boolean(config.oauth)),
-                        memberships,
-                        visibleAgents,
-                      }),
-                    },
-                  ],
-                };
-              }
-              if (name === "list_devices") {
-                const devicesById = new Map();
-                for (const agent of agents.values()) {
-                  const projects = allowedProjects(user, agent);
-                  if (!membershipFor(user, agent.tenant) || !projects?.length)
-                    continue;
-                  devicesById.set(agent.id, {
-                    id: agent.id,
-                    projects,
-                    online: connectionHealth(
-                      lastSeen.get(agent.id),
-                      agentHealth.get(agent.id),
-                    ).online,
-                  });
-                }
-
-                const memberships = user.memberships?.length
-                  ? user.memberships
-                  : [user];
-                for (const membership of memberships) {
-                  if (!membership?.devices) continue;
-                  for (const [device, projects] of Object.entries(
-                    membership.devices,
-                  )) {
-                    const knownAgent = agents.get(device);
-                    if (
-                      !projects?.length ||
-                      devicesById.has(device) ||
-                      knownAgent
-                    )
-                      continue;
-                    devicesById.set(device, {
-                      id: device,
-                      projects,
-                      online: false,
-                    });
-                  }
-                }
-
-                const devices = [...devicesById.values()].sort((a, b) =>
-                  a.id.localeCompare(b.id),
-                );
-                const account = {
-                  tenants: memberships
-                    .map((membership) => membership.tenant)
-                    .filter(Boolean)
-                    .sort(),
-                  explicitDeviceGrants: Object.fromEntries(
-                    memberships
-                      .filter((membership) => membership.devices)
-                      .flatMap((membership) =>
-                        Object.entries(membership.devices).map(
-                          ([device, projects]) => [
-                            device,
-                            [...projects].sort(),
-                          ],
-                        ),
-                      )
-                      .sort(([a], [b]) => a.localeCompare(b)),
-                  ),
-                };
-                return {
-                  content: [
-                    {
-                      type: "text",
-                      text: JSON.stringify({ devices, account }),
-                    },
-                  ],
-                };
-              }
-              if (name === "compact_work_brief") {
-                const result = await withProgress(() =>
-                  getCompactWorkBrief(user, args),
-                );
-                return {
-                  content: [{ type: "text", text: JSON.stringify(result) }],
-                  structuredContent: result,
-                };
-              }
-              if (name === "chat_workspace_open") {
-                const result = await withProgress(() =>
-                  getChatWorkspaceOpen(user, args),
-                );
-                return {
-                  content: [{ type: "text", text: JSON.stringify(result) }],
-                  structuredContent: result,
-                };
-              }
-              if (name === "multi_chat_sync") {
-                const result = await getMultiChatSync(user, args);
-                return {
-                  content: [{ type: "text", text: JSON.stringify(result) }],
-                  structuredContent: result,
-                };
-              }
-              if (name === "context_resume") {
-                const result = await withProgress(() =>
-                  getContextResume(user, args),
-                );
-                return {
-                  content: [{ type: "text", text: JSON.stringify(result) }],
-                  structuredContent: result,
-                };
-              }
-              if (name === "render_codebridge_status") {
-                authorize(user, args, "read");
-                if (streamProgress)
-                  await notifyProgress(extra, 1, "Collecting project evidence");
-                const result = await getMissionControlBrief(user, args);
-                if (streamProgress)
-                  await notifyProgress(extra, 2, "Project snapshot returned");
-                return {
-                  content: [{ type: "text", text: compactStatusText(result) }],
-                  structuredContent: result,
-                };
-              }
-              if (name === "fleet_overview") {
-                const result = await fleetOverview(user, args);
-                return {
-                  content: [{ type: "text", text: JSON.stringify(result) }],
-                };
-              }
-              if (name === "fast_context") {
-                const result = await withProgress(() =>
-                  fastContext(user, args),
-                );
-                return {
-                  content: [{ type: "text", text: JSON.stringify(result) }],
-                };
-              }
-              if (name === "fast_read_batch") {
-                const result = await withProgress(() =>
-                  fastReadBatch(user, args),
-                );
-                return {
-                  content: [{ type: "text", text: JSON.stringify(result) }],
-                };
-              }
-              if (ciDispatch && name === "ci_status_failure_log") {
-                const result = await ciDispatch(name, args);
-                return {
-                  content: [{ type: "text", text: JSON.stringify(result) }],
-                };
-              }
-              if (githubDispatch && name.startsWith("github_")) {
-                const result = await githubDispatch(name, args);
-                return {
-                  content: [{ type: "text", text: JSON.stringify(result) }],
-                };
-              }
-              const result = await withProgress(() =>
-                forward(user, name, args),
-              );
-              if (name === "studio_desktop_evidence_image") {
-                // The agent has independently checked its private file and
-                // SHA-256. Revalidate the envelope here before emitting an
-                // MCP image; never echo base64 into text or structured data.
-                const decoded = decodeForwardedResult(result);
-                if (!decoded.ok) return result;
-                return toStudioImageToolResult(
-                  decoded.value,
-                  args.expectedSha256,
-                  args.evidenceId,
-                );
-              }
-              // Keep the legacy text receipt, but also expose the same bounded
-              // file result to clients that consume structured MCP responses.
-              if (
-                [
-                  "read_file",
-                  "read_file_range",
-                  "read_file_tail",
-                  "read_files_batch",
-                  "inspect_large_file",
-                  "read_large_file_range",
-                  "write_file",
-                  "edit_file",
-                  "edit_large_file",
-                  "write_files_atomic",
-                ].includes(name)
-              ) {
-                const decoded = decodeForwardedResult(result);
-                if (
-                  !result?.isError &&
-                  decoded.ok &&
-                  decoded.value !== null &&
-                  typeof decoded.value === "object" &&
-                  !Array.isArray(decoded.value)
-                )
-                  return { ...result, structuredContent: decoded.value };
-                if (!result?.isError) fail("INVALID_AGENT_RESULT");
-              }
-              return result;
-            } catch (e) {
+            }
+            if (!user.permissions.includes(d.access))
               return {
                 isError: true,
                 content: [
                   {
                     type: "text",
-                    text: JSON.stringify(
-                      e.code === "DEVICE_TIMEOUT"
-                        ? {
-                            error: "DEVICE_TIMEOUT",
-                            retry:
-                              "Inspect state before repeating writes; reuse the same quality-gate requestKey.",
-                          }
-                        : publicError(e),
-                    ),
+                    text: JSON.stringify({
+                      error: "ACCESS_DENIED",
+                      reason: accessDenialReason(
+                        user,
+                        d.access,
+                        Boolean(config.oauth),
+                      ),
+                      requiredPermission: d.access,
+                    }),
+                  },
+                ],
+                ...insufficientScopeMeta(config.oauth, user, d.access),
+              };
+            // A settled mutation still needs its HTTP/SSE response flushed.
+            // A closed client alone cannot release a running async handler.
+            finishReleaseActivity = trackReleaseResponse(releaseDrain, res);
+            const withProgress = async (operation) => {
+              if (!streamProgress) return operation();
+              authorize(user, args, "read");
+              await notifyProgress(extra, 1, "Collecting project evidence");
+              const result = await operation();
+              await notifyProgress(extra, 2, "Project evidence returned");
+              return result;
+            };
+            if (name === "connection_overview") {
+              const memberships = user.memberships?.length
+                ? user.memberships
+                : [user];
+              const devices = [];
+              const addDeviceProjects = (membership, device, projects) => {
+                if (args.expectedDevice && args.expectedDevice !== device)
+                  return;
+                const agent = agents.get(device);
+                const registered =
+                  agent !== undefined && agent.tenant === membership.tenant;
+                const health = registered
+                  ? connectionHealth(
+                      lastSeen.get(device),
+                      agentHealth.get(device),
+                    )
+                  : null;
+                for (const project of projects) {
+                  if (args.expectedProject && args.expectedProject !== project)
+                    continue;
+                  const activeProject =
+                    registered &&
+                    (!agent.dynamic || agent.projects?.includes(project));
+                  const status = !registered
+                    ? "GATEWAY_REGISTRATION_MISSING"
+                    : !activeProject
+                      ? "PROJECT_SCOPE_MISMATCH"
+                      : health.online
+                        ? "READY"
+                        : health.connectionState === "never_seen"
+                          ? "AGENT_NEVER_ONLINE"
+                          : "AGENT_OFFLINE";
+                  const nextAction = {
+                    READY: "NONE",
+                    GATEWAY_REGISTRATION_MISSING: "RUN_VM_CONNECTION_DOCTOR",
+                    PROJECT_SCOPE_MISMATCH: "VERIFY_ENROLLED_PROJECT_AND_GRANT",
+                    AGENT_NEVER_ONLINE: "CHECK_AGENT_SERVICE_LOGS",
+                    AGENT_OFFLINE: "CHECK_AGENT_SERVICE_LOGS",
+                  }[status];
+                  devices.push({
+                    device,
+                    project,
+                    status,
+                    nextAction,
+                    ...(health
+                      ? { connectionState: health.connectionState }
+                      : {}),
+                    ...(registered &&
+                    sessionChurn(agentHealth.get(device)).sessionChurn ===
+                      "flapping"
+                      ? {
+                          sessionChurn: "flapping",
+                          stabilityHint: "CHECK_PROXY_AND_POLL_TIMEOUTS",
+                        }
+                      : {}),
+                  });
+                }
+              };
+              for (const membership of memberships) {
+                if (!membership?.tenant) continue;
+                if (membership.devices !== undefined) {
+                  for (const [device, projects] of Object.entries(
+                    membership.devices,
+                  ))
+                    addDeviceProjects(membership, device, projects);
+                  continue;
+                }
+                for (const agent of agents.values()) {
+                  if (agent.tenant !== membership.tenant) continue;
+                  addDeviceProjects(
+                    membership,
+                    agent.id,
+                    allowedProjects(user, agent) ?? [],
+                  );
+                }
+              }
+              devices.sort(
+                (a, b) =>
+                  a.device.localeCompare(b.device) ||
+                  a.project.localeCompare(b.project),
+              );
+              const expectedNotGranted =
+                Boolean(args.expectedDevice || args.expectedProject) &&
+                devices.length === 0;
+              const overview = {
+                overallStatus: expectedNotGranted
+                  ? args.expectedProject && !args.expectedDevice
+                    ? "ACCOUNT_PROJECT_GRANT_MISSING"
+                    : "ACCOUNT_GRANT_MISSING"
+                  : !devices.length
+                    ? "NO_GRANTED_DEVICES"
+                    : devices.every((entry) => entry.status === "READY")
+                      ? "READY"
+                      : "NEEDS_ATTENTION",
+                ...(expectedNotGranted
+                  ? {
+                      ...(args.expectedDevice
+                        ? { expectedDevice: args.expectedDevice }
+                        : {}),
+                      ...(args.expectedProject
+                        ? { expectedProject: args.expectedProject }
+                        : {}),
+                      nextAction:
+                        "CHECK_MAIN_PLATFORM_ACCOUNT_AND_DEVICE_PAIRING",
+                    }
+                  : {}),
+                readyCount: devices.filter((entry) => entry.status === "READY")
+                  .length,
+                attentionCount: devices.filter(
+                  (entry) => entry.status !== "READY",
+                ).length,
+                devices,
+              };
+              return {
+                content: [{ type: "text", text: JSON.stringify(overview) }],
+                structuredContent: overview,
+              };
+            }
+            if (name === "account_diagnostics") {
+              const memberships = (
+                user.memberships?.length ? user.memberships : [user]
+              ).map((membership) => ({
+                tenant: membership.tenant,
+                permissions: [...(membership.permissions ?? [])].sort(),
+                ...(user.dynamic === true && membership.ownerFleet === true
+                  ? { ownerFleet: true }
+                  : {}),
+                devices:
+                  membership.devices === undefined
+                    ? null
+                    : Object.fromEntries(
+                        Object.entries(membership.devices)
+                          .sort(([a], [b]) => a.localeCompare(b))
+                          .map(([device, projects]) => [
+                            device,
+                            [...projects].sort(),
+                          ]),
+                      ),
+              }));
+              const visibleAgents = [...agents.values()]
+                .filter((agent) => allowedProjects(user, agent)?.length)
+                .map((agent) => ({
+                  id: agent.id,
+                  tenant: agent.tenant,
+                  projects: (agent.projects ?? [])
+                    .filter((project) =>
+                      allowedProjects(user, agent)?.includes(project),
+                    )
+                    .sort(),
+                  ...connectionHealth(
+                    lastSeen.get(agent.id),
+                    agentHealth.get(agent.id),
+                  ),
+                  ...sessionChurn(agentHealth.get(agent.id)),
+                  dynamic: Boolean(agent.dynamic),
+                }))
+                .sort((a, b) => a.id.localeCompare(b.id));
+              return {
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({
+                      subject: user.subject ?? null,
+                      dynamic: Boolean(user.dynamic),
+                      access: accessSummary(user, Boolean(config.oauth)),
+                      memberships,
+                      visibleAgents,
+                    }),
                   },
                 ],
               };
-            } finally {
-              finishReleaseActivity?.();
             }
-          },
-        );
+            if (name === "list_devices") {
+              const devicesById = new Map();
+              for (const agent of agents.values()) {
+                const projects = allowedProjects(user, agent);
+                if (!membershipFor(user, agent.tenant) || !projects?.length)
+                  continue;
+                devicesById.set(agent.id, {
+                  id: agent.id,
+                  projects,
+                  online: connectionHealth(
+                    lastSeen.get(agent.id),
+                    agentHealth.get(agent.id),
+                  ).online,
+                });
+              }
+
+              const memberships = user.memberships?.length
+                ? user.memberships
+                : [user];
+              for (const membership of memberships) {
+                if (!membership?.devices) continue;
+                for (const [device, projects] of Object.entries(
+                  membership.devices,
+                )) {
+                  const knownAgent = agents.get(device);
+                  if (
+                    !projects?.length ||
+                    devicesById.has(device) ||
+                    knownAgent
+                  )
+                    continue;
+                  devicesById.set(device, {
+                    id: device,
+                    projects,
+                    online: false,
+                  });
+                }
+              }
+
+              const devices = [...devicesById.values()].sort((a, b) =>
+                a.id.localeCompare(b.id),
+              );
+              const account = {
+                tenants: memberships
+                  .map((membership) => membership.tenant)
+                  .filter(Boolean)
+                  .sort(),
+                explicitDeviceGrants: Object.fromEntries(
+                  memberships
+                    .filter((membership) => membership.devices)
+                    .flatMap((membership) =>
+                      Object.entries(membership.devices).map(
+                        ([device, projects]) => [device, [...projects].sort()],
+                      ),
+                    )
+                    .sort(([a], [b]) => a.localeCompare(b)),
+                ),
+              };
+              return {
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({ devices, account }),
+                  },
+                ],
+              };
+            }
+            if (name === "compact_work_brief") {
+              const result = await withProgress(() =>
+                getCompactWorkBrief(user, args),
+              );
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
+              };
+            }
+            if (name === "chat_workspace_open") {
+              const result = await withProgress(() =>
+                getChatWorkspaceOpen(user, args),
+              );
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
+              };
+            }
+            if (name === "multi_chat_sync") {
+              const result = await getMultiChatSync(user, args);
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
+              };
+            }
+            if (name === "context_resume") {
+              const result = await withProgress(() =>
+                getContextResume(user, args),
+              );
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
+              };
+            }
+            if (name === "render_codebridge_status") {
+              authorize(user, args, "read");
+              if (streamProgress)
+                await notifyProgress(extra, 1, "Collecting project evidence");
+              const result = await getMissionControlBrief(user, args);
+              if (streamProgress)
+                await notifyProgress(extra, 2, "Project snapshot returned");
+              return {
+                content: [{ type: "text", text: compactStatusText(result) }],
+                structuredContent: result,
+              };
+            }
+            if (name === "fleet_overview") {
+              const result = await fleetOverview(user, args);
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+              };
+            }
+            if (name === "fast_context") {
+              const result = await withProgress(() => fastContext(user, args));
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+              };
+            }
+            if (name === "fast_read_batch") {
+              const result = await withProgress(() =>
+                fastReadBatch(user, args),
+              );
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+              };
+            }
+            if (
+              releaseIngress &&
+              (name === "release_request" ||
+                name === "release_status" ||
+                name === "release_one_click")
+            ) {
+              const result =
+                name === "release_status"
+                  ? await releaseIngress.readStatus(user, args)
+                  : name === "release_one_click"
+                    ? await releaseIngress.startOneClick(user, args)
+                    : await releaseIngress(user, args);
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+                structuredContent: result,
+              };
+            }
+            if (ciDispatch && name === "ci_status_failure_log") {
+              const result = await ciDispatch(name, args);
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+              };
+            }
+            if (githubDispatch && name.startsWith("github_")) {
+              const result = await githubDispatch(name, args);
+              return {
+                content: [{ type: "text", text: JSON.stringify(result) }],
+              };
+            }
+            const result = await withProgress(() => forward(user, name, args));
+            if (name === "studio_desktop_evidence_image") {
+              // The agent has independently checked its private file and
+              // SHA-256. Revalidate the envelope here before emitting an
+              // MCP image; never echo base64 into text or structured data.
+              const decoded = decodeForwardedResult(result);
+              if (!decoded.ok) return result;
+              return toStudioImageToolResult(
+                decoded.value,
+                args.expectedSha256,
+                args.evidenceId,
+              );
+            }
+            // Keep the legacy text receipt, but also expose the same bounded
+            // file result to clients that consume structured MCP responses.
+            if (
+              [
+                "read_file",
+                "read_file_range",
+                "read_file_tail",
+                "read_files_batch",
+                "inspect_large_file",
+                "read_large_file_range",
+                "write_file",
+                "edit_file",
+                "edit_large_file",
+                "write_files_atomic",
+              ].includes(name)
+            ) {
+              const decoded = decodeForwardedResult(result);
+              if (
+                !result?.isError &&
+                decoded.ok &&
+                decoded.value !== null &&
+                typeof decoded.value === "object" &&
+                !Array.isArray(decoded.value)
+              )
+                return { ...result, structuredContent: decoded.value };
+              if (!result?.isError) fail("INVALID_AGENT_RESULT");
+            }
+            return result;
+          } catch (e) {
+            return {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify(
+                    e.code === "DEVICE_TIMEOUT"
+                      ? {
+                          error: "DEVICE_TIMEOUT",
+                          retry:
+                            "Inspect state before repeating writes; reuse the same quality-gate requestKey.",
+                        }
+                      : publicError(e),
+                  ),
+                },
+              ],
+            };
+          } finally {
+            finishReleaseActivity?.();
+          }
+        });
       // Use one canonical public JSON-Schema converter in both OAuth and
       // non-OAuth modes. SDK default discovery on Zod v4 omits
       // additionalProperties:false, whereas the protected origin publishes
       // the closed contract. Keep authorization and handlers unchanged.
-      mcp.server.setRequestHandler(ListToolsRequestSchema, () => ({
-        tools: Object.entries(allDefinitions).map(([name, d]) => {
-          const input = normalizeObjectSchema(toolInputContract(name, d));
-          const security = toolSecurityMeta(config.oauth, d.access, name);
-          return {
-            name,
-            title: d.title,
-            description: d.description,
-            inputSchema: input
-              ? toJsonSchemaCompat(input, {
-                  strictUnions: true,
-                  pipeStrategy: "input",
-                })
-              : { type: "object", properties: {} },
-            // The same icon policy on OAuth and non-OAuth catalogs.
-            icons: iconsFor(name),
-            annotations: {
-              title: d.title,
-              readOnlyHint: d.access === "read",
-              destructiveHint: d.access !== "read",
-              idempotentHint: d.access === "read",
-              openWorldHint:
-                name === "run_quality_gate" || name.startsWith("github_"),
-            },
-            ...security,
-            ...(name === "render_codebridge_status"
-              ? {
-                  _meta: {
-                    ...security._meta,
-                    ui: { resourceUri: KMJ_STATUS_RESOURCE_URI },
-                    "openai/outputTemplate": KMJ_STATUS_RESOURCE_URI,
-                  },
-                }
-              : {}),
-          };
-        }),
-      }));
+      mcp.server.setRequestHandler(
+        ListToolsRequestSchema,
+        () => cachedListToolsResponse,
+      );
 
       mcp.registerResource(
         "KMJ CodeBridge status card",

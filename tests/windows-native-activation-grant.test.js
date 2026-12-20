@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   prepareWindowsNativeActivationGrant,
   verifyWindowsNativeActivationGrant,
@@ -115,6 +115,15 @@ test("refuse stale, oversized, dangerous or cross-device activation intent", () 
       g.msiSha256 = "0";
     },
     (g) => {
+      g.journalSha256 = "0".repeat(64);
+    },
+    (g) => {
+      g.nativePairManifestSha256 = "0".repeat(64);
+    },
+    (g) => {
+      g.msiSha256 = "0".repeat(64);
+    },
+    (g) => {
       g.msiBytes = 1;
     },
     (g) => {
@@ -202,4 +211,47 @@ test("SDK-only MSI builder starts exactly the fixed preinstalled service", () =>
     /MsiInstallProduct|MsiConfigureProduct|StartServiceW|CreateServiceW/,
   );
   assert.equal(path.extname(file), ".cpp");
+});
+
+test("cross-PC activation proposal binds a distinct enrollment identity without P520-specific assumptions", () => {
+  const cases = [
+    {
+      device: "windows10-owner-a",
+      project: "kmj-calibration-studio",
+      ownerSid: "S-1-5-21-2734629729-2540821879-3715402744-1001",
+    },
+    {
+      device: "windows11-owner-b",
+      project: "kmj-omnidesk",
+      ownerSid: "S-1-5-21-2734629729-2540821879-3715402744-1002",
+    },
+  ];
+  const proposed = cases.map((entry) =>
+    prepareWindowsNativeActivationGrant({ ...grant(), ...entry }),
+  );
+  assert.notDeepEqual(proposed[0], proposed[1]);
+  assert.notEqual(
+    createHash("sha256").update(proposed[0]).digest("hex"),
+    createHash("sha256").update(proposed[1]).digest("hex"),
+  );
+  for (let i = 0; i < cases.length; i++) {
+    const data = JSON.parse(proposed[i].toString("utf8"));
+    assert.equal(data.device, cases[i].device);
+    assert.equal(data.project, cases[i].project);
+    assert.equal(data.ownerSid, cases[i].ownerSid);
+    assert.equal(data.journalSha256, grant().journalSha256);
+    assert.equal(
+      data.nativePairManifestSha256,
+      grant().nativePairManifestSha256,
+    );
+    assert.equal(data.msiSha256, grant().msiSha256);
+    assert.equal(data.schema, 1);
+    assert.equal(data.purpose, "native-scm-activation-installer-v1");
+  }
+  // A valid first-PC proposal cannot be treated as the exact second-PC
+  // approval, even when the same native binary candidates are used.
+  assert.notDeepEqual(
+    JSON.parse(proposed[0].toString("utf8")),
+    JSON.parse(proposed[1].toString("utf8")),
+  );
 });

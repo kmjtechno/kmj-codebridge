@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
+  approvedP520ProjectRoot,
   prepareOwnerActivation,
   verifyInstalledSignedRuntime,
 } from "../scripts/windows/prepare-p520-owner-activation.mjs";
@@ -115,4 +116,36 @@ test("activation requires independently pinned release signature and matching in
     }),
   );
   assert.equal(networkUsed, false);
+});
+
+test("P520 activation admits only explicit legacy or migrated Studio roots", () => {
+  assert.equal(approvedP520ProjectRoot("D:\\KMJ Calibration Studio"), true);
+  assert.equal(approvedP520ProjectRoot("F:\\KMJ Calibration Studio"), true);
+  assert.equal(approvedP520ProjectRoot("f:\\kmj calibration studio"), true);
+  for (const value of [
+    "C:\\KMJ Calibration Studio",
+    "F:\\KMJ Calibration Studio\\",
+    "F:\\other\\..\\KMJ Calibration Studio",
+    "F:/KMJ Calibration Studio",
+    "F:\\KMJ Calibration Studio\\other",
+    null,
+  ]) {
+    assert.equal(approvedP520ProjectRoot(value), false);
+  }
+});
+
+test("owner activation rejects a different enrolled root before renewal", async () => {
+  let renewalCalled = false;
+  await assert.rejects(() =>
+    prepareOwnerActivation(
+      input(lease(), {
+        expectedProjectRoot: path.join(os.tmpdir(), "wrong-project"),
+        fetchImpl: async () => {
+          renewalCalled = true;
+          throw Error("renewal must not be reached");
+        },
+      }),
+    ),
+  );
+  assert.equal(renewalCalled, false);
 });

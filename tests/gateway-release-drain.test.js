@@ -56,6 +56,7 @@ function fixture(t, overrides = {}) {
   t.after(() => guard.close());
   const request = (changes = {}) => {
     fs.mkdirSync(path.dirname(requestPath), { mode: 0o755, recursive: true });
+    fs.chmodSync(path.dirname(requestPath), 0o755);
     const record = {
       schema: 1,
       token: randomUUID(),
@@ -65,6 +66,7 @@ function fixture(t, overrides = {}) {
       ...changes,
     };
     fs.writeFileSync(requestPath, JSON.stringify(record), { mode: 0o644 });
+    fs.chmodSync(requestPath, 0o644);
     return record;
   };
   const ack = () => JSON.parse(fs.readFileSync(ackPath, "utf8"));
@@ -81,6 +83,27 @@ function fixture(t, overrides = {}) {
     ack,
   };
 }
+
+test(
+  "drain fixtures retain exact modes under restrictive owner umask",
+  linux,
+  (t) => {
+    const previous = process.umask(0o077);
+    try {
+      const f = fixture(t);
+      const request = f.request();
+      assert.equal(
+        fs.statSync(path.dirname(f.requestPath)).mode & 0o777,
+        0o755,
+      );
+      assert.equal(fs.statSync(f.requestPath).mode & 0o777, 0o644);
+      assert.equal(f.guard.refresh(), true);
+      assert.equal(f.ack().token, request.token);
+    } finally {
+      process.umask(previous);
+    }
+  },
+);
 
 test("production gateway factory keeps release custody paths fixed", () => {
   const guard = createGatewayReleaseDrain({
@@ -335,7 +358,10 @@ test(
       fs.writeFileSync(ownerFile, "preserve", { mode: 0o600 });
       if (mode === "symlink") fs.symlinkSync(ownerFile, f.ackPath);
       else if (mode === "hardlink") fs.linkSync(ownerFile, f.ackPath);
-      else fs.writeFileSync(f.ackPath, "{}", { mode: 0o666 });
+      else {
+        fs.writeFileSync(f.ackPath, "{}", { mode: 0o666 });
+        fs.chmodSync(f.ackPath, 0o666);
+      }
       assert.equal(f.guard.refresh(), false);
       assert.equal(fs.readFileSync(ownerFile, "utf8"), "preserve");
     }
@@ -710,5 +736,61 @@ test(
       await new Promise((resolve) => setImmediate(resolve));
     assert.equal(f.guard.active, 0);
     assert.equal(f.guard.refresh(), true);
+  },
+);
+
+test(
+  "targeted claim is rejected before gateway forwarding on legacy agent capability",
+  linux,
+  async (t) => {
+    const f = await gatewayFixture(t);
+    const args = {
+      device: "d1",
+      project: "p1",
+      task: randomUUID(),
+    };
+    // The old installed P520 code does not advertise selected-claim support.
+    await f.agent("health");
+    const refused = await f.client.callTool({
+      name: "autopilot_claim",
+      arguments: args,
+    });
+    assert.equal(refused.isError, true);
+    assert.equal(
+      JSON.parse(refused.content[0].text).error,
+      "AGENT_TARGETED_CLAIM_CAPABILITY_UNVERIFIED",
+    );
+
+    // A new agent's health allows admission, but an old concurrent poller
+    // cannot take the targeted task even when sharing its device enrollment.
+    await f.agent("health", { targetedAutopilotClaim: 1 });
+    const pending = f.client.callTool({
+      name: "autopilot_claim",
+      arguments: args,
+    });
+    // Ensure the authenticated request has actually entered the gateway
+    // queue before the legacy poll. Otherwise RPC scheduling could race and
+    // reject admission instead of exercising per-poller delivery fencing.
+    for (let attempt = 0; attempt < 200; attempt++) {
+      if (f.guard.pendingRequests() === 1) break;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(f.guard.pendingRequests(), 1);
+    assert.equal(await f.agent("poll"), null);
+    let work = null;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      if (work !== null) break;
+      work = await f.agent("poll", { targetedAutopilotClaim: 1 });
+    }
+    assert.ok(work, "only the opted-in poller should receive the queued claim");
+    assert.equal(work.tool, "autopilot_claim");
+    assert.equal(work.args.task, args.task);
+    await f.agent("result", {
+      id: work.id,
+      result: {
+        content: [{ type: "text", text: JSON.stringify({ fixture: "safe" }) }],
+      },
+    });
+    assert.equal(JSON.parse((await pending).content[0].text).fixture, "safe");
   },
 );

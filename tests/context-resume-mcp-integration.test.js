@@ -281,4 +281,40 @@ test("real MCP SDK context_resume returns delta only on the same digest", async 
   );
   assert.equal(currentB.developmentFlow.roadmap.revision, savedB.revision);
   assert.equal(currentB.checkpoint.revision, savedB.revision);
+
+  // A compact save must supersede the legacy lane and invalidate its digest.
+  const compactA = value(
+    await client.callTool({
+      name: "compact_session_save",
+      arguments: {
+        ...scope,
+        lane: "chatA",
+        requestKey: "compact-A1",
+        expectedRevision: null,
+        objective: "Finish the intended mission",
+        summary: "New structured checkpoint",
+        decisions: [],
+        constraints: ["Preserve exact head CI"],
+        evidence: [],
+        blockers: [],
+        nextSteps: ["Verify current source"],
+      },
+    }),
+  );
+  const refreshedA = value(
+    await client.callTool({
+      name: "multi_chat_sync",
+      arguments: { ...scope, lane: "chatA", ifNoneMatch: currentA.digest },
+    }),
+  );
+  assert.notEqual(refreshedA.digest, currentA.digest);
+  assert.equal(refreshedA.checkpointRevision, compactA.revision);
+  assert.equal(refreshedA.checkpoint.summary, "New structured checkpoint");
+  assert.equal(
+    refreshedA.developmentFlow.roadmap.objective,
+    "Finish the intended mission",
+  );
+  assert.deepEqual(refreshedA.developmentFlow.roadmap.guidance.constraints, [
+    "Preserve exact head CI",
+  ]);
 });

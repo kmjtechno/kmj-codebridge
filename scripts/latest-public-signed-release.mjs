@@ -2,7 +2,7 @@
 // Read-only public release evidence. The fixed owner signature remains the
 // authority when V3 publishes artifacts without committing a manifest to Git.
 import { appendFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isMainModule } from "../src/is-main-module.js";
 import {
   latestSignedRelease,
   PINNED_OWNER_SPKI_SHA256,
@@ -187,10 +187,7 @@ async function main() {
   }
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (isMainModule(import.meta.url)) {
   main().catch((error) => {
     const allowed = new Set([
       "PUBLIC_RELEASE_ARGUMENTS_INVALID",

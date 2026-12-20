@@ -6,6 +6,7 @@ import os from "node:os";
 import { fail } from "./errors.js";
 import { hash } from "./policy.js";
 import { DurableJobArchive } from "./job-archive.js";
+import { localResourceAdmission } from "./local-resource-admission.js";
 import { resolveWindowsNpm } from "./windows-command.js";
 import { performance } from "node:perf_hooks";
 import {
@@ -19,7 +20,7 @@ import {
 export function redact(text) {
   return text
     .replace(/(Bearer\s+)[A-Za-z0-9._~+\/-]+/gi, "$1[REDACTED]")
-    .replace(/kmjmf_[A-Za-z0-9]{48,}/g, "[REDACTED]")
+    .replace(/kmjm[fd]_[A-Za-z0-9]{48,}/g, "[REDACTED]")
     .replace(
       /((?:password|secret|token|api[_-]?key)\s*[=:]\s*)[^\s,;]+/gi,
       "$1[REDACTED]",
@@ -173,6 +174,41 @@ function durationMs(job) {
 }
 
 export class JobRunner {
+  // Derived from durable records; never a replacement for archive validation.
+  // Separate project/key maps avoid ambiguous concatenated request identities.
+  #requestJobs = new Map();
+
+  #lookupRequest(project, key) {
+    const job = this.#requestJobs.get(project)?.get(key);
+    if (
+      job &&
+      (this.jobs.get(job.id) !== job ||
+        job.project !== project ||
+        job.key !== key)
+    )
+      fail("CORRUPT_JOURNAL");
+    return job;
+  }
+
+  #rememberJob(job) {
+    this.jobs.set(job.id, job);
+    if (typeof job.key !== "string") return;
+    let requests = this.#requestJobs.get(job.project);
+    if (!requests) {
+      requests = new Map();
+      this.#requestJobs.set(job.project, requests);
+    }
+    requests.set(job.key, job);
+  }
+
+  #forgetJob(job) {
+    this.jobs.delete(job.id);
+    const requests = this.#requestJobs.get(job.project);
+    if (requests?.get(job.key) !== job) return;
+    requests.delete(job.key);
+    if (requests.size === 0) this.#requestJobs.delete(job.project);
+  }
+
   constructor(
     dir,
     {
@@ -181,6 +217,8 @@ export class JobRunner {
       recheckIntervalMs = 1000,
       journalLimit = JOURNAL_LIMIT,
       archiveMaxEntries = 100000,
+      localResourceMode,
+      admissionRefresh = null,
     } = {},
   ) {
     if (
@@ -198,6 +236,15 @@ export class JobRunner {
     this.journalLimit = journalLimit;
     this.dir = dir;
     this.maxConcurrent = maxConcurrent;
+    if (
+      localResourceMode !== undefined &&
+      !["eco", "balanced", "dedicated"].includes(localResourceMode)
+    )
+      fail("LOCAL_RESOURCE_MODE_INVALID");
+    this.localResourceMode = localResourceMode;
+    if (admissionRefresh !== null && typeof admissionRefresh !== "function")
+      fail("INVALID_JOB_ADMISSION_REFRESH");
+    this.admissionRefresh = admissionRefresh;
     this.resourceProbe = resourceProbe;
     this.recheckIntervalMs = recheckIntervalMs;
     this.recheckTimer = null;
@@ -262,9 +309,7 @@ export class JobRunner {
         (j.fingerprint !== undefined &&
           (typeof j.fingerprint !== "string" || j.fingerprint.length < 1)) ||
         (typeof j.key === "string" &&
-          ([...this.jobs.values()].some(
-            (known) => known.project === j.project && known.key === j.key,
-          ) ||
+          (this.#lookupRequest(j.project, j.key) ||
             (this.archive.lookup(j.project, j.key)?.id ?? j.id) !== j.id))
       )
         fail("CORRUPT_JOURNAL");
@@ -273,7 +318,7 @@ export class JobRunner {
         j.endedAt = new Date().toISOString();
         this.persist(j);
       }
-      this.jobs.set(j.id, j);
+      this.#rememberJob(j);
     }
   }
   persist(j) {
@@ -404,11 +449,27 @@ export class JobRunner {
           fs.closeSync(dirfd);
         }
       }
-      this.jobs.delete(job.id);
+      this.#forgetJob(job);
     }
   }
 
+  // Recheck local signed lease immediately before any capacity-based
+  // admission. Timers and queued work can run between gateway polls.
+  setAdmissionRefresh(refresh) {
+    if (typeof refresh !== "function") fail("INVALID_JOB_ADMISSION_REFRESH");
+    this.admissionRefresh = refresh;
+  }
+
   capacity(cwd = this.dir) {
+    // The installed agent supplies a fail-closed, per-device signed-lease
+    // verifier. An unverified or expired lease must never retain prior slots.
+    if (this.admissionRefresh) {
+      try {
+        this.admissionRefresh();
+      } catch {
+        this.maxConcurrent = 0;
+      }
+    }
     let raw;
     try {
       raw = this.resourceProbe(cwd);
@@ -432,7 +493,9 @@ export class JobRunner {
       totalMemoryBytes > 0 ? freeMemoryBytes / totalMemoryBytes : 0;
 
     let blockReason = null;
-    if (freeDiskBytes < MIN_FREE_DISK_BYTES) blockReason = "LOW_DISK";
+    if (!Number.isSafeInteger(this.maxConcurrent) || this.maxConcurrent < 1)
+      blockReason = "NO_LICENSED_SLOTS";
+    else if (freeDiskBytes < MIN_FREE_DISK_BYTES) blockReason = "LOW_DISK";
     else if (freeMemoryBytes < MIN_FREE_MEMORY_BYTES)
       blockReason = "LOW_MEMORY";
 
@@ -454,17 +517,38 @@ export class JobRunner {
     );
     const configuredMaxConcurrent = resourceOnly
       ? Math.max(1, Math.min(cpuCount, memorySlots))
-      : Math.max(1, Math.floor(boundedNonNegative(this.maxConcurrent, 1)));
-    const effectiveMaxConcurrent = blockReason
+      : Math.max(0, Math.floor(boundedNonNegative(this.maxConcurrent, 0)));
+    // A finite licensed limit is also a ceiling, not a promise that the
+    // current machine can sustain that many simultaneous jobs.
+    const baseCapacity = blockReason
       ? 0
       : constrained
         ? 1
-        : configuredMaxConcurrent;
+        : Math.min(configuredMaxConcurrent, cpuCount, memorySlots);
+    const admission = this.localResourceMode
+      ? localResourceAdmission(this.localResourceMode, {
+          // Keep the legacy display normalization separate from admission.
+          // Missing/invalid raw measurements must not look like idle CPUs.
+          cpuCount: raw?.cpuCount,
+          loadPerCpu: Number.isFinite(raw?.loadOne)
+            ? raw.loadOne / cpuCount
+            : NaN,
+          totalMemoryBytes: raw?.totalMemoryBytes,
+          freeMemoryBytes: raw?.freeMemoryBytes,
+          freeDiskBytes: raw?.freeDiskBytes,
+          activeJobs: this.active.size,
+          licensedCapacity: baseCapacity,
+          windowsCpu: raw?.windowsCpu,
+        })
+      : null;
+    const effectiveMaxConcurrent = admission?.effectiveSlots ?? baseCapacity;
 
     return {
       blocked: blockReason !== null,
       blockReason,
-      constrained,
+      constrained:
+        constrained || (admission !== null && effectiveMaxConcurrent === 0),
+      ...(admission ? { localResourceAdmission: admission } : {}),
       configuredMaxConcurrent,
       ...(resourceOnly ? { commercialConcurrencyUnlimited: true } : {}),
       effectiveMaxConcurrent,
@@ -485,8 +569,8 @@ export class JobRunner {
       memoryFreeRatio,
       ...(raw?.windowsCpu !== undefined
         ? {
-            windowsCpuSampleState: raw.windowsCpu.state,
-            windowsCpuBusyRatio: raw.windowsCpu.busyRatio,
+            windowsCpuSampleState: raw.windowsCpu?.state ?? "UNAVAILABLE",
+            windowsCpuBusyRatio: raw.windowsCpu?.busyRatio ?? null,
           }
         : {}),
       freeDiskBytes,
@@ -542,9 +626,7 @@ export class JobRunner {
             },
       ),
     );
-    const existing = [...this.jobs.values()].find(
-      (j) => j.project === project && j.key === key,
-    );
+    const existing = this.#lookupRequest(project, key);
     if (existing) {
       if (existing.fingerprint !== fingerprint) fail("IDEMPOTENCY_CONFLICT");
       return this.public(existing);
@@ -575,7 +657,7 @@ export class JobRunner {
     };
     // A rejected journal write must not leave a runnable in-memory job.
     this.persist(j);
-    this.jobs.set(j.id, j);
+    this.#rememberJob(j);
     this.pending.set(j.id, {
       cwd,
       command,
@@ -631,13 +713,48 @@ export class JobRunner {
 
   start(j, { cwd, command, args, timeoutMs, beforeStart, artifacts = null }) {
     try {
-      beforeStart?.();
+      // The last clean-worktree/identity check must be fully synchronous.
+      // A Promise would otherwise be interpreted as success and spawn the
+      // child before its validation resolved or rejected. Explicit false
+      // also means denial, not an advisory result.
+      const precondition = beforeStart?.();
+      if (
+        precondition !== null &&
+        (typeof precondition === "object" ||
+          typeof precondition === "function") &&
+        typeof precondition.then === "function"
+      ) {
+        // Observe a late rejection without making this job runnable.
+        Promise.resolve(precondition).catch(() => {});
+        throw new Error("ASYNC_JOB_PRECONDITION_UNSUPPORTED");
+      }
+      if (precondition === false) throw new Error("JOB_PRECONDITION_DENIED");
     } catch {
       j.state = "failed";
       j.endedAt = new Date().toISOString();
       j.output = "JOB_PRECONDITION_FAILED";
       this.persist(j);
       return;
+    }
+    // A pre-start inspection can outlive an earlier admission. The signed
+    // per-device token must still be valid immediately before process spawn.
+    if (this.admissionRefresh) {
+      let admitted = false;
+      try {
+        const capacity = this.capacity(cwd);
+        admitted =
+          !capacity.blocked &&
+          this.active.size < capacity.effectiveMaxConcurrent;
+      } catch {
+        // Never interpret a failed signer/resource readback as permission.
+      }
+      if (!admitted) {
+        j.state = "failed";
+        j.endedAt = new Date().toISOString();
+        j.output = "JOB_FINAL_ADMISSION_DENIED";
+        this.persist(j);
+        return;
+      }
     }
     j.state = "running";
     j.startedAt = new Date().toISOString();

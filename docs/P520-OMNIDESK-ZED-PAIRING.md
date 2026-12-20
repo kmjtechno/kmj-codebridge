@@ -20,11 +20,26 @@ The universal connector used to derive a project ID only from the physical folde
 
 ## One owner action after the updated trusted CodeBridge checkout passes exact-head Windows checks
 
-From the **clean, owner-reviewed CodeBridge checkout on that P520**, double-click `scripts/windows/CONNECT-P520-OMNIDESK.cmd` as the normal Windows user. This wrapper selects the fixed local OmniDesk folder; it does **not** execute code from a remote download, alter PowerShell policy, widen an existing project, copy credentials or authorize the device automatically.
+From the **clean, owner-reviewed CodeBridge checkout on that P520**, double-click `scripts/windows/CONNECT-P520-OMNIDESK.cmd` as the normal Windows user. This wrapper first selects the exact standard, existing OmniDesk enrollment for this Windows host, if present. It verifies the single pinned project ID and enrolled Git root against the exact KMJ OmniDesk repository. The older fixed folder is only the initial-pairing default; it must not cause re-pairing or overwrite a valid existing enrollment. The wrapper does **not** execute code from a remote download, alter PowerShell policy, widen an existing project, copy credentials or authorize the device automatically.
 
 The underlying universal launcher verifies CodeBridge Git origin, clean source, tracked launcher, Node 24+, local Git root and existing private enrollments. A new unpaired project requests a separate verifier-bound browser approval at the official KMJ domain; inspect that the device name and **`kmj-omnidesk`** project match before approving. A failed readiness/approval check must stop without overwriting another project's private agent configuration.
 
 If `https://kmjtechno.com/api/codebridge/v1/device-enrollments/readiness` is unavailable, the production Main Platform pairing contract must be repaired/guardedly deployed first. Do not downgrade the client, bypass protected release gates, paste tokens or manufacture a pairing record.
+
+## Existing startup and delayed connection
+
+Run from the owner-reviewed runtime registered by the existing Startup shortcut.
+A different checkout must not overwrite, dispatch or silently migrate that
+shortcut. `VERIFY_EXISTING_REGISTERED_RUNTIME` directs the owner to review
+the existing runtime first. A conflict is not approval to remove a shortcut.
+
+If the newly launched process is still the single owned, locked agent but
+the local connection receipt is not fresh within the bounded observation
+window, exit 3 means `CONNECTION_PENDING`, not authenticated readiness or
+proof that the process failed. Do not start a duplicate process. Verify the
+exact device/project through authenticated `connection_overview`. No new
+Startup shortcut is written on an unverified pending outcome. The existing
+shortcut and enrollment remain unchanged.
 
 ## Acceptance, in order
 

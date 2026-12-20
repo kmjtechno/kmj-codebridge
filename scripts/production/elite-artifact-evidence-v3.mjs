@@ -2,13 +2,17 @@
 // subprocess, arbitrary URL, repository, branch, or privileged mutation.
 import { readJsonLimited } from "../../src/http.js";
 import { assessReleaseChecks } from "../release-ci-gate.mjs";
-import { attestEliteLocalGitAncestry } from "./elite-artifact-local-ancestry-v3.mjs";
+import {
+  attestEliteLocalGitAncestry,
+  V3_MAX_ANCESTRY_COMMITS,
+} from "./elite-artifact-local-ancestry-v3.mjs";
 
 const REPO = "kmjtechno/kmj-codebridge";
 const API = "https://api.github.com/repos/" + REPO + "/";
 const SHA = /^[a-f0-9]{40}$/;
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_AGE = 90000;
+const COMPARE_PAGE_SIZE = 100;
 const validSha = (v) => typeof v === "string" && SHA.test(v);
 const requireEvidence = (ok) => {
   if (!ok) throw Error("V3_GITHUB_EVIDENCE_UNVERIFIED");
@@ -33,7 +37,7 @@ export async function acquireEliteArtifactEvidence({
   );
   const started = now();
   requireEvidence(Number.isSafeInteger(started));
-  async function get(resource) {
+  async function get(resource, comparePage = false) {
     const response = await request(API + resource, {
       method: "GET",
       redirect: "error",
@@ -45,11 +49,8 @@ export async function acquireEliteArtifactEvidence({
       },
       signal: AbortSignal.timeout(10000),
     });
-    requireEvidence(
-      response.ok &&
-        response.body &&
-        !/rel="next"/.test(response.headers.get("link") ?? ""),
-    );
+    const hasNext = /rel="next"/.test(response.headers.get("link") ?? "");
+    requireEvidence(response.ok && response.body && (comparePage || !hasNext));
     const data = await readJsonLimited(response.body, MAX_BYTES);
     const current = now();
     requireEvidence(
@@ -57,7 +58,7 @@ export async function acquireEliteArtifactEvidence({
         current >= started &&
         current - started <= MAX_AGE,
     );
-    return data;
+    return comparePage ? { data, hasNext } : data;
   }
   try {
     const main = await get("git/ref/heads/main");
@@ -94,21 +95,63 @@ export async function acquireEliteArtifactEvidence({
       "commits/" + expectedSha + "/check-runs?per_page=100&filter=all",
     );
     requireEvidence(assessReleaseChecks(checks, expectedSha).ready);
-    const ancestry = await get(
-      "compare/" + previousRevision + "..." + expectedSha + "?per_page=100",
-    );
+    // Only the fixed compare endpoint can paginate. Never follow a Link URL.
+    // Preserve the existing age/response bounds and require every commit,
+    // stable metadata on every page, and exact independent local set equality.
+    const comparePath =
+      "compare/" +
+      previousRevision +
+      "..." +
+      expectedSha +
+      "?per_page=100&page=";
+    const first = await get(comparePath + "1", true);
+    const total = first.data?.ahead_by;
     requireEvidence(
-      ancestry.status === "ahead" &&
-        ancestry.merge_base_commit?.sha === previousRevision &&
-        ancestry.behind_by === 0 &&
-        Number.isSafeInteger(ancestry.ahead_by) &&
-        ancestry.ahead_by > 0 &&
-        ancestry.ahead_by <= 100,
+      Number.isSafeInteger(total) &&
+        total > 0 &&
+        total <= V3_MAX_ANCESTRY_COMMITS,
+    );
+    const pageCount = Math.ceil(total / COMPARE_PAGE_SIZE);
+    const seen = new Set();
+    const expectedCommitShas = [];
+    for (let page = 1; page <= pageCount; page++) {
+      const { data: ancestry, hasNext } =
+        page === 1 ? first : await get(comparePath + page, true);
+      requireEvidence(
+        ancestry?.status === "ahead" &&
+          ancestry.base_commit?.sha === previousRevision &&
+          ancestry.merge_base_commit?.sha === previousRevision &&
+          ancestry.behind_by === 0 &&
+          ancestry.ahead_by === total &&
+          ancestry.total_commits === total &&
+          Array.isArray(ancestry.commits) &&
+          ancestry.commits.length ===
+            Math.min(
+              COMPARE_PAGE_SIZE,
+              total - (page - 1) * COMPARE_PAGE_SIZE,
+            ) &&
+          hasNext === page < pageCount,
+      );
+      for (const commit of ancestry.commits) {
+        const sha = commit?.sha;
+        requireEvidence(
+          validSha(sha) && sha !== previousRevision && !seen.has(sha),
+        );
+        seen.add(sha);
+        expectedCommitShas.push(sha);
+      }
+    }
+    requireEvidence(
+      seen.size === total && expectedCommitShas.at(-1) === expectedSha,
     );
     // An upstream Git compare is insufficient on its own: the dedicated
     // nonroot signer must independently attest its private bare Git objects.
     requireEvidence(
-      (await localAncestry({ expectedSha, previousRevision })) === true,
+      (await localAncestry({
+        expectedSha,
+        previousRevision,
+        expectedCommitShas,
+      })) === true,
     );
     const after = await get("git/ref/heads/main");
     requireEvidence(

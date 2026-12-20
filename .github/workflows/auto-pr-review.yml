@@ -1,0 +1,90 @@
+name: Automated PR Review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "plugin/**"
+      - ".github/workflows/**"
+      - "package.json"
+      - "package-lock.json"
+      - "server.json"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: auto-pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto_review:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - name: Run deterministic PR security and quality review
+        id: review
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_REVIEW_OUT: ${{ runner.temp }}/pr-review.md
+        run: |
+          set +e
+          node scripts/auto-pr-review.js
+          rc=$?
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Post or update idempotent PR review comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_REVIEW_OUT: ${{ runner.temp }}/pr-review.md
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const body = fs.readFileSync(process.env.PR_REVIEW_OUT, "utf8");
+            const marker = "<!-- kmj-auto-pr-review -->";
+            const base = `https://api.github.com/repos/${process.env.REPO}`;
+            const headers = {
+              Authorization: `Bearer ${process.env.GH_TOKEN}`,
+              Accept: "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "Content-Type": "application/json",
+            };
+            const listRes = await fetch(
+              `${base}/issues/${process.env.PR_NUMBER}/comments?per_page=100`,
+              { headers },
+            );
+            if (!listRes.ok) throw new Error(`LIST_COMMENTS_${listRes.status}`);
+            const comments = await listRes.json();
+            const existing = comments.find(
+              (c) => typeof c.body === "string" && c.body.includes(marker),
+            );
+            const url = existing
+              ? `${base}/issues/comments/${existing.id}`
+              : `${base}/issues/${process.env.PR_NUMBER}/comments`;
+            const method = existing ? "PATCH" : "POST";
+            const res = await fetch(url, {
+              method,
+              headers,
+              body: JSON.stringify({ body }),
+            });
+            if (!res.ok) throw new Error(`UPSERT_COMMENT_${res.status}`);
+          '
+      - name: Fail check when review detected blockers
+        if: steps.review.outputs.exit_code != '0'
+        run: |
+          echo "Automated PR review detected blocker(s). See PR review comment."
+          exit 1

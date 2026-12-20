@@ -27,7 +27,18 @@ test("clock rollback invalidates discovered chains before another prompt", async
     request: async ({ path, body }) => {
       if (path === "/v1/models") {
         discoveries++;
-        return { data: discoveries === 1 ? [{ id: "auto:code" }] : [] };
+        return {
+          data:
+            discoveries === 1
+              ? [
+                  {
+                    id: "auto:code",
+                    available: true,
+                    execution_status: "ready",
+                  },
+                ]
+              : [],
+        };
       }
       posted.push(body);
       return {

@@ -80,6 +80,13 @@ export function planVerifiedWindowsRelease(
     verified.revision !== accepted.revision
   )
     blocked("WINDOWS_UPDATE_SEQUENCE_COLLISION");
+  // The protected journal cannot reserve a new sequence for an already
+  // accepted source revision. Reject before archive download or staging.
+  if (
+    verified.sequence > accepted.sequence &&
+    verified.revision === accepted.revision
+  )
+    blocked("WINDOWS_UPDATE_REVISION_REPLAY");
   if (runningRevision !== accepted.revision)
     blocked("WINDOWS_UPDATE_BASELINE_RECONCILIATION_REQUIRED");
   return {

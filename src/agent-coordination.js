@@ -185,7 +185,7 @@ export class AgentCoordination {
   // Read matching immutable historical records without migrating or
   // overwriting existing archives. Stream directory entries to keep memory
   // bounded, including on installations with large historical archives.
-  archivedRequestMatches(project, id, body) {
+  visitArchivedMessages(project, id, visit) {
     if (!PROJECT.test(project) || !DIGEST.test(id))
       fail("COORDINATION_INVALID_MESSAGE");
     const archive = path.join(this.archiveBase, project);
@@ -214,13 +214,60 @@ export class AgentCoordination {
           hash(JSON.stringify([project, row.actor, row.requestKey])) !== id
         )
           fail("COORDINATION_JOURNAL_CORRUPT");
-        this.assertSameRequest(row, body);
+        visit(row);
         found = true;
       }
     } finally {
       dir.closeSync();
     }
     return found;
+  }
+
+  archivedRequestMatches(project, id, body) {
+    return this.visitArchivedMessages(project, id, (row) =>
+      this.assertSameRequest(row, body),
+    );
+  }
+
+  // Exact-ID historical lookup is deliberately separate from live paging.
+  // Legacy duplicate rows must agree on the immutable request body.
+  readById(project, id) {
+    const dir = this.directory(project);
+    let live = null;
+    try {
+      live = this.readMessage(dir, project, id);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    let oldest = null;
+    const requestBody = ({
+      version,
+      project,
+      id,
+      createdAtEpochMs,
+      digest,
+      ...body
+    }) => body;
+    this.visitArchivedMessages(project, id, (row) => {
+      if (live !== null) this.assertSameRequest(row, requestBody(live));
+      if (oldest !== null) this.assertSameRequest(row, requestBody(oldest));
+      if (oldest === null || row.createdAtEpochMs < oldest.createdAtEpochMs)
+        oldest = row;
+    });
+    const message = live ?? oldest;
+    if (message === null) fail("COORDINATION_MESSAGE_NOT_FOUND");
+    if (
+      hash(JSON.stringify([project, message.actor, message.requestKey])) !== id
+    )
+      fail("COORDINATION_JOURNAL_CORRUPT");
+    return {
+      project,
+      message,
+      storage: live === null ? "archive" : "live",
+      automaticWorkerStarted: false,
+      actorLabelsVerified: false,
+      note: "The digest checks stored message integrity; actor and gate claims are not independently attested.",
+    };
   }
 
   assertSameRequest(row, body) {
@@ -265,16 +312,25 @@ export class AgentCoordination {
     fail("COORDINATION_MAILBOX_BUSY");
   }
 
-  list(project, { limit = 25, after = null, latest = false } = {}) {
+  list(
+    project,
+    { limit = 25, after = null, latest = false, messageId = null } = {},
+  ) {
     if (
       !Number.isInteger(limit) ||
       limit < 1 ||
       limit > 50 ||
       typeof latest !== "boolean" ||
       (latest && after !== null) ||
-      (after !== null && !DIGEST.test(after))
+      (after !== null && !DIGEST.test(after)) ||
+      (messageId !== null &&
+        (typeof messageId !== "string" ||
+          !DIGEST.test(messageId) ||
+          after !== null ||
+          latest))
     )
       fail("COORDINATION_INVALID_QUERY");
+    if (messageId !== null) return this.readById(project, messageId);
     const all = this.rows(project).sort(
       (a, b) =>
         a.createdAtEpochMs - b.createdAtEpochMs || a.id.localeCompare(b.id),
@@ -323,19 +379,46 @@ export class AgentCoordination {
       fail("COORDINATION_INVALID_MESSAGE");
     safeNote(note);
     const dir = this.directory(project);
+    return this.#withWriterLock(project, () =>
+      this.#postLocked(project, dir, {
+        actor,
+        recipient,
+        requestKey,
+        kind,
+        note,
+        replyTo,
+        evidenceSha,
+        reportedGate,
+      }),
+    );
+  }
+
+  #withWriterLock(project, operation) {
+    // Serialize all cooperating writers, including capacity checks and
+    // archival. Keep locks out of the live and archive message directories.
+    const locks = path.join(this.base, ".writer-locks");
+    checkDir(locks);
+    const lock = path.join(locks, project);
+    try {
+      fs.mkdirSync(lock, { mode: 0o700 });
+    } catch (error) {
+      if (error?.code === "EEXIST") fail("COORDINATION_MAILBOX_BUSY");
+      throw error;
+    }
+    try {
+      return operation();
+    } finally {
+      // Never recursively remove a lock or reclaim an abandoned lock on a
+      // timeout: after interruption an operator must reconcile ownership.
+      fs.rmdirSync(lock);
+    }
+  }
+
+  #postLocked(project, dir, body) {
+    const { actor, requestKey, replyTo } = body;
     // Actor + project + request key provides deterministic retry identity.
     const id = hash(JSON.stringify([project, actor, requestKey]));
     const file = this.filename(dir, id);
-    const body = {
-      actor,
-      recipient,
-      requestKey,
-      kind,
-      note,
-      replyTo,
-      evidenceSha,
-      reportedGate,
-    };
     // Existing replies stay idempotent after their parent is archived.
     // A genuinely new reply still requires a current live parent.
     const existing = this.existingReceipt(project, dir, id, body);
@@ -345,8 +428,8 @@ export class AgentCoordination {
         fail("COORDINATION_REPLY_NOT_FOUND");
       this.readMessage(dir, project, replyTo);
     }
-    // One immutable file per message: no read-modify-write race between
-    // different agents/processes, even when they post simultaneously.
+    // One immutable file per message. The per-project writer lock also
+    // serializes capacity admission and eviction across cooperating processes.
     const createdAtEpochMs = this.now();
     if (!Number.isSafeInteger(createdAtEpochMs) || createdAtEpochMs < 0)
       fail("COORDINATION_INVALID_CLOCK");

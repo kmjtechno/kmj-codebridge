@@ -8,6 +8,7 @@
 #include <vector>
 #include "owner_control.hpp"
 #include "native_process_identity.hpp"
+#include "native_service_status_readback.hpp"
 #include "native_service_install.hpp"
 #include "native_update_directory_lock.hpp"
 #include "native_owner_provision_input.hpp"
@@ -216,11 +217,7 @@ int attest_first_activation_native() {
   ServiceHandle service(manager.get()?
       OpenServiceW(manager.get(),kServiceName,SERVICE_QUERY_STATUS):nullptr);
   SERVICE_STATUS_PROCESS service_status{};
-  DWORD used=0;
-  if(!service.get() || !QueryServiceStatusEx(service.get(),
-        SC_STATUS_PROCESS_INFO,reinterpret_cast<BYTE*>(&service_status),
-        sizeof(service_status),&used) ||
-     used<sizeof(service_status) ||
+  if(!read_native_service_status(service.get(),service_status) ||
      service_status.dwServiceType!=SERVICE_WIN32_OWN_PROCESS ||
      service_status.dwCurrentState!=SERVICE_STOPPED ||
      service_status.dwProcessId!=0) {
@@ -385,10 +382,7 @@ int wmain(int argc, wchar_t** argv) {
   if (!service.get()) return blocked("FIXED_SERVICE_UNAVAILABLE_OR_DENIED");
 
   SERVICE_STATUS_PROCESS status{};
-  DWORD bytes = 0;
-  if (!QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
-                            reinterpret_cast<BYTE*>(&status), sizeof(status),
-                            &bytes) || bytes < sizeof(status))
+  if (!read_native_service_status(service.get(), status))
     return blocked("SERVICE_STATUS_UNVERIFIED");
   if (status.dwServiceType != SERVICE_WIN32_OWN_PROCESS)
     return blocked("SERVICE_TYPE_MISMATCH");
@@ -420,10 +414,7 @@ int wmain(int argc, wchar_t** argv) {
   // Re-observe the fixed service after the initial cross-check so a
   // transitioned/replaced SCM process cannot inherit stale PID evidence.
   SERVICE_STATUS_PROCESS latest{};
-  DWORD latest_bytes = 0;
-  if (!QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
-                            reinterpret_cast<BYTE*>(&latest), sizeof(latest),
-                            &latest_bytes) || latest_bytes < sizeof(latest) ||
+  if (!read_native_service_status(service.get(), latest) ||
       latest.dwServiceType != SERVICE_WIN32_OWN_PROCESS ||
       latest.dwCurrentState != SERVICE_RUNNING ||
       latest.dwProcessId != status.dwProcessId)

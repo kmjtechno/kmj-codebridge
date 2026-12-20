@@ -55,7 +55,14 @@ def verify_exact_units(mod, spec):
         props = mod.run(["/usr/bin/systemctl", "show", name, "-p", "LoadState",
                          "-p", "FragmentPath", "-p", "DropInPaths",
                          "-p", "NeedDaemonReload"])
-        fields = dict(line.split("=", 1) for line in props.splitlines() if "=" in line)
+        fields = {}
+        expected_fields = {"LoadState", "FragmentPath", "DropInPaths", "NeedDaemonReload"}
+        for line in props.splitlines():
+            key, sep, value = line.partition("=")
+            need(sep and key in expected_fields and key not in fields,
+                 "EXISTING_UNIT_PROPERTIES_INVALID")
+            fields[key] = value
+        need(set(fields) == expected_fields, "EXISTING_UNIT_PROPERTIES_INCOMPLETE")
         need(fields.get("LoadState") == "loaded"
              and fields.get("FragmentPath") == str(path)
              and fields.get("DropInPaths") == ""
@@ -133,7 +140,8 @@ def main(argv):
         binding.main(["--revision", revision, "--apply", binding.CONFIRM])
     after = binding.fixed_status(mod)
     need(binding.verify_private_config(mod) == digest
-         and before["MainPID"] == after["MainPID"]
+         and (before["MainPID"], before["NRestarts"]) ==
+         (after["MainPID"], after["NRestarts"])
          and binding.binding_env_is_exact(after.get("Environment", "")),
          "AGENT_OR_BINDING_CHANGED_REVIEW_REQUIRED")
     print("ONECLICK_PRIVATE_SOCKET=READ_ONLY_RPC_PASS")
