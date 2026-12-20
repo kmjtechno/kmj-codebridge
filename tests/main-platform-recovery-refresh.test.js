@@ -222,3 +222,26 @@ assert calls == ["stage_check","backup"]
     assert.equal(result.status, 0, result.stderr);
   },
 );
+
+test("effective unit mismatches disclose only fixed property names", () => {
+  const fake = adapters({
+    DropInPaths: "/private/override",
+    AmbientCapabilities: "unsafe",
+  });
+  const observed = fake.run();
+  let args;
+  fake.run = (_, argv) => {
+    args = argv;
+    return observed.replace("NeedDaemonReload=no\n", "");
+  };
+  const result = attestRecoveryReceiptRefresh(fake);
+  assert.ok(args.includes("--all"));
+  assert.equal(result.ready, false);
+  assert.equal(result.reason, "UNIT_PROPERTIES_UNSAFE");
+  assert.deepEqual(result.mismatchedProperties, [
+    "DropInPaths",
+    "NeedDaemonReload",
+    "AmbientCapabilities",
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /private|unsafe/);
+});

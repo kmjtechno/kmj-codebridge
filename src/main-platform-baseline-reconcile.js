@@ -1,3 +1,8 @@
+import {
+  STAGED_READBACK_SCHEMA,
+  validateReceiptReadback,
+} from "./main-platform-receipt-readback-policy.js";
+
 export const EXPECTED_READBACK_SCHEMA = "kmj.elite.release-receipt-readback.v1";
 
 export const DEFAULT_READBACK_DIR = "/opt/kmj-main-platform-receipt-readback";
@@ -12,6 +17,8 @@ export const REQUIRED_RECEIPT_KEYS = Object.freeze([
 ]);
 
 export const RECONCILE_ACTIONS = Object.freeze({
+  VERIFY_STAGING_BINDING: "VERIFY_STAGING_BINDING",
+  REQUEST_CANDIDATE_APPROVAL: "REQUEST_CANDIDATE_APPROVAL",
   REPIN_PREDECESSOR_BASELINE: "REPIN_PREDECESSOR_BASELINE",
   PROVISION_READBACK_DIR: "PROVISION_READBACK_DIR",
   REFRESH_PUBLIC_RECEIPTS: "REFRESH_PUBLIC_RECEIPTS",
@@ -29,7 +36,9 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
   if (!snapshot || typeof snapshot !== "object") {
     throw new TypeError("Readback snapshot must be a non-null object.");
   }
-  if (snapshot.schema !== EXPECTED_READBACK_SCHEMA) {
+  const staged = snapshot.schema === STAGED_READBACK_SCHEMA;
+  if (staged) snapshot = validateReceiptReadback(snapshot);
+  else if (snapshot.schema !== EXPECTED_READBACK_SCHEMA) {
     throw new Error(
       `Unsupported readback schema: ${String(snapshot.schema ?? "missing")}`,
     );
@@ -49,8 +58,10 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
   const alreadyLiveWithDrift =
     approvalStatus === "APPROVED_RELEASE_ALREADY_LIVE" && baselineDrift;
 
-  const receiptMap =
-    snapshot.receipts && typeof snapshot.receipts === "object"
+  // Do not credit a historical approval (or its receipts) to another candidate.
+  const receiptMap = staged
+    ? snapshot.stagingReceipts
+    : snapshot.receipts && typeof snapshot.receipts === "object"
       ? snapshot.receipts
       : {};
 
@@ -59,7 +70,9 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
     const entry = receiptMap[key];
     const rawStatus = trimOrNull(entry?.status);
     const status = rawStatus ? rawStatus.toUpperCase() : "MISSING_OR_UNTRUSTED";
-    if (!TRUSTED_RECEIPT_STATES.has(status)) {
+    if (
+      staged ? status !== "FRESH_PASS" : !TRUSTED_RECEIPT_STATES.has(status)
+    ) {
       missingReceipts.push(key);
     }
   }
@@ -72,11 +85,29 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
 
   const publicRefreshFailed =
     options.publicRefreshActiveState === "failed" ||
-    options.receiptRefreshVerified === false;
+    (!staged && options.receiptRefreshVerified === false);
 
   const actions = [];
+  const unbound = staged && Object.keys(receiptMap).length === 0;
 
-  if (baselineDrift) {
+  if (unbound) {
+    actions.push({
+      action: RECONCILE_ACTIONS.VERIFY_STAGING_BINDING,
+      summary:
+        "Verify the staging approval, pointer, HTTPS identity and live predecessor before refreshing any receipt.",
+      requiresOwnerApproval: false,
+    });
+  } else if (
+    staged &&
+    (baselineDrift || approvedSha !== snapshot.stagingSha || !approvedSha)
+  ) {
+    actions.push({
+      action: RECONCILE_ACTIONS.REQUEST_CANDIDATE_APPROVAL,
+      summary:
+        "Keep the historical approval unchanged. Verify the candidate and request separate owner approval before activation.",
+      requiresOwnerApproval: true,
+    });
+  } else if (baselineDrift) {
     actions.push({
       action: RECONCILE_ACTIONS.REPIN_PREDECESSOR_BASELINE,
       summary:
@@ -90,7 +121,7 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
     actions.push({
       action: RECONCILE_ACTIONS.PROVISION_READBACK_DIR,
       summary:
-        `Provision root-owned 0750 directory ${DEFAULT_READBACK_DIR} ` +
+        `Provision root-owned 0700 directory ${DEFAULT_READBACK_DIR} ` +
         "on KMJ-elite.",
       requiresOwnerApproval: true,
     });
@@ -101,7 +132,7 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
     missingReceipts.includes("staging-origin") ||
     missingReceipts.includes("public-qa");
 
-  if (needsPublicRefresh) {
+  if (!unbound && needsPublicRefresh) {
     actions.push({
       action: RECONCILE_ACTIONS.REFRESH_PUBLIC_RECEIPTS,
       summary:
@@ -121,7 +152,7 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
     missingReceipts.includes(k),
   );
 
-  if (needsRecoveryRefresh) {
+  if (!unbound && needsRecoveryRefresh) {
     actions.push({
       action: RECONCILE_ACTIONS.REFRESH_RECOVERY_RECEIPTS,
       summary:
@@ -132,6 +163,7 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
   }
 
   const readyForActivation =
+    !staged &&
     snapshot.activationAuthorized === true &&
     !baselineDrift &&
     !readbackDirMissing &&
@@ -141,9 +173,9 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
   if (!readyForActivation) {
     actions.push({
       action: RECONCILE_ACTIONS.VERIFY_ADMISSION_READY,
-      summary:
-        "Re-read kmj.elite.release-receipt-readback.v1 and verify all 6 " +
-        "receipts are FRESH before activation.",
+      summary: staged
+        ? "Verify staging identity, six candidate receipts and independent owner QA before admission."
+        : "Re-read kmj.elite.release-receipt-readback.v1 and verify all 6 receipts are FRESH before activation.",
       requiresOwnerApproval: false,
     });
   }
@@ -154,6 +186,12 @@ export function analyzeMainPlatformReadback(snapshot, options = {}) {
     securityBypass: false,
     approvalStatus,
     approvedSha,
+    ...(staged
+      ? {
+          stagingSha: snapshot.stagingSha,
+          stagingHttpsSha: snapshot.stagingHttpsSha,
+        }
+      : {}),
     liveRelease,
     expectedCurrentRelease,
     baselineDrift,

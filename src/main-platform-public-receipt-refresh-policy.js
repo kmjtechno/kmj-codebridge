@@ -87,6 +87,8 @@ export function attestPublicReceiptRefresh({ run, lstat, readFile }) {
         "show",
         PUBLIC_REFRESH_UNIT,
         ...properties.map((name) => "--property=" + name),
+        // Request empty properties explicitly. An omitted value remains unsafe.
+        "--all",
         "--no-pager",
       ],
       { timeout: 1800, maxBuffer: 8192 },
@@ -105,11 +107,13 @@ export function attestPublicReceiptRefresh({ run, lstat, readFile }) {
         return blocked("UNIT_PROPERTIES_INVALID");
       state[key] = line.slice(i + 1);
     }
-    if (
-      properties.some((key) => !Object.hasOwn(state, key)) ||
-      Object.entries(required).some(([key, value]) => state[key] !== value)
-    )
-      return blocked("UNIT_PROPERTIES_UNSAFE");
+    // Only return names from the fixed allowlist, never systemd values.
+    const mismatchedProperties = properties.filter((key) => {
+      if (!Object.hasOwn(state, key)) return true;
+      return Object.hasOwn(required, key) && state[key] !== required[key];
+    });
+    if (mismatchedProperties.length)
+      return { ...blocked("UNIT_PROPERTIES_UNSAFE"), mismatchedProperties };
     const active = state.ActiveState;
     if (
       !["inactive", "activating", "active", "deactivating", "failed"].includes(
