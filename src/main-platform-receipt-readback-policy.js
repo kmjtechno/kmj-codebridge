@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { fail } from "./errors.js";
 
 // Install the exact independently reviewed six-file closure in a separate
@@ -18,6 +20,18 @@ export const RECEIPT_PINS = Object.freeze({
   "check-staging-readback.py":
     "d0bb11d45997da9eac4cbe58234e48d5e25f246148907e843e30d1d365e5c5c1",
 });
+
+// The adjacent wrapper ships in the same signed runtime as this policy.
+// Never follow a caller-selected path or execute code from a project worktree.
+const WRAPPER = fileURLToPath(
+  new URL(
+    "../scripts/production/elite_staging_receipt_readback.py",
+    import.meta.url,
+  ),
+);
+const WRAPPER_PIN =
+  "05d06d722fc76ba90b9d6c94006d2fa3592c405d6b3c0b7bbcf78610c8020be5";
+export const STAGED_READBACK_SCHEMA = "kmj.elite.release-receipt-readback.v2";
 
 const KINDS = [
   "staging-origin",
@@ -39,8 +53,12 @@ const keys = (value, allowed) =>
 const identity = (value, pattern) =>
   value === null || (typeof value === "string" && pattern.test(value));
 
+const bad = () => fail("SUPERVISOR_RECEIPT_INVALID");
+
+// Accept legacy reports during a signed rollout, retaining their original
+// production-only meaning. Only v2 carries independent staging receipts.
 export function validateReceiptReadback(value) {
-  const bad = () => fail("SUPERVISOR_RECEIPT_INVALID");
+  const staged = value?.schema === STAGED_READBACK_SCHEMA;
   if (
     !keys(value, [
       "schema",
@@ -51,11 +69,19 @@ export function validateReceiptReadback(value) {
       "liveRelease",
       "stagingSha",
       "admissionStatus",
-      "receipts",
+      ...(staged
+        ? [
+            "approvalReceipts",
+            "stagingReceipts",
+            "stagingApprovedSha",
+            "stagingExpectedProductionRelease",
+            "stagingHttpsSha",
+          ]
+        : ["receipts"]),
       "ownerQa",
       "activationAuthorized",
     ]) ||
-    value.schema !== SCHEMA ||
+    (!staged && value.schema !== SCHEMA) ||
     value.mode !== "READ_ONLY" ||
     value.activationAuthorized !== false ||
     value.ownerQa !== "SEPARATE_OWNER_STEP_REQUIRED" ||
@@ -84,13 +110,45 @@ export function validateReceiptReadback(value) {
   if (
     trusted !== (value.approvedSha !== null) ||
     trusted !== (value.expectedCurrentRelease !== null) ||
-    !keys(value.receipts, trusted ? KINDS : []) ||
     (!trusted && value.admissionStatus !== "NOT_CHECKED")
   )
     bad();
+  if (!staged)
+    return { ...value, receipts: validateReceipts(value.receipts, trusted) };
+  const {
+    stagingSha,
+    stagingHttpsSha,
+    stagingApprovedSha,
+    stagingExpectedProductionRelease,
+    liveRelease,
+  } = value;
+  if (
+    !identity(stagingHttpsSha, SHA) ||
+    !identity(stagingApprovedSha, SHA) ||
+    !identity(stagingExpectedProductionRelease, RELEASE) ||
+    (stagingApprovedSha === null) !==
+      (stagingExpectedProductionRelease === null)
+  )
+    bad();
+  const bound =
+    stagingSha !== null &&
+    stagingSha === stagingApprovedSha &&
+    stagingExpectedProductionRelease === liveRelease &&
+    liveRelease !== "platform-" + stagingSha.slice(0, 12) &&
+    (stagingHttpsSha === null || stagingHttpsSha === stagingSha);
+  return {
+    ...value,
+    approvalReceipts: validateReceipts(value.approvalReceipts, trusted),
+    stagingReceipts: validateReceipts(value.stagingReceipts, bound),
+  };
+}
+
+function validateReceipts(map, bound) {
+  const expected = bound ? KINDS : [];
+  if (!keys(map, expected)) bad();
   const receipts = {};
-  for (const kind of trusted ? KINDS : []) {
-    const entry = value.receipts[kind];
+  for (const kind of expected) {
+    const entry = map[kind];
     if (
       !keys(entry, ["status", "ageSeconds"]) ||
       ![
@@ -118,11 +176,16 @@ export function validateReceiptReadback(value) {
       ageSeconds: entry.ageSeconds,
     };
   }
-  return { ...value, receipts };
+  return receipts;
 }
 
 function trustedClosure({ lstat, readFile, readdir }) {
-  for (const dir of ["/", "/opt", RECEIPT_ROOT]) {
+  const directories = new Set(["/", "/opt", RECEIPT_ROOT]);
+  for (let dir = dirname(WRAPPER); ; dir = dirname(dir)) {
+    directories.add(dir);
+    if (dir === dirname(dir)) break;
+  }
+  for (const dir of directories) {
     const info = lstat(dir);
     if (
       !info.isDirectory() ||
@@ -140,8 +203,12 @@ function trustedClosure({ lstat, readFile, readdir }) {
     actual.some((name, i) => name !== names[i])
   )
     return false;
-  for (const name of names) {
-    const file = RECEIPT_ROOT + "/" + name;
+  const files = names.map((name) => [
+    RECEIPT_ROOT + "/" + name,
+    RECEIPT_PINS[name],
+  ]);
+  files.push([WRAPPER, WRAPPER_PIN]);
+  for (const [file, pin] of files) {
     const info = lstat(file);
     if (
       !info.isFile() ||
@@ -157,7 +224,7 @@ function trustedClosure({ lstat, readFile, readdir }) {
     if (
       typeof raw !== "string" ||
       Buffer.byteLength(raw) !== info.size ||
-      createHash("sha256").update(raw).digest("hex") !== RECEIPT_PINS[name]
+      createHash("sha256").update(raw).digest("hex") !== pin
     )
       return false;
   }
@@ -172,11 +239,11 @@ export function runReceiptReadback(adapters) {
   }
   let output;
   try {
-    output = adapters.run(
-      "/usr/bin/python3",
-      ["-I", "-B", RECEIPT_ROOT + "/elite_release_receipt_readback.py"],
-      { timeout: 1800, maxBuffer: 8192, cwd: "/" },
-    );
+    output = adapters.run("/usr/bin/python3", ["-I", "-B", "-S", WRAPPER], {
+      timeout: 1800,
+      maxBuffer: 8192,
+      cwd: "/",
+    });
   } catch {
     // Fail closed within the ordinary Supervisor RPC deadline. Slow HTTPS
     // is unavailable evidence, not a release failure or a PASS.
@@ -189,7 +256,9 @@ export function runReceiptReadback(adapters) {
       Buffer.byteLength(output) > 8192
     )
       throw Error("closure");
-    return validateReceiptReadback(JSON.parse(output));
+    const parsed = JSON.parse(output);
+    if (parsed.schema !== STAGED_READBACK_SCHEMA) bad();
+    return validateReceiptReadback(parsed);
   } catch {
     fail("SUPERVISOR_RECEIPT_INVALID");
   }

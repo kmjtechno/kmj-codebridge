@@ -125,7 +125,7 @@ test("Supervisor accepts only fixed confirmation and main-platform profile", asy
 });
 
 test(
-  "Python refresh requires all three exact stage probes and stable identities",
+  "Python refresh requires both sets of exact stage probes and stable identities",
   { skip: process.platform === "win32" },
   () => {
     const result = spawnSync(
@@ -144,21 +144,21 @@ for text in (sha+" refs/heads/main", sha+" refs/heads/main\\n"+"b"*40+" refs/hea
     except ValueError: pass
     else: raise AssertionError("bad ref accepted")
 writes = []
-fetch = lambda route: ("200", route)
+fetch = lambda route, local: ("200", route)
 def valid(candidate, header, status):
     assert candidate == sha and status == "200"
-m["refresh"](remote, live, fetch, valid, writes.append, lambda:123)
+m["refresh"](remote, live, fetch, valid, writes.append, lambda:123, stage=remote)
 assert [r["kind"] for r in writes] == ["staging-origin", "public-qa"]
 assert all(r["approvedSha"] == sha and r["expectedCurrentRelease"] == prev for r in writes)
 writes.clear()
 def fail(candidate, header, status):
     if header == "/login": raise ValueError("header mismatch")
-try: m["refresh"](remote, live, fetch, fail, writes.append)
+try: m["refresh"](remote, live, fetch, fail, writes.append, stage=remote)
 except ValueError: pass
 else: raise AssertionError("bad probe accepted")
 assert not writes
 refs = iter([sha, "c"*40])
-try: m["refresh"](lambda:next(refs), live, fetch, valid, writes.append)
+try: m["refresh"](lambda:next(refs), live, fetch, valid, writes.append, stage=remote)
 except ValueError: pass
 else: raise AssertionError("drift accepted")
 assert not writes
@@ -169,3 +169,35 @@ assert not writes
     assert.equal(result.status, 0, result.stderr);
   },
 );
+
+test("refresh guards", { skip: process.platform === "win32" }, () => {
+  const result = spawnSync(
+    "python3",
+    ["-I", "-B", "tests/test_elite_public_receipt_refresh.py"],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("effective unit mismatches disclose only fixed property names", () => {
+  const fake = adapters({
+    DropInPaths: "/private/override",
+    AmbientCapabilities: "unsafe",
+  });
+  const observed = fake.run();
+  let args;
+  fake.run = (_, argv) => {
+    args = argv;
+    return observed.replace("NeedDaemonReload=no\n", "");
+  };
+  const result = attestPublicReceiptRefresh(fake);
+  assert.ok(args.includes("--all"));
+  assert.equal(result.ready, false);
+  assert.equal(result.reason, "UNIT_PROPERTIES_UNSAFE");
+  assert.deepEqual(result.mismatchedProperties, [
+    "DropInPaths",
+    "NeedDaemonReload",
+    "AmbientCapabilities",
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /private|unsafe/);
+});

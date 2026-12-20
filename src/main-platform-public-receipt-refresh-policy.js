@@ -9,7 +9,7 @@ export const PUBLIC_REFRESH_DIR =
 export const PUBLIC_REFRESH_HELPER =
   PUBLIC_REFRESH_DIR + "/elite_public_receipt_refresh.py";
 export const PUBLIC_REFRESH_SHA256 =
-  "000e589773068f03e44d6a344d5d64bba9ab831af0b568f46e77395131600e6e";
+  "70d83c8fd45dd0345ca8e325d15f4fbe131f61f5f26a8bb3ecef90597157dc36";
 export const PUBLIC_REFRESH_CONFIRMATION = "REFRESH_FIXED_PUBLIC_RECEIPTS";
 export const PUBLIC_REFRESH_UNIT_CONTENT =
   "[Unit]\nDescription=KMJ Elite fixed staging public receipt refresh\n[Service]\nType=oneshot\nUser=root\nGroup=root\nWorkingDirectory=/\nExecStart=/usr/bin/python3 -I -B /opt/kmj-main-platform-public-receipt-refresh/elite_public_receipt_refresh.py\nNoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=read-only\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\nLockPersonality=yes\nCapabilityBoundingSet=\nAmbientCapabilities=\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\nReadWritePaths=/var/lib/kmj-release-receipts\nInaccessiblePaths=-/etc/kmj-codebridge -/var/backups\nTimeoutStartSec=150\nMemoryMax=134217728\nTasksMax=16\nUMask=0077\n";
@@ -87,6 +87,8 @@ export function attestPublicReceiptRefresh({ run, lstat, readFile }) {
         "show",
         PUBLIC_REFRESH_UNIT,
         ...properties.map((name) => "--property=" + name),
+        // Request empty properties explicitly. An omitted value remains unsafe.
+        "--all",
         "--no-pager",
       ],
       { timeout: 1800, maxBuffer: 8192 },
@@ -105,11 +107,13 @@ export function attestPublicReceiptRefresh({ run, lstat, readFile }) {
         return blocked("UNIT_PROPERTIES_INVALID");
       state[key] = line.slice(i + 1);
     }
-    if (
-      properties.some((key) => !Object.hasOwn(state, key)) ||
-      Object.entries(required).some(([key, value]) => state[key] !== value)
-    )
-      return blocked("UNIT_PROPERTIES_UNSAFE");
+    // Only return names from the fixed allowlist, never systemd values.
+    const mismatchedProperties = properties.filter((key) => {
+      if (!Object.hasOwn(state, key)) return true;
+      return Object.hasOwn(required, key) && state[key] !== required[key];
+    });
+    if (mismatchedProperties.length)
+      return { ...blocked("UNIT_PROPERTIES_UNSAFE"), mismatchedProperties };
     const active = state.ActiveState;
     if (
       !["inactive", "activating", "active", "deactivating", "failed"].includes(
