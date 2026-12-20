@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { verifyEntitlement } from "../src/license.js";
+import { OWNER_CAPABILITY_IDS } from "../src/owner-capability-claims.js";
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const keys = { k1: publicKey.export({ type: "spki", format: "pem" }) };
 const now = 1800000000;
@@ -141,6 +142,69 @@ test("unsigned status tampering is rejected by the signature", () => {
   ).toString("base64url");
   assert.throws(
     () => verifyEntitlement(parts.join("."), keys, binding, now),
+    /LICENSE/,
+  );
+});
+
+test("owner capability manifest is signed, complete and owner-only", () => {
+  const owner = {
+    ...base,
+    owner_unlimited: true,
+    limits: { devices: 2147483647, concurrent_jobs: 16 },
+  };
+  const signed = {
+    ...owner,
+    owner_capabilities: [...OWNER_CAPABILITY_IDS],
+  };
+  const verified = verifyEntitlement(token(signed), keys, binding, now);
+  assert.equal(verified.owner_unlimited, true);
+  assert.deepEqual(verified.owner_capabilities, OWNER_CAPABILITY_IDS);
+  assert.equal(OWNER_CAPABILITY_IDS.length, 12);
+  // Preserve old signed Owner leases that predate this optional field.
+  assert.equal(
+    verifyEntitlement(token(owner), keys, binding, now).state,
+    "ACTIVE",
+  );
+  for (const owner_capabilities of [
+    [],
+    [...OWNER_CAPABILITY_IDS].reverse(),
+    [...OWNER_CAPABILITY_IDS].slice(0, -1),
+    [...OWNER_CAPABILITY_IDS, "unrestricted_shell"],
+    [...OWNER_CAPABILITY_IDS.slice(0, -1), "unrestricted_shell"],
+    { 0: OWNER_CAPABILITY_IDS[0] },
+    null,
+  ]) {
+    assert.throws(
+      () =>
+        verifyEntitlement(
+          token({ ...owner, owner_capabilities }),
+          keys,
+          binding,
+          now,
+        ),
+      /LICENSE/,
+    );
+  }
+  // A fully populated manifest is never accepted for a non-owner lease.
+  assert.throws(
+    () =>
+      verifyEntitlement(
+        token({ ...base, owner_capabilities: [...OWNER_CAPABILITY_IDS] }),
+        keys,
+        binding,
+        now,
+      ),
+    /LICENSE/,
+  );
+  const changed = token(signed).split(".");
+  changed[1] = Buffer.from(
+    JSON.stringify({
+      ...signed,
+      owner_capabilities: [...OWNER_CAPABILITY_IDS, "unapproved"],
+    }),
+  ).toString("base64url");
+  assert.throws(
+    () => verifyEntitlement(changed.join("."), keys, binding, now),
     /LICENSE/,
   );
 });

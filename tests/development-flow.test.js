@@ -153,3 +153,84 @@ test("gateway one-call and ordinary workspace both expose same guarded flow", ()
     /run_quality_gate|write_file|spawn\(/,
   );
 });
+
+test("explicit foreign device or task scope cannot steer development flow", () => {
+  for (const key of ["device", "project", "lane"]) {
+    const flow = buildDevelopmentFlow({
+      ...scope,
+      checkpoint: { ...checkpoint, [key]: "foreign" },
+      progress: {
+        taskTrackingAvailable: true,
+        nextReadyTaskId: "foreign-task",
+        [key]: "foreign",
+      },
+    });
+    assert.equal(flow.roadmap.status, "NO_SAVED_CHECKPOINT");
+    assert.equal(flow.work.taskJournalAvailable, false);
+    assert.equal(flow.work.nextReadyTaskId, null);
+    assert.equal(flow.recommendedAction.code, "CAPTURE_NEXT_MILESTONE");
+    assert.doesNotMatch(JSON.stringify(flow), /foreign-task/);
+  }
+});
+
+test("non-string checkpoint revisions fail closed without coercion", () => {
+  for (const revision of [
+    42,
+    ["a".repeat(64)],
+    { toString: () => "a".repeat(64) },
+    {
+      toString() {
+        throw new Error("must not coerce");
+      },
+    },
+  ]) {
+    const flow = buildDevelopmentFlow({
+      ...scope,
+      checkpoint: { ...checkpoint, revision },
+    });
+    assert.equal(flow.roadmap.status, "NO_SAVED_CHECKPOINT");
+    assert.equal(flow.roadmap.revision, null);
+  }
+});
+
+test("oversized blocker lists preserve review-first rather than dropping gates", () => {
+  const flow = buildDevelopmentFlow({
+    ...scope,
+    checkpoint: {
+      ...checkpoint,
+      blockers: [...Array(8).fill(""), "Owner gate remains open"],
+    },
+    progress: { taskTrackingAvailable: true, nextReadyTaskId: "task-7" },
+  });
+  assert.deepEqual(flow.roadmap.blockers, ["[REDACTED]"]);
+  assert.equal(flow.recommendedAction.code, "REVIEW_REPORTED_BLOCKERS");
+  assert.equal(flow.work.releaseVerified, false);
+});
+
+test("resume scope matrix rejects 124 explicit foreign combinations", () => {
+  const keys = ["device", "project", "lane"];
+  const variants = [undefined, "foreign", null, false, 42];
+  for (const device of variants) {
+    for (const project of variants) {
+      for (const lane of variants) {
+        const fields = { device, project, lane };
+        const valid = keys.every((key) => fields[key] === undefined);
+        const flow = buildDevelopmentFlow({
+          ...scope,
+          checkpoint: { ...checkpoint, ...fields },
+          progress: {
+            taskTrackingAvailable: true,
+            nextReadyTaskId: "scoped-task",
+            ...fields,
+          },
+        });
+        assert.equal(
+          flow.roadmap.status,
+          valid ? "CHECKPOINT_SAVED_UNVERIFIED" : "NO_SAVED_CHECKPOINT",
+        );
+        assert.equal(flow.work.nextReadyTaskId, valid ? "scoped-task" : null);
+        assert.equal(flow.work.releaseVerified, false);
+      }
+    }
+  }
+});

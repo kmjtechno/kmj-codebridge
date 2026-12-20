@@ -67,7 +67,12 @@ test("single host-attested drain runtime is accepted only with exact effective c
   for (const invariant of [
     "99-kmj-drain-runtime.conf",
     "6d7451c4759b6090f8d016ca8d12a97a7d9212b4f2b4d65be143c3f034204360",
-    "d5de2691f3f7923acb1549c4fb23ce6b5a1570b97d20890c2fac3a793038bb56",
+    "argv\\[\\]=/opt/kmj-codebridge-node/bin/node",
+    "start_time=",
+    "stop_time=",
+    "pid=",
+    "ignore_errors=no",
+    "SIGNED_UNIT_EXEC_DRIFT",
     "SIGNED_UNIT_HAS_UNREVIEWED_DROPINS",
     "SIGNED_UNIT_RELOAD_PENDING",
     "SIGNED_UNIT_WORKDIR_DRIFT",
@@ -84,6 +89,8 @@ test("single host-attested drain runtime is accepted only with exact effective c
     src.includes('[[ -z "$dropins" || "$dropins" == "$DROPIN_PATH" ]]'),
   );
   assert.ok(src.includes("os.O_NOFOLLOW"));
+  assert.ok(!src.includes("EFFECTIVE_EXEC_SHA256="));
+  assert.ok(src.includes("re.fullmatch(pattern, raw.strip())"));
   assert.ok(!src.includes("rm -f"));
   assert.ok(!src.includes("systemctl daemon-reload"));
 });

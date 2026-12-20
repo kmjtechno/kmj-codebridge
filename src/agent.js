@@ -13,18 +13,22 @@ import { AgentUpdateGuard } from "./update-maintenance.js";
 import { WindowsAgentDrainGuard } from "./windows-agent-drain.js";
 import { JobRunner } from "./jobs.js";
 import { AutopilotJournal } from "./autopilot.js";
+import { AgentCoordination } from "./agent-coordination.js";
 import { startOptionalAutopilotContinuationBridge } from "./autopilot-continuation-bridge.js";
 import { startAutopilotGateWorker } from "./autopilot-gate-worker.js";
 import { startWorkspaceJobWorker } from "./workspace-job-worker.js";
 import { startIsolatedRepairWorker } from "./autopilot-repair-worker.js";
 import { startGitHubCiWatchWorker } from "./autopilot-ci-watch-worker.js";
-import { WorktreeLanes } from "./worktree-lanes.js";
-import { startLocalAutopilotDraftWorker } from "./autopilot-local-worker.js";
+import {
+  configuredWorktreeLaneLimit,
+  WorktreeLanes,
+} from "./worktree-lanes.js";
 import {
   startLocalFirstCodingWorker,
   codingRouteApproved,
 } from "./autopilot-coding-worker.js";
 import { createNativeModelFabricWorkerModel } from "./native-modelfabric-worker-model.js";
+import { createNativeDevicePilotWorkerModel } from "./native-modelfabric-device-pilot-worker.js";
 import { modelFabricOnlyCodingProjects } from "./native-modelfabric-runtime-policy.js";
 import {
   createDisabledLocalModel,
@@ -44,10 +48,12 @@ import {
   registerReadOnlyProjectGuard,
 } from "./tool-guard-host.js";
 import { createLicenseProvider } from "./license-provider.js";
+import { refreshLicensedJobCapacity } from "./licensed-job-concurrency.js";
 import { fail, publicError } from "./errors.js";
 import { acquireAgentLock, releaseAgentLock } from "./agent-lock.js";
 import { singleFlightClose } from "./single-flight-close.js";
 import {
+  AgentConnectionMarker,
   AgentConnectionRecorder,
   gatewayFailureCode,
 } from "./agent-connection-status.js";
@@ -217,6 +223,7 @@ export async function startAgent(
   } = {},
 ) {
   const c = enrolledAgentSchema.parse(rawConfig);
+  const worktreeLimit = configuredWorktreeLaneLimit(c);
   const dedicatedSocket = resolveEliteDevSupervisorSocket(c);
   if (dedicatedSocket !== undefined) c.supervisorSocket = dedicatedSocket;
   const mailSocket = resolveEliteMailSupervisorSocket(c);
@@ -304,6 +311,7 @@ export async function startAgent(
   try {
     runner = new JobRunner(path.join(state, "jobs"), {
       archiveMaxEntries: c.jobArchiveMaxEntries,
+      localResourceMode: c.localResourceMode,
     });
     autopilot = new AutopilotJournal(path.join(state, "autopilot"));
     audit = new AuditLedger(path.join(state, "audit"));
@@ -328,6 +336,13 @@ export async function startAgent(
         });
     },
   });
+  // Revalidate at every individual job admission, not only the gateway
+  // poll. A lease can expire or be revoked while queued work is waiting.
+  runner.setAdmissionRefresh(() =>
+    refreshLicensedJobCapacity(runner, licenseProvider),
+  );
+  // Apply the signed limit before autonomous workers start.
+  refreshLicensedJobCapacity(runner, licenseProvider);
   assertSupervisorProjectSocketScope(c);
   if (c.supervisorSocket && (c.supervisorPipe || c.supervisorTokenFile))
     throw new Error(
@@ -387,7 +402,7 @@ export async function startAgent(
     licenseProvider,
     // Reuse audited WorktreeLanes boundaries. This never executes another
     // agent's dirty checkout; enabling still requires admin-approved gates.
-    lanes: new WorktreeLanes(state, laneBase),
+    lanes: new WorktreeLanes(state, laneBase, worktreeLimit),
   });
   const repairWorker = startIsolatedRepairWorker({
     activity,
@@ -396,25 +411,19 @@ export async function startAgent(
     journal: autopilot,
     runner,
     licenseProvider,
-    lanes: new WorktreeLanes(state, laneBase),
+    lanes: new WorktreeLanes(state, laneBase, worktreeLimit),
   });
+  let ownerCiMailbox;
   const ciWatchWorker = startGitHubCiWatchWorker({
     activity,
     canStart: () => activity.canStart(),
     projects: c.projects,
     journal: autopilot,
+    postOwnerObservation: (project, observation) => {
+      ownerCiMailbox ??= new AgentCoordination(state);
+      return ownerCiMailbox.post(project, observation);
+    },
     licenseProvider,
-  });
-  const localDraftWorker = startLocalAutopilotDraftWorker({
-    activity,
-    canStart: () => activity.canStart(),
-    // Owner requires ModelFabric exclusively; legacy local draft execution is
-    // deliberately not enrolled in this signed agent runtime.
-    projects: [],
-    journal: autopilot,
-    licenseProvider,
-    localModel,
-    runner,
   });
   const nativeCodingModels = new WeakMap();
   const codingWorker = startLocalFirstCodingWorker({
@@ -440,6 +449,27 @@ export async function startAgent(
           },
         };
       }
+      if (approvedConfig.nativeDevicePilot !== undefined) {
+        const cached = nativeCodingModels.get(project);
+        const fingerprint = JSON.stringify(approvedConfig.nativeDevicePilot);
+        if (
+          cached?.config === approvedConfig &&
+          cached.pilotFingerprint === fingerprint
+        )
+          return cached.model;
+        const model = createNativeDevicePilotWorkerModel({
+          agent: c,
+          project,
+          deviceCredential: gatewayCredential,
+          authorized: () => codingRouteApproved(approvedConfig),
+        });
+        nativeCodingModels.set(project, {
+          config: approvedConfig,
+          pilotFingerprint: fingerprint,
+          model,
+        });
+        return model;
+      }
       const tokenEnv = approvedConfig.nativeTokenEnv;
       const token = process.env[tokenEnv];
       const cached = nativeCodingModels.get(project);
@@ -462,7 +492,7 @@ export async function startAgent(
       });
       return model;
     },
-    lanes: new WorktreeLanes(state, laneBase),
+    lanes: new WorktreeLanes(state, laneBase, worktreeLimit),
   });
   // Opt-in Main Platform workspace tool queue. Uses ONLY the device's existing signed-license
   // renewal credential and that endpoint's own origin; no new listener, URL or installer.
@@ -481,7 +511,6 @@ export async function startAgent(
     workspaceJobWorker,
     repairWorker,
     ciWatchWorker,
-    localDraftWorker,
     codingWorker,
   ];
   const continuationBridge = startOptionalAutopilotContinuationBridge({
@@ -496,7 +525,9 @@ export async function startAgent(
     gate: gateWorker.enabledProjects,
     repair: repairWorker.enabledProjects,
     githubCiWatch: ciWatchWorker.enabledProjects,
-    localDraft: localDraftWorker.enabledProjects,
+    // Retired worker: keep the disabled compatibility status, not an object
+    // or lifecycle hook that can never execute in ModelFabric-only agents.
+    localDraft: [],
     coding: codingWorker.enabledProjects,
     nativeCodingReadiness: (projectId) => {
       const project = c.projects.find((item) => item.id === projectId);
@@ -507,6 +538,15 @@ export async function startAgent(
         !codingRouteApproved(config)
       )
         return "NOT_AUTHORIZED";
+      if (config.nativeDevicePilot !== undefined) {
+        const cached = nativeCodingModels.get(project);
+        if (
+          cached?.config !== config ||
+          cached.pilotFingerprint !== JSON.stringify(config.nativeDevicePilot)
+        )
+          return "NOT_VERIFIED";
+        return cached.model.readiness();
+      }
       const token = process.env[config.nativeTokenEnv];
       if (
         typeof token !== "string" ||
@@ -525,7 +565,6 @@ export async function startAgent(
       return !stopped;
     },
   };
-  const connectionState = path.join(state, "connection.json");
   const cachedRuntimeIdentity = (() => {
     const identity = { version: VERSION, release: null };
     try {
@@ -554,22 +593,10 @@ export async function startAgent(
     } catch {}
     return identity;
   })();
-  let connected = false;
+  const connectionMarker = new AgentConnectionMarker(state);
   const connectionRecorder = new AgentConnectionRecorder(state);
   const markConnected = () => {
-    if (connected) return;
-    const now = Date.now();
-    const tmp = connectionState + ".tmp";
-    fs.writeFileSync(
-      tmp,
-      JSON.stringify({
-        connectedAt: new Date(now).toISOString(),
-        ...cachedRuntimeIdentity,
-      }),
-      { mode: 0o600 },
-    );
-    fs.renameSync(tmp, connectionState);
-    connected = true;
+    connectionMarker.record(cachedRuntimeIdentity);
     connectionRecorder.record("CONNECTED");
   };
   const post = async (endpoint, data, timeoutMs = AGENT_REQUEST_TIMEOUT_MS) => {
@@ -647,6 +674,9 @@ export async function startAgent(
     while (!stopped) {
       try {
         await renew();
+        // Refresh on every gateway poll, including after lease renewal,
+        // expiry, revocation or missing tokens. No cached unlimited cap.
+        refreshLicensedJobCapacity(runner, licenseProvider);
         if (needsHealthProbe) {
           await post("/agent/health", {
             nativeContextResume: 1,
@@ -714,7 +744,7 @@ export async function startAgent(
       } catch (error) {
         if (stopped) break;
         connectionRecorder.record(error?.code);
-        connected = false;
+        connectionMarker.disconnected();
         needsHealthProbe = true;
         failures = Math.min(failures + 1, 6);
         try {

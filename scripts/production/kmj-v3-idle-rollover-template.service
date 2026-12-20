@@ -1,0 +1,27 @@
+[Unit]
+Description=KMJ CodeBridge fixed signed V3 Supervisor idle rollover request
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/kmj-v3-idle-rollover-broker.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=170
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/etc/systemd/system /var/lib/kmj-codebridge-release
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any

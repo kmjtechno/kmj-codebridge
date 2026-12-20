@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { AuditLedger } from "../src/audit.js";
 
 function ledgerFixture(t) {
@@ -265,4 +266,57 @@ test("audit append never blesses an interleaved invalid postimage", (t) => {
   );
   assert.throws(() => ledger.status("p1"), /AUDIT_LEDGER_INVALID/);
   assert.deepEqual(fs.readFileSync(path.join(dir, "p1.jsonl")), damaged);
+});
+
+test("large audit postimage is verified in bounded chunks without weakening integrity", (t) => {
+  const { dir, ledger } = ledgerFixture(t);
+  const first = ledger.append("p1", writeAttempt);
+  const { hash: firstHash, ...template } = first;
+  let previousHash = firstHash;
+  const lines = [JSON.stringify(first)];
+  for (let i = 2; i <= 200; i++) {
+    const payload = {
+      ...template,
+      sequence: i,
+      id: "seed-" + String(i).padStart(5, "0"),
+      previousHash,
+    };
+    previousHash = createHash("sha256")
+      .update(JSON.stringify(payload))
+      .digest("hex");
+    lines.push(JSON.stringify({ ...payload, hash: previousHash }));
+  }
+  const file = path.join(dir, "p1.jsonl");
+  fs.writeFileSync(file, lines.join("\n") + "\n");
+  assert.ok(fs.statSync(file).size > 64 * 1024);
+  const originalWrite = fs.writeFileSync;
+  const originalRead = fs.readSync;
+  let written = false;
+  const chunks = [];
+  const write = t.mock.method(fs, "writeFileSync", (fd, data, ...rest) => {
+    const result = originalWrite(fd, data, ...rest);
+    if (typeof fd === "number") written = true;
+    return result;
+  });
+  const read = t.mock.method(
+    fs,
+    "readSync",
+    (fd, buffer, offset, length, position) => {
+      const n = originalRead(fd, buffer, offset, length, position);
+      if (written) chunks.push({ allocation: buffer.length, bytes: n });
+      return n;
+    },
+  );
+  const last = ledger.append("p1", writeAttempt);
+  write.mock.restore();
+  read.mock.restore();
+  assert.equal(last.sequence, 201);
+  assert.equal(last.previousHash, previousHash);
+  assert.ok(chunks.length >= 2);
+  assert.ok(chunks.every((chunk) => chunk.allocation <= 64 * 1024));
+  assert.equal(
+    chunks.reduce((sum, chunk) => sum + chunk.bytes, 0),
+    fs.statSync(file).size,
+  );
+  assert.equal(ledger.status("p1").headHash, last.hash);
 });

@@ -4,6 +4,7 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{64}$')][string]$PublicKeysSha256,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}$')][string]$ReviewedRuntimeRevision,
+    [ValidateSet('D:\KMJ Calibration Studio','F:\KMJ Calibration Studio')][string]$ExpectedProjectRoot='D:\KMJ Calibration Studio',
     [switch]$Apply,
     [string]$Confirm
 )
@@ -58,7 +59,8 @@ try{
     Require ((Get-FileHash -LiteralPath $keys -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $PublicKeysSha256) 'OWNER_PUBLIC_KEY_PIN_MISMATCH'
     $cfg=Get-Content -LiteralPath $config -Raw|ConvertFrom-Json
     Require ($cfg.id -ceq $device -and $cfg.license.mode -ceq 'free' -and $cfg.stateDir -ieq $state) 'OWNER_CONFIG_SCOPE'
-    Require (@($cfg.projects).Count -eq 1 -and $cfg.projects[0].id -ceq 'kmj-calibration-studio' -and $cfg.projects[0].root -ieq 'D:\KMJ Calibration Studio') 'OWNER_PROJECT_SCOPE'
+    Require (@($cfg.projects).Count -eq 1 -and $cfg.projects[0].id -ceq 'kmj-calibration-studio' -and $cfg.projects[0].root -ieq $ExpectedProjectRoot) 'OWNER_PROJECT_SCOPE'
+    Ordinary $ExpectedProjectRoot $true
     $supervisor=Get-Content -LiteralPath $sup -Raw|ConvertFrom-Json
     $runtime=[IO.Path]::GetFullPath([string]$supervisor.agent.installDir)
     Require ($supervisor.agent.configPath -ieq $config) 'OWNER_SUPERVISOR_SCOPE'
@@ -96,7 +98,7 @@ try{
     $stageConfigCreated=$true
     NewPrivateFile $stageLease
     $stageLeaseCreated=$true
-    & $node $helper $config $keys $PublicKeysSha256 $stageConfig $stageLease $runtime $ReviewedRuntimeRevision $releasePublicKey 2>$null
+    & $node $helper $config $keys $PublicKeysSha256 $stageConfig $stageLease $runtime $ReviewedRuntimeRevision $releasePublicKey $ExpectedProjectRoot 2>$null
     Require ($LASTEXITCODE -eq 0) 'OWNER_RENEWAL_OR_SIGNATURE_FAILED'
     Write-Output 'OWNER_RUNTIME_SIGNED_SOURCE=PASS'
     foreach($file in @($stageConfig,$stageLease)){Ordinary $file $false;PrivateAcl $file}

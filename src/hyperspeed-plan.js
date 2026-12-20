@@ -177,9 +177,20 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
       capacity.effectiveMaxConcurrent >= 0 &&
       typeof allowLocal === "boolean",
   );
-  const slots = capacity.blocked
+  const activeJobsObserved = capacity.activeJobs !== undefined;
+  requireValid(
+    !activeJobsObserved ||
+      (Number.isSafeInteger(capacity.activeJobs) && capacity.activeJobs >= 0),
+  );
+  const authorizedSlots = capacity.blocked
     ? 0
     : Math.min(16, capacity.effectiveMaxConcurrent);
+  // Existing jobs may consume the entire signed capacity. A simulation must
+  // not describe those slots as available for an additional wave.
+  const slots = Math.min(
+    authorizedSlots,
+    Math.max(0, capacity.effectiveMaxConcurrent - (capacity.activeJobs ?? 0)),
+  );
   const remaining = new Map(
     pools.map((pool) => [pool.id, pool.remainingRequests]),
   );
@@ -188,11 +199,17 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
   const waves = [];
   const reasons = {};
   if (slots === 0) {
-    for (const task of tasks) reasons[task.id] = "LICENSE_OR_RESOURCE_BLOCKED";
+    for (const task of tasks)
+      reasons[task.id] =
+        authorizedSlots === 0
+          ? "LICENSE_OR_RESOURCE_BLOCKED"
+          : "ACTIVE_JOBS_OCCUPY_CAPACITY";
     return {
       modeledOnly: true,
       quotaEntitlementsVerified: false,
-      authorizedSlots: 0,
+      authorizedSlots,
+      availableSlots: slots,
+      activeJobsObserved,
       scheduledCount: 0,
       logicalAgentCount: tasks.length,
       waves,
@@ -200,23 +217,24 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
       note: "No agent executed; signed entitlement and resource-pressure gates remain authoritative.",
     };
   }
+  // Ranking is independent of wave state. Filter the pre-ranked list instead
+  // of sorting the same ready tasks again for every limited-capacity wave.
+  const ranked = [...tasks].sort(
+    (a, b) =>
+      b.priority - a.priority ||
+      critical.get(b.id) - critical.get(a.id) ||
+      b.estimateMinutes - a.estimateMinutes ||
+      a.id.localeCompare(b.id),
+  );
   for (
     let turn = 0;
     turn < tasks.length && done.size < tasks.length;
     turn += 1
   ) {
-    const ready = tasks
-      .filter(
-        (task) =>
-          !done.has(task.id) && task.dependsOn.every((id) => done.has(id)),
-      )
-      .sort(
-        (a, b) =>
-          b.priority - a.priority ||
-          critical.get(b.id) - critical.get(a.id) ||
-          b.estimateMinutes - a.estimateMinutes ||
-          a.id.localeCompare(b.id),
-      );
+    const ready = ranked.filter(
+      (task) =>
+        !done.has(task.id) && task.dependsOn.every((id) => done.has(id)),
+    );
     const admitted = [];
     const assignments = new Map();
     const owners = new Map(
@@ -232,8 +250,14 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
         },
       ]),
     );
-    const options = new Map(
-      ready.map((task) => [
+    // Compute options only for candidates actually considered in this wave.
+    // Previously admitted tasks retain their options for augmenting-path
+    // reassignment. Remaining quota changes only after the wave is complete.
+    const options = new Map();
+    for (const task of ready) {
+      if (admitted.length >= slots) break;
+      if (admitted.some((other) => overlaps(task.paths, other.paths))) continue;
+      options.set(
         task.id,
         pools
           .filter(
@@ -251,11 +275,7 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
               remaining.get(b.id) - remaining.get(a.id) ||
               a.id.localeCompare(b.id),
           ),
-      ]),
-    );
-    for (const task of ready) {
-      if (admitted.length >= slots) break;
-      if (admitted.some((other) => overlaps(task.paths, other.paths))) continue;
+      );
       if (!matchWavePool(task, options, assignments, owners)) {
         reasons[task.id] = "NO_ELIGIBLE_FREE_MODEL";
         continue;
@@ -287,7 +307,9 @@ export function planHyperSpeed({ tasks, pools, capacity, allowLocal = false }) {
   return {
     modeledOnly: true,
     quotaEntitlementsVerified: false,
-    authorizedSlots: slots,
+    authorizedSlots,
+    availableSlots: slots,
+    activeJobsObserved,
     scheduledCount: done.size,
     logicalAgentCount: tasks.length,
     waves,

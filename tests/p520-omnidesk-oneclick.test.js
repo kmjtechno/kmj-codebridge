@@ -11,6 +11,9 @@ test("P520 OmniDesk launcher is scope-fixed and never installs or bypasses autho
   assert.match(text, /E:\\KMJ\\KMJ OmniDesk/);
   assert.match(text, /ONE-CLICK-ANY-DEVICE\.ps1/);
   assert.match(text, /-ProjectRoot "%PROJECT%"/);
+  assert.match(text, /-PreferEnrolledProjectId "kmj-omnidesk"/);
+  assert.match(text, /CONNECTION_PENDING_VERIFY_ACCOUNT/);
+  assert.doesNotMatch(text, /if not exist "%PROJECT%\\Cargo\.toml"/);
   assert.match(text, /-ExecutionPolicy RemoteSigned/);
   assert.match(text, /VERIFY_ACCOUNT_PROJECT_READY_SEPARATELY/);
   assert.doesNotMatch(

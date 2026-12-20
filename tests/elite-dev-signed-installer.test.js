@@ -150,3 +150,27 @@ test("one-click setup preserves immutable unit and enrollment boundaries", () =>
   assert.match(source, /ONECLICK_SETUP=STAGED_JOB_DRAINED_ACTIVATION_REQUIRED/);
   assert.doesNotMatch(source, /systemctl", "restart"/);
 });
+
+test(
+  "one-click unit readback rejects duplicate, missing and unexpected properties",
+  { skip: !PYTHON },
+  () => {
+    const code = [
+      "import importlib.util,tempfile,pathlib,types",
+      "spec=importlib.util.spec_from_file_location('oneclick','scripts/production/owner_oneclick_elite_dev_supervisor.py')",
+      "mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)",
+      "with tempfile.TemporaryDirectory() as tmp:",
+      "    root=pathlib.Path(tmp);name='fixture.service';p=root/name;p.write_text('fixture')",
+      "    good='LoadState=loaded\\nFragmentPath='+str(p)+'\\nDropInPaths=\\nNeedDaemonReload=no'",
+      "    fake=types.SimpleNamespace(UNIT_DIR=root,root_file=lambda path,limit:path.read_bytes(),run=lambda args:good)",
+      "    assert mod.verify_exact_units(fake,{name:'fixture'})",
+      "    for bad in [good+'\\nLoadState=loaded',good+'\\nUnexpected=1',good.replace('DropInPaths=\\n',''),good+'\\nmalformed']:",
+      "        fake.run=lambda args:bad",
+      "        try:mod.verify_exact_units(fake,{name:'fixture'})",
+      "        except mod.Blocked:pass",
+      "        else:raise AssertionError('accepted malformed unit readback')",
+    ].join("\n");
+    const result = invoke("-I", "-B", "-c", code);
+    assert.equal(result.status, 0, result.stderr);
+  },
+);

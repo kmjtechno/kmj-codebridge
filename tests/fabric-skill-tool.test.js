@@ -69,7 +69,12 @@ test("skill-backed inference uses only verified FreeLLMAPI and preserves permiss
         expiresAtEpochMs: observedAtEpochMs + 30000,
       }),
       request: async (r) => {
-        if (r.path === "/v1/models") return { data: [{ id: "auto:code" }] };
+        if (r.path === "/v1/models")
+          return {
+            data: [
+              { id: "auto:code", available: true, execution_status: "ready" },
+            ],
+          };
         requests.push(r);
         return {
           choices: [

@@ -8,6 +8,15 @@ export const ENDPOINTS = Object.freeze({
   production: "https://kmjtechno.com/mcp",
 });
 
+export const REQUIRED_EXTERNAL_TOOLS = Object.freeze([
+  "connection_doctor",
+  "inspect_project",
+  "context_resume",
+  "read_file",
+  "list_project_commands",
+]);
+
+// Legacy export retained for script consumers; these tools are not required.
 export const REQUIRED_LOCAL_TOOLS = Object.freeze([
   "local_model_status",
   "local_model_generate",
@@ -43,7 +52,10 @@ export function catalogFromResponse(raw) {
         throw new Error("CATALOG_DUPLICATE_TOOL");
       return {
         count: names.length,
-        missing: REQUIRED_LOCAL_TOOLS.filter((name) => !names.includes(name)),
+        missing: REQUIRED_EXTERNAL_TOOLS.filter(
+          (name) => !names.includes(name),
+        ),
+        executionVerified: false,
         // Deterministic name-only checksum; never hash bearer tokens or response content.
         nameSha256: createHash("sha256")
           .update([...names].sort().join("\n"))

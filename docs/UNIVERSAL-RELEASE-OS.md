@@ -1,5 +1,12 @@
 # KMJ Universal Release OS — phase 1 source implementation
 
+> [!IMPORTANT]
+> **Release routing and current evidence rules:** start at the
+> [official KMJ Universal Release guide](RELEASE-START-HERE.md).
+> This page describes one component/phase; its source, legacy examples or
+> historical host observations do not by themselves establish a new LIVE
+> signed release or override the installed owner-controlled V3 authority.
+
 The existing owner-controlled Elite V3 release controller and Main Platform
 staged activation remain the production authorities. This phase adds a shared,
 read-only, deterministic release-planning contract. It does not enroll a
@@ -117,8 +124,12 @@ remain separate acceptance gates.
 
 The optional gateway `releaseIntentIngress` configuration enables a single
 `release_request` tool for an explicitly enrolled owner subject and tenant.
-The pilot supports only the existing CodeBridge and Main Platform adapters
-and their fixed Elite device/project bindings. It requires OAuth with dynamic
+The pilot supports the existing CodeBridge and Main Platform adapters and
+an explicitly allowed Mail Engine **request-only** target. Mail requests
+bind the fixed Elite Mail device/project and exact GitHub main SHA, record
+`adapter: null`, and cannot dispatch, schedule or authorize deployment.
+The owner must explicitly add `mail-engine` to `allowedTargets`; default
+installations are unchanged. It requires OAuth with dynamic
 user introspection, explicit per-device project grants, both read and write
 scope, the gateway's existing authorization checks, and an allowlisted fixed
 GitHub origin. The gateway obtains the exact current branch ref without its
@@ -152,3 +163,16 @@ for a different project under the same owner/request key returns the
 ordinary not-found receipt. It does not grant authority or initialize storage.
 These checks are source-level hardening; the optional pilot still needs
 actual owner enrollment and independent adapter execution evidence.
+
+## Smart CI build-profile pilot
+
+The same read-only Release OS CLI accepts `--ci-plan` with an exact
+project/repository/branch, event, base and head SHA, completeness flag and
+bounded file-status/mode comparison report. It recommends a faster PR profile
+only for existing regular Python files in the Mail Engine pilot. All other
+projects and incomplete, risky or release comparisons retain full validation.
+The Mail Engine workflow independently computes its actual Git diff; the
+planner report cannot authorize a fast build or satisfy an exact-head check.
+Required tests, security checks, independent review, and the full release build
+remain mandatory. No cache service, additional runner, signing key, or paid
+infrastructure is introduced. No project is automatically enrolled for release.

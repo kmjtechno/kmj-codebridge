@@ -1,6 +1,8 @@
 import fs from "node:fs";
 
 const FIXED_SOCKET = "/run/kmj-codebridge/supervisor.sock";
+const FIXED_MAIL_SOCKET = "/run/kmj-codebridge-mail/supervisor.sock";
+const FIXED_DEV_SOCKET = "/run/kmj-codebridge-dev/supervisor.sock";
 
 /**
  * Read-only filesystem preflight for the *fixed* Linux supervisor socket.
@@ -9,9 +11,14 @@ const FIXED_SOCKET = "/run/kmj-codebridge/supervisor.sock";
 export function observeSupervisorSocket({
   platform = process.platform,
   configured = false,
+  fixedProfile = "default",
   lstat = fs.lstatSync,
 } = {}) {
-  if (typeof platform !== "string" || typeof configured !== "boolean")
+  if (
+    typeof platform !== "string" ||
+    typeof configured !== "boolean" ||
+    !["default", "mail", "elite-dev"].includes(fixedProfile)
+  )
     throw new TypeError("SUPERVISOR_PROBE_INPUT_INVALID");
   if (platform !== "linux") {
     return {
@@ -32,7 +39,13 @@ export function observeSupervisorSocket({
     };
   }
   try {
-    const stat = lstat(FIXED_SOCKET);
+    const stat = lstat(
+      fixedProfile === "mail"
+        ? FIXED_MAIL_SOCKET
+        : fixedProfile === "elite-dev"
+          ? FIXED_DEV_SOCKET
+          : FIXED_SOCKET,
+    );
     return {
       state: stat.isSymbolicLink()
         ? "UNSAFE_SYMLINK"

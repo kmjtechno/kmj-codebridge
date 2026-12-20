@@ -127,3 +127,81 @@ configuration and service credential setup via the authorized operator.
 Revoke the dedicated token through the owner panel if no longer needed.
 Do not change the shared checkout, production gateway, other project services
 or signing custody as part of coding activation.
+
+## Native device credential exchange (candidate)
+
+The internal `createNativeDeviceCredentialExchange` helper targets only
+`https://kmjtechno.com/api/modelfabric/v1/device-credential`. It accepts the
+existing protected, enrolled device credential and exact reviewed source
+scope digest, never a GitHub credential. It rejects redirected, cacheable,
+oversized, expired or differently scoped responses. The short-lived scoped
+credential remains in memory and is only usable by an explicitly authorized
+internal consumer. A lost or uncertain response waits for the potential
+server-side credential to expire; it is not blindly retried. Revocation or
+clock rollback invalidates local custody.
+
+This helper is not wired into the live worker. Its ready state explicitly
+does not attest inference admission. The existing generic bearer transport
+continues to reject the distinct device credential format. A reviewed
+device-aware dispatcher, exact source filtering, fresh strict-free-cloud
+ticket, provider quota evidence and protected configuration are separate
+activation gates. Do not send source using the exchange endpoint. Both
+ModelFabric credential formats are protected by secret scans, context
+filters, redaction and Git-child environment filtering.
+
+## Exact device pilot transport (candidate)
+
+The `createNativeDevicePilot` helper implements the paired exact-body pilot
+contract of Main Platform PR #1383. The protected caller supplies the reviewed
+tenant, device, project, exact source revision, SHA-256 of the approved compact
+JSON body, and matching consent scope digest. Both the client and server
+independently bind the body to that digest. An authorization callback must
+remain true throughout exchange and dispatch. The transport sends no prompt
+during credential exchange and sends the reviewed body only to the fixed
+first-party pilot endpoint. The server owns all provider admission and
+the durable one-attempt consent fence. A lost result must be reconciled
+without retrying the source request. Output is untrusted and billing
+verification is not claimed.
+
+The candidate worker adapter connects this helper to the existing detached
+worktree, committed-context, lease, patch-validation and independent safe-gate
+path. The optional `nativeDevicePilot` worker configuration contains one
+`recipe`, its exact approved `head`, `bodySha256` and `scopeDigest`. It is
+mutually exclusive with the generic `nativeTokenEnv` route. The existing
+enrolled gateway credential is reused only with the exact first-party HTTPS
+gateway origin and matching tenant/device/project digest. An owner must review
+the actual deterministic prompt bytes before configuring the digest. Only the
+exact `auto-code:<recipe>:<head>` task is eligible. Local eligibility is
+reported separately from verified provider admission; status is network-free.
+
+The worker keeps the existing durable pre-generation checkpoint and the
+server's one-attempt consent fence. An accepted patch remains review-only,
+not committed, pushed or deployed. This source integration does not issue
+owner consent, enroll a live credential or activate a deployed worker.
+Independent exact-head tests, owner-approved protected configuration,
+signed runtime activation and real free-quota/lease/QA proof are required.
+
+## Preparing exact owner review bytes offline (candidate)
+
+The worker and the offline review helper share the same deterministic prompt
+builder. On ELITE Linux, the owner can use the candidate script in a trusted
+reviewed checkout with a private, mode-0700 directory outside all project
+roots. The mode-0600 review specification JSON contains only these fields:
+`root` (absolute repository path), `tenant`, `device`, `project`, `head`,
+`recipe` (the configured `approvedSourceHead`, `verifyGate`, `paths` and
+`contextPaths`), `objective` and `maxTokens`.
+
+```sh
+node scripts/native-device-pilot-review.mjs --spec /private/review/spec.json --output /private/review/body.json --confirm-offline-review
+```
+
+The exact pinned revision and selected committed file bytes are checked.
+Sensitive context, changed files, malformed identity and unsafe output
+custody are denied. The new body file is mode 0600 and is never overwritten.
+The console receipt contains only the revision, body and scope hashes and
+explicitly unapproved/not-executed status. Review the actual local body before
+authorizing these digests; do not paste the body or credentials into a chat
+or logs. The helper does not change configuration, claim a task, enroll a
+credential or send any request. On Windows the CLI is disabled until
+independent ACL custody is implemented. The shared preparation function
+remains testable across platforms.

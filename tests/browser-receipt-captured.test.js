@@ -112,3 +112,120 @@ test("captured job status reuses browser QA receipt hash verifier fail-closed", 
     /ACCESS_DENIED/,
   );
 });
+
+test("semantic captured-client receipts and explicit baseline are project scoped", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-semantic-compare-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const root = path.join(home, "root");
+  const stateDir = path.join(home, "state");
+  fs.mkdirSync(root);
+  fs.mkdirSync(stateDir);
+  const project = "kmj-main-platform";
+  const jobs = new Map();
+  for (const [id, minute, extra] of [
+    ["earlier", "00", 0],
+    ["later", "01", 1],
+  ]) {
+    const key = id + "-key";
+    jobs.set(id, {
+      id,
+      key,
+      project,
+      gate: "browser-semantic:kmj-public",
+      state: "succeeded",
+      output: "",
+    });
+    const receipt = {
+      schema: "kmj-browser-semantic-v1",
+      target: "kmj_public",
+      origin: "https://kmjtechno.com",
+      mode: "anonymous_read_only_semantic",
+      verdict: "PASS",
+      checkedAt: "2026-12-06T12:" + minute + ":00.000Z",
+      samples: [],
+    };
+    for (const viewport of ["desktop", "tablet", "mobile"]) {
+      for (const route of ["/", "/products", "/login"]) {
+        receipt.samples.push({
+          viewport,
+          path: route,
+          httpStatus: 200,
+          overflowPx: 0,
+          brokenImages: 0,
+          exceptions: 0,
+          failures: [],
+          layout: {
+            scanned: 3,
+            controls: 2,
+            truncated: false,
+            counts: {
+              CLIPPED_CONTROL_CONTENT: 0,
+              SMALL_CONTROL_TARGET: viewport === "mobile" ? extra : 0,
+              CONTROL_CENTER_OBSCURED: 0,
+            },
+            findings: [],
+          },
+          accessibility: {
+            scanned: 2,
+            depthLimited: true,
+            truncated: false,
+            roleCounts: { button: 2 },
+            unnamed: 0,
+          },
+        });
+      }
+    }
+    const dir = path.join(
+      stateDir,
+      "browser-semantic",
+      createHash("sha256")
+        .update(project + ":" + key)
+        .digest("hex"),
+    );
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "receipt.json"), JSON.stringify(receipt));
+  }
+  jobs.set("foreign", { ...jobs.get("earlier"), project: "foreign" });
+  const runner = {
+    maxConcurrent: 1,
+    jobs,
+    archive: new Map(),
+    peekState: (id) => jobs.get(id)?.state,
+    get: (id, scope) => {
+      const job = jobs.get(id);
+      return job?.project === scope ? { ...job } : undefined;
+    },
+  };
+  const dispatch = createDispatcher(
+    {
+      id: "d1",
+      stateDir,
+      projects: [
+        { id: project, root, writable: true, gates: {}, commands: {} },
+      ],
+    },
+    runner,
+    () => ({
+      features: ["read", "write", "execute"],
+      limits: { concurrent_jobs: 1 },
+    }),
+  );
+  const args = { device: "d1", project, job: "later" };
+  const status = await dispatch("get_job_status", args, ["read"]);
+  assert.equal(status.browserQaReceipt.verified, true);
+  assert.equal(status.browserQaReceipt.screenshotCount, 0);
+  const delta = await dispatch(
+    "browser_qa_receipt",
+    { ...args, baselineJob: "earlier" },
+    ["read"],
+  );
+  assert.equal(delta.changes.length, 3);
+  assert.ok(delta.changes.every((change) => change.viewport === "mobile"));
+  assert.equal(delta.designBaselineVerified, false);
+  await assert.rejects(
+    dispatch("browser_qa_receipt", { ...args, baselineJob: "foreign" }, [
+      "read",
+    ]),
+    /BROWSER_SEMANTIC_BASELINE_INVALID/,
+  );
+});

@@ -56,6 +56,10 @@ add_executable(kmj_native_transaction_coordinator_test native_transaction_coordi
 target_link_libraries(kmj_native_transaction_coordinator_test PRIVATE kmj_supervisor_core)
 add_test(NAME native_transaction_coordinator COMMAND kmj_native_transaction_coordinator_test)
 set_tests_properties(native_transaction_coordinator PROPERTIES TIMEOUT 20)
+add_executable(kmj_native_transaction_adapter_test native_transaction_adapter_test.cpp)
+target_link_libraries(kmj_native_transaction_adapter_test PRIVATE kmj_supervisor_core)
+add_test(NAME native_transaction_adapter_attested COMMAND kmj_native_transaction_adapter_test)
+set_tests_properties(native_transaction_adapter_attested PROPERTIES TIMEOUT 20)
 # Native P520 maintenance-intent JSONL grammar is a separate review-only
 # executable. It has NO signer, Windows SCM, file writer or runtime binding.
 # Compile this portable C++20 parser on Linux AND Windows; JS review success

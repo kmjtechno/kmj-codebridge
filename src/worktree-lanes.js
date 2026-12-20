@@ -8,7 +8,32 @@ import { fail } from "./errors.js";
 const LANE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$/;
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/;
 const SHA = /^[a-f0-9]{40}$/;
-const MAX_LANES = 4;
+const DEFAULT_LANE_LIMIT = 4;
+const ELITE_DEV_LANE_LIMIT = 8;
+
+// Protected agent configuration only, not a tool argument or license grant.
+export function configuredWorktreeLaneLimit(config) {
+  if (config.eliteMainPlatformExtraWorktrees === true) {
+    if (
+      config.eliteDevExtraWorktrees === true ||
+      config.id !== "kmj-elite-main-platform" ||
+      config.projects?.length !== 1 ||
+      config.projects[0].id !== "kmj-main-platform" ||
+      config.projects[0].writable !== true
+    )
+      fail("ELITE_MAIN_PLATFORM_LANE_SCOPE_INVALID");
+    return ELITE_DEV_LANE_LIMIT;
+  }
+  if (config.eliteDevExtraWorktrees !== true) return DEFAULT_LANE_LIMIT;
+  if (
+    config.id !== "kmj-codebridge-elite" ||
+    config.projects?.length !== 1 ||
+    config.projects[0].id !== "kmj-codebridge" ||
+    config.projects[0].writable !== true
+  )
+    fail("ELITE_DEV_LANE_SCOPE_INVALID");
+  return ELITE_DEV_LANE_LIMIT;
+}
 // Fixed, generated out-of-source build directory used by the cmake-standard
 // command profile. It is output of an approved command, not unsaved work, so it
 // must not make a lane look dirty (otherwise a lane could never run configure
@@ -75,6 +100,28 @@ function registryParentIdentity(target) {
     }
   }
 }
+// Remote *identity* may use the approved owner's canonical GitHub SSH
+// spelling. Network fetch still uses only the separately pinned HTTPS URL;
+// an origin never supplies fetch arguments, credentials or another host.
+// This intentionally does not normalize or trust arbitrary Git URLs.
+function samePinnedRepositoryOrigin(remote, reviewedUrl) {
+  const withoutGitSuffix = reviewedUrl.endsWith(".git")
+    ? reviewedUrl.slice(0, -4)
+    : reviewedUrl;
+  if (remote === reviewedUrl || remote === withoutGitSuffix) return true;
+  const approvedName =
+    reviewedUrl === "https://github.com/kmjtechno/kmj-codebridge.git"
+      ? "kmj-codebridge"
+      : reviewedUrl === "https://github.com/kmjtechno/kmj-main-platform.git"
+        ? "kmj-main-platform"
+        : null;
+  if (approvedName === null) return false;
+  return (
+    remote === `git@github.com:kmjtechno/${approvedName}.git` ||
+    remote === `ssh://git@github.com/kmjtechno/${approvedName}.git`
+  );
+}
+
 function source(root) {
   const safe = directory(root);
   if (
@@ -99,6 +146,28 @@ function verifyLane(root, candidate) {
 // This observation is shared by diagnosis and the actual cleanup guard.
 // No path names or contents are returned. A clean git status alone is
 // insufficient because ordinary worktree removal also deletes ignored files.
+// Generated untracked build outputs may be ignored, but tracked or staged
+// changes beneath that path must still block exact-head execution.
+function laneDirty(target) {
+  return (
+    git(target, [
+      "status",
+      "--porcelain",
+      "--untracked-files=normal",
+      "--",
+      ".",
+      `:(exclude)${BUILD_DIR}`,
+    ]) !== "" ||
+    git(target, [
+      "status",
+      "--porcelain",
+      "--untracked-files=no",
+      "--",
+      BUILD_DIR,
+    ]) !== ""
+  );
+}
+
 function cleanupEligibility(target, dirty) {
   if (dirty) return "TRACKED_OR_UNTRACKED_WORK_PRESERVED";
   if (
@@ -133,7 +202,10 @@ export class WorktreeLanes {
   // Studio. It is never taken from tool input, must already exist as a real
   // directory, and must be absolute and not nested in the project's own tree
   // (callers verify the latter against the project roots).
-  constructor(stateDir, laneBaseDir) {
+  constructor(stateDir, laneBaseDir, limit = DEFAULT_LANE_LIMIT) {
+    if (![DEFAULT_LANE_LIMIT, ELITE_DEV_LANE_LIMIT].includes(limit))
+      fail("WORKTREE_LIMIT_INVALID");
+    this.limit = limit;
     this.stateDir = directory(stateDir);
     if (laneBaseDir === undefined || laneBaseDir === null) {
       this.base = path.join(this.stateDir, "isolated-worktrees");
@@ -163,32 +235,55 @@ export class WorktreeLanes {
   entries(project, root) {
     const parent = this.folder(project);
     const names = fs.readdirSync(parent);
-    if (names.length > MAX_LANES) fail("WORKTREE_LIMIT_EXCEEDED");
+    if (names.length > this.limit) fail("WORKTREE_LIMIT_EXCEEDED");
     return names
       .map((name) => {
         if (!LANE.test(name)) fail("WORKTREE_PATH_UNSAFE");
         const target = directory(path.join(parent, name));
-        verifyLane(root, target);
-        const head = git(target, ["rev-parse", "--verify", "HEAD"]);
-        // A deep untracked directory still marks the lane dirty; avoid
-        // enumerating every generated file into a bounded child-process pipe.
-        const dirty =
-          git(target, [
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-            "--",
-            ".",
-            `:(exclude)${BUILD_DIR}`,
-          ]) !== "";
-        return { laneId: name, head, dirty, path: target };
+        try {
+          verifyLane(root, target);
+          const head = git(target, ["rev-parse", "--verify", "HEAD"]);
+          // Keep untracked scans bounded to directory entries.
+          const dirty = laneDirty(target);
+          return { laneId: name, head, dirty, path: target };
+        } catch (error) {
+          // A previously registered, damaged sibling must count against the
+          // lane quota but must not prevent a NEW independent pinned QA lane.
+          // Do not repair, prune, reuse, execute, or clean the damaged path.
+          // An unregistered or unsafe path is never eligible for quarantine.
+          const report = this.diagnose(project, root);
+          const observed = report.lanes.find((row) => row.laneId === name);
+          // A missing registered sibling or an unregistered private folder
+          // must never be hidden behind the one verified broken-link case.
+          const unsafe = report.lanes.some(
+            (row) =>
+              row.status !== "INSPECTED" &&
+              row.status !== "LANE_GIT_LINK_INVALID_REVIEW_REQUIRED",
+          );
+          if (
+            observed?.status !== "LANE_GIT_LINK_INVALID_REVIEW_REQUIRED" ||
+            unsafe
+          )
+            throw error;
+          return {
+            laneId: name,
+            head: null,
+            dirty: true,
+            broken: true,
+            path: target,
+          };
+        }
       })
       .sort((a, b) => a.laneId.localeCompare(b.laneId));
   }
   status(project, root) {
+    const lanes = this.entries(project, source(root));
+    // Public status remains blocked until every damaged link is reviewed.
+    // Explicitly selecting a different pristine lane is a separate action.
+    if (lanes.some((lane) => lane.broken)) fail("WORKTREE_GIT_FAILED");
     return {
-      lanes: this.entries(project, source(root)),
-      limit: MAX_LANES,
+      lanes,
+      limit: this.limit,
       noAdditionalExecutionSlots: true,
     };
   }
@@ -202,7 +297,7 @@ export class WorktreeLanes {
     const result = (status, lanes = []) => ({
       status,
       lanes,
-      limit: MAX_LANES,
+      limit: this.limit,
       mayPrepare: false,
       cleanupPerformed: false,
       productionMutation: false,
@@ -275,7 +370,7 @@ export class WorktreeLanes {
       return result("WORKTREE_REGISTRY_UNAVAILABLE_REVIEW_REQUIRED");
     }
     const keys = [...new Set([...present.keys(), ...registered.keys()])].sort();
-    if (keys.length > MAX_LANES)
+    if (keys.length > this.limit)
       return result("LANE_LIMIT_EXCEEDED_REVIEW_REQUIRED");
     if (keys.length === 0) return result("NO_PRIVATE_LANES");
     const lanes = keys.map((key) => {
@@ -317,15 +412,7 @@ export class WorktreeLanes {
       let dirty;
       try {
         // Keep diagnosis read-only and truthful even with large untracked trees.
-        dirty =
-          git(target, [
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-            "--",
-            ".",
-            `:(exclude)${BUILD_DIR}`,
-          ]) !== "";
+        dirty = laneDirty(target);
       } catch {
         return {
           laneId: name,
@@ -370,6 +457,17 @@ export class WorktreeLanes {
     // fail-closed quota and dirty-worktree protections.
     const versionedLaneId = `${laneId}_${head.slice(0, 12)}`;
     if (!LANE.test(versionedLaneId)) fail("WORKTREE_INPUT_INVALID");
+    // A previously registered QA lane may have a damaged Git link. Keep it
+    // untouched and counted; auto-QA may choose ONE deterministic alternative
+    // with the same exact HEAD. No force-prune, fallback loops or changed ref.
+    const preferred = this.entries(project, repo).find(
+      (row) => row.laneId === versionedLaneId,
+    );
+    if (preferred?.broken) {
+      const alternative = `${laneId}_alt_${head.slice(0, 12)}`;
+      if (!LANE.test(alternative)) fail("WORKTREE_INPUT_INVALID");
+      return this.prepare(project, repo, alternative, head);
+    }
     return this.prepare(project, repo, versionedLaneId, head);
   }
   prepare(project, root, laneId, expectedHead) {
@@ -385,7 +483,7 @@ export class WorktreeLanes {
       if (reused.head !== expectedHead) fail("WORKTREE_HEAD_MISMATCH");
       return { ...reused, path: target, reused: true };
     }
-    if (rows.length >= MAX_LANES || exists(target))
+    if (rows.length >= this.limit || exists(target))
       fail("WORKTREE_LIMIT_EXCEEDED");
     // Fixed argv, no shell, no force and never touches source working files.
     git(repo, ["worktree", "add", "--detach", target, expectedHead]);
@@ -417,7 +515,7 @@ export class WorktreeLanes {
       if (reused.head !== expectedRemoteHead) fail("WORKTREE_HEAD_MISMATCH");
       return { ...reused, path: target, reused: true };
     }
-    if (rows.length >= MAX_LANES || exists(target))
+    if (rows.length >= this.limit || exists(target))
       fail("WORKTREE_LIMIT_EXCEEDED");
     git(repo, ["worktree", "add", "--detach", target, expectedRemoteHead]);
     const verified = this.entries(project, repo).find(
@@ -451,7 +549,7 @@ export class WorktreeLanes {
     const repo = source(root);
     // Fail closed if this checkout is tracking a different repository.
     const remote = git(repo, ["config", "--get", "remote.origin.url"]);
-    if (remote !== reviewedUrl && remote !== reviewedUrl.replace(/\.git$/, ""))
+    if (!samePinnedRepositoryOrigin(remote, reviewedUrl))
       fail("WORKTREE_REMOTE_IDENTITY_MISMATCH");
     // Git URL rewrites are applied AFTER an origin's configured URL is read.
     // An owner checkout with url.<other-host>.insteadOf=https://github.com/

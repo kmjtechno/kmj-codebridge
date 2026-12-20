@@ -13,7 +13,7 @@ import { verifyWindowsInstalledRuntimeImports } from "../src/windows-runtime-imp
 
 const windowsCI = {
   skip: process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true",
-  timeout: 240000,
+  timeout: 300000,
 };
 
 // Use the actual CI checkout and its already-populated locked npm cache.

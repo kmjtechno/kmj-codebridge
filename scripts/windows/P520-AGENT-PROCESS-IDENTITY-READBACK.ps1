@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $device = 'kmj-kmj-calibration-studio-desktop-5fvjmet'
 $project = 'kmj-calibration-studio'
 $pipe = 'kmj-codebridge-supervisor-p520-studio'
-$studioRoot = 'D:\KMJ Calibration Studio'
+$studioRoots = @('D:\KMJ Calibration Studio', 'F:\KMJ Calibration Studio')
 
 function Need([bool]$ok, [string]$why) {
   if (-not $ok) { throw $why }
@@ -107,6 +107,8 @@ try {
     ConvertFrom-Json -ErrorAction Stop
   $agent = Get-Content -LiteralPath $agentConfig -Raw -ErrorAction Stop |
     ConvertFrom-Json -ErrorAction Stop
+  $studioRoot = [string]$agent.projects[0].root
+  Need ($studioRoot -cin $studioRoots) 'AGENT_STUDIO_ROOT_NOT_APPROVED'
   Need ($sup.pipeName -ceq $pipe -and
     [string]$sup.tokenFile -ieq $token -and
     @($sup.projects).Count -eq 0 -and

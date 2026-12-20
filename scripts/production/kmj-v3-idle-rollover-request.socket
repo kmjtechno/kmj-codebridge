@@ -1,0 +1,16 @@
+[Unit]
+Description=KMJ CodeBridge V3 owner-enrolled fixed idle rollover request
+
+[Socket]
+ListenStream=/run/kmj-v3-idle-rollover.sock
+Accept=yes
+SocketUser=root
+SocketGroup=kmjdev
+SocketMode=0660
+RemoveOnStop=yes
+MaxConnections=1
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=5
+
+[Install]
+WantedBy=sockets.target

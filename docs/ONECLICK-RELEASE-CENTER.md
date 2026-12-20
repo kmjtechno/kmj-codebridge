@@ -1,5 +1,12 @@
 # CodeBridge Release Center — source implementation, phase 1
 
+> [!IMPORTANT]
+> **Release routing and current evidence rules:** start at the
+> [official KMJ Universal Release guide](RELEASE-START-HERE.md).
+> This page describes one component/phase; its source, legacy examples or
+> historical host observations do not by themselves establish a new LIVE
+> signed release or override the installed owner-controlled V3 authority.
+
 ## One-click staging (implemented after workflow is merged)
 
 Open [Run isolated staging](https://github.com/kmjtechno/kmj-codebridge/actions/workflows/oneclick-stage.yml), select **Run workflow** on **main**. The workflow chooses the immutable current main SHA, checks it against the remote main before and after isolated testing, then runs locked Node 24 install, code check, complete Node tests, runtime packaging and credential scan.

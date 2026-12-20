@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
-import { startGateway } from "../src/gateway.js";
+import { startGateway, gatewayRequestTools } from "../src/gateway.js";
 import { startAgent } from "../src/agent.js";
 import { VERSION } from "../src/version.js";
 import { definitions } from "../src/tools.js";
@@ -215,6 +215,86 @@ test("tools/list exposes one canonical contract with schemas and annotations", a
     [...write.inputSchema.required].sort(),
     ["content", "device", "expectedHash", "path", "project"].sort(),
   );
+});
+
+test("native mission specification survives MCP discovery and round-trip without granting authority", async (t) => {
+  const { connect } = await bridge(t);
+  const writer = await connect(fullToken, "openai-mcp");
+  const reader = await connect(readToken, "claude-code");
+  for (const client of [writer, reader]) {
+    const { tools } = await client.listTools();
+    const schema = tools.find(
+      (tool) => tool.name === "mission_compile",
+    ).inputSchema;
+    const spec = schema.properties.specification;
+    assert.equal(spec.type, "object");
+    assert.ok(!schema.required.includes("specification"));
+    assert.deepEqual(Object.keys(spec.properties).sort(), [
+      "constitution",
+      "mode",
+      "policyDigest",
+      "sourceSha",
+      "taskCriteria",
+    ]);
+  }
+
+  const args = {
+    ...scoped,
+    key: "interop-native-spec",
+    objective: "Verify a native specification round-trip.",
+    acceptanceCriteria: ["Build verified", "Review verified"],
+    requirements: {},
+    tasks: [
+      { key: "build", objective: "Build" },
+      { key: "review", objective: "Review", dependsOn: ["build"] },
+    ],
+    definitionOfDone: "Independent evidence recorded.",
+    specification: {
+      mode: "feature",
+      sourceSha: "a".repeat(40),
+      policyDigest: "b".repeat(64),
+      constitution: ["No security bypass"],
+      taskCriteria: [
+        { key: "build", criteria: [0] },
+        { key: "review", criteria: [1] },
+      ],
+    },
+  };
+  const compile = (client, input) =>
+    client.callTool({ name: "mission_compile", arguments: input });
+  await expectRejected(compile(reader, args), "ACCESS_DENIED");
+  const mission = successfulBody(await compile(writer, args));
+  assert.match(mission.specificationRevision, /^[a-f0-9]{64}$/);
+  const observed = successfulBody(
+    await reader.callTool({
+      name: "mission_status",
+      arguments: { ...scoped, mission: mission.id },
+    }),
+  );
+  assert.equal(observed.specificationRevision, mission.specificationRevision);
+  const review = observed.tasks.find((task) => task.key === "review");
+  assert.deepEqual(review.specHandoff.acceptance, ["Review verified"]);
+  assert.equal(review.specHandoff.workAuthorized, false);
+  assert.equal(observed.specificationConvergence.independentlyVerified, false);
+  assert.equal(observed.specificationConvergence.deploymentAuthorized, false);
+
+  const repeated = successfulBody(await compile(writer, args));
+  assert.equal(repeated.id, mission.id);
+  await expectRejected(
+    compile(writer, {
+      ...args,
+      specification: { ...args.specification, sourceSha: "c".repeat(40) },
+    }),
+    "MISSION_IDEMPOTENCY_CONFLICT",
+  );
+  const legacy = successfulBody(
+    await compile(writer, {
+      ...args,
+      key: "interop-legacy-mission",
+      specification: undefined,
+    }),
+  );
+  assert.equal(legacy.specificationRevision, undefined);
 });
 
 test("Claude and ChatGPT MCP clients see claim holder schema and receive fenced lease tokens", async (t) => {
@@ -869,3 +949,27 @@ test(
     assert.equal(jobs.jobs[0].id, result.id);
   },
 );
+
+test("known single requests register only the exact tool, discovery retains the full catalog", () => {
+  const all = [{ name: "read_file" }, { name: "write_file" }];
+  const byName = new Map(all.map((item) => [item.name, item]));
+  const call = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "read_file" },
+  };
+  assert.deepEqual(gatewayRequestTools(call, byName, all), [all[0]]);
+  for (const data of [
+    { ...call, method: "tools/list" },
+    { ...call, method: "initialize" },
+    { ...call, params: { name: "unknown" } },
+    { ...call, params: { name: "__proto__" } },
+    { ...call, jsonrpc: "invalid" },
+    { jsonrpc: "2.0", method: "tools/call", params: call.params },
+    [call],
+    null,
+  ]) {
+    assert.equal(gatewayRequestTools(data, byName, all), all);
+  }
+});

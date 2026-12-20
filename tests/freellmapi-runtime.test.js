@@ -126,7 +126,7 @@ test("chain names cannot escape the pins or snapshot directories", async () => {
 test("legacy zero-cost verifier remains isolated from ModelFabric-only agent", () => {
   const tools = fs.readFileSync("src/tools.js", "utf8");
   const agent = fs.readFileSync("src/agent.js", "utf8");
-  assert.match(tools, /freeLlmApiFactory = createConfiguredFreeLlmApiClient/);
+  assert.match(tools, /freeLlmApiFactory = createDisabledLegacyRouter/);
   assert.doesNotMatch(tools, /from "\.\/freellmapi-zero-cost-verifier\.js"/);
   const dir = fs.readdirSync("src").filter((f) => f.endsWith(".js"));
   const importers = dir.filter((f) =>
@@ -134,7 +134,7 @@ test("legacy zero-cost verifier remains isolated from ModelFabric-only agent", (
   );
   // Legacy verification still has isolated tests. The signed production
   // agent must never import its provider client or construct a paid fallback.
-  assert.deepEqual(importers.sort(), ["tools.js"]);
+  assert.deepEqual(importers, []);
   assert.match(agent, /createNativeModelFabricWorkerModel/);
   assert.match(agent, /createDisabledLegacyRouter/);
   assert.doesNotMatch(

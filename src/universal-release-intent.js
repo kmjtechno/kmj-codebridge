@@ -49,7 +49,9 @@ export function buildReleaseIntent(request, context, observation, now) {
   );
   const spec = projects.get(request.projectId);
   requireIntent(
-    spec && spec.adapter !== null,
+    spec &&
+      (spec.adapter !== null ||
+        (spec.id === "mail-engine" && request.mode === "one-click")),
     "RELEASE_INTENT_ADAPTER_UNAVAILABLE",
   );
   requireIntent(
@@ -93,6 +95,7 @@ export function buildReleaseIntent(request, context, observation, now) {
     repository: spec.repository,
     branch: spec.branch,
     revision: observation.revision,
+    // Null deliberately preserves the absence of an enrolled Mail adapter.
     adapter: spec.adapter,
     mode: request.mode,
     notBefore: request.notBefore,

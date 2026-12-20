@@ -142,13 +142,19 @@ test("production agent permits ModelFabric-only coding with no legacy inference 
     agent,
     /createDispatcher\([\s\S]*?createDisabledLegacyRouter,\s*\);/,
   );
-  assert.match(agent, /projects: \[\],/);
+  assert.doesNotMatch(agent, /startLocalAutopilotDraftWorker|localDraftWorker/);
+  assert.match(agent, /localDraft: \[\],/);
   assert.match(
     policy,
     /project\.autopilotCodingWorker\?\.inferenceRoute ===\s*"native-verified-free-cloud-only"/,
   );
   assert.match(disabled, /MODELFABRIC_ONLY_INFERENCE_REQUIRED/);
-  assert.match(tools, /freeLlmApiFactory = createConfiguredFreeLlmApiClient/);
+  assert.match(tools, /freeLlmApiFactory = createDisabledLegacyRouter/);
+  assert.match(tools, /localModelFactory = createDisabledLocalModel/);
+  assert.doesNotMatch(
+    tools,
+    /createConfiguredFreeLlmApiClient|createLocalModelClient/,
+  );
 
   for (const unsafe of [
     /createVerifiedFreeCloudCodingModel/,

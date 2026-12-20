@@ -181,12 +181,16 @@ async function main() {
   // Root controls source and exact approval; signer cannot edit either.
   held(INSTALL, 0, 32768);
   held(ROOT + "/production/elite-native-pair-signing-gate.mjs", 0, 32768);
+  held(ROOT + "/production/elite-native-ci-artifact-verify.mjs", 0, 32768);
   const {
     assessNativePairApproval,
     assessNativeMainCi,
     canonicalNativePairForElite,
   } = await import(
     pathToFileURL(ROOT + "/production/elite-native-pair-signing-gate.mjs").href
+  );
+  const { verifyEliteNativeCiArtifact } = await import(
+    pathToFileURL(ROOT + "/production/elite-native-ci-artifact-verify.mjs").href
   );
   const read = (name, max) => held(IN + "/" + name, 0, max);
   const approvalBytes = read("approval.json", 4096);
@@ -197,6 +201,7 @@ async function main() {
     supervisorExe: read("kmj-supervisor-v2.exe", 1024 * 1024),
     ownerControlExe: read("kmj-supervisorctl.exe", 1024 * 1024),
   };
+  const archivedCiCandidate = read("ci-main-artifact.zip", 5 * 1024 * 1024);
   const detached = read("release-manifest.sig", 1024);
   const pem = read("owner-release-public.pem", 8192);
   const now = Math.floor(Date.now() / 1000);
@@ -210,6 +215,9 @@ async function main() {
     os.homedir(),
   );
   assessNativeMainCi(run, artifact, approval);
+  // Protected local copies MUST be the exact reviewed-main GitHub CI binaries,
+  // not merely arbitrary files whose digests appeared in approval.json.
+  verifyEliteNativeCiArtifact(archivedCiCandidate, approval, files);
   const publicKey = createPublicKey(pem);
   if (
     publicKey.asymmetricKeyType !== "ed25519" ||
@@ -269,6 +277,9 @@ async function main() {
   // Revalidate exact approval and signed bytes immediately before key access.
   if (
     !held(IN + "/approval.json", 0, 4096).equals(approvalBytes) ||
+    !held(IN + "/ci-main-artifact.zip", 0, 5 * 1024 * 1024).equals(
+      archivedCiCandidate,
+    ) ||
     !held(IN + "/release-manifest.json", 0, 65536).equals(
       files.runtimeManifest,
     ) ||

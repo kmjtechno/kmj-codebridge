@@ -294,3 +294,68 @@ test("missing FTS candidates fail closed even when content rows agree", (t) => {
   assert.equal(absent.indexConsistencyVerified, true);
   assert.equal(absent.truncated, false);
 });
+
+test("index traversal stops globally when a nested directory reaches its budget", (t) => {
+  const f = fixture(t);
+  const directories = Array.from({ length: 8 }, (_, n) => ({
+    name: "dir-" + n,
+    type: "directory",
+  }));
+  const entries = Array.from({ length: 500 }, (_, n) => ({
+    name: "file-" + n + ".js",
+    type: "file",
+  }));
+  let reads = 0;
+  let listed = 0;
+  f.files.list = (dir) => {
+    listed++;
+    return { entries: dir === "" ? directories : entries, truncated: false };
+  };
+  f.files.read = () => {
+    reads++;
+    return { bytes: 6, sha256: "a".repeat(64), content: "needle" };
+  };
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  const coverage = index.refresh();
+  assert.equal(coverage.visited, 2000);
+  assert.equal(coverage.truncated, true);
+  assert.equal(coverage.bytes, reads * 6);
+  assert.equal(listed, 5);
+  assert.equal(reads, 1996);
+  assert.equal(index.rowParity(), true);
+});
+
+test("index raw byte budget never persists a file that crosses the cap", (t) => {
+  const f = fixture(t);
+  let reads = 0;
+  f.files.list = () => ({
+    entries: [
+      { name: "first.js", type: "file" },
+      { name: "large.js", type: "file" },
+      { name: "later.js", type: "file" },
+    ],
+    truncated: false,
+  });
+  f.files.read = (name) => {
+    reads++;
+    return {
+      bytes: name === "first.js" ? 6 : 8 * 1024 * 1024,
+      sha256: "a".repeat(64),
+      content: "needle",
+    };
+  };
+  const index = new HyperIndex(f.files, f.state);
+  t.after(() => index.close());
+  const coverage = index.refresh();
+  assert.equal(coverage.truncated, true);
+  assert.equal(coverage.bytes, 6);
+  assert.equal(reads, 2);
+  assert.deepEqual(
+    index.db
+      .prepare("SELECT path FROM files ORDER BY path")
+      .all()
+      .map((row) => row.path),
+    ["first.js"],
+  );
+});
