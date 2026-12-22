@@ -26,7 +26,13 @@ test("Kristi profile exposes only dedicated agent and device status", async () =
   const result = await handle({ op: "status", service: "agent" });
   assert.equal(result.response.mainPid, 42);
   await assert.rejects(handle({ op: "status", service: "gateway" }));
-  for (const op of ["restart", "logs", "update_status", "disk_space", "artifact_v3_exact_request"]) {
+  for (const op of [
+    "restart",
+    "logs",
+    "update_status",
+    "disk_space",
+    "artifact_v3_exact_request",
+  ]) {
     await assert.rejects(handle({ op }), /SUPERVISOR_OPERATION_NOT_ALLOWED/);
   }
   assert.equal(calls.length, 2);
@@ -42,20 +48,36 @@ test("Kristi binding requires exact identity, opt-in and private Linux socket", 
     uid: 1010,
     gid: 1010,
     platform: "linux",
-    stat: (path) => path === socket
-      ? { uid: 1010, gid: 1010, mode: 0o600, nlink: 1, isSocket: () => true }
-      : { uid: 0, mode: 0o711, isDirectory: () => true },
+    stat: (path) =>
+      path === socket
+        ? { uid: 1010, gid: 1010, mode: 0o600, nlink: 1, isSocket: () => true }
+        : { uid: 0, mode: 0o711, isDirectory: () => true },
   };
   assert.ok(isAuthorizedSupervisorSocket(socket, "linux"));
   assert.ok(!isAuthorizedSupervisorSocket(socket, "darwin"));
   assert.equal(resolveEliteKristiSupervisorSocket(config, opts), socket);
   const bound = { ...config, supervisorSocket: socket };
   assertSupervisorProjectSocketScope(bound);
-  for (const bad of [{ uid: 0 }, { gid: 42 }, { env: {} }, { platform: "win32" }]) {
-    assert.throws(() => resolveEliteKristiSupervisorSocket(bound, { ...opts, ...bad }));
+  for (const bad of [
+    { uid: 0 },
+    { gid: 42 },
+    { env: {} },
+    { platform: "win32" },
+  ]) {
+    assert.throws(() =>
+      resolveEliteKristiSupervisorSocket(bound, { ...opts, ...bad }),
+    );
   }
-  for (const bad of [{ id: "other" }, { projects: [] }, { supervisorSocket: SUPERVISOR_SOCKET }]) {
-    assert.throws(() => assertSupervisorProjectSocketScope({ ...bound, ...bad }));
-    assert.throws(() => resolveEliteKristiSupervisorSocket({ ...bound, ...bad }, opts));
+  for (const bad of [
+    { id: "other" },
+    { projects: [] },
+    { supervisorSocket: SUPERVISOR_SOCKET },
+  ]) {
+    assert.throws(() =>
+      assertSupervisorProjectSocketScope({ ...bound, ...bad }),
+    );
+    assert.throws(() =>
+      resolveEliteKristiSupervisorSocket({ ...bound, ...bad }, opts),
+    );
   }
 });
