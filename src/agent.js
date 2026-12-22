@@ -122,10 +122,12 @@ export function resolveEliteKristiSupervisorSocket(
 export function assertSupervisorProjectSocketScope(config) {
   const kristi = config.id === "kmj-kristi-kmj-elite";
   if (
-    (kristi && config.supervisorSocket &&
+    (kristi &&
+      config.supervisorSocket &&
       config.supervisorSocket !== ELITE_KRISTI_SUPERVISOR_SOCKET) ||
     (config.supervisorSocket === ELITE_KRISTI_SUPERVISOR_SOCKET &&
-      (!kristi || config.projects?.length !== 1 ||
+      (!kristi ||
+        config.projects?.length !== 1 ||
         config.projects[0]?.id !== "kmj-kristi"))
   )
     throw new Error("ELITE_KRISTI_SUPERVISOR_PROJECT_MISMATCH");
