@@ -260,10 +260,10 @@ function serviceUnit(service, run, profile = "default") {
       profile === KRISTI_PROFILE
         ? "kmj-codebridge-kmj-kristi.service"
         : profile === ELITE_DEV_SUPERVISOR_PROFILE
-        ? ELITE_DEV_AGENT_UNIT
-        : profile === ELITE_CLOUDOS_SUPERVISOR_PROFILE
-          ? ELITE_CLOUDOS_AGENT_UNIT
-          : CLOUDOS_AGENT_UNIT;
+          ? ELITE_DEV_AGENT_UNIT
+          : profile === ELITE_CLOUDOS_SUPERVISOR_PROFILE
+            ? ELITE_CLOUDOS_AGENT_UNIT
+            : CLOUDOS_AGENT_UNIT;
     const fields = parseProperties(
       run(SYSTEMCTL, [
         "show",
@@ -1813,7 +1813,10 @@ export function createSupervisorHandler({
       "confirmation",
     ]);
     if (typeof request.op !== "string") fail("INVALID_SUPERVISOR_REQUEST");
-    if (profile === KRISTI_PROFILE && !["status", "device_status"].includes(request.op))
+    if (
+      profile === KRISTI_PROFILE &&
+      !["status", "device_status"].includes(request.op)
+    )
       fail("SUPERVISOR_OPERATION_NOT_ALLOWED");
     // The Google VPS root supervisor cannot start Main Platform CI, update,
     // production, gateway, or arbitrary privileged operations.
