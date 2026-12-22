@@ -24,6 +24,8 @@ export const ELITE_DEV_SUPERVISOR_SOCKET =
 // never installs or authorizes the separately reviewed root Supervisor.
 export const ELITE_MAIL_SUPERVISOR_SOCKET =
   "/run/kmj-codebridge-mail/supervisor.sock";
+export const ELITE_KRISTI_SUPERVISOR_SOCKET =
+  "/run/kmj-codebridge-kristi/supervisor.sock";
 export function isAuthorizedSupervisorSocket(
   socketPath,
   platform = process.platform,
@@ -32,7 +34,8 @@ export function isAuthorizedSupervisorSocket(
     platform !== "win32" &&
     (socketPath !== ELITE_MAIL_SUPERVISOR_SOCKET || platform === "linux") &&
     path.posix.isAbsolute(String(socketPath)) &&
-    (socketPath === SUPERVISOR_SOCKET ||
+    ((socketPath === ELITE_KRISTI_SUPERVISOR_SOCKET && platform === "linux") ||
+      socketPath === SUPERVISOR_SOCKET ||
       socketPath === ELITE_CLOUDOS_SUPERVISOR_SOCKET ||
       socketPath === ELITE_DEV_SUPERVISOR_SOCKET ||
       socketPath === ELITE_MAIL_SUPERVISOR_SOCKET)

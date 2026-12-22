@@ -53,6 +53,7 @@ const ELITE_CLOUDOS_SUPERVISOR_PROFILE = "cloudos-elite";
 // The Elite dev Supervisor remains strictly nonroot/read-only. Root V3
 // requests must travel through the already enrolled privileged Main Platform
 // root Supervisor with an independent project-scoped execute grant.
+const KRISTI_PROFILE = "kristi-elite";
 const ELITE_DEV_SUPERVISOR_PROFILE = "codebridge-dev-elite";
 // This opt-in exact-source operation is confined to the existing ELITE
 // Main Platform ROOT Supervisor. The reviewed installed V3 Python controller remains the only
@@ -251,15 +252,18 @@ function serviceUnit(service, run, profile = "default") {
   if (
     profile === CLOUDOS_SUPERVISOR_PROFILE ||
     profile === ELITE_CLOUDOS_SUPERVISOR_PROFILE ||
-    profile === ELITE_DEV_SUPERVISOR_PROFILE
+    profile === ELITE_DEV_SUPERVISOR_PROFILE ||
+    profile === KRISTI_PROFILE
   ) {
     if (service !== "agent") fail("SUPERVISOR_SERVICE_NOT_ALLOWED");
     const fixedAgentUnit =
-      profile === ELITE_DEV_SUPERVISOR_PROFILE
-        ? ELITE_DEV_AGENT_UNIT
-        : profile === ELITE_CLOUDOS_SUPERVISOR_PROFILE
-          ? ELITE_CLOUDOS_AGENT_UNIT
-          : CLOUDOS_AGENT_UNIT;
+      profile === KRISTI_PROFILE
+        ? "kmj-codebridge-kmj-kristi.service"
+        : profile === ELITE_DEV_SUPERVISOR_PROFILE
+          ? ELITE_DEV_AGENT_UNIT
+          : profile === ELITE_CLOUDOS_SUPERVISOR_PROFILE
+            ? ELITE_CLOUDOS_AGENT_UNIT
+            : CLOUDOS_AGENT_UNIT;
     const fields = parseProperties(
       run(SYSTEMCTL, [
         "show",
@@ -1640,6 +1644,7 @@ export function createSupervisorHandler({
       CLOUDOS_SUPERVISOR_PROFILE,
       ELITE_CLOUDOS_SUPERVISOR_PROFILE,
       ELITE_DEV_SUPERVISOR_PROFILE,
+      KRISTI_PROFILE,
       ELITE_MAIL_SUPERVISOR_PROFILE,
     ].includes(profile)
   )
@@ -1808,6 +1813,11 @@ export function createSupervisorHandler({
       "confirmation",
     ]);
     if (typeof request.op !== "string") fail("INVALID_SUPERVISOR_REQUEST");
+    if (
+      profile === KRISTI_PROFILE &&
+      !["status", "device_status"].includes(request.op)
+    )
+      fail("SUPERVISOR_OPERATION_NOT_ALLOWED");
     // The Google VPS root supervisor cannot start Main Platform CI, update,
     // production, gateway, or arbitrary privileged operations.
     if (

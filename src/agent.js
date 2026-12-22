@@ -41,6 +41,7 @@ import {
   ELITE_CLOUDOS_SUPERVISOR_SOCKET,
   ELITE_DEV_SUPERVISOR_SOCKET,
   ELITE_MAIL_SUPERVISOR_SOCKET,
+  ELITE_KRISTI_SUPERVISOR_SOCKET,
 } from "./supervisor-client.js";
 import { createDispatcher } from "./tools.js";
 import {
@@ -64,7 +65,72 @@ import { VERSION } from "./version.js";
 export const AGENT_REQUEST_TIMEOUT_MS = 20000;
 // Exact project-binding guard shared by startup and hermetic profile tests.
 // A dedicated socket never authorizes access to a different enrolled project.
+export function resolveEliteKristiSupervisorSocket(
+  config,
+  {
+    env = process.env,
+    platform = process.platform,
+    stat = fs.lstatSync,
+    uid = process.getuid?.(),
+    gid = process.getgid?.(),
+  } = {},
+) {
+  const flag = env.KMJ_CODEBRIDGE_ELITE_KRISTI_SUPERVISOR_BIND;
+  if (flag === undefined) {
+    if (config.supervisorSocket === ELITE_KRISTI_SUPERVISOR_SOCKET)
+      throw new Error("ELITE_KRISTI_SUPERVISOR_BINDING_DENIED");
+    return config.supervisorSocket;
+  }
+  if (
+    flag !== "1" ||
+    platform !== "linux" ||
+    config.id !== "kmj-kristi-kmj-elite" ||
+    config.projects?.length !== 1 ||
+    config.projects[0]?.id !== "kmj-kristi" ||
+    (config.supervisorSocket &&
+      config.supervisorSocket !== ELITE_KRISTI_SUPERVISOR_SOCKET) ||
+    config.supervisorPipe ||
+    config.supervisorTokenFile ||
+    !Number.isSafeInteger(uid) ||
+    uid === 0 ||
+    !Number.isSafeInteger(gid)
+  )
+    throw new Error("ELITE_KRISTI_SUPERVISOR_BINDING_DENIED");
+  // The fixed socket MUST already be installed under the dedicated
+  // kmjkristicb identity. Do not allow startup to silently fall back to Main
+  // Platform or CloudOS when the socket is absent or malformed.
+  try {
+    const parent = stat("/run/kmj-codebridge-kristi");
+    const socket = stat(ELITE_KRISTI_SUPERVISOR_SOCKET);
+    if (
+      !parent.isDirectory() ||
+      parent.uid !== 0 ||
+      (parent.mode & 0o022) !== 0 ||
+      !socket.isSocket() ||
+      socket.uid !== uid ||
+      socket.gid !== gid ||
+      socket.nlink !== 1 ||
+      (socket.mode & 0o777) !== 0o600
+    )
+      throw new Error("INVALID_KRISTI_SOCKET");
+  } catch {
+    throw new Error("ELITE_KRISTI_SUPERVISOR_BINDING_UNAVAILABLE");
+  }
+  return ELITE_KRISTI_SUPERVISOR_SOCKET;
+}
+
 export function assertSupervisorProjectSocketScope(config) {
+  const kristi = config.id === "kmj-kristi-kmj-elite";
+  if (
+    (kristi &&
+      config.supervisorSocket &&
+      config.supervisorSocket !== ELITE_KRISTI_SUPERVISOR_SOCKET) ||
+    (config.supervisorSocket === ELITE_KRISTI_SUPERVISOR_SOCKET &&
+      (!kristi ||
+        config.projects?.length !== 1 ||
+        config.projects[0]?.id !== "kmj-kristi"))
+  )
+    throw new Error("ELITE_KRISTI_SUPERVISOR_PROJECT_MISMATCH");
   // Enforce Mail's device boundary BEFORE other profiles. The generic Main
   // Platform socket otherwise has no project-specific scope in this helper.
   if (
@@ -343,6 +409,8 @@ export async function startAgent(
   );
   // Apply the signed limit before autonomous workers start.
   refreshLicensedJobCapacity(runner, licenseProvider);
+  const kristiSocket = resolveEliteKristiSupervisorSocket(c);
+  if (kristiSocket !== undefined) c.supervisorSocket = kristiSocket;
   assertSupervisorProjectSocketScope(c);
   if (c.supervisorSocket && (c.supervisorPipe || c.supervisorTokenFile))
     throw new Error(
