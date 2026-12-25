@@ -12,9 +12,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: dev-installer-review-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   syntax_and_contract:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - name: Check exact Python scripts compile without executing
