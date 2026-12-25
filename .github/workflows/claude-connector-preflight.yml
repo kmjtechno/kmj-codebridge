@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: claude-connector-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   public_connection_preflight:
     runs-on: ubuntu-24.04
