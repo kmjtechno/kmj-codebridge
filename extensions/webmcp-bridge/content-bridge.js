@@ -1,4 +1,4 @@
-const DEFAULT_GATEWAY = "https://codebridge.kmjtechno.com";
+const DEFAULT_GATEWAY = "https://kmjtechno.com";
 
 export function buildWebMcpToolDescriptors(gatewayUrl = DEFAULT_GATEWAY) {
   const base = gatewayUrl.replace(/\/+$/, "");
