@@ -16,7 +16,10 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if (-not ($UserPath -split ";" | Where-Object { $_ -eq $InstallDir })) {
   [Environment]::SetEnvironmentVariable("Path", "$UserPath;$InstallDir", "User")
 }
+if (-not ($env:Path -split ";" | Where-Object { $_ -eq $InstallDir })) {
+  $env:Path = "$env:Path;$InstallDir"
+}
 
 Write-Host "Installed KMJ CodeBridge CLI to $WrapperPath"
 Write-Host "Gateway: $GatewayUrl"
-Write-Host "Open a new terminal and run: codebridge up"
+Write-Host "Run now: codebridge up"
