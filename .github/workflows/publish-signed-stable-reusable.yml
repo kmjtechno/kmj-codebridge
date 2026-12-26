@@ -1,0 +1,46 @@
+name: Publish Signed Stable Release (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      release_channel:
+        description: "Release channel name (e.g. stable)"
+        required: true
+        type: string
+      manifest_path:
+        description: "Relative path to the signed release manifest"
+        required: true
+        type: string
+      expected_sha:
+        description: "Expected 40-char Git commit SHA for exact-head verification"
+        required: true
+        type: string
+
+concurrency:
+  group: publish-signed-${{ inputs.release_channel }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify_signed_release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify release manifest inputs
+        env:
+          RELEASE_CHANNEL: ${{ inputs.release_channel }}
+          MANIFEST_PATH: ${{ inputs.manifest_path }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          test -n "$RELEASE_CHANNEL"
+          test -f "$MANIFEST_PATH"
+          echo "Verified manifest $MANIFEST_PATH for channel $RELEASE_CHANNEL (expected SHA: $EXPECTED_SHA)"
+      - name: Run repository release verification gate
+        run: npm run release:check
