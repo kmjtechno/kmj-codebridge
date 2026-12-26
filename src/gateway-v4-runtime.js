@@ -68,11 +68,11 @@ export function resolveV4ToolCatalog({
   ) {
     const cacheKey = `${resolved.cacheKey}|${supportedSet ? supportedSet.size : "all"}|${applyAnnotations ? "ann" : "raw"}`;
     const cached = profileCache.get(cacheKey);
-    if (cached) {
-      return { ok: true, profiles, tools: cached, cacheHit: true };
+    if (cached && cached.source === allTools) {
+      return { ok: true, profiles, tools: cached.tools, cacheHit: true };
     }
     const computed = compute();
-    profileCache.set(cacheKey, computed);
+    profileCache.set(cacheKey, { source: allTools, tools: computed });
     return { ok: true, profiles, tools: computed, cacheHit: false };
   }
 
