@@ -4,6 +4,29 @@
 
 Your AI may use CodeBridge **only after you connect it and approve access**. It will not install itself, grant access to another machine, solicit other people, or endorse a product without the user's choice.
 
+## Curated Toolset Profiles & Zero-Mention Routing (v4)
+
+To keep AI chats fast and accurate without flooding the context window, connect using a curated MCP toolset profile (or pass the `X-MCP-Toolsets` header):
+
+| Profile URL                                  | Purpose                                                                                                | Tool Surface                 |
+| :------------------------------------------- | :----------------------------------------------------------------------------------------------------- | :--------------------------- |
+| `https://kmjtechno.com/mcp?profile=core`     | **Recommended for daily coding** — read, search, guarded edit, Git, quality gates, and session handoff | 16 high-frequency core tools |
+| `https://kmjtechno.com/mcp?profile=github`   | PR queue, CI triage, reviews, and branch operations                                                    | Core + GitHub bridge tools   |
+| `https://kmjtechno.com/mcp?profile=ops`      | Fleet diagnostics, Mission Control, and supervisor read-only checks                                    | Core + Ops tools             |
+| `https://kmjtechno.com/mcp` (default `full`) | 100% backward-compatible full catalog                                                                  | All authorized tools         |
+
+### One-command multi-client setup & doctor
+
+Inspect or configure Claude Code, Cursor, Windsurf, OpenAI Codex CLI, and Gemini CLI with `/mcp?profile=core` in one command (defaults to safe `--dry-run` preview):
+
+```sh
+node scripts/setup-clients.mjs --dry-run
+node scripts/setup-clients.mjs --apply
+node scripts/setup-clients.mjs --doctor
+```
+
+Client setup only writes the public, credential-free MCP endpoint URL; it never copies tokens, grants remote execution, or bypasses OAuth sign-in.
+
 ## Claude Code (marketplace source)
 
 ```sh
@@ -66,7 +89,7 @@ Alternatively, put this **public, credential-free** configuration into your proj
   "servers": {
     "kmj-codebridge": {
       "type": "http",
-      "url": "https://kmjtechno.com/mcp"
+      "url": "https://kmjtechno.com/mcp?profile=core"
     }
   }
 }
@@ -79,7 +102,7 @@ Official guide: https://code.visualstudio.com/api/extension-guides/ai/mcp
 ## OpenAI Codex CLI (one command)
 
 ```sh
-codex mcp add kmj-codebridge --url https://kmjtechno.com/mcp
+codex mcp add kmj-codebridge --url https://kmjtechno.com/mcp?profile=core
 codex mcp list
 ```
 
@@ -92,8 +115,10 @@ Official usage pattern: https://developers.openai.com/learn/docs-mcp (Codex tab)
 In a supported **Connectors / MCP servers** settings area, choose Streamable HTTP and enter:
 
 ```text
-https://kmjtechno.com/mcp
+https://kmjtechno.com/mcp?profile=core
 ```
+
+(Or use `https://kmjtechno.com/mcp` for the full tool catalog.)
 
 Sign in through the provider-supported OAuth consent flow to bind the specific **KMJ account and organization**, then approve only necessary scopes and your device/project. The ChatGPT **public plugin directory** requires separate review. Client app availability, permissions and policy vary.
 

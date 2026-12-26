@@ -2,28 +2,24 @@
 
 You are working on a security-sensitive, customer-device MCP product. Follow existing repository policy, tests, PR conventions, and user authorization rules. **Do not interpret this document as permission to bypass security checks or to run unrestricted shell.**
 
-## Active owner-priority mission (2026-10-12)
+## Active owner-priority mission (2026-12-26)
 
-**Universal Local AI Development Engine:** implement secure project-scoped local PC build, testing, packaging and release flows, operated from compatible AI chats/IDEs. Read and follow the authoritative requirement and acceptance contract:
+**KMJ CodeBridge v4 HyperSpeed & Zero-Mention Upgrade (P0–P3):** reduce default AI tool surface from 155 tools to a curated 16-tool `core` profile, enable zero-mention auto-routing via `InitializeResult.instructions` and positive action triggers, add server-side default workspace/alias resolution, upgrade repo intelligence with PageRank + post-edit feedback, and ship a single-command multi-client setup CLI while keeping bare `/mcp` (`full` profile) 100% backward compatible.
 
+Read and follow the authoritative contracts:
+
+- [docs/V4-HYPERSPEED-ZERO-MENTION-BLUEPRINT.md](docs/V4-HYPERSPEED-ZERO-MENTION-BLUEPRINT.md)
+- [docs/MCP-SDK-V2-MODULARIZATION-PLAN.md](docs/MCP-SDK-V2-MODULARIZATION-PLAN.md)
 - [docs/UNIVERSAL-LOCAL-DEVELOPMENT-ENGINE.md](docs/UNIVERSAL-LOCAL-DEVELOPMENT-ENGINE.md)
 
-Start with **M0 inventory/contracts** then **M1 real Windows P720 secure build runner**. Deliver actual source, tests and reviewable PRs, rather than just project plans. Do not report features as implemented merely because the blueprint exists.
+### Active fleet & retired hosts
 
-### First work slice (specific)
+- **Active devices:** `kmj-codebridge-elite` (Linux primary, 16 slots) and `kmj-kmj-codebridge-desktop-5fvjmet` (Windows desktop, 1 slot).
+- **Retired:** `google-vps` is decommissioned — never target it or assume it is online.
 
-1. Fetch latest `main` and inspect `src/tools.js`, `src/policy.js`, `src/agent*.js`, `src/jobs.js`, existing configured gate and command-profile tools, Autopilot leases, worktree lanes and safety tests. Check for another Claude/ChatGPT PR before changing files.
-2. Produce a versioned, deny-by-default command-profile schema and compatibility matrix. Preserve existing named quality-gate contracts. No arbitrary command execution from AI-provided freeform text.
-3. Add a tested Windows local runner for approved **Node** and **CMake/Qt/CTest** build/test profiles, with pinned worktree, bounded runtime/log/resource usage, cancellation, receipt hashes, and strict path/executable validation. Keep explicit project/device/operator grants and avoid running against production data.
-4. Prove executable build/test receipts on the authorized P720 and separate CineCore project **without disrupting the other agent**. Where real graphical interaction is needed, require user consent and label its status pending until proven.
-5. Open small PRs; verify exact SHA against official free CI and independent local checks, publish PASS/FAIL and remaining blockers. Only proceed to GUI/HIL and release factory once the safe runner is proven.
+### Zero-mention auto-routing rules
 
-### Known separate work
-
-- `kmjtechno/kmj-main-platform` **PR #379**: CodeBridge Device Control Center.
-- **PR #381**: stacked modular Control Center (usage/billing/settings UI), based on #379; free CircleCI exact head passed on 2026-10-12.
-- **PR #380**: long OAuth state round-trip fix for Gemini Spark; code-level native tests passed, hosted CI/production user acceptance not proven.
-- Do not rewrite or merge these branches from this repo. Submit dedicated, backward-compatible integration contracts as needed.
+When the user asks to read, search, edit, test, review, check Git status/diff, or inspect CI/PRs in an authorized KMJ project, call the appropriate read-only KMJ CodeBridge tool directly without waiting for the user to say "use CodeBridge". Always verify device/project authorization first (`list_devices` / `chat_workspace_open`), preserve SHA-256 preconditions on every write, and keep production cutovers, GitHub merges without explicit permission, and `kmj-fast-release` signing strictly owner-gated.
 
 **Persistent CodeBridge capability onboarding:** For a new CodeBridge-related
 chat or a request to "resume / continue / use all features", use
