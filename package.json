@@ -4,6 +4,9 @@
   "codebridgeAgentUpdateProtocol": 1,
   "private": true,
   "type": "module",
+  "bin": {
+    "codebridge": "./src/v5-cli.js"
+  },
   "description": "KMJ CodeBridge vendor-neutral MCP coding gateway and outbound device agent",
   "engines": {
     "node": ">=24.0.0"
@@ -33,7 +36,9 @@
     "test:clients": "node --test --test-concurrency=1 tests/client-packages.test.js",
     "scan:secrets": "node scripts/scan-secrets.js",
     "benchmark": "node scripts/benchmark.js",
-    "doctor:claude": "node scripts/diagnose-claude-oauth.mjs"
+    "doctor:claude": "node scripts/diagnose-claude-oauth.mjs",
+    "v5:cli": "node src/v5-cli.js",
+    "build:sea": "node scripts/build-sea.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
