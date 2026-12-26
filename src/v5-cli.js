@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createCredentialStore } from "./v5-credential-store.js";
 import { runDeviceCodeLogin } from "./v5-device-auth.js";
+import { createServiceManager } from "./v5-service-manager.js";
 
 const DEFAULT_GATEWAY_URL = "https://codebridge.kmjtechno.com";
 const DEFAULT_PROFILE = "core";
@@ -211,6 +212,7 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       "  codebridge add [dir]       Enroll a local project folder",
       "  codebridge connect         Configure Claude/Cursor/Windsurf/Gemini/Codex",
       "  codebridge doctor          Verify runtime, credentials, and gateway OAuth",
+      "  codebridge service <cmd>   Manage background service (install|status|uninstall)",
       "  codebridge status          Show enrolled projects and live MCP endpoint",
       "  codebridge logout          Remove stored credentials from OS keychain",
     ].join("\n");
@@ -284,6 +286,34 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       log(`[${check.ok ? "PASS" : "FAIL"}] ${check.name}: ${check.detail}`);
     }
     return { ...report, command: "doctor" };
+  }
+
+  if (command === "service") {
+    const sub = argv[1] ?? "status";
+    const mgr =
+      deps.serviceManager ??
+      createServiceManager({
+        homeDir: deps.homeDir,
+        configPath,
+      });
+    if (sub === "install") {
+      const res = mgr.install();
+      log(`Background service installed (${res.manager}).`);
+      return { ...res, command: "service", subcommand: "install" };
+    }
+    if (sub === "uninstall") {
+      const res = mgr.uninstall();
+      log(`Background service removed (${res.manager}).`);
+      return { ...res, command: "service", subcommand: "uninstall" };
+    }
+    if (sub === "status") {
+      const res = mgr.status();
+      log(
+        `Background service: installed=${res.installed} active=${res.active}`,
+      );
+      return { ...res, command: "service", subcommand: "status" };
+    }
+    throw new Error(`UNKNOWN_SERVICE_SUBCOMMAND:${sub}`);
   }
 
   if (command === "status") {
