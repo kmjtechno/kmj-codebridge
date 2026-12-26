@@ -17,7 +17,7 @@ WRAPPER
   echo "Gateway: $GATEWAY_URL"
   echo "Run: codebridge up"
 else
-  echo "Node.js 20+ is required for fallback mode, or download the signed SEA binary from:"
+  echo "Node.js 24+ is required for fallback mode, or download the signed SEA binary from:"
   echo "  $GATEWAY_URL/connect"
   exit 1
 fi
