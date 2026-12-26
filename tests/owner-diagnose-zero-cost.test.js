@@ -9,8 +9,10 @@ const file = "scripts/production/owner_diagnose_zero_cost_20261117.py";
 const script = fs.readFileSync(file, "utf8");
 const js = script.match(/STAGE_JS = r'''([\s\S]*?)'''/)[1];
 
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+
 test("script compiles", () => {
-  const result = spawnSync("python3", [
+  const result = spawnSync(PYTHON, [
     "-I",
     "-B",
     "-c",

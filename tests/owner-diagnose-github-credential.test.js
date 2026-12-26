@@ -6,8 +6,10 @@ import { spawnSync } from "node:child_process";
 const file = "scripts/production/owner_diagnose_github_credential_20261119.py";
 const script = fs.readFileSync(file, "utf8");
 
+const PYTHON = process.platform === "win32" ? "python" : "python3";
+
 test("script compiles", () => {
-  const r = spawnSync("python3", [
+  const r = spawnSync(PYTHON, [
     "-I",
     "-B",
     "-c",
