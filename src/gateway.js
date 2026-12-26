@@ -32,8 +32,7 @@ import {
   buildV4ServerInitOptions,
   resolveV4ToolCatalog,
 } from "./gateway-v4-runtime.js";
-import { createProfileListCache } from "./mcp-profile-cache.js";
-const v4ProfileCache = createProfileListCache({ maxEntries: 32 });
+const v4ProfileCache = new Map();
 import { normalizeObjectSchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
 import { gatewaySchema } from "./config.js";
