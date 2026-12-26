@@ -1,16 +1,21 @@
 import { createDeviceAuthStore } from "./v5-device-auth.js";
-import { handleV5PortalRequest } from "./v5-connect-portal.js";
+import {
+  createPortalOAuthState,
+  handleV5PortalRequest,
+} from "./v5-connect-portal.js";
 
 export function createV5GatewayHook({
   oauthConfig = null,
   version = "0.3.2",
   ttlSeconds = 600,
   intervalSeconds = 5,
+  fetchImpl = globalThis.fetch,
 } = {}) {
   const deviceAuthStore = createDeviceAuthStore({
     ttlSeconds,
     intervalSeconds,
   });
+  const portalOAuthState = createPortalOAuthState();
 
   function resolveBaseUrl(hostname) {
     if (oauthConfig?.resource) {
@@ -32,11 +37,14 @@ export function createV5GatewayHook({
       oauthConfig,
       deviceAuthStore,
       version,
+      portalOAuthState,
+      fetchImpl,
     });
   }
 
   return {
     deviceAuthStore,
+    portalOAuthState,
     resolveBaseUrl,
     handleRequest,
   };
