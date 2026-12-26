@@ -10,7 +10,7 @@ mkdir -p "$INSTALL_DIR"
 if command -v node >/dev/null 2>&1; then
   cat > "$INSTALL_DIR/codebridge" << 'WRAPPER'
 #!/usr/bin/env sh
-exec npx --yes @kmjtechno/codebridge "$@"
+exec npx --yes github:kmjtechno/kmj-codebridge "$@"
 WRAPPER
   chmod 0755 "$INSTALL_DIR/codebridge"
   echo "Installed KMJ CodeBridge wrapper to $INSTALL_DIR/codebridge"

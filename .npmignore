@@ -1,0 +1,7 @@
+.github/
+tests/
+docs/
+extensions/
+dist/
+*.log
+.env*
