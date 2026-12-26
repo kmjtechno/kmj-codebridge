@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 
 # KMJ CodeBridge 1-Click Installer (Windows, zero Admin UAC required)
 $InstallDir = Join-Path $env:LOCALAPPDATA "KMJCodeBridge\bin"
-$GatewayUrl = if ($env:KMJ_CODEBRIDGE_GATEWAY_URL) { $env:KMJ_CODEBRIDGE_GATEWAY_URL } else { "https://codebridge.kmjtechno.com" }
+$GatewayUrl = if ($env:KMJ_CODEBRIDGE_GATEWAY_URL) { $env:KMJ_CODEBRIDGE_GATEWAY_URL } else { "https://kmjtechno.com" }
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 

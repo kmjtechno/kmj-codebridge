@@ -32,7 +32,7 @@ export function createDeviceAuthStore(options = {}) {
   function startAuthorization({
     clientId = "kmj-codebridge-cli",
     scope = "codebridge:read codebridge:write codebridge:execute",
-    verificationUri = "https://codebridge.kmjtechno.com/connect",
+    verificationUri = "https://kmjtechno.com/connect",
   } = {}) {
     pruneExpired();
     if (byDeviceCode.size >= maxSessions) {
@@ -154,7 +154,7 @@ export function createDeviceAuthStore(options = {}) {
 }
 
 export async function runDeviceCodeLogin({
-  authBaseUrl = "https://codebridge.kmjtechno.com",
+  authBaseUrl = "https://kmjtechno.com",
   clientId = "kmj-codebridge-cli",
   scope = "codebridge:read codebridge:write codebridge:execute",
   fetchImpl = globalThis.fetch,

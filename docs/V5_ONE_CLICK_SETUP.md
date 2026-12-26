@@ -1,6 +1,6 @@
 # KMJ CodeBridge v5 — 1-Click Setup & Browser AI Guide
 
-KMJ CodeBridge v5 collapses manual supervisor, token, and IDE JSON plumbing into a single CLI command and one HTTPS MCP endpoint (`https://codebridge.kmjtechno.com/mcp?profile=core`).
+KMJ CodeBridge v5 collapses manual supervisor, token, and IDE JSON plumbing into a single CLI command and one HTTPS MCP endpoint (`https://kmjtechno.com/mcp?profile=core`).
 
 ## 1. Install (No Admin / No Sudo Required)
 
@@ -38,7 +38,7 @@ Uses user-level `systemd --user` (Linux), `LaunchAgents` (macOS), or per-user `O
 
 ## 4. Connect Any Browser AI Chat
 
-Open `https://codebridge.kmjtechno.com/connect` and paste `https://codebridge.kmjtechno.com/mcp?profile=core` into:
+Open `https://kmjtechno.com/connect` and paste `https://kmjtechno.com/mcp?profile=core` into:
 
 - **ChatGPT Web**: Settings -> Apps & Connectors -> Create -> paste Core MCP URL -> Sign in with OAuth 2.1.
 - **Claude.ai Web**: Settings -> Connectors -> Add Custom Connector -> paste Core MCP URL -> Authorize.

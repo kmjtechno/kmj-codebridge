@@ -3,7 +3,7 @@ set -eu
 
 # KMJ CodeBridge 1-Click Installer (Linux & macOS, zero sudo required)
 INSTALL_DIR="${KMJ_CODEBRIDGE_BIN_DIR:-$HOME/.local/bin}"
-GATEWAY_URL="${KMJ_CODEBRIDGE_GATEWAY_URL:-https://codebridge.kmjtechno.com}"
+GATEWAY_URL="${KMJ_CODEBRIDGE_GATEWAY_URL:-https://kmjtechno.com}"
 
 mkdir -p "$INSTALL_DIR"
 

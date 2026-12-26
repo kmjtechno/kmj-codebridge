@@ -32,7 +32,7 @@ test("buildOAuthCompatibilityReport verifies RFC 9728, RFC 8414, PKCE, CIMD, and
 
   const ready = buildOAuthCompatibilityReport({
     issuer: "https://auth.kmjtechno.com",
-    resource: "https://codebridge.kmjtechno.com/mcp",
+    resource: "https://kmjtechno.com/mcp",
   });
   assert.equal(ready.configured, true);
   assert.equal(ready.standards.rfc9728ProtectedResource, true);
@@ -44,11 +44,11 @@ test("buildOAuthCompatibilityReport verifies RFC 9728, RFC 8414, PKCE, CIMD, and
 
 test("handleV5PortalRequest serves CSP-hardened /connect HTML and JSON status", async () => {
   const html = renderConnectPortalHtml({
-    baseUrl: "https://codebridge.kmjtechno.com",
+    baseUrl: "https://kmjtechno.com",
     userCode: "KMJ-1234-5678",
   });
   assert.match(html, /KMJ-1234-5678/);
-  assert.match(html, /https:\/\/codebridge\.kmjtechno\.com\/mcp\?profile=core/);
+  assert.match(html, /https:\/\/kmjtechno\.com\/mcp\?profile=core/);
 
   const resHtml = createMockResponse();
   const handledHtml = await handleV5PortalRequest(
@@ -70,7 +70,7 @@ test("handleV5PortalRequest serves CSP-hardened /connect HTML and JSON status", 
     {
       oauthConfig: {
         issuer: "https://auth.kmjtechno.com",
-        resource: "https://codebridge.kmjtechno.com/mcp",
+        resource: "https://kmjtechno.com/mcp",
       },
     },
   );

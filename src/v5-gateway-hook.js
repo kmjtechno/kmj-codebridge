@@ -20,7 +20,7 @@ export function createV5GatewayHook({
         // Fall back to request hostname below.
       }
     }
-    const safeHost = String(hostname || "codebridge.kmjtechno.com");
+    const safeHost = String(hostname || "kmjtechno.com");
     const proto =
       safeHost === "127.0.0.1" || safeHost === "localhost" ? "http" : "https";
     return `${proto}://${safeHost}`;

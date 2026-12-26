@@ -43,7 +43,7 @@ export function buildOAuthCompatibilityReport(oauthConfig = null) {
 }
 
 export function renderConnectPortalHtml({
-  baseUrl = "https://codebridge.kmjtechno.com",
+  baseUrl = "https://kmjtechno.com",
   version = "0.3.2",
   userCode = "",
 } = {}) {
@@ -137,7 +137,7 @@ export async function handleV5PortalRequest(
   req,
   res,
   {
-    baseUrl = "https://codebridge.kmjtechno.com",
+    baseUrl = "https://kmjtechno.com",
     oauthConfig = null,
     deviceAuthStore = null,
     version = "0.3.2",
