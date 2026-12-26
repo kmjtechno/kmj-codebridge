@@ -14,7 +14,7 @@ KMJ CodeBridge v5 collapses manual supervisor, token, and IDE JSON plumbing into
   ```
 - **Direct via npx**:
   ```sh
-  npx @kmjtechno/codebridge up
+  npx --yes github:kmjtechno/kmj-codebridge up
   ```
 
 ## 2. Pair Your Project Folder
