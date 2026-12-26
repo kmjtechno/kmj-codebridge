@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "KMJ CodeBridge WebMCP Companion",
+  "version": "0.1.0",
+  "description": "Exposes guarded KMJ CodeBridge tools to browser AI chats via Chrome WebMCP (navigator.modelContext).",
+  "permissions": ["storage"],
+  "host_permissions": ["https://codebridge.kmjtechno.com/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://codebridge.kmjtechno.com/*"],
+      "js": ["content-bridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
