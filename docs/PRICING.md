@@ -9,8 +9,8 @@ KMJ CodeBridge keeps the open-source core useful while reserving hosted convenie
 Owner-approved on 2026-11-13 (see [Suite plans](LICENSING-HUB-SUITE-PLANS.md) for the reasoning and the plan-change policy). Prices are list prices and may change prospectively with notice.
 
 - **Community: free forever.** No card required, 1 device, 1 project, 1 concurrent job.
-- **Pro: US$7/month or US$59/year globally; ₹299/month or ₹2,499/year in India.**
-- **Team: US$10/user/month globally (minimum 3); ₹699/user/month in India.**
+- **Solo Pro: US$3.99/month or US$35/year globally; ₹149/month or ₹1,299/year in India.**
+- **HyperSpeed Team: US$6.99/user/month globally (minimum 3); ₹399/user/month in India.**
 - **Business: from US$299/month, quoted.** Larger deployments, procurement, advanced support and negotiated limits.
 - **Planned trial (not active):** eligible new accounts may receive **14 days of Pro**, no card required, after the trial entitlement is production-tested. No automatic paid conversion unless the customer explicitly chooses a paid subscription.
 - **Proposed founding-users offer (not active):** Pro annual at US$39 for the first 200 paying accounts in an announced window, price locked for 12 months, subject to taxes, abuse controls and published Terms. No founding price applies until the owner publishes actual checkout terms.
@@ -19,7 +19,7 @@ These prices exclude AI-model subscription or API fees charged by third-party AI
 
 ## Proposed monthly remote tool-call limits (source-only, not active)
 
-For KMJ-hosted remote MCP accounts, the **proposed** UTC-calendar-month allowance is **Community 10,000 calls (free)**, **Pro 100,000 calls at the existing ₹299/month India price**, **Team 300,000 calls per paid user at the existing ₹699/user/month India price**, and **Business custom**. These are **not currently enforced**, not currently purchasable, and are **not** model tokens or hosted LLM credits. The Apache-2.0 self-hosted core has **no KMJ remote monthly call ceiling**.
+For KMJ-hosted remote MCP accounts, the **proposed** UTC-calendar-month allowance is **Community 15,000 calls (free)**, **Solo Pro 250,000 calls at the ₹149/month India price**, **HyperSpeed Team 1,000,000 calls per paid user at the ₹399/user/month India price**, and **Business custom**. These are **not currently enforced**, not currently purchasable, and are **not** model tokens or hosted LLM credits. The Apache-2.0 self-hosted core has **no KMJ remote monthly call ceiling**.
 
 A future server-side usage ledger must count each device-delivered completed execution once (including a completed application error), not denied/replayed or transport-failed requests. Reset occurs at **00:00 UTC on day 1** each month, warnings start at **80%**, and quota exhaustion pauses new hosted execution without overage, forced upgrade or automatic AI charges. Signed tenant/seat entitlements, exact-once concurrency-safe accounting, an authenticated usage view, rollback and real device/browser evidence are required **before** activating this policy.
 

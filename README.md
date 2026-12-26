@@ -349,12 +349,12 @@ Already-enrolled Main Platform agents can be refreshed through a fixed Superviso
 
 The open-source Community tier stays useful. Hosted convenience and higher commercial limits are paid entitlements through **KMJ Main Platform**.
 
-| Plan            |                                  Launch price | Best for                                  |
-| --------------- | --------------------------------------------: | ----------------------------------------- |
-| **Community**   |                                      **Free** | OSS users, evaluation, one device/project |
-| **Pro Launch**  |            **₹299/mo India · US$7/mo global** | Individual developers                     |
-| **Team Launch** | **₹699/user/mo India · US$10/user/mo global** | Small engineering teams                   |
-| **Business**    |                                        Custom | Larger deployments, support, procurement  |
+| Plan                |                                    Launch price | Best for                                  |
+| ------------------- | ----------------------------------------------: | ----------------------------------------- |
+| **Community**       |                                        **Free** | OSS users, evaluation, one device/project |
+| **Solo Pro**        |           **₹149/mo India · US$3.99/mo global** | Individual developers                     |
+| **HyperSpeed Team** | **₹399/user/mo India · US$6.99/user/mo global** | Small engineering teams                   |
+| **Business**        |                                          Custom | Larger deployments, support, procurement  |
 
 **Planned launch trial (not active):** eligible new accounts may receive **14 days of Pro** after Main Platform's trial-entitlement and payment gates are verified. There is no automatic paid conversion without an explicit subscription choice.
 

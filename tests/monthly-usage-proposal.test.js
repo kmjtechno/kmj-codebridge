@@ -21,7 +21,7 @@ test("only hosted CodeBridge usage gets the proposed monthly cap", () => {
   assert.equal(policy.selfHostedApache2Metered, false);
 });
 
-test("10k free, affordable Pro, per-user Team and custom Business preserve approved prices", () => {
+test("15k free, Solo Pro, HyperSpeed Team and Business preserve prices", () => {
   const plans = Object.fromEntries(manifest.plans.map((p) => [p.id, p]));
   assert.deepEqual(
     ["community", "pro", "team", "business"].sort(),
@@ -29,16 +29,16 @@ test("10k free, affordable Pro, per-user Team and custom Business preserve appro
   );
   assert.deepEqual(
     [plans.community.prices.INR, plans.pro.prices.INR, plans.team.prices.INR],
-    [0, 299, 699],
+    [0, 149, 399],
   );
   assert.deepEqual(
     [plans.community.prices.USD, plans.pro.prices.USD, plans.team.prices.USD],
-    [0, 7, 10],
+    [0, 3.99, 6.99],
   );
   for (const [id, calls, perUser] of [
-    ["community", 10000, false],
-    ["pro", 100000, false],
-    ["team", 300000, true],
+    ["community", 15000, false],
+    ["pro", 250000, false],
+    ["team", 1000000, true],
   ]) {
     assert.equal(plans[id].hostedUsageProposal.monthlyToolCalls, calls);
     assert.equal(plans[id].hostedUsageProposal.perUser, perUser);
@@ -56,7 +56,7 @@ test("10k free, affordable Pro, per-user Team and custom Business preserve appro
       plans.community.limits.projects,
       plans.community.limits.concurrentJobs,
     ],
-    [1, 1, 1],
+    [1, 2, 2],
   );
   assert.deepEqual(
     [
@@ -64,7 +64,7 @@ test("10k free, affordable Pro, per-user Team and custom Business preserve appro
       plans.pro.limits.projects,
       plans.pro.limits.concurrentJobs,
     ],
-    [3, 10, 3],
+    [5, 25, 6],
   );
   assert.deepEqual(
     [
@@ -72,7 +72,7 @@ test("10k free, affordable Pro, per-user Team and custom Business preserve appro
       plans.team.limits.projectsPerUser,
       plans.team.limits.concurrentJobsPerUser,
     ],
-    [10, 50, 10],
+    [15, 100, 16],
   );
 });
 
