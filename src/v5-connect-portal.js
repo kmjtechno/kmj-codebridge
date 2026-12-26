@@ -1,3 +1,4 @@
+import { VERSION } from "./version.js";
 import crypto from "node:crypto";
 
 const STATE_COOKIE_NAME = "kmj_cb_dev_state";
@@ -148,7 +149,7 @@ export function buildOAuthCompatibilityReport(oauthConfig = null) {
 
 export function renderConnectPortalHtml({
   baseUrl = "https://kmjtechno.com",
-  version = "0.3.2",
+  version = VERSION,
   userCode = "",
   cspNonce = "",
   canApproveDevice = false,
@@ -163,8 +164,12 @@ export function renderConnectPortalHtml({
     "curl -fsSL https://raw.githubusercontent.com/kmjtechno/kmj-codebridge/main/scripts/install-oneclick.sh | sh";
   const safeCore = escapeHtml(mcpCoreUrl);
   const safeFull = escapeHtml(mcpFullUrl);
+  const claudeCodeCmd = `claude mcp add --transport http kmj-codebridge ${mcpCoreUrl}`;
+  const codexCmd = `codex mcp add kmj-codebridge --url ${mcpCoreUrl}`;
   const safeWinCmd = escapeHtml(winInstallCmd);
   const safeUnixCmd = escapeHtml(unixInstallCmd);
+  const safeClaudeCodeCmd = escapeHtml(claudeCodeCmd);
+  const safeCodexCmd = escapeHtml(codexCmd);
   const safeVersion = escapeHtml(version);
   const normalizedCode = String(userCode ?? "")
     .trim()
@@ -284,6 +289,20 @@ export function renderConnectPortalHtml({
       </div>
     </section>
   </div>
+  <section class="box" id="ide-cli-box">
+    <h2>IDEs &amp; Coding CLIs (Cursor, Windsurf, Claude Code, Codex)</h2>
+    <p>Run <code>codebridge up</code> to auto-configure Cursor &amp; Windsurf, or copy a 1-line CLI setup below:</p>
+    <span class="cmd-label">Claude Code</span>
+    <div class="copy-row">
+      <code>${safeClaudeCodeCmd}</code>
+      <button type="button" class="copy-btn" data-copy="${safeClaudeCodeCmd}">Copy</button>
+    </div>
+    <span class="cmd-label">Codex CLI</span>
+    <div class="copy-row">
+      <code>${safeCodexCmd}</code>
+      <button type="button" class="copy-btn" data-copy="${safeCodexCmd}">Copy</button>
+    </div>
+  </section>
 </main>
 ${scriptTagOpen}
 (function () {
@@ -372,7 +391,7 @@ export async function handleV5PortalRequest(
     baseUrl = "https://kmjtechno.com",
     oauthConfig = null,
     deviceAuthStore = null,
-    version = "0.3.2",
+    version = VERSION,
     portalOAuthState = null,
     fetchImpl = globalThis.fetch,
   } = {},
