@@ -7,7 +7,7 @@ import { createCredentialStore } from "./v5-credential-store.js";
 import { runDeviceCodeLogin } from "./v5-device-auth.js";
 import { createServiceManager } from "./v5-service-manager.js";
 
-const DEFAULT_GATEWAY_URL = "https://codebridge.kmjtechno.com";
+const DEFAULT_GATEWAY_URL = "https://kmjtechno.com";
 const DEFAULT_PROFILE = "core";
 
 function sanitizeProjectId(dirPath) {
