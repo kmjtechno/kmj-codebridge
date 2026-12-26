@@ -142,7 +142,7 @@ export function resolveMcpToolsets(reqUrl, headers = {}) {
     headers["x-mcp-toolsets"] ?? headers["X-MCP-Toolsets"] ?? null;
   const raw = queryValue ?? headerValue;
   if (raw === null || raw === "") {
-    return { ok: true, profiles: ["active"], cacheKey: "active" };
+    return { ok: true, profiles: ["full"], cacheKey: "full" };
   }
   if (typeof raw !== "string" || raw.length > 128) {
     return { ok: false, error: "INVALID_MCP_PROFILE" };
