@@ -33,54 +33,54 @@
       },
       "limits": {
         "devices": 1,
-        "projects": 1,
-        "concurrentJobs": 1
+        "projects": 2,
+        "concurrentJobs": 2
       },
       "hostedUsageProposal": {
-        "monthlyToolCalls": 10000,
+        "monthlyToolCalls": 15000,
         "perUser": false,
         "customContract": false
       }
     },
     {
       "id": "pro",
-      "name": "Pro Launch",
+      "name": "Solo Pro",
       "prices": {
-        "INR": 299,
-        "USD": 7
+        "INR": 149,
+        "USD": 3.99
       },
       "limits": {
-        "devices": 3,
-        "projects": 10,
-        "concurrentJobs": 3
+        "devices": 5,
+        "projects": 25,
+        "concurrentJobs": 6
       },
       "hostedUsageProposal": {
-        "monthlyToolCalls": 100000,
+        "monthlyToolCalls": 250000,
         "perUser": false,
         "customContract": false
       }
     },
     {
       "id": "team",
-      "name": "Team Launch",
+      "name": "HyperSpeed Team",
       "prices": {
-        "INR": 699,
-        "USD": 10
+        "INR": 399,
+        "USD": 6.99
       },
       "limits": {
-        "devicesPerUser": 10,
-        "projectsPerUser": 50,
-        "concurrentJobsPerUser": 10
+        "devicesPerUser": 15,
+        "projectsPerUser": 100,
+        "concurrentJobsPerUser": 16
       },
       "hostedUsageProposal": {
-        "monthlyToolCalls": 300000,
+        "monthlyToolCalls": 1000000,
         "perUser": true,
         "customContract": false
       }
     },
     {
       "id": "business",
-      "name": "Business",
+      "name": "Agency & Business",
       "customPricing": true,
       "hostedUsageProposal": {
         "monthlyToolCalls": null,
