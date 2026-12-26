@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $WrapperPath = Join-Path $InstallDir "codebridge.cmd"
 @"
 @echo off
-npx --yes @kmjtechno/codebridge %*
+npx --yes github:kmjtechno/kmj-codebridge %*
 "@ | Set-Content -Path $WrapperPath -Encoding ASCII
 
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
