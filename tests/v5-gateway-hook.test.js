@@ -7,7 +7,7 @@ test("v5 gateway hook serves live HTTP /connect, /api/v5/connect-status, and RFC
   const hook = createV5GatewayHook({
     oauthConfig: {
       issuer: "https://auth.kmjtechno.com",
-      resource: "https://codebridge.kmjtechno.com/mcp",
+      resource: "https://kmjtechno.com/mcp",
     },
     version: "0.3.2",
     intervalSeconds: 1,
