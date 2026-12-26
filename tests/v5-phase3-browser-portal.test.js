@@ -197,7 +197,12 @@ test("handleV5PortalRequest completes OAuth 2.1 PKCE device approval with CSRF c
   await handleV5PortalRequest(
     { method: "GET", url: `/connect?user_code=${started.user_code}` },
     viewRes,
-    { oauthConfig, deviceAuthStore: store, portalOAuthState, fetchImpl: mockFetch },
+    {
+      oauthConfig,
+      deviceAuthStore: store,
+      portalOAuthState,
+      fetchImpl: mockFetch,
+    },
   );
   assert.equal(viewRes.statusCode, 200);
   assert.match(viewRes.body, /id="approve-device-btn"/);
@@ -211,11 +216,19 @@ test("handleV5PortalRequest completes OAuth 2.1 PKCE device approval with CSRF c
       url: `/connect?action=start_approve&user_code=${started.user_code}`,
     },
     redirectRes,
-    { oauthConfig, deviceAuthStore: store, portalOAuthState, fetchImpl: mockFetch },
+    {
+      oauthConfig,
+      deviceAuthStore: store,
+      portalOAuthState,
+      fetchImpl: mockFetch,
+    },
   );
   assert.equal(redirectRes.statusCode, 302);
   const loc = new URL(redirectRes.headers.location);
-  assert.equal(loc.origin + loc.pathname, "https://kmjtechno.com/oauth/authorize");
+  assert.equal(
+    loc.origin + loc.pathname,
+    "https://kmjtechno.com/oauth/authorize",
+  );
   assert.equal(loc.searchParams.get("client_id"), "cb_portal_test_1");
   assert.equal(loc.searchParams.get("code_challenge_method"), "S256");
   assert.ok(loc.searchParams.get("code_challenge"));
@@ -234,7 +247,12 @@ test("handleV5PortalRequest completes OAuth 2.1 PKCE device approval with CSRF c
       headers: { cookie: "kmj_cb_dev_state=wrong" },
     },
     csrfFailRes,
-    { oauthConfig, deviceAuthStore: store, portalOAuthState, fetchImpl: mockFetch },
+    {
+      oauthConfig,
+      deviceAuthStore: store,
+      portalOAuthState,
+      fetchImpl: mockFetch,
+    },
   );
   assert.equal(csrfFailRes.statusCode, 400);
   assert.equal(store.getSessionByUserCode(started.user_code).status, "pending");
@@ -247,7 +265,12 @@ test("handleV5PortalRequest completes OAuth 2.1 PKCE device approval with CSRF c
       url: `/connect?action=start_approve&user_code=${started.user_code}`,
     },
     redirectRes2,
-    { oauthConfig, deviceAuthStore: store, portalOAuthState, fetchImpl: mockFetch },
+    {
+      oauthConfig,
+      deviceAuthStore: store,
+      portalOAuthState,
+      fetchImpl: mockFetch,
+    },
   );
   const loc2 = new URL(redirectRes2.headers.location);
   const state2 = loc2.searchParams.get("state");
@@ -261,7 +284,12 @@ test("handleV5PortalRequest completes OAuth 2.1 PKCE device approval with CSRF c
       headers: { cookie: cookiePair2 },
     },
     cbRes,
-    { oauthConfig, deviceAuthStore: store, portalOAuthState, fetchImpl: mockFetch },
+    {
+      oauthConfig,
+      deviceAuthStore: store,
+      portalOAuthState,
+      fetchImpl: mockFetch,
+    },
   );
   assert.equal(cbRes.statusCode, 200);
   assert.match(cbRes.body, /Device Approved!/);
