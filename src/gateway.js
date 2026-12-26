@@ -32,6 +32,8 @@ import {
   buildV4ServerInitOptions,
   resolveV4ToolCatalog,
 } from "./gateway-v4-runtime.js";
+import { createV5GatewayHook } from "./v5-gateway-hook.js";
+
 const v4ProfileCache = new Map();
 import { normalizeObjectSchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
@@ -1272,6 +1274,11 @@ export async function startGateway(
             : results,
     };
   }
+  const v5GatewayHook = createV5GatewayHook({
+    oauthConfig: config.oauth ?? null,
+    version: VERSION,
+  });
+
   const server = http.createServer(async (req, res) => {
     try {
       const allowedHosts = config.allowedHosts.length
@@ -1319,6 +1326,10 @@ export async function startGateway(
         json(res, 200, oauthMetadata(config.oauth));
         return;
       }
+      if (await v5GatewayHook.handleRequest(req, res, hostname)) {
+        return;
+      }
+
       if (req.url === "/healthz" && req.method === "GET") {
         // One status read triggers at most one coalesced background refresh;
         // githubReadiness carries only fixed codes, never secrets or URLs.
