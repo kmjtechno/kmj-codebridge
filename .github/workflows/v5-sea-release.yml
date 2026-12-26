@@ -1,0 +1,28 @@
+name: CodeBridge v5 SEA Binary Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v5.*"
+
+permissions:
+  contents: read
+
+jobs:
+  build_sea:
+    name: Build SEA (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify SEA build plan
+        run: node scripts/build-sea.mjs --plan
+      - name: Run v5 CLI and service tests
+        run: node --test tests/v5-phase1-cli.test.js tests/v5-phase2-service-and-sea.test.js tests/v5-phase3-browser-portal.test.js tests/v5-gateway-hook.test.js
