@@ -284,7 +284,7 @@ export function createServiceManager(options = {}) {
 export async function checkIdleSelfUpdate({
   currentVersion,
   currentSequence = 0,
-  feedUrl = "https://codebridge.kmjtechno.com/releases/stable.json",
+  feedUrl = "https://kmjtechno.com/codebridge/releases/stable/latest.json",
   activeJobs = 0,
   fetchImpl = globalThis.fetch,
   verifySignature = null,
