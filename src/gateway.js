@@ -28,6 +28,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  buildV4ServerInitOptions,
+  resolveV4ToolCatalog,
+} from "./gateway-v4-runtime.js";
+import { createProfileListCache } from "./mcp-profile-cache.js";
+const v4ProfileCache = createProfileListCache({ maxEntries: 32 });
 import { normalizeObjectSchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
 import { gatewaySchema } from "./config.js";
@@ -1632,22 +1638,25 @@ export async function startGateway(
         }
       }
       const serverCommit = deployedCommit();
-      const mcp = new McpServer({
-        name: "kmj-codebridge",
-        title: "KMJ CodeBridge",
-        version: VERSION,
-        description:
-          "Secure, project-scoped AI coding across authorized computers and VPSs through one MCP bridge.",
-        websiteUrl: "https://kmjtechno.com",
-        // Same validated public deploy marker as /healthz; initialize is public
-        // discovery, so origins that only route /mcp can still be verified.
-        ...(serverCommit !== null ? { commit: serverCommit } : {}),
-        // Standard MCP `Implementation.icons` (spec 2025-11-25 / SEP-973).
-        // Defaults to CodeBridge's pinned, approved PNG; an operator can
-        // explicitly override it with a validated public HTTPS iconUrl.
-        // Rendering/permission-dialog appearance is controlled by the host.
-        icons: clientIcons,
-      });
+      const mcp = new McpServer(
+        {
+          name: "kmj-codebridge",
+          title: "KMJ CodeBridge",
+          version: VERSION,
+          description:
+            "Secure, project-scoped AI coding across authorized computers and VPSs through one MCP bridge.",
+          websiteUrl: "https://kmjtechno.com",
+          // Same validated public deploy marker as /healthz; initialize is public
+          // discovery, so origins that only route /mcp can still be verified.
+          ...(serverCommit !== null ? { commit: serverCommit } : {}),
+          // Standard MCP `Implementation.icons` (spec 2025-11-25 / SEP-973).
+          // Defaults to CodeBridge's pinned, approved PNG; an operator can
+          // explicitly override it with a validated public HTTPS iconUrl.
+          // Rendering/permission-dialog appearance is controlled by the host.
+          icons: clientIcons,
+        },
+        buildV4ServerInitOptions(),
+      );
       const requestTools = gatewayRequestTools(
         data,
         precomputedByName,
@@ -2106,10 +2115,15 @@ export async function startGateway(
       // non-OAuth modes. SDK default discovery on Zod v4 omits
       // additionalProperties:false, whereas the protected origin publishes
       // the closed contract. Keep authorization and handlers unchanged.
-      mcp.server.setRequestHandler(
-        ListToolsRequestSchema,
-        () => cachedListToolsResponse,
-      );
+      mcp.server.setRequestHandler(ListToolsRequestSchema, () => {
+        const r = resolveV4ToolCatalog({
+          allTools: cachedListToolsResponse.tools,
+          reqUrl: req.url,
+          headers: req.headers,
+          profileCache: v4ProfileCache,
+        });
+        return r.ok ? { tools: r.tools } : cachedListToolsResponse;
+      });
 
       mcp.registerResource(
         "KMJ CodeBridge status card",
