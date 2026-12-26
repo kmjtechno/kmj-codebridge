@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -202,6 +203,119 @@ export function buildMcpEndpoint(
   return `${base}/mcp?profile=${safeProfile}`;
 }
 
+export function defaultOpenBrowser(
+  url,
+  { platform = process.platform, spawnImpl = spawn } = {},
+) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { opened: false, reason: "INVALID_URL" };
+  }
+  const allowed =
+    parsed.protocol === "https:" ||
+    (parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"));
+  if (!allowed) {
+    return { opened: false, reason: "UNSAFE_URL" };
+  }
+  try {
+    let child;
+    if (platform === "win32") {
+      child = spawnImpl("cmd", ["/c", "start", "", url], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+      });
+    } else if (platform === "darwin") {
+      child = spawnImpl("open", [url], { detached: true, stdio: "ignore" });
+    } else {
+      child = spawnImpl("xdg-open", [url], { detached: true, stdio: "ignore" });
+    }
+    child?.unref?.();
+    return { opened: true, platform };
+  } catch (err) {
+    return { opened: false, reason: err?.message ?? "SPAWN_FAILED" };
+  }
+}
+
+export function defaultConnectClients({
+  apply = true,
+  endpoint = buildMcpEndpoint(),
+  homeDir = os.homedir(),
+} = {}) {
+  const targets = [
+    {
+      client: "cursor",
+      dir: path.join(homeDir, ".cursor"),
+      file: path.join(homeDir, ".cursor", "mcp.json"),
+    },
+    {
+      client: "windsurf",
+      dir: path.join(homeDir, ".codeium", "windsurf"),
+      file: path.join(homeDir, ".codeium", "windsurf", "mcp_config.json"),
+    },
+  ];
+  const results = [];
+  for (const target of targets) {
+    if (!fs.existsSync(target.dir)) {
+      results.push({
+        client: target.client,
+        status: "not_installed",
+        path: target.file,
+      });
+      continue;
+    }
+    let existing = {};
+    if (fs.existsSync(target.file)) {
+      try {
+        existing = JSON.parse(fs.readFileSync(target.file, "utf8"));
+      } catch {
+        results.push({
+          client: target.client,
+          status: "skipped_invalid_json",
+          path: target.file,
+        });
+        continue;
+      }
+    }
+    const next = {
+      ...existing,
+      mcpServers: {
+        ...(existing.mcpServers ?? {}),
+        "kmj-codebridge": { url: endpoint },
+      },
+    };
+    if (apply) {
+      const tmp = `${target.file}.tmp-${process.pid}`;
+      fs.writeFileSync(
+        tmp,
+        `${JSON.stringify(next, null, 2)}
+`,
+        "utf8",
+      );
+      fs.renameSync(tmp, target.file);
+    }
+    results.push({
+      client: target.client,
+      status: apply ? "configured" : "dry_run",
+      path: target.file,
+    });
+  }
+  results.push({
+    client: "claude-code",
+    status: "command",
+    command: `claude mcp add --transport http kmj-codebridge ${endpoint}`,
+  });
+  results.push({
+    client: "codex",
+    status: "command",
+    command: `codex mcp add kmj-codebridge --url ${endpoint}`,
+  });
+  return results;
+}
+
 export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
   const command = argv[0] ?? "help";
   const gatewayUrl = deps.gatewayUrl ?? DEFAULT_GATEWAY_URL;
@@ -230,12 +344,17 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
   }
 
   if (command === "login") {
+    const openBrowserFn =
+      deps.openBrowser ??
+      (deps.noOpenBrowser || deps.fetchImpl ? undefined : defaultOpenBrowser);
     const loginResult = await runDeviceCodeLogin({
       authBaseUrl: gatewayUrl,
       fetchImpl,
-      openBrowser: deps.openBrowser,
+      openBrowser: openBrowserFn,
       onCode: (auth) => {
-        log(`Open ${auth.verification_uri} and enter code: ${auth.user_code}`);
+        const link = auth.verification_uri_complete || auth.verification_uri;
+        log(`Open ${link}`);
+        log(`Verification code: ${auth.user_code}`);
       },
       sleepImpl: deps.sleepImpl,
       maxPolls: deps.maxPolls,
@@ -275,11 +394,17 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
         : DEFAULT_PROFILE;
     const endpoint = buildMcpEndpoint(gatewayUrl, profile);
     const apply = !argv.includes("--dry-run");
-    const connectFn = deps.connectClients;
-    const results =
-      typeof connectFn === "function"
-        ? await connectFn({ apply, profile, endpoint })
-        : [];
+    const connectFn =
+      deps.connectClients ??
+      ((opts) => defaultConnectClients({ ...opts, homeDir: deps.homeDir }));
+    const results = await connectFn({ apply, profile, endpoint });
+    for (const item of results) {
+      if (item.status === "configured" || item.status === "dry_run") {
+        log(`[${item.client}] ${item.status}: ${item.path}`);
+      } else if (item.status === "command" && item.command) {
+        log(`[${item.client}] ${item.command}`);
+      }
+    }
     log(`MCP endpoint ready: ${endpoint}`);
     return { ok: true, command: "connect", endpoint, apply, results };
   }
@@ -357,13 +482,14 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       gatewayUrl,
     });
     const endpoint = buildMcpEndpoint(gatewayUrl, DEFAULT_PROFILE);
-    if (typeof deps.connectClients === "function") {
-      await deps.connectClients({
-        apply: true,
-        profile: DEFAULT_PROFILE,
-        endpoint,
-      });
-    }
+    const connectFn =
+      deps.connectClients ??
+      ((opts) => defaultConnectClients({ ...opts, homeDir: deps.homeDir }));
+    const clientResults = await connectFn({
+      apply: true,
+      profile: DEFAULT_PROFILE,
+      endpoint,
+    });
     log(`CodeBridge ready for '${enrolled.projectId}'.`);
     log(`Browser & IDE MCP URL: ${endpoint}`);
     return {
@@ -373,6 +499,7 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       projectId: enrolled.projectId,
       root: enrolled.root,
       endpoint,
+      clients: clientResults,
     };
   }
 
