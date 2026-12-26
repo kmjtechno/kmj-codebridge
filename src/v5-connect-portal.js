@@ -102,7 +102,7 @@ export function renderConnectPortalHtml({
     </section>
     <section class="box">
       <h2>Local PC (1-Click CLI)</h2>
-      <p>Run <code>npx @kmjtechno/codebridge up</code> in your project folder to pair and configure local IDEs.</p>
+      <p>Run <code>npx --yes github:kmjtechno/kmj-codebridge up</code> in your project folder to pair and configure local IDEs.</p>
     </section>
   </div>
 </main>
