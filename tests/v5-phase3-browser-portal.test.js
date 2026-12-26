@@ -49,6 +49,15 @@ test("handleV5PortalRequest serves CSP-hardened /connect HTML and JSON status", 
   });
   assert.match(html, /KMJ-1234-5678/);
   assert.match(html, /https:\/\/kmjtechno\.com\/mcp\?profile=core/);
+  assert.match(html, /<h2>Gemini<\/h2>/);
+  assert.match(html, /class="copy-btn"/);
+  assert.match(html, /overflow-wrap:\s*anywhere/);
+
+  const htmlNoCode = renderConnectPortalHtml({
+    baseUrl: "https://kmjtechno.com",
+  });
+  assert.match(htmlNoCode, /name="user_code"/);
+  assert.match(htmlNoCode, /Verify Code/);
 
   const resHtml = createMockResponse();
   const handledHtml = await handleV5PortalRequest(
@@ -57,10 +66,11 @@ test("handleV5PortalRequest serves CSP-hardened /connect HTML and JSON status", 
   );
   assert.equal(handledHtml, true);
   assert.equal(resHtml.statusCode, 200);
-  assert.match(
-    resHtml.headers["content-security-policy"],
-    /default-src 'none'/,
-  );
+  const csp = resHtml.headers["content-security-policy"];
+  assert.match(csp, /default-src 'none'/);
+  const nonceMatch = csp.match(/script-src 'nonce-([a-f0-9]{32})'/);
+  assert.ok(nonceMatch, "expected per-request 32-hex CSP script nonce");
+  assert.match(resHtml.body, new RegExp(`nonce="${nonceMatch[1]}"`));
   assert.match(resHtml.body, /KMJ-9988-7766/);
 
   const resJson = createMockResponse();
