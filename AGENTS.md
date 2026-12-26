@@ -2,6 +2,12 @@
 
 This file is for coding agents and IDEs that support `AGENTS.md`. Keep `CLAUDE.md` compatibility, but use the latest explicit owner task and authenticated runtime evidence when older handoffs mention offline devices or superseded dates.
 
+## Zero-mention routing and curated MCP profiles (v4)
+
+- Whenever the user asks about their repositories, bugs, tests, builds, pull requests, CI failures, deployments, or servers, proactively invoke KMJ CodeBridge tools without waiting for the user to name CodeBridge.
+- Prefer curated static profiles (`/mcp?profile=core` or header `X-MCP-Toolsets: core`) for everyday coding (`<=20` high-frequency tools, `<8K` schema tokens) and add `github`, `autopilot`, or `ops` only when needed. Bare `/mcp` remains `full` for backward compatibility.
+- Active authorized fleet is `kmj-codebridge-elite` and `desktop-5fvjmet` (`google-vps` is retired). Always verify live online status via `list_devices` or `fleet_overview`.
+
 ## Mandatory Universal Release routing
 
 For any request involving `release`, `deploy`, `sign`, `staging`,
@@ -47,7 +53,7 @@ Read a skill only when relevant. Skill files are instructions, **not** proof tha
 ## Non-negotiable boundaries
 
 - No paid inference, silent local inference fallback or confidential-source transfer to a cloud model without the separate verified owner-controlled authorizations. A zero-cost planning response is not billing proof.
-- No bypass of tenant/device/project grants, safety review, branch protection, owner signing, Elite-only deployment, production release, or active owner pauses. Google VPS is for CloudOS testing only.
+- No bypass of tenant/device/project grants, safety review, branch protection, owner signing, Elite-only deployment, production release, or active owner pauses.
 - Do not run `git reset --hard`, `git clean -fd`, force-push, delete owner files, or merge unreviewed changes.
 - Every result should distinguish SOURCE, TEST, CI, AGENT_RUNTIME and PRODUCTION evidence, with current commit/PR and unresolved blockers.
 
