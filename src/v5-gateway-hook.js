@@ -1,3 +1,4 @@
+import { VERSION } from "./version.js";
 import { createDeviceAuthStore } from "./v5-device-auth.js";
 import {
   createPortalOAuthState,
@@ -6,7 +7,7 @@ import {
 
 export function createV5GatewayHook({
   oauthConfig = null,
-  version = "0.3.2",
+  version = VERSION,
   ttlSeconds = 600,
   intervalSeconds = 5,
   fetchImpl = globalThis.fetch,
