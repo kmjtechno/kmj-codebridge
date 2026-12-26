@@ -102,9 +102,9 @@ test("runDeviceCodeLogin polls until approved and returns token", async () => {
         json: async () => ({
           device_code: "dev-code-1",
           user_code: "KMJ-ABCD-EFGH",
-          verification_uri: "https://codebridge.kmjtechno.com/connect",
+          verification_uri: "https://kmjtechno.com/connect",
           verification_uri_complete:
-            "https://codebridge.kmjtechno.com/connect?user_code=KMJ-ABCD-EFGH",
+            "https://kmjtechno.com/connect?user_code=KMJ-ABCD-EFGH",
           interval: 1,
         }),
       };
@@ -158,9 +158,9 @@ test("v5 CLI up + doctor + status works end-to-end with zero manual JSON", async
           json: async () => ({
             device_code: "dc-1",
             user_code: "KMJ-2233-4455",
-            verification_uri: "https://codebridge.kmjtechno.com/connect",
+            verification_uri: "https://kmjtechno.com/connect",
             verification_uri_complete:
-              "https://codebridge.kmjtechno.com/connect?user_code=KMJ-2233-4455",
+              "https://kmjtechno.com/connect?user_code=KMJ-2233-4455",
             interval: 1,
           }),
         };
@@ -189,10 +189,7 @@ test("v5 CLI up + doctor + status works end-to-end with zero manual JSON", async
     });
     assert.equal(upRes.ok, true);
     assert.equal(upRes.projectId, "my-demo-app");
-    assert.equal(
-      upRes.endpoint,
-      "https://codebridge.kmjtechno.com/mcp?profile=core",
-    );
+    assert.equal(upRes.endpoint, "https://kmjtechno.com/mcp?profile=core");
 
     const docRes = await runV5Cli(["doctor"], {
       homeDir: tmp,
