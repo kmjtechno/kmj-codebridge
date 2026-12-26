@@ -34,8 +34,8 @@ test("core profile stays <= 20 tools and excludes retired and one-off PR tools",
 test("resolveMcpToolsets supports query profile, comma toolsets, header, and rejects invalid", () => {
   assert.deepEqual(resolveMcpToolsets("/mcp"), {
     ok: true,
-    profiles: ["active"],
-    cacheKey: "active",
+    profiles: ["full"],
+    cacheKey: "full",
   });
   assert.deepEqual(resolveMcpToolsets("/mcp?profile=core"), {
     ok: true,
