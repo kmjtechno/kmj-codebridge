@@ -96,7 +96,8 @@ export const ALLOWED_PROFILES = new Set([
 function matchesProfile(name, profile) {
   if (profile === "full") return true;
   if (RETIRED_TOOLS.has(name) || ONEOFF_PR_TOOLS.has(name)) return false;
-  if (profile === "active") return true;
+  if (profile === "active")
+    return !name.startsWith("supervisor_main_platform_");
   if (profile === "core") return CORE_PROFILE_TOOLS.has(name);
   if (profile === "github") {
     return (
@@ -141,7 +142,7 @@ export function resolveMcpToolsets(reqUrl, headers = {}) {
     headers["x-mcp-toolsets"] ?? headers["X-MCP-Toolsets"] ?? null;
   const raw = queryValue ?? headerValue;
   if (raw === null || raw === "") {
-    return { ok: true, profiles: ["full"], cacheKey: "full" };
+    return { ok: true, profiles: ["active"], cacheKey: "active" };
   }
   if (typeof raw !== "string" || raw.length > 128) {
     return { ok: false, error: "INVALID_MCP_PROFILE" };
