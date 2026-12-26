@@ -79,12 +79,7 @@ async function resolveOAuthMetadata(oauthConfig, portalState, fetchImpl) {
   return meta;
 }
 
-async function ensurePortalClientId(
-  meta,
-  redirectUri,
-  portalState,
-  fetchImpl,
-) {
+async function ensurePortalClientId(meta, redirectUri, portalState, fetchImpl) {
   if (portalState.clientIdByRedirect.has(redirectUri)) {
     return portalState.clientIdByRedirect.get(redirectUri);
   }
@@ -595,7 +590,11 @@ export async function handleV5PortalRequest(
 
     let canApproveDevice = false;
     let deviceNotice = null;
-    if (userCode && deviceAuthStore && typeof deviceAuthStore.getSessionByUserCode === "function") {
+    if (
+      userCode &&
+      deviceAuthStore &&
+      typeof deviceAuthStore.getSessionByUserCode === "function"
+    ) {
       const session = deviceAuthStore.getSessionByUserCode(userCode);
       if (session && session.status === "pending") {
         canApproveDevice = Boolean(oauthConfig?.issuer && portalOAuthState);
