@@ -145,11 +145,20 @@ export async function runDoctor({
 
   const base = gatewayUrl.replace(/\/+$/, "");
   try {
-    const healthRes = await fetchImpl(`${base}/healthz`);
+    let healthUrl = `${base}/api/v5/connect-status`;
+    let healthRes = await fetchImpl(healthUrl);
+    if (!healthRes.ok) {
+      const fallbackUrl = `${base}/healthz`;
+      const fallbackRes = await fetchImpl(fallbackUrl);
+      if (fallbackRes.ok) {
+        healthUrl = fallbackUrl;
+        healthRes = fallbackRes;
+      }
+    }
     checks.push({
       name: "gateway_health",
       ok: healthRes.ok,
-      detail: `${base}/healthz -> HTTP ${healthRes.status}`,
+      detail: `${healthUrl} -> HTTP ${healthRes.status}`,
     });
   } catch (err) {
     checks.push({
