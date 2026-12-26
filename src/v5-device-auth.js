@@ -73,6 +73,22 @@ export function createDeviceAuthStore(options = {}) {
     };
   }
 
+  function getSessionByUserCode(userCode) {
+    pruneExpired();
+    const normalized = String(userCode ?? "")
+      .trim()
+      .toUpperCase();
+    const session = byUserCode.get(normalized);
+    if (!session) return null;
+    return {
+      userCode: session.userCode,
+      clientId: session.clientId,
+      scope: session.scope,
+      status: session.status,
+      expiresAt: session.expiresAt,
+    };
+  }
+
   function approveByUserCode(userCode, tokenPayload) {
     pruneExpired();
     const normalized = String(userCode ?? "")
@@ -143,6 +159,7 @@ export function createDeviceAuthStore(options = {}) {
 
   return {
     startAuthorization,
+    getSessionByUserCode,
     approveByUserCode,
     denyByUserCode,
     pollToken,
