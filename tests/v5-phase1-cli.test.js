@@ -11,7 +11,12 @@ import {
   createDeviceAuthStore,
   runDeviceCodeLogin,
 } from "../src/v5-device-auth.js";
-import { enrollProjectFolder, runV5Cli } from "../src/v5-cli.js";
+import {
+  defaultConnectClients,
+  defaultOpenBrowser,
+  enrollProjectFolder,
+  runV5Cli,
+} from "../src/v5-cli.js";
 
 test("detectCredentialBackend maps OS platforms accurately", () => {
   assert.equal(detectCredentialBackend("darwin"), "macos-keychain");
@@ -207,6 +212,59 @@ test("v5 CLI up + doctor + status works end-to-end with zero manual JSON", async
           configPath: path.join(repoDir, "agent.json"),
         }),
       /AGENT_CONFIG_INSIDE_PROJECT_FORBIDDEN/,
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("defaultOpenBrowser validates URL and invokes platform launcher safely", () => {
+  assert.equal(defaultOpenBrowser("javascript:alert(1)").opened, false);
+  const calls = [];
+  const res = defaultOpenBrowser(
+    "https://kmjtechno.com/connect?user_code=KMJ-AAAA-BBBB",
+    {
+      platform: "win32",
+      spawnImpl: (cmd, args) => {
+        calls.push({ cmd, args });
+        return { unref() {} };
+      },
+    },
+  );
+  assert.equal(res.opened, true);
+  assert.equal(calls[0].cmd, "cmd");
+  assert.ok(
+    calls[0].args.includes(
+      "https://kmjtechno.com/connect?user_code=KMJ-AAAA-BBBB",
+    ),
+  );
+});
+
+test("defaultConnectClients merges kmj-codebridge into existing Cursor config without clobbering", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cb-v5-ide-"));
+  try {
+    const cursorDir = path.join(tmp, ".cursor");
+    fs.mkdirSync(cursorDir, { recursive: true });
+    const mcpPath = path.join(cursorDir, "mcp.json");
+    fs.writeFileSync(
+      mcpPath,
+      JSON.stringify({
+        mcpServers: { existing: { url: "https://example.com" } },
+      }),
+      "utf8",
+    );
+    const results = defaultConnectClients({
+      apply: true,
+      endpoint: "https://kmjtechno.com/mcp?profile=core",
+      homeDir: tmp,
+    });
+    const cursor = results.find((r) => r.client === "cursor");
+    assert.equal(cursor.status, "configured");
+    const parsed = JSON.parse(fs.readFileSync(mcpPath, "utf8"));
+    assert.equal(parsed.mcpServers.existing.url, "https://example.com");
+    assert.equal(
+      parsed.mcpServers["kmj-codebridge"].url,
+      "https://kmjtechno.com/mcp?profile=core",
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

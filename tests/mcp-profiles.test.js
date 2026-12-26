@@ -67,6 +67,7 @@ test("filterToolsByProfiles filters cleanly while keeping full backward compatib
     { name: "supervisor_status" },
     { name: "freellmapi_generate" },
     { name: "supervisor_private_pr322_ci_start" },
+    { name: "supervisor_main_platform_production_status" },
   ];
   assert.deepEqual(
     filterToolsByProfiles(sample, ["core"]).map((t) => t.name),
@@ -76,7 +77,11 @@ test("filterToolsByProfiles filters cleanly while keeping full backward compatib
     filterToolsByProfiles(sample, ["active"]).map((t) => t.name),
     ["read_file", "github_pull_requests", "supervisor_status"],
   );
-  assert.equal(filterToolsByProfiles(sample, ["full"]).length, 5);
+  assert.equal(filterToolsByProfiles(sample, ["full"]).length, 6);
+  assert.deepEqual(
+    filterToolsByProfiles(sample, ["ops"]).map((t) => t.name),
+    ["supervisor_status", "supervisor_main_platform_production_status"],
+  );
 });
 
 test("toolAnnotationsFor sets accurate 4-hint metadata without confirmation fatigue", () => {
