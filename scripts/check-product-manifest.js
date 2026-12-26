@@ -66,14 +66,14 @@ const ids = manifest.plans.map((plan) => plan.id);
 if (new Set(ids).size !== ids.length) fail("duplicate plan ids");
 
 const expected = {
-  community: { INR: 0, USD: 0, devices: 1, projects: 1, concurrentJobs: 1 },
-  pro: { INR: 299, USD: 7, devices: 3, projects: 10, concurrentJobs: 3 },
+  community: { INR: 0, USD: 0, devices: 1, projects: 2, concurrentJobs: 2 },
+  pro: { INR: 149, USD: 3.99, devices: 5, projects: 25, concurrentJobs: 6 },
   team: {
-    INR: 699,
-    USD: 10,
-    devicesPerUser: 10,
-    projectsPerUser: 50,
-    concurrentJobsPerUser: 10,
+    INR: 399,
+    USD: 6.99,
+    devicesPerUser: 15,
+    projectsPerUser: 100,
+    concurrentJobsPerUser: 16,
   },
 };
 for (const [id, contract] of Object.entries(expected)) {
@@ -110,9 +110,9 @@ if (
 )
   fail("monthly hosted usage proposal contract drift");
 const monthlyProposals = {
-  community: { calls: 10000, perUser: false, custom: false },
-  pro: { calls: 100000, perUser: false, custom: false },
-  team: { calls: 300000, perUser: true, custom: false },
+  community: { calls: 15000, perUser: false, custom: false },
+  pro: { calls: 250000, perUser: false, custom: false },
+  team: { calls: 1000000, perUser: true, custom: false },
   business: { calls: null, perUser: false, custom: true },
 };
 for (const [id, expectedProposal] of Object.entries(monthlyProposals)) {
@@ -178,7 +178,7 @@ for (const [label, text] of [
   ["docs/PRICING.md", pricing],
   ["README.md", readme],
 ]) {
-  for (const required of ["₹299", "US$7", "₹699", "US$10", "14 days"])
+  for (const required of ["₹149", "US$3.99", "₹399", "US$6.99", "14 days"])
     if (!text.includes(required)) fail(label + " missing " + required);
 }
 
