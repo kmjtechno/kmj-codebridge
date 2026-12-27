@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import {
   latestSignedRelease,
   PINNED_OWNER_SPKI_SHA256,
+  verifyOwnerSignedRelease,
 } from "../scripts/latest-signed-release.mjs";
 
 // Ephemeral fixture keys are never production trust or owner signing material.
@@ -86,6 +87,41 @@ test("highest valid OWNER SIGNED sequence wins, irrespective of readdir order", 
         .digest("hex"),
     },
   );
+});
+
+test("owner-signed v5.0.0+ semver release manifests are accepted while mismatched archive versions fail closed", (t) => {
+  const f = freshCatalog(t);
+  const rev = fullSha("5");
+  const valid = f.signed(rev, 173, {
+    version: "5.0.0",
+    archive:
+      "https://kmjtechno.com/codebridge/releases/stable/" +
+      rev +
+      "/kmj-codebridge-5.0.0-" +
+      rev.slice(0, 12) +
+      ".tar.gz",
+  });
+  assert.deepEqual(f.resolve(), { sequence: 173, revision: rev });
+  const sig = fs.readFileSync(path.join(valid.folder, "release-manifest.sig"));
+  const verified = verifyOwnerSignedRelease(valid.raw, sig, {
+    trustedPublicKeyPem: f.publicKeyPem,
+    trustedSpkiSha256: f.trustedSpkiSha256,
+    minimumSequence: 173,
+  });
+  assert.equal(verified.sequence, 173);
+  assert.equal(verified.revision, rev);
+
+  const mismatched = freshCatalog(t);
+  mismatched.signed(rev, 174, {
+    version: "5.0.0",
+    archive:
+      "https://kmjtechno.com/codebridge/releases/stable/" +
+      rev +
+      "/kmj-codebridge-0.3.2-" +
+      rev.slice(0, 12) +
+      ".tar.gz",
+  });
+  assert.throws(mismatched.resolve, /RELEASE_MANIFEST_SHAPE_INVALID/);
 });
 
 test("an unsigned higher sequence does NOT override a valid lower signed release", (t) => {
