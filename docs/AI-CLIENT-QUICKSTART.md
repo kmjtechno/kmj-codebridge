@@ -1,6 +1,6 @@
 # KMJ CodeBridge — Start from your AI client
 
-**Developer preview (v0.3.2).** Open-source core under Apache-2.0. The GitHub-hosted marketplace is available directly; curated vendor directory approval and commercial hosted checkout are separate and not yet verified.
+**Developer preview (v5.0.0).** Open-source core under Apache-2.0. The GitHub-hosted marketplace is available directly; curated vendor directory approval and commercial hosted checkout are separate and not yet verified.
 
 Your AI may use CodeBridge **only after you connect it and approve access**. It will not install itself, grant access to another machine, solicit other people, or endorse a product without the user's choice.
 
