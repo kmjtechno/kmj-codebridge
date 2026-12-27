@@ -1,6 +1,6 @@
 # KMJ CodeBridge — Marketplace submission kit
 
-**Release:** 0.3.2, Apache-2.0 open-source core.
+**Release:** 5.0.0, Apache-2.0 open-source core.
 
 **Publisher:** KMJ TECHNO.
 
