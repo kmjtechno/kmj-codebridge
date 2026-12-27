@@ -15,7 +15,7 @@ account connections. Field labels in the UI may be worded differently from the n
 | Website                    | `https://kmjtechno.com`                                                                                                         |
 | Connector (MCP server) URL | `https://kmjtechno.com/mcp`                                                                                                     |
 | Category                   | `Developer Tools`                                                                                                               |
-| Version                    | the current release in `package.json` / `product/codebridge-product.json` (`versions.stable`, currently `0.3.2`); never `1.0.0` |
+| Version                    | the current release in `package.json` / `product/codebridge-product.json` (`versions.stable`, currently `5.0.0`); never `1.0.0` |
 | App icon / logo            | upload `plugin/assets/icon.png` unchanged                                                                                       |
 | Privacy policy             | `https://kmjtechno.com/products/kmj-codebridge/privacy`                                                                         |
 | Terms of service           | `https://kmjtechno.com/products/kmj-codebridge/terms`                                                                           |
