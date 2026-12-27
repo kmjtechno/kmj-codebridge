@@ -73,8 +73,7 @@ function fixture(
   identity = packageIdentity,
 ) {
   const version = identity.version;
-  const fixtureRoot =
-    "kmj-codebridge-" + version + "-" + revision.slice(0, 12);
+  const fixtureRoot = "kmj-codebridge-" + version + "-" + revision.slice(0, 12);
   const tar = Buffer.concat([
     member("pax_global_header", "g", pax("comment", globalRevision)),
     member(fixtureRoot + "/", "5"),
