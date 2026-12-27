@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "product": "kmj-codebridge",
-  "stableVersion": "0.3.2",
+  "stableVersion": "5.0.0",
   "previewVersion": null,
   "updateChannels": [
     "stable",
