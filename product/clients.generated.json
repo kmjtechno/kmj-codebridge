@@ -2,9 +2,9 @@
   "schema": 1,
   "product": "KMJ CodeBridge",
   "slug": "kmj-codebridge",
-  "stableVersion": "0.3.2",
-  "minimumAgentVersion": "0.3.2",
-  "minimumClientPackageVersion": "0.3.2",
+  "stableVersion": "5.0.0",
+  "minimumAgentVersion": "5.0.0",
+  "minimumClientPackageVersion": "5.0.0",
   "endpoints": {
     "mcp": "https://kmjtechno.com/mcp",
     "enrollment": "https://kmjtechno.com",
