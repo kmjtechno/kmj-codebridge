@@ -3,7 +3,7 @@
   "name": "io.github.kmjtechno/kmj-codebridge",
   "title": "KMJ CodeBridge",
   "description": "Secure OAuth MCP bridge for project-scoped AI coding on authorized computers and VPSs.",
-  "version": "0.3.2",
+  "version": "5.0.0",
   "websiteUrl": "https://kmjtechno.com/products/kmj-codebridge",
   "repository": {
     "url": "https://github.com/kmjtechno/kmj-codebridge",
