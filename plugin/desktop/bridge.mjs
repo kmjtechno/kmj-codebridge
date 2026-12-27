@@ -12,7 +12,7 @@ const SCOPES = "codebridge:read codebridge:write codebridge:execute";
 const DATA_DIR =
   process.env.PLUGIN_DATA || path.join(os.homedir(), ".kmj-codebridge");
 const TOKEN_FILE = path.join(DATA_DIR, "desktop-oauth.json");
-const VERSION = "0.3.2";
+const VERSION = "5.0.0";
 let cachedTools = null;
 let cachedToolsAt = 0;
 let authInFlight = null;
