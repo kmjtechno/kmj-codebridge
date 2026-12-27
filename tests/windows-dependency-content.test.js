@@ -12,7 +12,6 @@ import { verifyWindowsOfflineDependencyContentReadback } from "../src/windows-of
 import { verifyWindowsOfflineCache } from "../src/windows-offline-cache.js";
 
 const revision = "a".repeat(40);
-const root = "kmj-codebridge-0.3.2-" + revision.slice(0, 12);
 
 function member(name, type, data = "") {
   const bytes = Buffer.from(data);
@@ -73,13 +72,16 @@ function fixture(
   lock = lockIdentity,
   identity = packageIdentity,
 ) {
+  const version = identity.version;
+  const fixtureRoot =
+    "kmj-codebridge-" + version + "-" + revision.slice(0, 12);
   const tar = Buffer.concat([
     member("pax_global_header", "g", pax("comment", globalRevision)),
-    member(root + "/", "5"),
-    member(root + "/package.json", "0", JSON.stringify(identity)),
-    member(root + "/package-lock.json", "0", JSON.stringify(lock)),
-    member(root + "/src/", "5"),
-    member(root + "/src/cli.js", "0", "console.log('fixture');"),
+    member(fixtureRoot + "/", "5"),
+    member(fixtureRoot + "/package.json", "0", JSON.stringify(identity)),
+    member(fixtureRoot + "/package-lock.json", "0", JSON.stringify(lock)),
+    member(fixtureRoot + "/src/", "5"),
+    member(fixtureRoot + "/src/cli.js", "0", "console.log('fixture');"),
     ...extra,
     Buffer.alloc(1024),
   ]);
@@ -89,13 +91,13 @@ function fixture(
     product: "KMJ CodeBridge",
     channel: "stable",
     sequence: 43,
-    version: "0.3.2",
+    version,
     revision,
     archive:
       "https://kmjtechno.com/codebridge/releases/stable/" +
       revision +
       "/" +
-      root +
+      fixtureRoot +
       ".tar.gz",
     sha256: createHash("sha256").update(archive).digest("hex"),
     bytes: archive.length,
