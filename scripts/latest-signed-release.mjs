@@ -21,6 +21,7 @@ import { pathToFileURL } from "node:url";
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const BASE64URL_ED25519 = /^[A-Za-z0-9_-]{86}$/;
+const RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
 const OWNER_KEY_ID = "kmj-release-2026";
 export const PINNED_OWNER_SPKI_SHA256 =
   "2c49c1cea01c662416fd6b6bb4f1eb1d666165c5fcb58bebc436c7e6416c51f8";
@@ -138,7 +139,8 @@ function signedManifest(bytes, signature, dirname, key) {
     manifest.product !== "KMJ CodeBridge" ||
     manifest.channel !== "stable" ||
     manifest.keyId !== OWNER_KEY_ID ||
-    manifest.version !== "0.3.2" ||
+    typeof manifest.version !== "string" ||
+    !RELEASE_VERSION.test(manifest.version) ||
     manifest.nodeMajor !== 24 ||
     !HEX64.test(manifest.sha256) ||
     !Number.isSafeInteger(manifest.bytes) ||
@@ -146,11 +148,12 @@ function signedManifest(bytes, signature, dirname, key) {
     !String(manifest.archive).startsWith(
       "https://kmjtechno.com/codebridge/releases/stable/" + dirname + "/",
     ) ||
-    !/^kmj-codebridge-0\.3\.2-[a-f0-9]{12}\.tar\.gz$/.test(
-      basename(manifest.archive),
-    ) ||
     basename(manifest.archive) !==
-      "kmj-codebridge-0.3.2-" + dirname.slice(0, 12) + ".tar.gz"
+      "kmj-codebridge-" +
+        manifest.version +
+        "-" +
+        dirname.slice(0, 12) +
+        ".tar.gz"
   ) {
     fail("RELEASE_MANIFEST_SHAPE_INVALID");
   }
@@ -207,7 +210,9 @@ export function verifyOwnerSignedRelease(
   const expectedArchive =
     "https://kmjtechno.com/codebridge/releases/stable/" +
     identity.revision +
-    "/kmj-codebridge-0.3.2-" +
+    "/kmj-codebridge-" +
+    manifest.version +
+    "-" +
     identity.revision.slice(0, 12) +
     ".tar.gz";
   if (manifest.archive !== expectedArchive)

@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { createCredentialStore } from "./v5-credential-store.js";
 import { runDeviceCodeLogin } from "./v5-device-auth.js";
 import { createServiceManager } from "./v5-service-manager.js";
+import { DEFAULT_UPDATE_FEED_URL, runSelfUpdate } from "./v5-updater.js";
 
 const DEFAULT_GATEWAY_URL = "https://kmjtechno.com";
 const DEFAULT_PROFILE = "core";
@@ -337,6 +338,7 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       "  codebridge doctor          Verify runtime, credentials, and gateway OAuth",
       "  codebridge service <cmd>   Manage background service (install|status|uninstall)",
       "  codebridge status          Show enrolled projects and live MCP endpoint",
+      "  codebridge update [--check] [--feed <url>]  Check or apply signed self-update",
       "  codebridge logout          Remove stored credentials from OS keychain",
     ].join("\n");
     log(usage);
@@ -467,6 +469,32 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       projects: cfg.projects ?? [],
       endpoint,
     };
+  }
+
+  if (command === "update") {
+    const dryRun = argv.includes("--check") || argv.includes("--dry-run");
+    const feedIdx = argv.indexOf("--feed");
+    const feedUrl =
+      feedIdx !== -1 && argv[feedIdx + 1]
+        ? argv[feedIdx + 1]
+        : (deps.feedUrl ?? DEFAULT_UPDATE_FEED_URL);
+    const updaterFn = deps.runSelfUpdate ?? runSelfUpdate;
+    const res = await updaterFn({
+      currentVersion: deps.currentVersion ?? "5.0.0",
+      currentSequence: deps.currentSequence ?? 0,
+      feedUrl,
+      publicKeyPem: deps.publicKeyPem ?? null,
+      binaryPath: deps.binaryPath ?? process.execPath,
+      platform: deps.platform ?? process.platform,
+      arch: deps.arch ?? process.arch,
+      activeJobs: deps.activeJobs ?? 0,
+      dryRun,
+      healthCheck: deps.healthCheck ?? null,
+      fetchImpl,
+    });
+    const suffix = res.version ? ` (v${res.version})` : "";
+    log(`Update status: ${res.action}${suffix}`);
+    return { ...res, command: "update", dryRun, feedUrl };
   }
 
   if (command === "up") {
