@@ -19,10 +19,10 @@
     "category": "Developer Tools"
   },
   "versions": {
-    "stable": "0.3.2",
+    "stable": "5.0.0",
     "preview": null,
-    "minimumAgent": "0.3.2",
-    "minimumClientPackage": "0.3.2"
+    "minimumAgent": "5.0.0",
+    "minimumClientPackage": "5.0.0"
   },
   "endpoints": {
     "mcp": "https://kmjtechno.com/mcp",
