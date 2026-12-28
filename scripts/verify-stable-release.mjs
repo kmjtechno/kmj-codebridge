@@ -7,6 +7,7 @@
 // Usage: node scripts/verify-stable-release.mjs <revision> [--archive-out DIR]
 // Prints KEY=VALUE lines. Exit 0 = PASS, 2 = BLOCKED.
 import { spawnSync } from "node:child_process";
+import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -54,6 +55,16 @@ function otherSequences(repo, revision) {
       const file = path.join(root, name, "release-manifest.json");
       return JSON.parse(readSmall(file, 65536)).sequence;
     });
+}
+
+export function buildStableArchive(sequence, readGit) {
+  if (sequence <= 174) return readGit("tar.gz");
+  const tar = readGit("tar");
+  need(
+    tar.length >= 1024 && tar.length <= 300000000,
+    "V3_SOURCE_ARCHIVE_INVALID",
+  );
+  return gzipSync(tar, { level: 9 });
 }
 
 export function verifyStableRelease({ repo, revision, archiveOut }) {
@@ -120,10 +131,14 @@ export function verifyStableRelease({ repo, revision, archiveOut }) {
   need(sig.length === 64, "SIGNATURE_NOT_ED25519_LENGTH");
 
   // Rebuild the exact archive from Git and compare with the signed digest.
-  const archive = git(
-    repo,
-    ["archive", "--format=tar.gz", `--prefix=${stem}/`, revision],
-    "buffer",
+  // The historical GitHub archive and Elite V3 signed different compressed
+  // bytes for sequence 174. Preserve historical checks, use V3 thereafter.
+  const archive = buildStableArchive(m.sequence, (format) =>
+    git(
+      repo,
+      ["archive", "--format=" + format, `--prefix=${stem}/`, revision],
+      "buffer",
+    ),
   );
   need(archive.length === m.bytes, "ARCHIVE_SIZE_MISMATCH");
   need(sha256(archive) === m.sha256, "ARCHIVE_SHA256_MISMATCH");
@@ -160,6 +175,34 @@ if (isMainModule(import.meta.url)) {
       revision,
       archiveOut: out,
     });
+    // All publishing jobs request an archive. Require the owner-published V3
+    // identity and exact public bytes before emitting any publication outputs.
+    if (out) {
+      const { latestPublicSignedRelease } =
+        await import("./latest-public-signed-release.mjs");
+      const trustedPublicKeyPem = readSmall(
+        "tests/fixtures/KMJ_RELEASE_PUBLIC_KEY_EVIDENCE_20261115.txt",
+        8192,
+      ).toString("utf8");
+      const signature = readSmall(
+        path.join(STABLE, revision, "release-manifest.sig"),
+        1024,
+      );
+      try {
+        const receipt = await latestPublicSignedRelease({
+          baseline: r,
+          trustedPublicKeyPem,
+          mirror: { signature },
+        });
+        need(receipt.mirrorArchiveVerified, "V3_MIRROR_UNVERIFIED");
+      } catch (error) {
+        throw new Blocked(
+          /^PUBLIC_RELEASE_[A-Z_]+$/.test(error?.message)
+            ? error.message
+            : "V3_MIRROR_UNVERIFIED",
+        );
+      }
+    }
     const lines = {
       RELEASE_CHECK: "PASS",
       SEQUENCE: r.sequence,

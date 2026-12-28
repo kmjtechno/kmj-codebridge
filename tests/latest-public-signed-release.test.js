@@ -344,3 +344,58 @@ test("CLI rejects caller-selected URLs before any public request", () => {
   assert.match(result.stderr, /PUBLIC_RELEASE_ARGUMENTS_INVALID/);
   assert.doesNotMatch(result.stderr, /untrusted\.invalid/);
 });
+
+test("a GitHub mirror requires the exact signed V3 pair and archive, even if two archives unpack identically", async () => {
+  const { gzipSync } = await import("node:zlib");
+  const f = fixture();
+  const tar = crypto.randomBytes(8192);
+  const archive = gzipSync(tar, { level: 9 });
+  const hash = (bytes) =>
+    crypto.createHash("sha256").update(bytes).digest("hex");
+  const bundle = f.signed(175, "d".repeat(40), {
+    bytes: archive.length,
+    sha256: hash(archive),
+  });
+  const run = (wire, signature = bundle.signature, source = bundle) =>
+    resolve(
+      f,
+      source,
+      (url) => (url.endsWith(".tar.gz") ? response(url, wire) : undefined),
+      { baseline: bundle.identity, mirror: { signature } },
+    );
+  const pass = await run(archive);
+  assert.equal(pass.result.mirrorArchiveVerified, true);
+  assert.equal(pass.calls.length, 7);
+  assert.ok(pass.calls[4].url.endsWith(".tar.gz"));
+  await assert.rejects(
+    run(gzipSync(tar, { level: 1 })),
+    /ARCHIVE_MISMATCH|SIZE_LIMIT/,
+  );
+  await assert.rejects(
+    run(archive, Buffer.from("different")),
+    /MIRROR_SIGNATURE_MISMATCH/,
+  );
+  await assert.rejects(
+    run(archive, bundle.signature, f.signed(176, "e".repeat(40))),
+    /MIRROR_NOT_CURRENT/,
+  );
+  await assert.rejects(
+    run(archive, bundle.signature, f.signed(175, "d".repeat(40))),
+    /SEQUENCE_CONFLICT/,
+  );
+});
+
+test("historical compression stays reproducible and subsequent packaging matches Elite V3", async () => {
+  const { buildStableArchive } =
+    await import("../scripts/verify-stable-release.mjs");
+  const { gzipSync } = await import("node:zlib");
+  const tar = Buffer.alloc(8192, 65);
+  const legacy = Buffer.from("historical git archive");
+  const read = (format) => (format === "tar" ? tar : legacy);
+  assert.equal(buildStableArchive(174, read), legacy);
+  assert.deepEqual(buildStableArchive(175, read), gzipSync(tar, { level: 9 }));
+  assert.throws(
+    () => buildStableArchive(175, () => Buffer.alloc(1)),
+    /ARCHIVE_INVALID/,
+  );
+});
