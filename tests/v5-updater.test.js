@@ -41,11 +41,19 @@ function createSignedFeed({
 
 test("isAllowedUpdateUrl permits https and localhost http only", () => {
   assert.equal(
-    isAllowedUpdateUrl("https://kmjtechno.com/codebridge/releases/latest/release-manifest.json"),
+    isAllowedUpdateUrl(
+      "https://kmjtechno.com/codebridge/releases/latest/release-manifest.json",
+    ),
     true,
   );
-  assert.equal(isAllowedUpdateUrl("http://127.0.0.1:8080/release-manifest.json"), true);
-  assert.equal(isAllowedUpdateUrl("http://example.com/release-manifest.json"), false);
+  assert.equal(
+    isAllowedUpdateUrl("http://127.0.0.1:8080/release-manifest.json"),
+    true,
+  );
+  assert.equal(
+    isAllowedUpdateUrl("http://example.com/release-manifest.json"),
+    false,
+  );
   assert.equal(isAllowedUpdateUrl("file:///tmp/release-manifest.json"), false);
 });
 
