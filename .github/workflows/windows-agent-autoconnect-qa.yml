@@ -26,6 +26,12 @@ on:
 permissions:
   contents: read
 
+# Only obsolete checks for the same pull request may be cancelled.
+# Preserve push and manual runs as independent exact-source evidence.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   scoped-windows-autostart:
     name: autoconnect (${{ matrix.os }})
@@ -37,6 +43,8 @@ jobs:
         os: [windows-latest, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: "24"

@@ -16,6 +16,12 @@ on:
       - ".github/workflows/vioso-rig-preset-safety.yml"
 permissions:
   contents: read
+# Only obsolete checks for the same pull request may be cancelled.
+# Preserve push and manual runs as independent exact-source evidence.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   presets:
     runs-on: ${{ matrix.os }}
@@ -26,6 +32,8 @@ jobs:
         os: [ubuntu-24.04, windows-latest]
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
