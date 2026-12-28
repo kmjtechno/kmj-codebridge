@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const DEFAULT_UPDATE_FEED_URL =
-  "https://kmjtechno.com/codebridge/releases/stable/latest.json";
+  "https://kmjtechno.com/codebridge/releases/stable/latest/release-manifest.json";
 
 export function isAllowedUpdateUrl(url) {
   let parsed;
