@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { reviewEvidence, reviewSequence174 } from './ledger-review.mjs';
+const sha = b => createHash('sha256').update(b).digest('hex');
+const canonical = x => Buffer.from(JSON.stringify(x,null,2)+'\n');
+const make = () => {
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+  const spki=sha(publicKey.export({type:'spki',format:'der'}));
+  const raw=Buffer.concat(Array.from({length:500},(_,i)=>createHash('sha256').update(String(i)).digest()));
+  const archiveA=gzipSync(raw,{level:1}), archiveB=gzipSync(raw,{level:9});
+  assert.notEqual(sha(archiveA),sha(archiveB));
+  const signed=(sequence,revision,archive)=>{
+    const m={schema:1,product:'KMJ CodeBridge',channel:'stable',sequence,version:'5.0.0',revision,archive:'https://kmjtechno.com/codebridge/releases/stable/'+revision+'/kmj-codebridge-5.0.0-'+revision.slice(0,12)+'.tar.gz',sha256:sha(archive),bytes:archive.length,nodeMajor:24,publishedAt:'2026-12-28T00:00:00.000Z',keyId:'kmj-release-2026'};
+    const manifest=canonical(m);
+    return {manifest,signature:sign(null,manifest,privateKey).toString('base64url')+'\n',archive};
+  };
+  const base=signed(62,'a'.repeat(40),archiveA);
+  const git=signed(64,'c'.repeat(40),archiveA);
+  const elite=signed(64,'c'.repeat(40),archiveB);
+  const identity=(b)=>{const m=JSON.parse(b.manifest);return {sequence:m.sequence,revision:m.revision,manifestSha256:sha(b.manifest),archiveSha256:m.sha256};};
+  const ledger={schemaVersion:1,channel:'v3',baseline:identity(base),entries:[{state:'published',sequence:63,revision:'b'.repeat(40),manifestSha256:'d'.repeat(64),archiveSha256:'e'.repeat(64)},{state:'published',...identity(elite)}]};
+  const ledgerRaw=canonical(ledger);
+  const expected={source:'f'.repeat(40),ledgerSha256:sha(ledgerRaw),ownerSpki:spki,baseline:identity(base),elite:identity(elite),git:identity(git),entryCount:2,rawTarSha256:sha(raw),rawTarBytes:raw.length};
+  const evidence={source:expected.source,ledgerRaw,publicKey,baselineGit:base,gitFork:git,eliteFork:elite,publicLatest:{manifest:Buffer.from(elite.manifest),signature:elite.signature},publicImmutable:{manifest:Buffer.from(elite.manifest),signature:elite.signature},publicArchive:Buffer.from(elite.archive)};
+  return {evidence,expected,ledger,privateKey};
+};
+const err=(fn,code)=>assert.throws(fn,e=>e.message===code);
+test('valid same-content distinct signed archives are review evidence only',()=>{
+  const {evidence,expected}=make();
+  const before=Buffer.from(evidence.ledgerRaw);
+  const out=reviewEvidence(evidence,expected);
+  assert.deepEqual(out,{state:'REVIEW_EVIDENCE_CONSISTENT',authority:'NONE',baselineSequence:62,publishedSequence:64,entryCount:2,sameUncompressedArchive:true,ledgerModified:false,signingAttempted:false,publicationAttempted:false,deploymentAttempted:false});
+  assert.deepEqual(evidence.ledgerRaw,before);
+  assert.ok(Object.isFrozen(out));
+});
+test('wrong main rejected',()=>{const {evidence,expected}=make();evidence.source='0'.repeat(40);err(()=>reviewEvidence(evidence,expected),'SOURCE_MISMATCH');});
+test('wrong ledger digest rejected',()=>{const {evidence,expected}=make();evidence.ledgerRaw=Buffer.concat([evidence.ledgerRaw,Buffer.from(' ')]);err(()=>reviewEvidence(evidence,expected),'LEDGER_DIGEST_MISMATCH');});
+test('noncanonical ledger rejected even when digest supplied',()=>{const {evidence,expected,ledger}=make();evidence.ledgerRaw=Buffer.from(JSON.stringify(ledger));expected.ledgerSha256=sha(evidence.ledgerRaw);err(()=>reviewEvidence(evidence,expected),'LEDGER_NONCANONICAL');});
+test('sequence gap rejected even when digest supplied',()=>{const {evidence,expected,ledger}=make();ledger.entries[0].sequence=61;evidence.ledgerRaw=canonical(ledger);expected.ledgerSha256=sha(evidence.ledgerRaw);err(()=>reviewEvidence(evidence,expected),'LEDGER_ENTRY_INVALID');});
+test('pending entry is not treated as published',()=>{const {evidence,expected,ledger}=make();ledger.entries[1].state='staged';evidence.ledgerRaw=canonical(ledger);expected.ledgerSha256=sha(evidence.ledgerRaw);err(()=>reviewEvidence(evidence,expected),'LEDGER_ENTRY_INVALID');});
+test('duplicate revision rejected',()=>{const {evidence,expected,ledger}=make();ledger.entries[0].revision=ledger.baseline.revision;evidence.ledgerRaw=canonical(ledger);expected.ledgerSha256=sha(evidence.ledgerRaw);err(()=>reviewEvidence(evidence,expected),'LEDGER_ENTRY_INVALID');});
+test('ledger baseline must exactly match historical signed baseline',()=>{const {evidence,expected,ledger}=make();ledger.baseline.archiveSha256='9'.repeat(64);evidence.ledgerRaw=canonical(ledger);expected.ledgerSha256=sha(evidence.ledgerRaw);err(()=>reviewEvidence(evidence,expected),'LEDGER_BASELINE_MISMATCH');});
+test('wrong pinned key rejected',()=>{const {evidence,expected}=make();evidence.publicKey=generateKeyPairSync('ed25519').publicKey;err(()=>reviewEvidence(evidence,expected),'KEY_PIN_MISMATCH');});
+test('tampered manifest signature rejected',()=>{const {evidence,expected}=make();evidence.gitFork.signature=evidence.eliteFork.signature;err(()=>reviewEvidence(evidence,expected),'SIGNED_MANIFEST_INVALID');});
+test('tampered archive rejected',()=>{const {evidence,expected}=make();evidence.gitFork.archive[10]^=1;err(()=>reviewEvidence(evidence,expected),'ARCHIVE_MISMATCH');});
+test('latest public feed must equal immutable V3 signed bytes',()=>{const {evidence,expected}=make();evidence.publicLatest={manifest:evidence.gitFork.manifest,signature:evidence.gitFork.signature};err(()=>reviewEvidence(evidence,expected),'PUBLIC_PAIR_MISMATCH');});
+test('immutable public pair mismatch rejected',()=>{const {evidence,expected}=make();evidence.publicImmutable.signature=evidence.gitFork.signature;err(()=>reviewEvidence(evidence,expected),'PUBLIC_PAIR_MISMATCH');});
+test('conflict must be exact and not merely same revision',()=>{const {evidence,expected}=make();expected.git.manifestSha256='9'.repeat(64);err(()=>reviewEvidence(evidence,expected),'SIGNED_IDENTITY_MISMATCH');});
+test('uncompressed digest must match independently pinned receipt',()=>{const {evidence,expected}=make();expected.rawTarSha256='9'.repeat(64);err(()=>reviewEvidence(evidence,expected),'RAW_ARCHIVE_MISMATCH');});
+test('fixed real incident cannot be satisfied by synthetic proof',()=>{const {evidence}=make();err(()=>reviewSequence174(evidence),'SOURCE_MISMATCH');});
+
+test('public archive must match exact V3 compressed bytes',()=>{const {evidence,expected}=make();evidence.publicArchive=evidence.gitFork.archive;err(()=>reviewEvidence(evidence,expected),'PUBLIC_ARCHIVE_MISMATCH');});
+test('private key object is explicitly rejected by evidence-only API',()=>{const {evidence,expected,privateKey}=make();evidence.publicKey=privateKey;err(()=>reviewEvidence(evidence,expected),'KEY_PIN_MISMATCH');});
