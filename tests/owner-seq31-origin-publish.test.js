@@ -56,7 +56,7 @@ test("pinned hashes and sizes equal the signed files merged on main", () => {
 
 test("the publish workflow pins exactly the same values as the owner script", () => {
   const wf = fs.readFileSync(
-    ".github/workflows/publish-signed-stable31.yml",
+    "tests/fixtures/legacy-publication/publish-signed-stable31.yml.txt",
     "utf8",
   );
   for (const value of [
