@@ -81,6 +81,70 @@ test("classifyModelFabricAdmission filters strict-free fallback", () => {
   assert.equal(res.secretFree, true);
 });
 
+test("classifyModelFabricAdmission accepts strict-free modelfabric-auto envelope", () => {
+  const bodyText = JSON.stringify({
+    object: "list",
+    data: [
+      {
+        id: "modelfabric-auto",
+        object: "model",
+        owned_by: "kmj-modelfabric",
+      },
+    ],
+    modelfabric: {
+      status: "ROUTE_AVAILABLE",
+      routes: 2,
+      scope: "private-source-coding",
+      policy: "default",
+      free_routes: 2,
+    },
+  });
+  const res = classifyModelFabricAdmission({
+    tokenPresent: true,
+    statusCode: 200,
+    bodyText,
+  });
+  assert.equal(res.admitted, true);
+  assert.equal(res.reasonCode, ADMISSION_REASON_CODES.FREE_ADMISSION_VERIFIED);
+  assert.deepEqual(res.freeModelIds, ["modelfabric-auto"]);
+  assert.equal(res.secretFree, true);
+});
+
+test("classifyModelFabricAdmission fails closed on partial or unavailable envelope", () => {
+  const mixed = classifyModelFabricAdmission({
+    tokenPresent: true,
+    statusCode: 200,
+    bodyText: JSON.stringify({
+      data: [{ id: "modelfabric-auto", owned_by: "kmj-modelfabric" }],
+      modelfabric: {
+        status: "ROUTE_AVAILABLE",
+        routes: 2,
+        free_routes: 1,
+      },
+    }),
+  });
+  assert.equal(mixed.admitted, false);
+  assert.equal(mixed.reasonCode, ADMISSION_REASON_CODES.NO_VERIFIED_FREE_MODELS);
+
+  const unavailable = classifyModelFabricAdmission({
+    tokenPresent: true,
+    statusCode: 200,
+    bodyText: JSON.stringify({
+      data: [{ id: "modelfabric-auto", owned_by: "kmj-modelfabric" }],
+      modelfabric: {
+        status: "NO_ROUTE",
+        routes: 2,
+        free_routes: 2,
+      },
+    }),
+  });
+  assert.equal(unavailable.admitted, false);
+  assert.equal(
+    unavailable.reasonCode,
+    ADMISSION_REASON_CODES.NO_VERIFIED_FREE_MODELS,
+  );
+});
+
 test("classifyModelFabricAdmission handles bad JSON and empty list", () => {
   assert.equal(
     classifyModelFabricAdmission({
