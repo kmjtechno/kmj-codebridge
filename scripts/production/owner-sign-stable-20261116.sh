@@ -38,7 +38,22 @@ version=$(git show "$SOURCE:package.json" | node -p "JSON.parse(require('fs').re
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail VERSION_INVALID
 stem="kmj-codebridge-$version-${SOURCE:0:12}"; archive="$stem.tar.gz"
 mkdir -p "$OUT/work" "$OUT/release"
-git archive --format=tar.gz --prefix="$stem/" --output="$OUT/release/$archive" "$SOURCE"
+if (( SEQ <= 174 )); then
+  git archive --format=tar.gz --prefix="$stem/" --output="$OUT/release/$archive" "$SOURCE"
+else
+  # Match scripts/verify-stable-release.mjs buildStableArchive() for seq > 174:
+  # deterministic Node zlib.gzipSync(tar, { level: 9 }) across Windows/Linux.
+  git archive --format=tar --prefix="$stem/" "$SOURCE" | node -e '
+    const { gzipSync } = require("node:zlib");
+    const chunks = [];
+    process.stdin.on("data", (c) => chunks.push(c));
+    process.stdin.on("end", () => {
+      const tar = Buffer.concat(chunks);
+      if (tar.length < 1024 || tar.length > 300000000) process.exit(2);
+      process.stdout.write(gzipSync(tar, { level: 9 }));
+    });
+  ' > "$OUT/release/$archive"
+fi
 sha=$(sha256sum "$OUT/release/$archive" | cut -d' ' -f1); bytes=$(stat -c %s "$OUT/release/$archive")
 node -e '
 const [v,r,a,b,s]=process.argv.slice(1);
