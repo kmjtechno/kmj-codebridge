@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "product": "KMJ CodeBridge",
+  "channel": "stable",
+  "sequence": 175,
+  "version": "5.0.0",
+  "revision": "a193664b56319d2e39f2172f20b69f77fc42445c",
+  "archive": "https://kmjtechno.com/codebridge/releases/stable/a193664b56319d2e39f2172f20b69f77fc42445c/kmj-codebridge-5.0.0-a193664b5631.tar.gz",
+  "sha256": "cd1436dc73629f5446265a6fa803dfac24c1094a005026962ff8029068488782",
+  "bytes": 4260764,
+  "nodeMajor": 24,
+  "publishedAt": "2026-12-28T15:18:46.268Z",
+  "keyId": "kmj-release-2026"
+}
