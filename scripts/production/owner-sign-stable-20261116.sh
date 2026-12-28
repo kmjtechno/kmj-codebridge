@@ -42,7 +42,8 @@ if (( SEQ <= 174 )); then
   git archive --format=tar.gz --prefix="$stem/" --output="$OUT/release/$archive" "$SOURCE"
 else
   # Match scripts/verify-stable-release.mjs buildStableArchive() for seq > 174:
-  # deterministic Node zlib.gzipSync(tar, { level: 9 }) across Windows/Linux.
+  # deterministic Node zlib.gzipSync(tar, { level: 9 }) across Windows/Linux,
+  # with RFC 1952 OS byte (offset 9) normalized to Unix (0x03).
   git archive --format=tar --prefix="$stem/" "$SOURCE" | node -e '
     const { gzipSync } = require("node:zlib");
     const chunks = [];
@@ -50,7 +51,9 @@ else
     process.stdin.on("end", () => {
       const tar = Buffer.concat(chunks);
       if (tar.length < 1024 || tar.length > 300000000) process.exit(2);
-      process.stdout.write(gzipSync(tar, { level: 9 }));
+      const gz = gzipSync(tar, { level: 9 });
+      if (gz.length >= 10) gz[9] = 0x03;
+      process.stdout.write(gz);
     });
   ' > "$OUT/release/$archive"
 fi
