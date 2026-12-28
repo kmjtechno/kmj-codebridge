@@ -393,7 +393,9 @@ test("historical compression stays reproducible and subsequent packaging matches
   const legacy = Buffer.from("historical git archive");
   const read = (format) => (format === "tar" ? tar : legacy);
   assert.equal(buildStableArchive(174, read), legacy);
-  assert.deepEqual(buildStableArchive(175, read), gzipSync(tar, { level: 9 }));
+  const expected = gzipSync(tar, { level: 9 });
+  expected[9] = 0x03;
+  assert.deepEqual(buildStableArchive(175, read), expected);
   assert.throws(
     () => buildStableArchive(175, () => Buffer.alloc(1)),
     /ARCHIVE_INVALID/,
