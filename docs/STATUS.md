@@ -3,6 +3,14 @@
 Version 5.0.0 is a developer preview moving through production integration. This
 file records verified capability, not a percentage-complete claim.
 
+## Current snapshot (`28122026` IST)
+
+- **Main HEAD:** `8821840d789013e09cd9a37f1ee013ff4a894379` (PR #1760 squash-merged with `11/11` checks green, `2/2` workflows success, `0` skipped).
+- **Workflow simplification:** PR #1761 (`0ce467482d1bbf1cfbba1fd77142bc67179f7fa1`) retired 14 sequence-specific publish workflows while preserving historical pin tests.
+- **Catalog simplification:** See `docs/CAPABILITY-MATRIX.md` for the single-source profile table (`core` 16, `engineering` 20, `github`, `autopilot`, `ops`, `active`, `full`), 5 retired compatibility endpoints (`RETIRED_TOOLS`), and 6 legacy one-off PR tools (`ONEOFF_PR_TOOLS`).
+- **Live runtime checks:** `kmj-codebridge-elite` reports `worktree_lane_status` `limit: 8`, `model_inventory` `configured: 0` (`costProof: NOT_PROVEN`), `browser_runtime_status` with `chromium_cdp` and `moli 1.1.18` installed (`launchVerified: false`), and `hyperindex_status` `present_unverified`. Windows P520 (`kmj-kmj-codebridge-desktop-5fvjmet`) preserves 4 worktrees (`limit: 4`, 3 dirty, 1 clean).
+- **Owner-gated items remaining:** `seq 174` release conflict signing on P520 offline key (`P0-01`), disposable second-PC Windows update/rollback test (`P0-02`), verified-free cloud model registration in Elite owner registry (`P0-03`), unseen client-wise Hindi/Hinglish A/B evaluation (`P0-04`), and local checkout update for `src/tools.js:1272` (`265,621` B > `256 KiB` remote API limit).
+
 ## Verified now
 
 - **MCP core:** official SDK Streamable HTTP gateway, bounded tool contract,
@@ -95,9 +103,9 @@ file records verified capability, not a percentage-complete claim.
   routing for multi-replica scale, formal penetration testing, and enterprise features
   remain later roadmap work.
 
-## Current verification snapshot
+## Historical verification snapshot
 
-On current main `c47912ad4c198e6b43cbca5f4487447005dd8147`, the full local gate set
+On historical main `c47912ad4c198e6b43cbca5f4487447005dd8147`, the full local gate set
 passed: formatting/static checks; 398 tests with 396 pass, 0 fail and 2 skip;
 credential scan across 196 tracked files; client tests with 12 pass, 0 fail and
 1 skip; Claude marketplace canonical check; and the benchmark, including all

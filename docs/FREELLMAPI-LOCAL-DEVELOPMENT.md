@@ -1,6 +1,8 @@
-# FreeLLMAPI adapter — local developer use only
+# FreeLLMAPI adapter — retired compatibility reference (local developer history)
 
-CodeBridge can connect to the **loopback** FreeLLMAPI gateway when installed on the **same device** (`127.0.0.1:31415` by default).
+> **Status (`28122026` IST):** `freellmapi_status` and `freellmapi_generate` are **retired** in the active ModelFabric-only runtime (`RETIRED_TOOLS` in `src/mcp-profiles.js`). They are excluded from all curated MCP profiles (`core`, `engineering`, `github`, `autopilot`, `ops`, `active`) and return retired compatibility responses. See `docs/NATIVE-MODELFABRIC-CODING.md` and `docs/CAPABILITY-MATRIX.md` for the active architecture.
+
+CodeBridge previously connected to the **loopback** FreeLLMAPI gateway when installed on the **same device** (`127.0.0.1:31415` by default).
 
 **Zero-cost admission (fail-closed by default):** Even an owner-approved FreeLLMAPI `auto:<chain>` name and consent do not prove that its upstream is free. The adapter now **refuses to send any prompt** with `FREELLMAPI_ZERO_COST_NOT_ATTESTED` unless trusted device-side code injects a fresh `verifyZeroCostChain` verifier returning authenticated provider account price, remaining quota and immutable no-paid-fallback route-binding evidence for that exact chain. Chat/MCP arguments and environment flags cannot supply this proof. No such provider/account attestor is installed as part of this source PR, so generation remains **disabled in production**; read-only router model discovery can work without it. Tests use a synthetic verifier and are not provider-cost evidence. Do not turn on any generation tool until independent billing and route-binding verification is implemented and tested for the actual account.
 
