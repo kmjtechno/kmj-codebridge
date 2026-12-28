@@ -24,7 +24,7 @@ test("one-click auto plan selects relevant skills, remains a zero-execution advi
   ]);
   assert.equal(plan.generation, "NOT_EXECUTED");
   assert.equal(plan.automaticallyExecutableNow, false);
-  assert.equal(plan.route, "FREELLMAPI_ONLY_IF_AUTHORIZED");
+  assert.equal(plan.route, "NATIVE_MODELFABRIC_ONLY_IF_AUTHORIZED");
   assert.ok(
     plan.independentOwnerGates.includes("PRODUCTION_DEPLOY_AND_SIGNING"),
   );

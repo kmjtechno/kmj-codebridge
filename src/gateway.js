@@ -34,7 +34,6 @@ import {
 } from "./gateway-v4-runtime.js";
 import { createV5GatewayHook } from "./v5-gateway-hook.js";
 
-const v4ProfileCache = new Map();
 import { normalizeObjectSchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
 import { gatewaySchema } from "./config.js";
@@ -452,6 +451,7 @@ export async function startGateway(
       },
     };
   });
+  const v4ProfileCache = new Map();
   const cachedListToolsResponse = {
     tools: precomputedTools.map((item) => item.listEntry),
   };
@@ -1580,12 +1580,22 @@ export async function startGateway(
         json(res, 404, { error: "NOT_FOUND" });
         return;
       }
-      if (req.url !== "/mcp") {
+      if (req.url !== "/mcp" && !req.url?.startsWith("/mcp?")) {
         json(res, 404, { error: "NOT_FOUND" });
         return;
       }
       if (req.method !== "POST") {
         json(res, 405, { error: "METHOD_NOT_ALLOWED" });
+        return;
+      }
+      const discovery = resolveV4ToolCatalog({
+        allTools: cachedListToolsResponse.tools,
+        reqUrl: req.url,
+        headers: req.headers,
+        profileCache: v4ProfileCache,
+      });
+      if (!discovery.ok) {
+        json(res, 400, { error: "INVALID_MCP_PROFILE" });
         return;
       }
       const data = await body(req);
@@ -2125,15 +2135,9 @@ export async function startGateway(
       // non-OAuth modes. SDK default discovery on Zod v4 omits
       // additionalProperties:false, whereas the protected origin publishes
       // the closed contract. Keep authorization and handlers unchanged.
-      mcp.server.setRequestHandler(ListToolsRequestSchema, () => {
-        const r = resolveV4ToolCatalog({
-          allTools: cachedListToolsResponse.tools,
-          reqUrl: req.url,
-          headers: req.headers,
-          profileCache: v4ProfileCache,
-        });
-        return r.ok ? { tools: r.tools } : cachedListToolsResponse;
-      });
+      mcp.server.setRequestHandler(ListToolsRequestSchema, () => ({
+        tools: discovery.tools,
+      }));
 
       mcp.registerResource(
         "KMJ CodeBridge status card",

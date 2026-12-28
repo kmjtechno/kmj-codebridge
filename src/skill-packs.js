@@ -188,7 +188,121 @@ const PACKS = Object.freeze([
   }),
 ]);
 
-const normalize = (value) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ");
+// Keep combining marks in Indic scripts. These are advisory hints only.
+const normalize = (value) =>
+  value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .trim();
+
+const multilingualSignals = [
+  [
+    "security",
+    [
+      "सुरक्षा",
+      "अनुमति",
+      "अनुमतियाँ",
+      "सुरक्षित",
+      "suraksha",
+      "ijazat",
+      "permissions",
+    ],
+  ],
+  [
+    "error",
+    [
+      "debug",
+      "debugging",
+      "बग",
+      "दिक्कत",
+      "त्रुटि",
+      "खराबी",
+      "एरर",
+      "विफल",
+      "क्रैश",
+      "दोष",
+      "dikkat",
+      "kharabi",
+      "toot",
+      "toota",
+    ],
+  ],
+  ["implement", ["टेस्ट", "परीक्षण", "सुधारो", "लागू करो", "लिखो कोड"]],
+  [
+    "release",
+    [
+      "रिलीज",
+      "रिलीज़",
+      "डिप्लॉय",
+      "तैनाती",
+      "संस्करण",
+      "तैनात",
+      "प्रकाशन",
+      "रिलीज़िंग",
+    ],
+  ],
+  [
+    "resume",
+    [
+      "checkpoint",
+      "चेकपॉइंट",
+      "चेकपाइंट",
+      "पड़ाव",
+      "पिछली चैट",
+      "काम जारी",
+      "काम चालू",
+      "वहीं से जारी",
+      "काम रुका",
+      "kam jari",
+      "kaam jari",
+      "kam jaari",
+      "kaam jaari",
+      "pichli chat",
+    ],
+  ],
+  ["parallel", ["समानांतर", "समानान्तर", "पैरेलल"]],
+];
+function intentTokens(objective, failureSummary, changedFiles) {
+  const message = normalize(objective);
+  const tokens = new Set(
+    normalize(
+      [message, failureSummary, ...changedFiles].filter(Boolean).join(" "),
+    )
+      .split(" ")
+      .filter(Boolean),
+  );
+  const phrase =
+    " " + normalize([message, failureSummary].filter(Boolean).join(" ")) + " ";
+  const contains = (value) => phrase.includes(" " + normalize(value) + " ");
+  // Do not interpret an entertainment date or a job application as a release
+  // or coding handoff. Keep signals from actual code and failures.
+  if (
+    !failureSummary &&
+    !changedFiles.length &&
+    !["repo", "build", "deploy", "code", "github", "api", "कोड", "बिल्ड"].some(
+      contains,
+    )
+  ) {
+    if (
+      ["film", "movie", "cinema", "फिल्म", "फ़िल्म", "गाना", "song"].some(
+        contains,
+      ) &&
+      ["date", "release", "रिलीज़", "रिलीज", "तारीख"].some(contains)
+    )
+      return new Set();
+    if (
+      contains("resume") &&
+      ["job", "cv", "mera resume", "my resume", "résumé", "नौकरी"].some(
+        contains,
+      )
+    )
+      return new Set();
+  }
+  for (const [signal, variants] of multilingualSignals)
+    if (variants.some(contains)) tokens.add(signal);
+  return tokens;
+}
 
 export const SKILL_PACKS = PACKS.map(({ signals, ...pack }) =>
   Object.freeze(pack),
@@ -199,10 +313,7 @@ export function selectSkillPacks({
   changedFiles = [],
   failureSummary = "",
 }) {
-  const haystack = normalize(
-    [objective, failureSummary, ...changedFiles].filter(Boolean).join(" "),
-  );
-  const tokens = new Set(haystack.split(" ").filter(Boolean));
+  const tokens = intentTokens(objective || "", failureSummary, changedFiles);
   const selected = [];
   for (const pack of PACKS) {
     const matchedSignals = pack.signals.filter((signal) => tokens.has(signal));

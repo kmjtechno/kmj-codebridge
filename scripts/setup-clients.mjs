@@ -3,12 +3,14 @@
 // Configures Claude Code, Cursor, Windsurf, Codex, and Gemini CLI with the
 // curated /mcp?profile=core endpoint while preserving existing MCP servers.
 
+import { validateEndpoint } from "./package-common.js";
+import { ALLOWED_PROFILES } from "../src/mcp-profiles.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const DEFAULT_GATEWAY_URL = "https://codebridge.kmjtechno.com/mcp";
+export const DEFAULT_GATEWAY_URL = "https://kmjtechno.com/mcp";
 
 export const SUPPORTED_CLIENTS = Object.freeze({
   claude: {
@@ -47,7 +49,8 @@ export function buildProfileUrl(
   baseUrl = DEFAULT_GATEWAY_URL,
   profile = "core",
 ) {
-  const url = new URL(baseUrl);
+  if (!ALLOWED_PROFILES.has(profile)) throw Error("INVALID_MCP_PROFILE");
+  const url = validateEndpoint(baseUrl);
   if (profile && profile !== "full") {
     url.searchParams.set("profile", profile);
   }
@@ -55,7 +58,9 @@ export function buildProfileUrl(
 }
 
 export function buildClientConfigEntry(client, options = {}) {
-  const spec = SUPPORTED_CLIENTS[client];
+  const spec = Object.hasOwn(SUPPORTED_CLIENTS, client)
+    ? SUPPORTED_CLIENTS[client]
+    : null;
   if (!spec) {
     throw new Error(`Unsupported client: ${client}`);
   }
@@ -63,6 +68,9 @@ export function buildClientConfigEntry(client, options = {}) {
     options.url || DEFAULT_GATEWAY_URL,
     options.profile || "core",
   );
+  if (client === "gemini") return { httpUrl: endpoint };
+  if (client === "windsurf") return { serverUrl: endpoint };
+  if (client === "cursor") return { url: endpoint };
   return {
     type: spec.transportType,
     url: endpoint,
@@ -75,7 +83,9 @@ export function mergeJsonMcpConfig(
   entry,
   serverName = "kmj-codebridge",
 ) {
-  const spec = SUPPORTED_CLIENTS[client];
+  const spec = Object.hasOwn(SUPPORTED_CLIENTS, client)
+    ? SUPPORTED_CLIENTS[client]
+    : null;
   const base =
     existingObj &&
     typeof existingObj === "object" &&
@@ -105,9 +115,23 @@ export function runSetup(options = {}) {
 
   const results = [];
   for (const client of clients) {
-    const spec = SUPPORTED_CLIENTS[client];
+    const spec = Object.hasOwn(SUPPORTED_CLIENTS, client)
+      ? SUPPORTED_CLIENTS[client]
+      : null;
     if (!spec) {
       throw new Error(`Unsupported client: ${client}`);
+    }
+    if (client === "codex") {
+      const endpoint = buildProfileUrl(url, profile);
+      results.push({
+        client,
+        label: spec.label,
+        applied: false,
+        endpoint,
+        action: "USE_CODEX_CLI",
+        args: ["mcp", "add", "kmj-codebridge", "--url", endpoint],
+      });
+      continue;
     }
     const configPath = path.join(homeDir, spec.relativePath);
     let existing = {};
@@ -132,7 +156,7 @@ export function runSetup(options = {}) {
       configPath,
       existed,
       applied: apply,
-      endpoint: entry.url,
+      endpoint: entry.url ?? entry.httpUrl ?? entry.serverUrl,
     });
   }
   return results;
