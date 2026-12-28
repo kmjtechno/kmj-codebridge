@@ -22,8 +22,8 @@ from urllib.request import Request, urlopen
 
 ROOT = Path('/usr/local/libexec/kmj-fast-release')
 MAIN_HELPER = ROOT / 'owner-release-main-platform.sh'
-# Reviewed owner helper at kmj-main-platform 7d8cc8d9e5c5...
-MAIN_HELPER_SHA256 = '325b24d32ebcf01b42994276a7beb550ed72c69cb044f8ffab03db6f1e218cec'
+# Reviewed owner helper at kmj-main-platform (PIN_RECOVERY=03b5a744... rotated 18122026)
+MAIN_HELPER_SHA256 = '0e36c257575fc2d747fea12ae3418b8752d5637895c891811c04caedf1b8f129'
 SIGNER = Path('/usr/local/libexec/kmj-codebridge-elite-signer/production/elite-onehost-release.mjs')
 # Reviewed 2026-11-23 signer CI-gate upgrade; never trust a runtime-supplied hash.
 SIGNER_SHA256 = '880a8d807910097f298603b2bb71a62bb72efa2a33c62833812d2c4c85aee59c'
