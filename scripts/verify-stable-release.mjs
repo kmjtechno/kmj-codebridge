@@ -64,7 +64,9 @@ export function buildStableArchive(sequence, readGit) {
     tar.length >= 1024 && tar.length <= 300000000,
     "V3_SOURCE_ARCHIVE_INVALID",
   );
-  return gzipSync(tar, { level: 9 });
+  const gz = gzipSync(tar, { level: 9 });
+  if (gz.length >= 10) gz[9] = 0x03;
+  return gz;
 }
 
 export function verifyStableRelease({ repo, revision, archiveOut }) {
