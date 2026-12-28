@@ -72,5 +72,5 @@ cp "$OUT/release/signed/release-manifest.json" "$OUT/release/signed/release-mani
 printf 'KMJ_OWNER_SIGN=SIGNED\nSEQUENCE=%s\nSOURCE=%s\nARCHIVE=%s\nARCHIVE_SHA256=%s\nARCHIVE_BYTES=%s\nMANIFEST_SHA256=%s\nSIG_SHA256=%s\nPUBLIC_DIR=%s\nARCHIVE_DIR=%s\nPUBLISHED=NO\nDEPLOYED=NO\n' \
   "$SEQ" "$SOURCE" "$archive" "$sha" "$bytes" \
   "$(sha256sum "$OUT/public/release-manifest.json" | cut -d' ' -f1)" \
-  "$(sha256sum "$OUT/public/release/signed/release-manifest.sig" 2>/dev/null || sha256sum "$OUT/public/release-manifest.sig" | cut -d' ' -f1)" \
+  "$(sha256sum "$OUT/public/release-manifest.sig" | cut -d' ' -f1)" \
   "$OUT/public" "$OUT/release"
