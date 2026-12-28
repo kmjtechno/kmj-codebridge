@@ -1,0 +1,280 @@
+[
+  {
+    "input": {
+      "objective": "Fix OAuth tenant authorization regression",
+      "changedFiles": ["src/auth.js", "tests/auth.test.js"],
+      "failureSummary": "failing cross-tenant test"
+    },
+    "expected": ["security-hardening", "debugging", "tdd"]
+  },
+  {
+    "input": {
+      "objective": "Prepare signed release candidate with SBOM provenance",
+      "changedFiles": [".github/workflows/ci.yml"]
+    },
+    "expected": ["release-readiness"]
+  },
+  {
+    "input": {
+      "objective": "Implement a bounded parser adapter with tests",
+      "changedFiles": ["src/repo-intelligence.js"]
+    },
+    "expected": ["tdd"]
+  },
+  {
+    "input": {
+      "objective": "Fix installer timeout and package update failure",
+      "changedFiles": ["scripts/install-vps.sh"],
+      "failureSummary": "installer error"
+    },
+    "expected": ["debugging", "tdd", "release-readiness"]
+  },
+  {
+    "input": {
+      "objective": "Compact session handoff before resuming work",
+      "changedFiles": ["docs/COMPACT-SESSION.md"]
+    },
+    "expected": ["context-budget"]
+  },
+  {
+    "input": {
+      "objective": "Parallel independent peer reviewer with isolated worktree",
+      "changedFiles": ["docs/MULTI-CHAT-LANES.md"]
+    },
+    "expected": ["independent-review"]
+  },
+  {
+    "input": {
+      "objective": "Audit MCP plugin hooks for prompt injection",
+      "changedFiles": ["plugin/mcp.json"]
+    },
+    "expected": ["agent-config-audit"]
+  },
+  {
+    "input": {
+      "objective": "Review security plugin hooks with compact context and parallel worktrees"
+    },
+    "expected": [
+      "security-hardening",
+      "context-budget",
+      "independent-review",
+      "agent-config-audit"
+    ]
+  },
+  {
+    "input": {
+      "objective": "Review cross-repo compatibility, Qt 6 CMake, Laravel, Rust and React components"
+    },
+    "expected": [
+      "cross-repo-contracts",
+      "qt-cmake-engineering",
+      "laravel-php-engineering",
+      "rust-concurrency-ffi",
+      "react-frontend-performance"
+    ]
+  },
+  {
+    "input": {
+      "objective": "Review security review, GitHub Actions, third party skill, polyglot and Node.js"
+    },
+    "expected": [
+      "security-differential-review",
+      "github-actions-hardening",
+      "skill-supply-chain",
+      "polyglot-quality-matrix",
+      "node-mcp-engineering"
+    ]
+  },
+  {
+    "input": {
+      "objective": "Python, Golang, C#, Kotlin and dependency impact"
+    },
+    "expected": [
+      "python-engineering",
+      "go-engineering",
+      "dotnet-engineering",
+      "jvm-engineering",
+      "architecture-impact-intelligence"
+    ]
+  },
+  {
+    "input": {
+      "objective": "Check debugger, affected tests, profiling, SDK compatibility and codemod"
+    },
+    "expected": [
+      "native-debugging",
+      "intelligent-test-selection",
+      "performance-observability",
+      "source-driven-engineering",
+      "safe-large-refactoring"
+    ]
+  },
+  {
+    "input": {
+      "objective": "Fix the build failure and find the root cause"
+    },
+    "expected": ["debugging"]
+  },
+  {
+    "input": {
+      "objective": "बिल्ड की खराबी का कारण ढूँढकर ठीक करो"
+    },
+    "expected": ["debugging"]
+  },
+  {
+    "input": {
+      "objective": "build me dikkat aa rahi hai wajah dhundh kar thik karo"
+    },
+    "expected": ["debugging"]
+  },
+  {
+    "input": {
+      "objective": "Prepare the release for deployment"
+    },
+    "expected": ["release-readiness"]
+  },
+  {
+    "input": {
+      "objective": "नया संस्करण जारी करने से पहले जाँच करो"
+    },
+    "expected": ["release-readiness"]
+  },
+  {
+    "input": {
+      "objective": "naya version live karne se pahle janch karo"
+    },
+    "expected": ["release-readiness"]
+  },
+  {
+    "input": {
+      "objective": "Check security and permissions"
+    },
+    "expected": ["security-hardening"]
+  },
+  {
+    "input": {
+      "objective": "सुरक्षा और अनुमतियाँ जाँचें"
+    },
+    "expected": ["security-hardening"]
+  },
+  {
+    "input": {
+      "objective": "suraksha aur ijazat check karo"
+    },
+    "expected": ["security-hardening"]
+  },
+  {
+    "input": {
+      "objective": "Resume the last checkpoint with compact context"
+    },
+    "expected": ["context-budget"]
+  },
+  {
+    "input": {
+      "objective": "पिछले पड़ाव से काम जारी रखो"
+    },
+    "expected": ["context-budget"]
+  },
+  {
+    "input": {
+      "objective": "pichle checkpoint se kam jari rakho"
+    },
+    "expected": ["context-budget"]
+  },
+  {
+    "input": {
+      "objective": "Suggest a dinner recipe"
+    },
+    "expected": []
+  },
+  {
+    "input": {
+      "objective": "Where can I buy a train ticket?"
+    },
+    "expected": []
+  },
+  {
+    "input": {
+      "objective": "Write a birthday card"
+    },
+    "expected": []
+  },
+  {
+    "input": {
+      "objective": "What is the release date of a film?"
+    },
+    "expected": []
+  },
+  {
+    "input": {
+      "objective": "पिछली चैट से काम चालू करो"
+    },
+    "expected": ["context-budget"]
+  },
+  {
+    "input": {
+      "objective": "जहाँ काम रुका था वहीं से जारी रखो"
+    },
+    "expected": ["context-budget"]
+  },
+  {
+    "input": {
+      "objective": "build toot gayi fix karo"
+    },
+    "expected": ["debugging"]
+  },
+  {
+    "input": {
+      "objective": "रिलीज़ से पहले टेस्ट चलाओ"
+    },
+    "expected": ["release-readiness"]
+  },
+  {
+    "input": {
+      "objective": "mera resume likh do"
+    },
+    "expected": []
+  },
+  {
+    "input": {
+      "objective": "Update my resume for a job"
+    },
+    "expected": []
+  },
+  {
+    "input": {
+      "objective": "film ki release date kya hai"
+    },
+    "expected": []
+  },
+  {
+    "input": {
+      "objective": "रिलीज़ कब होगी इस फिल्म की"
+    },
+    "expected": []
+  },
+  {
+    "input": {
+      "objective": "debug kar ke batao"
+    },
+    "expected": ["debugging"]
+  },
+  {
+    "input": {
+      "objective": "इस कोड की सुरक्षा सुधारो"
+    },
+    "expected": ["security-hardening"]
+  },
+  {
+    "input": {
+      "objective": "purane checkpoint se continue karo"
+    },
+    "expected": ["context-budget"]
+  },
+  {
+    "input": {
+      "objective": "fix movie website build error"
+    },
+    "expected": ["debugging"]
+  }
+]

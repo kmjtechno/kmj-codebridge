@@ -1,7 +1,7 @@
 // KMJ-original, bounded engineering workflows inspired by publicly documented
 // Agent Skills patterns. This module contains no third-party code, hooks,
 // downloads, provider credentials or executable commands.
-// The sole model execution path is the existing verified FreeLLMAPI client.
+// Recommendations are advisory. The production agent uses native ModelFabric.
 const SKILLS = Object.freeze([
   {
     id: "cross-repo-contracts",
@@ -442,13 +442,112 @@ const SKILLS = Object.freeze([
       "independent integration verification",
     ],
   },
+  {
+    id: "migration-rollback",
+    title: "Database migration and rollback",
+    task: "reasoning",
+    signals: [
+      /\b(?:database|schema|sql|laravel) migrations?\b|\brestore rehearsal\b|डेटाबेस माइग्रेशन/iu,
+    ],
+    workflow: [
+      "check schema compatibility on an isolated copy and record source revision",
+      "measure migration locks and run old and new client contract tests",
+      "restore into a disposable database and compare invariants before proposing rollout",
+    ],
+    evidence: [
+      "schema and row invariants",
+      "verified rollback and forward test receipts",
+    ],
+  },
+  {
+    id: "windows-update-recovery",
+    title: "Windows signed update recovery",
+    task: "reasoning",
+    signals: [
+      /\bwindows (?:signed )?(?:update|updater|installer|rollback)\b|विंडोज अपडेट/iu,
+    ],
+    workflow: [
+      "correlate signed marker, live process identity and explicit host approval",
+      "test staged update and cancellation on a disposable machine without touching owner data",
+      "simulate an interrupted update, recover the preceding version and verify service identity",
+    ],
+    evidence: [
+      "publisher and process receipts",
+      "restart and rollback test results",
+    ],
+  },
+  {
+    id: "browser-form-verification",
+    title: "Browser form verification",
+    task: "reasoning",
+    signals: [
+      /\bbrowser (?:form|automation)|\bplaywright\b|\bform submission\b|ब्राउज़र फॉर्म/iu,
+    ],
+    workflow: [
+      "confirm approved origin, selected tab, grant scope and expiry",
+      "check input validation with synthetic data and preview effects before any approved submit",
+      "read back the outcome and stop on uncertain status instead of retrying a submit",
+    ],
+    evidence: [
+      "redacted result and destination",
+      "duplicate submission and redirect denial tests",
+    ],
+  },
+  {
+    id: "queue-reliability",
+    title: "Concurrent worker reliability",
+    task: "reasoning",
+    signals: [
+      /\b(?:worker crash|duplicate delivery|queue retry|lease expiry|idempotent retry)\b/i,
+    ],
+    workflow: [
+      "trace ownership, idempotency keys and delivery acknowledgements",
+      "reproduce an interrupted worker in an isolated queue and replay the same request",
+      "assert one durable effect and no duplicate handoff after recovery",
+    ],
+    evidence: ["retry and expiry timeline", "single-effect verification"],
+  },
+  {
+    id: "graphics-profiling",
+    title: "GPU and frame timing",
+    task: "reasoning",
+    signals: [
+      /\b(?:gpu profiling|gpu performance|frame pacing|frame time|render latency)\b/i,
+    ],
+    workflow: [
+      "fix the scene, resolution, driver version and warm-up interval",
+      "capture CPU and GPU timing separately with memory use and dropped frames",
+      "compare frame percentiles and image fidelity against the same reference",
+    ],
+    evidence: [
+      "frame time distribution",
+      "reference image and memory comparison",
+    ],
+  },
+  {
+    id: "multilingual-routing",
+    title: "Multilingual tool selection",
+    task: "reasoning",
+    signals: [
+      /\b(?:multilingual routing|hinglish intent|tool selection|zero mention|untagged prompts?)\b|बिना टैग/iu,
+    ],
+    workflow: [
+      "separate client discovery from project workflow selection",
+      "compare pinned direct, untagged and unrelated prompts in each language",
+      "measure missed intents and incorrect writes independently before enabling a profile",
+    ],
+    evidence: [
+      "per-language precision and recall",
+      "approval and false invocation counts",
+    ],
+  },
 ]);
 const FROZEN = SKILLS.map(({ signals, ...skill }) =>
   Object.freeze({
     ...skill,
     workflow: Object.freeze([...skill.workflow]),
     evidence: Object.freeze([...skill.evidence]),
-    inference: "FREELLMAPI_VERIFIED_FREE_CLOUD_ONLY",
+    inference: "NATIVE_MODELFABRIC_VERIFIED_FREE_CLOUD_ONLY",
     execution: "ADVISORY_UNTIL_EXPLICIT_AUTHORIZED_GENERATION",
   }),
 );

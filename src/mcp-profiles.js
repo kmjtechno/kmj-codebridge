@@ -86,6 +86,7 @@ export const IDEMPOTENT_MUTATION_TOOLS = new Set([
 
 export const ALLOWED_PROFILES = new Set([
   "core",
+  "engineering",
   "github",
   "autopilot",
   "ops",
@@ -93,11 +94,19 @@ export const ALLOWED_PROFILES = new Set([
   "full",
 ]);
 
+const engineeringExtras = new Set([
+  "skill_recommendations",
+  "fast_read_batch",
+  "hyperspeed_plan",
+  "multi_chat_sync",
+]);
 function matchesProfile(name, profile) {
   if (profile === "full") return true;
   if (RETIRED_TOOLS.has(name) || ONEOFF_PR_TOOLS.has(name)) return false;
   if (profile === "active")
     return !name.startsWith("supervisor_main_platform_");
+  if (profile === "engineering")
+    return CORE_PROFILE_TOOLS.has(name) || engineeringExtras.has(name);
   if (profile === "core") return CORE_PROFILE_TOOLS.has(name);
   if (profile === "github") {
     return (
@@ -140,11 +149,24 @@ export function resolveMcpToolsets(reqUrl, headers = {}) {
     parsed.searchParams.get("profile") ?? parsed.searchParams.get("toolsets");
   const headerValue =
     headers["x-mcp-toolsets"] ?? headers["X-MCP-Toolsets"] ?? null;
+  const keys = [...parsed.searchParams.keys()];
+  if (
+    keys.length > 1 ||
+    keys.some((k) => k !== "profile" && k !== "toolsets") ||
+    (queryValue !== null && headerValue !== null) ||
+    queryValue === "" ||
+    headerValue === ""
+  )
+    return { ok: false, error: "INVALID_MCP_PROFILE" };
   const raw = queryValue ?? headerValue;
   if (raw === null || raw === "") {
     return { ok: true, profiles: ["full"], cacheKey: "full" };
   }
-  if (typeof raw !== "string" || raw.length > 128) {
+  if (
+    typeof raw !== "string" ||
+    raw.length > 128 ||
+    raw.split(",").some((item) => !item.trim())
+  ) {
     return { ok: false, error: "INVALID_MCP_PROFILE" };
   }
   const tokens = raw
@@ -160,6 +182,8 @@ export function resolveMcpToolsets(reqUrl, headers = {}) {
     }
   }
   const unique = [...new Set(tokens)].sort();
+  if (unique.includes("full") && unique.length > 1)
+    return { ok: false, error: "INVALID_MCP_PROFILE" };
   return {
     ok: true,
     profiles: unique,

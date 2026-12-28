@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   buildProfileUrl,
+  buildClientConfigEntry,
   mergeJsonMcpConfig,
   runSetup,
 } from "../scripts/setup-clients.mjs";
@@ -35,6 +36,7 @@ test("runSetup preserves existing MCP servers and supports dry-run and apply", (
     );
 
     const dryResults = runSetup({
+      url: "https://codebridge.kmjtechno.com/mcp",
       homeDir: tmpHome,
       client: "cursor",
       profile: "core",
@@ -46,6 +48,7 @@ test("runSetup preserves existing MCP servers and supports dry-run and apply", (
     assert.equal(afterDry.mcpServers["kmj-codebridge"], undefined);
 
     const applyResults = runSetup({
+      url: "https://codebridge.kmjtechno.com/mcp",
       homeDir: tmpHome,
       client: "cursor",
       profile: "core",
@@ -70,4 +73,33 @@ test("runSetup preserves existing MCP servers and supports dry-run and apply", (
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
+});
+
+test("engineering opt-in uses each client's supported endpoint field", () => {
+  const options = { profile: "engineering" },
+    endpoint = "https://kmjtechno.com/mcp?profile=engineering";
+  for (const [client, key] of [
+    ["gemini", "httpUrl"],
+    ["windsurf", "serverUrl"],
+    ["cursor", "url"],
+    ["claude", "url"],
+  ]) {
+    assert.equal(buildClientConfigEntry(client, options)[key], endpoint);
+  }
+  const [codex] = runSetup({ ...options, client: "codex", apply: true });
+  assert.equal(codex.applied, false);
+  assert.deepEqual(codex.args, [
+    "mcp",
+    "add",
+    "kmj-codebridge",
+    "--url",
+    endpoint,
+  ]);
+  assert.throws(
+    () => buildClientConfigEntry("cursor", { profile: "misspelled" }),
+    /INVALID_MCP_PROFILE/,
+  );
+  assert.throws(() =>
+    buildClientConfigEntry("gemini", { url: "http://invalid/mcp" }),
+  );
 });

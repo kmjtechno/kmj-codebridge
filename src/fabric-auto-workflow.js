@@ -1,6 +1,6 @@
 // KMJ deterministic one-click orchestration plan. This module only classifies
 // caller-approved text: no filesystem, network, provider SDK, shell or mutation.
-// Real execution remains inside the existing scoped FreeLLMAPI grant/verifier.
+// Native ModelFabric owns production admission and execution.
 import { selectFabricSkills } from "./fabric-skill-workflows.js";
 
 const MAX_INPUT = 4096;
@@ -112,14 +112,14 @@ export function planAutomaticFabricWork({
     candidateCount: matches.length,
     // There is no network or provider admission in a text classification.
     generation: "NOT_EXECUTED",
-    route: "FREELLMAPI_ONLY_IF_AUTHORIZED",
+    route: "NATIVE_MODELFABRIC_ONLY_IF_AUTHORIZED",
     billing: "UNVERIFIED_REQUIRES_TRUSTED_ACCOUNT_PROOF",
     privacy: "CLOUD_SOURCE_TRANSFER_REQUIRES_SEPARATE_CONSENT",
     proposedSteps: [
       "classify bounded task using reviewed KMJ workflows",
       "check project/device rights and owner cloud-transfer consent",
       "verify authenticated zero-charge account/quota/immutable route before EACH POST",
-      "request ONE bounded FreeLLMAPI model generation with approved profiles",
+      "require an approved native ModelFabric recipe and verified free quota before inference",
       "validate untrusted response and isolate any proposed code change",
       "run fixed owner-approved QA and exact-head PR checks",
       "require independent security review and signed deploy gate",

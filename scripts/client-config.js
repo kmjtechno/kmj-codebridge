@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { ALLOWED_PROFILES } from "../src/mcp-profiles.js";
 import { validateEndpoint } from "./package-common.js";
 import { installWorkspaceClientConfig } from "./client-workspace-config.js";
 
@@ -25,7 +26,7 @@ function usage() {
   console.error(
     "Usage: node scripts/client-config.js <https://host/mcp> [--format " +
       FORMATS.join("|") +
-      "] [--install-workspace LOCAL_PROJECT_DIRECTORY]",
+      "] [--profile NAME] [--install-workspace LOCAL_PROJECT_DIRECTORY]",
   );
   process.exit(2);
 }
@@ -43,11 +44,16 @@ try {
   const endpoint = args.shift();
   let format = "generic";
   let workspace;
+  let profile;
   while (args.length) {
     const flag = args.shift();
     if (flag === "--format") {
       format = args.shift();
       if (!format) usage();
+    } else if (flag === "--profile") {
+      if (profile !== undefined) usage();
+      profile = args.shift();
+      if (!ALLOWED_PROFILES.has(profile)) usage();
     } else if (flag === "--install-workspace") {
       if (workspace !== undefined) usage();
       workspace = args.shift();
@@ -55,7 +61,10 @@ try {
     } else usage();
   }
 
-  const url = validateEndpoint(endpoint).href;
+  const parsed = validateEndpoint(endpoint);
+  if (profile && profile !== "full")
+    parsed.searchParams.set("profile", profile);
+  const url = parsed.href;
   if (!FORMATS.includes(format)) throw Error("Unsupported format.");
 
   if (workspace !== undefined) {

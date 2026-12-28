@@ -1,3 +1,15 @@
+import { applyActionTriggerDescription } from "./mcp-profile-cache.js";
+
+const EXTRA_HINTS = Object.freeze({
+  skill_recommendations:
+    "Use this when a coding task needs an engineering workflow. Include relevant paths or failure evidence. Recommendations do not authorize actions.",
+  fast_read_batch:
+    "Use this when up to eight independent read-only checks can share one request. Prefer compact results for status.",
+  hyperspeed_plan:
+    "Use this when planning parallel coding, review and QA tasks with dependencies and file conflicts. Simulation only, no execution.",
+  multi_chat_sync:
+    "Use this when resuming work across chats or refreshing checkpoints, Git state and leases. Reuse the last revision for an unchanged response.",
+});
 import {
   CODEBRIDGE_MCP_INSTRUCTIONS,
   filterToolsByProfiles,
@@ -52,6 +64,15 @@ export function resolveV4ToolCatalog({
     if (supportedSet) {
       list = list.filter((tool) => supportedSet.has(tool.name));
     }
+    if (profiles.includes("engineering")) {
+      list = list.map((tool) => {
+        const hint = Object.hasOwn(EXTRA_HINTS, tool.name)
+          ? EXTRA_HINTS[tool.name]
+          : applyActionTriggerDescription(tool.name, null);
+        if (!hint) return tool;
+        return { ...tool, description: hint + " " + (tool.description ?? "") };
+      });
+    }
     if (applyAnnotations) {
       list = list.map((tool) => ({
         ...tool,
@@ -66,12 +87,14 @@ export function resolveV4ToolCatalog({
     typeof profileCache.get === "function" &&
     typeof profileCache.set === "function"
   ) {
-    const cacheKey = `${resolved.cacheKey}|${supportedSet ? supportedSet.size : "all"}|${applyAnnotations ? "ann" : "raw"}`;
+    const cacheKey = `${resolved.cacheKey}|${supportedSet ? JSON.stringify([...supportedSet].sort()) : "all"}|${applyAnnotations ? "ann" : "raw"}`;
     const cached = profileCache.get(cacheKey);
     if (cached && cached.source === allTools) {
       return { ok: true, profiles, tools: cached.tools, cacheHit: true };
     }
     const computed = compute();
+    if (profileCache.size >= 64 && !profileCache.has(cacheKey))
+      profileCache.delete(profileCache.keys().next().value);
     profileCache.set(cacheKey, { source: allTools, tools: computed });
     return { ok: true, profiles, tools: computed, cacheHit: false };
   }

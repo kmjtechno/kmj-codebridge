@@ -75,3 +75,34 @@ test("VS Code install URLs never embed credentials or untrusted MCP targets", ()
     }
   }
 });
+
+test("engineering profile templates are explicit and use a closed list", () => {
+  for (const format of [
+    "generic",
+    "gemini-json",
+    "vscode-json",
+    "cursor-json",
+    "windsurf-json",
+    "codex-toml",
+    "claude-json",
+    "jetbrains-json",
+    "copilot-json",
+  ]) {
+    const r = run(
+      "https://kmjtechno.com/mcp",
+      "--profile",
+      "engineering",
+      "--format",
+      format,
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(
+      r.stdout.includes("https://kmjtechno.com/mcp?profile=engineering"),
+      format,
+    );
+  }
+  assert.notEqual(
+    run("https://kmjtechno.com/mcp", "--profile", "unknown").status,
+    0,
+  );
+});

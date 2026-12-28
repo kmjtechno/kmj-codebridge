@@ -7,6 +7,13 @@ import {
 } from "../src/fabric-skill-workflows.js";
 
 const examples = [
+  ["Verify database migration recovery", "migration-rollback"],
+  ["Windows signed updater recovery", "windows-update-recovery"],
+  ["Verify browser form submission", "browser-form-verification"],
+  ["Worker crash and duplicate delivery", "queue-reliability"],
+  ["GPU profiling and frame time", "graphics-profiling"],
+  ["Hinglish intent and tool selection", "multilingual-routing"],
+
   [
     "Cross-repo licensing API across multiple repositories",
     "cross-repo-contracts",
@@ -42,10 +49,10 @@ const examples = [
 ];
 
 test("fabric contains bounded, original skills with no executable provider configuration", () => {
-  assert.equal(FABRIC_SKILLS.length, 20);
-  assert.equal(new Set(FABRIC_SKILLS.map((s) => s.id)).size, 20);
+  assert.equal(FABRIC_SKILLS.length, 26);
+  assert.equal(new Set(FABRIC_SKILLS.map((s) => s.id)).size, 26);
   for (const s of FABRIC_SKILLS) {
-    assert.equal(s.inference, "FREELLMAPI_VERIFIED_FREE_CLOUD_ONLY");
+    assert.equal(s.inference, "NATIVE_MODELFABRIC_VERIFIED_FREE_CLOUD_ONLY");
     assert.equal(s.execution, "ADVISORY_UNTIL_EXPLICIT_AUTHORIZED_GENERATION");
     assert.ok(["code", "reasoning"].includes(s.task));
     assert.ok(s.workflow.length >= 3 && s.workflow.length <= 5);

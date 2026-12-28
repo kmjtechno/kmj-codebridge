@@ -38,7 +38,7 @@ test("curated skill recommendations are scoped read-only and legacy packs surviv
   assert.ok(response.skills.some((s) => s.id === "tdd"));
   assert.equal(
     response.fabricSkills[0].inference,
-    "FREELLMAPI_VERIFIED_FREE_CLOUD_ONLY",
+    "NATIVE_MODELFABRIC_VERIFIED_FREE_CLOUD_ONLY",
   );
 });
 
