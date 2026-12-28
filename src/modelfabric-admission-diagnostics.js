@@ -34,6 +34,38 @@ function isStrictFreeModel(entry) {
   return false;
 }
 
+function envelopeVerifiedFreeAutoIds(parsed, rawModels) {
+  const meta =
+    parsed && typeof parsed.modelfabric === "object" && parsed.modelfabric
+      ? parsed.modelfabric
+      : null;
+  if (!meta) {
+    return [];
+  }
+  if (meta.status !== "ROUTE_AVAILABLE") {
+    return [];
+  }
+  if (
+    !Number.isInteger(meta.routes) ||
+    !Number.isInteger(meta.free_routes) ||
+    meta.routes < 1 ||
+    meta.free_routes < 1 ||
+    meta.free_routes !== meta.routes
+  ) {
+    return [];
+  }
+  const hasNativeAuto = rawModels.some(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      entry.id === "modelfabric-auto" &&
+      entry.owned_by === "kmj-modelfabric" &&
+      entry.paid !== true &&
+      entry.available !== false,
+  );
+  return hasNativeAuto ? ["modelfabric-auto"] : [];
+}
+
 export function buildZeroCostFallbackChain(models) {
   if (!Array.isArray(models)) {
     return [];
@@ -166,7 +198,11 @@ export function classifyModelFabricAdmission(input = {}) {
     });
   }
 
-  const freeModelIds = buildZeroCostFallbackChain(rawModels);
+  const perEntryFreeIds = buildZeroCostFallbackChain(rawModels);
+  const freeModelIds =
+    perEntryFreeIds.length > 0
+      ? perEntryFreeIds
+      : envelopeVerifiedFreeAutoIds(parsed, rawModels);
   if (freeModelIds.length === 0) {
     return makeResult(ADMISSION_REASON_CODES.NO_VERIFIED_FREE_MODELS, {
       httpStatus: statusCode,
