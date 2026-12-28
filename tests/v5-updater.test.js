@@ -41,12 +41,20 @@ function createSignedFeed({
 
 test("isAllowedUpdateUrl permits https and localhost http only", () => {
   assert.equal(
-    isAllowedUpdateUrl("https://kmjtechno.com/codebridge/releases/latest.json"),
+    isAllowedUpdateUrl(
+      "https://kmjtechno.com/codebridge/releases/latest/release-manifest.json",
+    ),
     true,
   );
-  assert.equal(isAllowedUpdateUrl("http://127.0.0.1:8080/latest.json"), true);
-  assert.equal(isAllowedUpdateUrl("http://example.com/latest.json"), false);
-  assert.equal(isAllowedUpdateUrl("file:///tmp/latest.json"), false);
+  assert.equal(
+    isAllowedUpdateUrl("http://127.0.0.1:8080/release-manifest.json"),
+    true,
+  );
+  assert.equal(
+    isAllowedUpdateUrl("http://example.com/release-manifest.json"),
+    false,
+  );
+  assert.equal(isAllowedUpdateUrl("file:///tmp/release-manifest.json"), false);
 });
 
 test("verifyEd25519Manifest accepts valid and rejects tampered", () => {
@@ -108,7 +116,7 @@ test("runSelfUpdate verifies signature + SHA-256 and swaps binary", async () => 
   });
 
   const fetchImpl = async (url) => {
-    if (url.endsWith("latest.json")) {
+    if (url.endsWith("release-manifest.json")) {
       return { ok: true, status: 200, json: async () => manifest };
     }
     return {
@@ -154,7 +162,7 @@ test("runSelfUpdate rolls back automatically when healthCheck fails", async () =
   });
 
   const fetchImpl = async (url) => {
-    if (url.endsWith("latest.json")) {
+    if (url.endsWith("release-manifest.json")) {
       return { ok: true, status: 200, json: async () => manifest };
     }
     return {
@@ -196,7 +204,7 @@ test("runSelfUpdate rejects corrupted download and removes temp", async () => {
   });
 
   const fetchImpl = async (url) => {
-    if (url.endsWith("latest.json")) {
+    if (url.endsWith("release-manifest.json")) {
       return { ok: true, status: 200, json: async () => manifest };
     }
     return {
