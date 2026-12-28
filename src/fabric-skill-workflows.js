@@ -464,7 +464,7 @@ const SKILLS = Object.freeze([
     title: "Windows signed update recovery",
     task: "reasoning",
     signals: [
-      /\bwindows (?:signed )?(?:update|updater|installer|rollback)\b|विंडोज अपडेट/iu,
+      /\bwindows (?:signed )?(?:update|updater|installer|rollback)\b|विंडोज (?:अपडेट|इंस्टॉलर|रोलबैक)/iu,
     ],
     workflow: [
       "correlate signed marker, live process identity and explicit host approval",
@@ -481,7 +481,7 @@ const SKILLS = Object.freeze([
     title: "Browser form verification",
     task: "reasoning",
     signals: [
-      /\bbrowser (?:form|automation)|\bplaywright\b|\bform submission\b|ब्राउज़र फॉर्म/iu,
+      /\bbrowser (?:form|automation)\b|\bplaywright\b|\bform submission\b|ब्राउजर (?:फॉर्म|फार्म|ऑटोमेशन)/iu,
     ],
     workflow: [
       "confirm approved origin, selected tab, grant scope and expiry",
@@ -499,6 +499,7 @@ const SKILLS = Object.freeze([
     task: "reasoning",
     signals: [
       /\b(?:worker crash|duplicate delivery|queue retry|lease expiry|idempotent retry)\b/i,
+      /(?:कतार|क्यू|वर्कर).{0,60}(?:दो बार|डुप्लिकेट|दोबारा चल|रीट्राई|पुनः प्रयास)/u,
     ],
     workflow: [
       "trace ownership, idempotency keys and delivery acknowledgements",
@@ -513,6 +514,7 @@ const SKILLS = Object.freeze([
     task: "reasoning",
     signals: [
       /\b(?:gpu profiling|gpu performance|frame pacing|frame time|render latency)\b/i,
+      /(?:जीपीयू|जीपीयू का|जीपीयू की) (?:प्रदर्शन|प्रोफाइलिंग)|फ्रेम (?:टाइम|पेसिंग)/u,
     ],
     workflow: [
       "fix the scene, resolution, driver version and warm-up interval",
@@ -566,7 +568,11 @@ export function selectFabricSkills({
   const query = parts
     .filter((x) => typeof x === "string")
     .join(" ")
-    .slice(0, 12000);
+    .slice(0, 12000)
+    // Fold Devanagari nukta variants only in the advisory lookup copy.
+    .normalize("NFC")
+    .replace(/\u093c/gu, "")
+    .replace(/[ \t]+/g, " ");
   if (!query.trim()) return [];
   return FABRIC_SKILLS.filter((skill) =>
     SKILLS.find((s) => s.id === skill.id).signals.some((re) => re.test(query)),

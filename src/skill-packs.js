@@ -214,6 +214,8 @@ const multilingualSignals = [
     [
       "debug",
       "debugging",
+      "टाइमआउट",
+      "टाइम आउट",
       "बग",
       "दिक्कत",
       "त्रुटि",
@@ -240,6 +242,8 @@ const multilingualSignals = [
       "तैनात",
       "प्रकाशन",
       "रिलीज़िंग",
+      "इंस्टॉलर",
+      "इन्स्टॉलर",
     ],
   ],
   [
@@ -259,6 +263,9 @@ const multilingualSignals = [
       "kam jaari",
       "kaam jaari",
       "pichli chat",
+      "pichhli chat",
+      "pichle session",
+      "pichhle session",
     ],
   ],
   ["parallel", ["समानांतर", "समानान्तर", "पैरेलल"]],
@@ -275,15 +282,38 @@ function intentTokens(objective, failureSummary, changedFiles) {
   const phrase =
     " " + normalize([message, failureSummary].filter(Boolean).join(" ")) + " ";
   const contains = (value) => phrase.includes(" " + normalize(value) + " ");
-  // Do not interpret an entertainment date or a job application as a release
-  // or coding handoff. Keep signals from actual code and failures.
-  if (
-    !failureSummary &&
-    !changedFiles.length &&
-    !["repo", "build", "deploy", "code", "github", "api", "कोड", "बिल्ड"].some(
-      contains,
-    )
-  ) {
+  // Preserve engineering evidence when the product itself is a weather,
+  // hiring or entertainment app. Filter ambiguous chat-only requests.
+  const engineering = [
+    "repo",
+    "build",
+    "deploy",
+    "code",
+    "github",
+    "api",
+    "ci",
+    "app",
+    "website",
+    "parser",
+    "server",
+    "software",
+    "compiler",
+    "test",
+    "tests",
+    "कोड",
+    "बिल्ड",
+    "ऐप",
+    "एपीआई",
+    "सर्वर",
+    "सीआई",
+    "टेस्ट",
+  ].some(contains);
+  const hasEvidence = Boolean(
+    failureSummary || changedFiles.length || engineering,
+  );
+  if (hasEvidence && ["fail", "failed", "फेल", "असफल"].some(contains))
+    tokens.add("error");
+  if (!hasEvidence) {
     if (
       ["film", "movie", "cinema", "फिल्म", "फ़िल्म", "गाना", "song"].some(
         contains,
@@ -293,11 +323,27 @@ function intentTokens(objective, failureSummary, changedFiles) {
       return new Set();
     if (
       contains("resume") &&
-      ["job", "cv", "mera resume", "my resume", "résumé", "नौकरी"].some(
+      [
+        "job",
+        "cv",
+        "mera resume",
+        "my resume",
+        "résumé",
+        "नौकरी",
+        "naukri",
+        "naukari",
+      ].some(contains)
+    )
+      return new Set();
+    if (contains("update") && ["weather", "mausam", "मौसम"].some(contains))
+      tokens.delete("update");
+    if (
+      contains("fix") &&
+      ["leaking tap", "leaky tap", "faucet", "plumbing", "nal", "नल"].some(
         contains,
       )
     )
-      return new Set();
+      tokens.delete("fix");
   }
   for (const [signal, variants] of multilingualSignals)
     if (variants.some(contains)) tokens.add(signal);
