@@ -1,7 +1,9 @@
 name: Local-first Telemetry
 
 on:
+  # Feature branches receive automatic QA through pull_request; avoid duplicate push+PR jobs.
   push:
+    branches: [main]
     paths:
       - scripts/report-main-platform-telemetry.mjs
       - tests/local-telemetry-reporter.test.js
@@ -12,8 +14,16 @@ on:
       - tests/local-telemetry-reporter.test.js
       - .github/workflows/local-telemetry.yml
 
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+# Only obsolete checks for the same pull request may be cancelled.
+# Preserve push and manual runs as independent exact-source evidence.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   local_telemetry:
@@ -26,6 +36,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
+          cache: npm
       - run: npm ci --ignore-scripts
       - name: Exact-source formatting
         run: npx prettier --check scripts/report-main-platform-telemetry.mjs tests/local-telemetry-reporter.test.js

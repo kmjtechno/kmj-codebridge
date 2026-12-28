@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# Only obsolete checks for the same pull request may be cancelled.
+# Preserve push and manual runs as independent exact-source evidence.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   windows-powershell-parse:
     runs-on: windows-latest
@@ -17,6 +23,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: PowerShell 5.1 syntax preflight (do not execute installer)
         shell: powershell
         run: |
