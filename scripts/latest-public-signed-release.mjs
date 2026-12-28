@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Read-only public release evidence. The fixed owner signature remains the
 // authority when V3 publishes artifacts without committing a manifest to Git.
+import { createHash } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { isMainModule } from "../src/is-main-module.js";
 import {
@@ -78,6 +79,7 @@ export async function latestPublicSignedRelease({
   trustedSpkiSha256 = PINNED_OWNER_SPKI_SHA256,
   fetchImpl = fetch,
   signal: callerSignal,
+  mirror,
 } = {}) {
   need(
     baseline &&
@@ -141,6 +143,30 @@ export async function latestPublicSignedRelease({
       latest.every((bytes, index) => bytes.equals(immutable[index])),
       "PUBLIC_RELEASE_IMMUTABLE_MISMATCH",
     );
+    // GitHub is a mirror of the existing V3 publication. A matching Git
+    // revision alone cannot identify the signed compressed artifact.
+    if (mirror !== undefined) {
+      need(
+        identity.sequence === baseline.sequence,
+        "PUBLIC_RELEASE_MIRROR_NOT_CURRENT",
+      );
+      need(
+        Buffer.isBuffer(mirror?.signature) &&
+          immutable[1].equals(mirror.signature),
+        "PUBLIC_RELEASE_MIRROR_SIGNATURE_MISMATCH",
+      );
+      // verifyOwnerSignedRelease already checked the exact fixed-origin URL.
+      const { archive, bytes, sha256 } = JSON.parse(
+        immutable[0].toString("utf8"),
+      );
+      need(bytes <= 300000000, "PUBLIC_RELEASE_SIZE_LIMIT");
+      const asset = await boundedGet(archive, bytes, fetchImpl, signal);
+      need(
+        asset.length === bytes &&
+          createHash("sha256").update(asset).digest("hex") === sha256,
+        "PUBLIC_RELEASE_MIRROR_ARCHIVE_MISMATCH",
+      );
+    }
     const after = await pair("latest");
     need(
       latest.every((bytes, index) => bytes.equals(after[index])),
@@ -150,6 +176,7 @@ export async function latestPublicSignedRelease({
       ...identity,
       source: "owner-signed-public-feed",
       immutableMetadataVerified: true,
+      ...(mirror === undefined ? {} : { mirrorArchiveVerified: true }),
     };
   } finally {
     controller.abort();
