@@ -1269,7 +1269,7 @@ export const definitions = {
   worktree_lane_status: {
     title: "Read isolated coding worktrees",
     description:
-      "List at most four detached, exact-head Git worktrees in the authorized project's private agent-state folder. No external service.",
+      "List detached, exact-head Git worktrees in the authorized project's private agent-state folder (up to the device lane limit). No external service.",
     input: scoped,
     access: "read",
   },
