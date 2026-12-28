@@ -124,7 +124,10 @@ test("classifyModelFabricAdmission fails closed on partial or unavailable envelo
     }),
   });
   assert.equal(mixed.admitted, false);
-  assert.equal(mixed.reasonCode, ADMISSION_REASON_CODES.NO_VERIFIED_FREE_MODELS);
+  assert.equal(
+    mixed.reasonCode,
+    ADMISSION_REASON_CODES.NO_VERIFIED_FREE_MODELS,
+  );
 
   const unavailable = classifyModelFabricAdmission({
     tokenPresent: true,
