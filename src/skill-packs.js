@@ -228,7 +228,7 @@ const multilingualSignals = [
       "toota",
     ],
   ],
-  ["implement", ["टेस्ट", "परीक्षण", "सुधारो", "लागू करो", "लिखो कोड"]],
+  ["implement", ["लागू करो", "लिखो कोड"]],
   [
     "release",
     [
@@ -314,10 +314,30 @@ export function selectSkillPacks({
   failureSummary = "",
 }) {
   const tokens = intentTokens(objective || "", failureSummary, changedFiles);
+  const phrase = " " + normalize(objective || "") + " ";
+  const hasCodeEvidence = changedFiles.length > 0 || Boolean(failureSummary);
+  const hasDebugging = PACKS.some(
+    (p) => p.id === "debugging" && p.signals.some((s) => tokens.has(s)),
+  );
   const selected = [];
   for (const pack of PACKS) {
     const matchedSignals = pack.signals.filter((signal) => tokens.has(signal));
     if (matchedSignals.length === 0) continue;
+    if (
+      pack.id === "tdd" &&
+      !hasCodeEvidence &&
+      hasDebugging &&
+      matchedSignals.length === 1 &&
+      matchedSignals[0] === "fix"
+    )
+      continue;
+    if (
+      pack.id === "security-hardening" &&
+      matchedSignals.length === 1 &&
+      matchedSignals[0] === "security" &&
+      phrase.includes(" security review ")
+    )
+      continue;
     selected.push({
       id: pack.id,
       title: pack.title,
