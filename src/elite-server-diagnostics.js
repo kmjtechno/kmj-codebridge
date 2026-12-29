@@ -20,8 +20,9 @@ export const ELITE_CORE_DIAGNOSTIC_UNITS = Object.freeze({
   mailEngine: "kmj-mail-engine-production-candidate.service",
   kristi: "kmj-kristi-dev.service",
   freeLlmApi: "kmj-freellmapi.service",
-  codebridgeAgent: "kmj-codebridge-agent.service",
-  codebridgeGateway: "kmj-codebridge-gateway.service",
+  codebridgeGatewayStaging: "kmj-codebridge-gateway-staging.service",
+  codebridgeSupervisor: "kmj-codebridge-supervisor.service",
+  codebridgeDevSupervisor: "kmj-codebridge-dev-supervisor.service",
   codebridgeMainPlatform: "kmj-codebridge-kmj-main-platform.service",
   codebridgeDev: "kmj-codebridge-dev.service",
 });
