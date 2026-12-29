@@ -3,19 +3,45 @@
 Version 5.0.0 is a developer preview moving through production integration. This
 file records verified capability, not a percentage-complete claim.
 
-## Current snapshot (`29122026` IST)
+## Evidence snapshot (`29122026 15:30 IST`)
 
-- **Main HEAD:** `2f186c2dfbeff800773ddd0c0afd75b7ae8df2e2` (PR #1779 merged with `11/11` checks green, `2/2` workflows success, `0` skipped; `CodeBridge CI` `52356438573` and `VPS Deployment Smoke` `52356438625` / scheduled `52399794505` all **success**).
-- **Stable release `seq 175` (`P0-01` DONE):** `345f69c84a65b83c82fe3bb51c10aff776d61066` signed on P520 (`kmj-release-2026`), published at `https://kmjtechno.com/codebridge/releases/stable/latest/` (`HTTP/2 200`), and live `KMJ-elite` MCP gateway (`kmj-codebridge-gateway-stage.service`) promoted from `seq 174` (`d698f7b5`) to `seq 175` (`345f69c8`, `MainPID=42632`, `ActiveState=active`).
-- **Updater feed fix (PR #1779):** `DEFAULT_UPDATE_FEED_URL` in `src/v5-updater.js` now points to `https://kmjtechno.com/codebridge/releases/stable/latest/release-manifest.json` (`HTTP/2 200`) instead of `latest.json` (`HTTP 404`).
-- **Workflow simplification:** PR #1761 (`0ce467482d1bbf1cfbba1fd77142bc67179f7fa1`) retired 14 sequence-specific publish workflows while preserving historical pin tests.
-- **Catalog simplification:** See `docs/CAPABILITY-MATRIX.md` for the single-source profile table (`core` 16, `engineering` 20, `github`, `autopilot`, `ops`, `active`, `full`), 5 retired compatibility endpoints (`RETIRED_TOOLS`), and 6 legacy one-off PR tools (`ONEOFF_PR_TOOLS`).
-- **Multilingual routing eval (`P0-04` MEASURED LIVE):** `node scripts/eval-multilingual-routing.mjs --check` on P520 (`E:\CodeBridge`, `ad9d7c64`) reported `38/40` exact (`recall=1`, `precision=0.9649`, `wrongWrites=0`): Hindi `8/8`, Hinglish `7/7`, Unrelated `8/8`, English `15/17` (only 2 English cases add extra useful skills).
-- **ModelFabric (`P0-03` DONE):** `agent.json` synced to `modelfabric-auto` (`FREE_ADMISSION_VERIFIED_AT_CHECK`).
-- **Live runtime checks:** `kmj-codebridge-elite` reports `worktree_lane_status` `limit: 8`, `browser_runtime_status` with `chromium_cdp` and `moli 1.1.18` installed (`launchVerified: false`), and `hyperindex_status` `present_unverified`. Windows P520 (`kmj-kmj-codebridge-desktop-5fvjmet`) preserves 4 worktrees (`limit: 4`, 3 dirty, 1 clean).
-- **Owner-gated items remaining:** disposable second-PC Windows update/rollback test (`P0-02`) and local checkout update for `src/tools.js:1272` (`265,621` B > `256 KiB` remote API limit).
+This snapshot is pinned to the observed source revision, not a promise that it
+is still the newest commit. Recheck GitHub and Elite independently before work.
 
-## Verified now
+| Evidence boundary                   | Observed result                                                                                         |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| GitHub main                         | `a4f43164e0754353425f65c45de3bde541b204d5` (PR #1785)                                                   |
+| KMJ-elite source checkout           | Same exact SHA, clean; `main...origin/main`                                                             |
+| PR #1785 exact-head CI              | `463f94999a5fdfe9cc0949c95f96fe7824e0c95a`: 11/11 checks, 2/2 workflows, zero skips                     |
+| Signed live runtime                 | V5.0.0, seq 175, `345f69c84a65b83c82fe3bb51c10aff776d61066`                                             |
+| Previous installed release          | V5.0.0, seq 174, `d698f7b5e408e732e79fd02fc445c3a5fd00ddfe`                                             |
+| Activation readback                 | 28122026 22:13 IST, fixed Supervisor release history; connected workspace reports exact seq175 revision |
+| Legacy V3 controller reconciliation | SOURCE_ONLY; #1785 recovery script merged, real host apply not verified                                 |
+| Local QA                            | Recent two isolated build attempts at #1784 merge SHA exited 1; latest exact local QA not proven        |
+
+### Recent source development (not a new live deployment)
+
+- #1772, #1773, #1775 and #1776: release mirror / canonical archive parity work.
+- #1778: owner-signed stable seq175 publication; live activation is separately observed above. P0-01 for seq175 is complete; do not repeat it.
+- #1779: V5 updater feed now references the stable `release-manifest.json` in source.
+- #1780: updated status and catalog documentation; #1781: removed obsolete workflows; #1782: Hono security advisory remediation in source.
+- #1783: scoped V5 routine-development route, without reliance on the legacy privileged socket; verified source description now uses device lane limit (not the obsolete fixed four-lane wording).
+- #1784: [default-off durable host admission broker foundation](HOST-WIDE-ADMISSION-PILOT.md). Source includes durable local leases and resource-pressure checks; service installation, runner integration and aggregate host enforcement are not demonstrated live.
+- #1785: [guarded exact seq175 legacy controller reconciliation](ELITE-V3-SEQ175-RECONCILIATION.md). Existing signed seq175 is live, but the legacy controller journal/ledger was reported behind at seq174. The new read-only-first, separately owner-gated helper is not an applied repair or authorization to sign another release.
+
+### Runtime and remaining audit evidence
+
+- Elite catalog advertises 155 tools (advisory; not 155 callable or granted tools). Runtime is connected at V5.0.0; autonomous coding and root-shell grant are not verified.
+- Elite reports 8 isolated worktree lanes (6 allocated, clean) and 16 effective concurrent job slots on this agent, not a verified host-wide concurrency entitlement. Browser engines are installed but launch not verified; zero browser grants; HyperIndex present, integrity unverified.
+- P0-03 registry enrollment is complete: one enabled `modelfabric-auto` cloud route, registry free-admission flag true, no rejected or demoted models. Private-code transfer is not authorized; actual model execution and cost proof remain `NOT_EXECUTED` / `NOT_PROVEN`.
+- P0-04 earlier P520 measurement: 38/40 exact, recall 1, precision 0.9649, wrong writes 0; Hindi 8/8, Hinglish 7/7, unrelated 8/8, English 15/17. This is measured evidence, not a pass at 0.98 precision or production acceptance per client.
+- P0-02 disposable second-PC Windows update/restart/rollback remains pending owner/device evidence. Preserve existing P520 worktrees.
+- Before the next release: recheck exact source and failed local QA, verify current signed release and controller journals against the reconciliation guide, obtain exact owner authorization for any protected apply and subsequent release. Do not infer automatic timer readiness from merged code.
+
+See [Capability Matrix](CAPABILITY-MATRIX.md) for source and live limitations and
+[Status freshness](STATUS-FRESHNESS.md) for cross-chat sync discipline.
+
+## Previously verified capabilities (historical; recheck on use)
 
 - **MCP core:** official SDK Streamable HTTP gateway, bounded tool contract,
   tenant/device/project authorization, guarded writes, jobs, and interop tests.
@@ -36,10 +62,8 @@ file records verified capability, not a percentage-complete claim.
   authorized writable CodeBridge project through the live connector.
 - **Devices:** outbound agent, dynamic device introspection, verifier-bound
   pairing client, hardened systemd service, and restricted socket-activated
-  Supervisor are implemented. Live account-wide discovery is verified: the
-  authenticated account resolves both `device1/project1` and
-  `main-platform-kmjtechnonetgmailcom/kmj-main-platform` online, and
-  `connection_overview` reports both READY with zero attention items.
+  Supervisor are implemented. Historical account-wide discovery verified two authorized projects online,
+  and `connection_overview` reported both READY with zero attention items.
 - **Crash recovery:** the agent state lock now recovers automatically only when
   staleness is provable; exact-head Linux, Windows, client, and distribution CI
   passed before merge.
@@ -64,9 +88,8 @@ file records verified capability, not a percentage-complete claim.
   identity health checks, and mutually exclusive development/stable systemd
   timers are implemented. Stable/beta mode requires explicit root-owned public
   trust anchors and a root-owned updater config; the agent switches through the
-  immutable signed `current` runtime with bootstrap fallback. Publishing a real
-  signed stable release and observing live activation plus rollback remain
-  separate production-evidence gates.
+  immutable signed `current` runtime with bootstrap fallback. Stable seq175 publication and activation are recorded above; observed
+  failed-health rollback remains a separate production-evidence gate.
 - **Developer workflow:** opt-in Node/Python/Cargo/Go structured command
   presets run through the existing bounded job runner without exposing a raw
   shell; deterministic security/debugging/TDD/release-readiness skill
@@ -75,7 +98,7 @@ file records verified capability, not a percentage-complete claim.
   files/results/bytes, and does not upload repository content to hosted AI.
 - **Scale regression evidence:** the benchmark includes separately labelled
   deterministic 1/10/100/1000-agent in-process control-plane simulations with
-  latency and metadata budgets. All four budgets passed on current main. This
+  latency and metadata budgets. All four budgets passed in the historical verification snapshot below. This
   is regression evidence, not a claim of a real 1000-device network or
   multi-replica load test.
 - **Distribution:** OpenAI package, hosted Claude plugin, endpoint-specific
@@ -93,9 +116,9 @@ file records verified capability, not a percentage-complete claim.
   coverage, while the existing production enrollment is online and refreshable
   without re-pairing. A recorded end-to-end pairing on a disposable fresh
   device is still required before claiming fresh-device production proof.
-- A real stable/beta release manifest, detached signature, trusted public key,
-  immutable archive and release sequence must be published and exercised on a
-  live enrolled device, including observed failed-health rollback evidence.
+- Signed release seq175 activation is observed. Independent failed-health rollback
+  on a disposable enrolled device remains required; future releases need their own
+  exact signed and live evidence.
 - The VPS provider/hypervisor has produced abrupt external power events; guest logs did
   not show a normal Linux shutdown. Provider-side stability remains an infrastructure
   dependency rather than a CodeBridge software gate.
@@ -113,9 +136,7 @@ On historical main `c47912ad4c198e6b43cbca5f4487447005dd8147`, the full local ga
 passed: formatting/static checks; 398 tests with 396 pass, 0 fail and 2 skip;
 credential scan across 196 tracked files; client tests with 12 pass, 0 fail and
 1 skip; Claude marketplace canonical check; and the benchmark, including all
-1/10/100/1000 simulated-scale budgets. The live account reported both
-`device1/project1` and
-`main-platform-kmjtechnonetgmailcom/kmj-main-platform` READY.
+1/10/100/1000 simulated-scale budgets. The live account reported two authorized projects READY.
 
 ## Release discipline
 

@@ -1,6 +1,6 @@
 # KMJ CodeBridge Capability Matrix
 
-**Synced snapshot:** `29122026` (IST) against `main` `2f186c2dfbeff800773ddd0c0afd75b7ae8df2e2` (after PR #1778 and PR #1779).
+**Evidence snapshot:** `29122026 15:30 IST`; observed GitHub main and clean Elite checkout `a4f43164e0754353425f65c45de3bde541b204d5` (PR #1785). Live V5.0.0 seq175 revision `345f69c84a65b83c82fe3bb51c10aff776d61066` is a separate identity. Recheck before acting; see [Status freshness](STATUS-FRESHNESS.md).
 **Source of truth:** `src/mcp-profiles.js` (profiles, retired tools, one-off PR tools, annotations).
 
 ## Curated MCP profiles
@@ -45,22 +45,40 @@ These 6 tools are listed in `ONEOFF_PR_TOOLS` in `src/mcp-profiles.js` and exclu
 - **PR #1760** (`8821840d789013e09cd9a37f1ee013ff4a894379`) added multilingual routing, the `engineering` 20-tool profile, and scoped HTTP catalog support.
 - `elite_fast_release.py` remains frozen by historical self-SHA pin tests (PR #1762 closed cleanly).
 
-## Live runtime snapshots (`28122026` IST)
+## Source changes since signed seq175
 
-| Surface                  | Device                                      | Verified state                                                                                        |
-| ------------------------ | ------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `worktree_lane_status`   | `kmj-codebridge-elite`                      | `limit: 8`, `lanes: []`                                                                               |
-| `worktree_lane_status`   | `kmj-kmj-codebridge-desktop-5fvjmet` (P520) | `limit: 4`, 4 preserved lanes (`3` dirty, `1` clean)                                                  |
-| `model_inventory`        | `kmj-codebridge-elite`                      | `configured: 0`, `models: []`, `costProof: NOT_PROVEN`                                                |
-| `browser_runtime_status` | `kmj-codebridge-elite`                      | `chromium_cdp` and `moli 1.1.18` installed (`launchVerified: false`); `browsentic_mcp 0.9.0` disabled |
-| `hyperindex_status`      | `kmj-codebridge-elite`                      | `state: present_unverified`, `51490816` bytes, `integrityVerified: false`                             |
+| Source change                                                                   | Evidence boundary                                                                               |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| #1779 stable manifest feed URL; #1781 obsolete workflow cleanup; #1782 Hono fix | Merged source; not verified installed in seq175                                                 |
+| #1783 scoped V5 routine development, corrected worktree-lane description        | Merged source; do not reinstall a legacy privileged socket to obtain routine development access |
+| #1784 durable host admission broker                                             | Default-off source foundation; host service / runner admission enforcement not verified         |
+| #1785 exact legacy controller seq175 reconciliation                             | Merged source, exact PR head CI 11/11, 2/2 workflows and no skips; host apply not verified      |
 
-**Known static doc drift (pending local checkout edit):** `src/tools.js:1272` still describes `worktree_lane_status` as `"List at most four detached..."` even though live Elite reports `limit: 8`. `src/tools.js` (`265,621` bytes) exceeds the `256 KiB` remote single-file GitHub API update limit and must be updated via an isolated local checkout PR.
+## Live runtime snapshot (29122026 15:30 IST unless marked historical)
 
-## Owner-gated roadmap boundaries
+| Surface                           | Observed state                                                                                    | Limitation                                                                 |
+| --------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Connected runtime                 | V5.0.0, seq175, exact revision above                                                              | Source HEAD is newer                                                       |
+| Advertised catalog                | 155 device-policy tools                                                                           | Advisory only; presence is not callable verification or a permission grant |
+| Worktree lanes (Elite)            | Limit 8; six allocated, all clean                                                                 | Worktrees do not add execution slots                                       |
+| Agent capacity (Elite)            | Effective/configured 16; zero active/queued jobs at readback                                      | Not aggregate host-safe concurrency proof                                  |
+| Worktree lanes (P520, historical) | Limit 4; four preserved, three dirty, one clean                                                   | Refresh before use; do not mutate                                          |
+| Model inventory                   | One enabled cloud route `modelfabric-auto`; registry free flag verified; private code not allowed | `modelExecution: NOT_EXECUTED`; `costProof: NOT_PROVEN`                    |
+| Browser runtime                   | Chromium CDP and Moli 1.1.18 installed; Browsentic 0.9.0 disabled                                 | Launch unverified, zero active grants                                      |
+| HyperIndex                        | `present_unverified`                                                                              | Integrity / freshness not verified                                         |
+| Autonomous coding                 | Not live-verified                                                                                 | A job slot or catalog entry is not an autonomous worker                    |
+| Privileged execution              | Root shell grant not verified                                                                     | Fixed authorized operations only                                           |
 
-- **Zero additional cost:** verified-free cloud only; local LLM and paid fallback remain OFF.
-- **P0-01 (`seq 175`):** **DONE** — signed on P520 (`kmj-release-2026`), published at `https://kmjtechno.com/codebridge/releases/stable/latest/` (`HTTP/2 200`), and live `KMJ-elite` MCP gateway promoted to `seq 175` (`345f69c84a65b83c82fe3bb51c10aff776d61066`, `MainPID=42632`).
-- **P0-02 (Windows P520):** keep all 4 P520 worktrees untouched; disposable second-PC update/rollback test pending.
-- **P0-03 (ModelFabric fixture):** **DONE** — `agent.json` synced to `modelfabric-auto` (`FREE_ADMISSION_VERIFIED_AT_CHECK`).
-- **P0-04 (Hindi/Hinglish eval):** **MEASURED LIVE** on P520 (`ad9d7c64`) via `node scripts/eval-multilingual-routing.mjs --check`: `38/40` exact (`recall=1`, `precision=0.9649`, `wrongWrites=0`), Hindi `8/8`, Hinglish `7/7`, Unrelated `8/8`, English `15/17`.
+The earlier hard-coded four-lane description in `src/tools.js` has been corrected
+in source to use the device lane limit. The older documentation backlog item is
+superseded; verify installed runtime separately.
+
+## Audit roadmap boundaries
+
+- **Zero additional cost:** verified-free cloud only; local LLM and paid fallback OFF. Registry eligibility is not actual usage billing proof.
+- **P0-01 (seq175):** signed, published and activated; fixed Supervisor history confirms activation at 28122026 22:13 IST. Do not repeat seq175 signing. Legacy V3 reconciliation and future release readiness are separate, pending live proof.
+- **P0-02 (Windows):** preserve the existing P520 worktrees; disposable second-PC update/rollback evidence pending.
+- **P0-03 (ModelFabric registry):** enrolled; real inference, private-code authorization and cost proof are separate.
+- **P0-04 (routing):** earlier P520 test measured 38/40 exact, recall 1, precision 0.9649, wrong writes 0. Hindi 8/8, Hinglish 7/7, unrelated 8/8, English 15/17. Precision 0.98 gate and real per-client unseen acceptance are not established.
+
+See [Delivery status](STATUS.md) for unresolved local QA and release gates.

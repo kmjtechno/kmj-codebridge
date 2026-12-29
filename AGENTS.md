@@ -41,6 +41,16 @@ project adapters remain the actual release authorities. In particular:
 5. Reserve overlapping file paths; use isolated worktrees and exact SHA-bound changes. Run the smallest relevant approved language toolchain profile, then full repository checks and PR CI. No raw shell privilege or unrestricted repository command from chat.
 6. Save a sanitized checkpoint after each milestone using `compact_session_save` with expected revision and exact next action. Never claim that checkpoint contents independently prove delivery.
 
+## Freshness and GitHub milestone sync
+
+Follow [Status freshness](docs/STATUS-FRESHNESS.md) for every resumed lane,
+status audit and completed milestone. Independently compare GitHub main,
+Elite checkout and live signed runtime before acting; treat a stale checkpoint
+or catalog as a navigation hint only. Publish sanitized evidence changes by
+reviewed PR and save a revision-checked lane handoff. Never repeat a verified
+PASS for the same unchanged evidence boundary, or use a documentation change
+as a release approval. Keep owner worktrees and protected release gates intact.
+
 ## On-demand skills
 
 - `.agents/skills/kmj-roadmap-memory/SKILL.md` — source-of-truth hierarchy, one-time mission compilation and fast cross-chat resume.
