@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parsePsiAvg10, createLinuxHostProbe } from "../src/host-resource-observation.js";
+import {
+  parsePsiAvg10,
+  createLinuxHostProbe,
+} from "../src/host-resource-observation.js";
 
 test("PSI parser accepts only one valid bounded avg10 sample", () => {
   assert.equal(

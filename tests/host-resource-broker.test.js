@@ -76,10 +76,7 @@ test("independent connections share one durable weighted budget", (t) => {
   const beta = f.request("beta");
   assert.equal(a.acquire(alpha).admitted, true);
   assert.equal(b.acquire(beta).admitted, true);
-  assert.equal(
-    b.acquire(f.request("beta")).reason,
-    "HOST_CPU_BUDGET",
-  );
+  assert.equal(b.acquire(f.request("beta")).reason, "HOST_CPU_BUDGET");
   a.close();
   b.close();
   const restarted = f.open();
@@ -87,10 +84,7 @@ test("independent connections share one durable weighted budget", (t) => {
     restarted.acquire(alpha).reason,
     "HOST_BROKER_RESERVATION_EXISTS",
   );
-  assert.equal(
-    restarted.acquire(f.request("alpha")).reason,
-    "HOST_CPU_BUDGET",
-  );
+  assert.equal(restarted.acquire(f.request("alpha")).reason, "HOST_CPU_BUDGET");
   assert.equal(
     restarted.release(alpha).reason,
     "HOST_BROKER_QUIESCENCE_UNVERIFIED",
@@ -197,10 +191,14 @@ test("two processes cannot over-admit the same physical host budget", async (t) 
   `;
   const run = (agent) =>
     new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, ["--input-type=module", "-e", program], {
-        stdio: ["pipe", "pipe", "pipe"],
-        timeout: 10000,
-      });
+      const child = spawn(
+        process.execPath,
+        ["--input-type=module", "-e", program],
+        {
+          stdio: ["pipe", "pipe", "pipe"],
+          timeout: 10000,
+        },
+      );
       const output = [];
       child.stdout.on("data", (chunk) => output.push(chunk));
       child.stderr.resume();

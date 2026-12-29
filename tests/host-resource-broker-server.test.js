@@ -8,7 +8,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createHostBrokerServer } from "../src/host-resource-broker-server.js";
 
 test("local broker protocol accepts only bounded scoped fields", async (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-broker-socket-"));
+  const directory = fs.mkdtempSync(
+    path.join(os.tmpdir(), "kmj-broker-socket-"),
+  );
   const socketPath =
     process.platform === "win32"
       ? "\\\\.\\pipe\\kmj-broker-" + randomUUID()

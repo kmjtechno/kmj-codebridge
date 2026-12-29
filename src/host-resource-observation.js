@@ -7,8 +7,7 @@ function percent(value) {
 }
 
 export function parsePsiAvg10(text, type) {
-  if (typeof text !== "string" || !["some", "full"].includes(type))
-    return null;
+  if (typeof text !== "string" || !["some", "full"].includes(type)) return null;
   const lines = text.split("\n").filter((line) => line.startsWith(type + " "));
   if (lines.length !== 1) return null;
   const match = /(?:^| )avg10=(\d+(?:\.\d+)?)(?: |$)/.exec(lines[0]);

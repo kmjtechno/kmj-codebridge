@@ -236,7 +236,14 @@ export class HostLeaseBroker {
         .prepare(
           "INSERT INTO leases (agent, job, project, operation, cpu, memory) VALUES (?, ?, ?, ?, ?, ?)",
         )
-        .run(agent, job, project, operation, plan.weight.cpu, plan.weight.memoryBytes);
+        .run(
+          agent,
+          job,
+          project,
+          operation,
+          plan.weight.cpu,
+          plan.weight.memoryBytes,
+        );
       return { admitted: true, job, weight: plan.weight };
     });
   }
