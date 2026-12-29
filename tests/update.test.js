@@ -520,8 +520,14 @@ test("archive failure diagnostic reports categories without raw stderr", () => {
     ],
     ["tar: private-path: Cannot mkdir: File exists", "MKDIR_EEXIST"],
     ["tar: private-path: Cannot create: Not a directory", "CREATE_ENOTDIR"],
-    ["tar: private-path: Cannot open: Operation not supported", "OPEN_EOPNOTSUPP"],
-    ["tar: private-path: Cannot open: Function not implemented", "OPEN_ENOSYS"],
+    [
+      "tar: private-path: Cannot open: Operation not supported",
+      "OPEN_EOPNOTSUPP",
+    ],
+    [
+      "tar: private-path: Cannot open: Function not implemented",
+      "OPEN_ENOSYS",
+    ],
     ["tar: private-path: Cannot open: Too many open files", "OPEN_EMFILE"],
     ["tar: private-path: Cannot open: private detail", "OPEN_UNKNOWN"],
   ]) {
