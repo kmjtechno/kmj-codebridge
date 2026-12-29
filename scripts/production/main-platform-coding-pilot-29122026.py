@@ -67,7 +67,10 @@ import fs from 'node:fs';
 import { enrolledAgentSchema } from './src/config.js';
 import { createNativeModelFabricWorkerModel } from './src/native-modelfabric-worker-model.js';
 const {a,t}=JSON.parse(fs.readFileSync(0,"utf8"));
-if(!enrolledAgentSchema.safeParse(a).success)process.exit(2);
+const parsed=enrolledAgentSchema.safeParse(a);
+if(!parsed.success || parsed.data.eliteMainPlatformExtraWorktrees!==true)process.exit(2);
+const {configuredWorktreeLaneLimit}=await import('./src/worktree-lanes.js');
+if(configuredWorktreeLaneLimit(parsed.data)!==8)process.exit(2);
 if(!t)process.exit(0);
 let http=0;
 const model=createNativeModelFabricWorkerModel({token:t,authorized:()=>true,request:async(url,o)=>{
@@ -128,6 +131,8 @@ def main():
     for name,recipe in WORKER["recipes"].items():
         require(name not in project["gates"],"GATE_CONFLICT")
         project["gates"][name]=dict(command="/usr/bin/php",args=["-n","-l",recipe["paths"][0]],timeoutMs=15000,autopilotCodingSafe=True)
+    require(len(a["projects"])==1 and not a.get("eliteDevExtraWorktrees"),"LANE_SCOPE")
+    a["eliteMainPlatformExtraWorktrees"]=True
     project["autopilotCodingWorker"]=WORKER
     updated=(json.dumps(a,ensure_ascii=False,indent=2)+"\n").encode()
     require(not any(os.path.lexists(p) for p in (BACK,ENV,UNIT_FILE)),"EXISTING_SETUP")
@@ -139,9 +144,15 @@ def main():
         return child([NODE,"--input-type=module","-e",PROBE],runtime,json.dumps(dict(a=a,t=t)).encode(),85)
     require(probe("").returncode==0,"SCHEMA_OR_RUNTIME")
     phase="TOKEN"
-    require(sys.stdin.isatty(),"LOCAL_TTY_REQUIRED")
-    warnings.simplefilter("error",getpass.GetPassWarning)
-    t=getpass.getpass("Dedicated 1-day private-source ModelFabric token (hidden): ")
+    dedicated=D / "main-platform-private-coding.token"
+    if os.path.lexists(dedicated):
+        st=file_ok(dedicated,128)
+        require(st.st_uid==0 and not st.st_mode & 0o077,"TOKEN_FILE_POLICY")
+        t=dedicated.read_text().strip()
+    else:
+        require(sys.stdin.isatty(),"LOCAL_TTY_REQUIRED")
+        warnings.simplefilter("error",getpass.GetPassWarning)
+        t=getpass.getpass("Main Platform private-source ModelFabric token (hidden, Enter cancels): ")
     require(re.fullmatch(r"kmjmf_[A-Za-z0-9]{48}",t),"TOKEN_FORMAT")
     phase="ADMISSION"
     result=probe(t)
@@ -187,7 +198,7 @@ def main():
         if BACK in saved and C.read_bytes()==raw:BACK.unlink()
         print("PILOT=ROLLED_BACK")
         return 1
-    print("PILOT=INSTALLED AGENT=ACTIVE VERIFY_WORKER_REQUIRED")
+    print("PILOT=INSTALLED LANES=8 AGENT=ACTIVE VERIFY_WORKER_REQUIRED")
 if __name__ == "__main__":
     try:
         sys.exit(main())
