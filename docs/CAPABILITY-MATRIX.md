@@ -1,7 +1,28 @@
 # KMJ CodeBridge Capability Matrix
 
-**Evidence snapshot:** `29122026 15:30 IST`; observed GitHub main and clean Elite checkout `a4f43164e0754353425f65c45de3bde541b204d5` (PR #1785). Live V5.0.0 seq175 revision `345f69c84a65b83c82fe3bb51c10aff776d61066` is a separate identity. Recheck before acting; see [Status freshness](STATUS-FRESHNESS.md).
+**Historical evidence snapshot:** `29122026 15:30 IST`; observed GitHub main and clean Elite checkout `a4f43164e0754353425f65c45de3bde541b204d5` (PR #1785). Live V5.0.0 seq175 revision `345f69c84a65b83c82fe3bb51c10aff776d61066` is a separate identity. Recheck before acting; see [Status freshness](STATUS-FRESHNESS.md).
 **Source of truth:** `src/mcp-profiles.js` (profiles, retired tools, one-off PR tools, annotations).
+
+## Fresh live audit (`29122026 15:46 IST`)
+
+See [Delivery status](STATUS.md) for the exact new source baseline and gates.
+GitHub main and clean ELITE checkout matched
+`10574d6c404b8e7bcced0a1579b8543d205e9b44` (#1786), while installed
+V5.0.0 seq175 remained at `345f69c84a65b83c82fe3bb51c10aff776d61066`.
+The separate owner Supervisor reports gateway running, signed updater enabled
+and the corresponding activation history; legacy V3 apply is unverified.
+
+The latest ModelFabric live overlay demoted `modelfabric-auto` as unavailable
+and unhealthy. Registry verified-free eligibility remains distinct from
+inference, quota or billing proof. No paid/local fallback was invoked.
+Gate, repair, GitHub CI-watch and coding loops are started, but native
+ModelFabric inference and completed autonomous coding remain unverified.
+
+The two latest full local test jobs failed the same archive-extraction test.
+Source CI is green; neither the archive blocker nor the host-wide admission
+broker's installation and enforcement are proven. Windows signed updater
+acceptance requires an independently authorized disposable device; no Windows
+device was operated during this ELITE-only audit.
 
 ## Curated MCP profiles
 
