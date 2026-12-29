@@ -3,7 +3,48 @@
 Version 5.0.0 is a developer preview moving through production integration. This
 file records verified capability, not a percentage-complete claim.
 
-## Evidence snapshot (`29122026 15:30 IST`)
+## Fresh live audit (`29122026 15:46 IST`)
+
+- GitHub main and clean ELITE checkout independently matched
+  `10574d6c404b8e7bcced0a1579b8543d205e9b44` (#1786). The exact
+  PR head `69c6703693a932642b376d95cb3b2a4d51837882` passed all 10
+  checks and independent review; main push CI run 52497870682 had 10/10
+  successful jobs. No open PRs at that readback.
+- The connected agent still reports V5.0.0 at
+  `345f69c84a65b83c82fe3bb51c10aff776d61066`. The separately authorized
+  ELITE owner Supervisor confirms the corresponding installed release and
+  previous seq174 release, last activation 28122026 22:13 IST, running
+  gateway and enabled stable signed-updater timer. GitHub's exact immutable
+  seq175 manifest and detached signature are present. A new public-origin
+  signature/archive proof and legacy V3 journal/ledger apply receipt were
+  not obtained; do not confuse current installed runtime with new-release
+  eligibility.
+- Two exact ELITE isolated full-suite jobs at
+  `512111b3b7cf912d48ec592d21f5acedf6825699` failed identically:
+  4624 total, 4513 passed, 110 skipped, 1 failed. The failing test is
+  `tests/update.test.js` safe runtime extraction with
+  `UPDATE_ARCHIVE_EXTRACT_FAILED`. The original cause was not retained.
+  Test-only diagnostic work will reproduce the synthetic fixture and retain
+  the original failure, rather than weakening checks or re-running valid
+  unchanged PASS milestones.
+- The live ModelFabric overlay reports the configured verified-free cloud
+  route unhealthy/unavailable and demoted. No inference was executed, private
+  source transfer is not authorized, and cost proof is not established.
+- ELITE reported 16 vCPU, approximately 30.38 GiB RAM (25.28 GiB free),
+  16 per-agent job slots, zero running/queued jobs and 6 clean lanes out of 8. Host-wide enforcement/production headroom are not proven. Gate, repair,
+  CI-watch and coding worker loops are started; autonomous coding completion
+  is not verified.
+- Project journal aggregate: 326 tracked tasks (89 succeeded, 93 queued,
+  137 waiting, 2 failed, 5 cancelled); this is not product completion.
+  HyperSpeed mission remains 4/7 tasks succeeded. The list API is bounded;
+  individual task enumeration is partial.
+- Windows native CI is source verification, not second-PC signed-update or
+  rollback proof. Windows devices were not operated during this ELITE-only
+  audit. Production admission for a new revision remains blocked.
+
+The previous snapshot is retained below for historical evidence.
+
+## Historical evidence snapshot (`29122026 15:30 IST`)
 
 This snapshot is pinned to the observed source revision, not a promise that it
 is still the newest commit. Recheck GitHub and Elite independently before work.
