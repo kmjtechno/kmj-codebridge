@@ -3,7 +3,25 @@
 Version 5.0.0 is a developer preview moving through production integration. This
 file records verified capability, not a percentage-complete claim.
 
-## Fresh live audit (`29122026 15:46 IST`)
+## ELITE exact-head QA (`29122026 16:02 IST`)
+
+- Source #1787 merged at `4e1edcf8d13303cda5bf4879a5fc9d79ff6d36e7`,
+  exact PR and post-merge CI each 10/10 successful. Shared ELITE checkout
+  remains unchanged; isolated lanes used the verified cached main SHA.
+- ELITE static QA job `0292399b-3eb2-4e14-95d9-60446e2af9cb` passed.
+  Full QA job `dbbb77c6-0dfa-4921-b65f-e01f16086f93` recorded 4626 tests,
+  4514 passed, 110 skipped and two failures: synthetic archive extraction
+  CREATE_OR_OPEN exit 2, and Windows owner commit backup EEXIST when the
+  same process performs two commits within a millisecond.
+- The backup name repair adds a unique suffix and a fixed-clock regression.
+  Archive diagnostics further classify safe operation and errno categories;
+  the original extraction failure is retained. Neither fix nor host
+  release readiness is verified until exact-head test readback.
+- Live V5 seq175 remains separate from source. No Windows device was
+  operated, no privileged reconciliation performed, and no paid inference
+  invoked.
+
+## Historical live audit (`29122026 15:46 IST`)
 
 - GitHub main and clean ELITE checkout independently matched
   `10574d6c404b8e7bcced0a1579b8543d205e9b44` (#1786). The exact
