@@ -178,3 +178,32 @@ test("Owner Plan brief never overstates signed configured job slots", () => {
     assert.equal(invalid.action, "CHECK_PROJECT_READ_ACCESS");
   }
 });
+
+test("universal multi-client Markdown card renders table and task bar", () => {
+  const x = state();
+  x.tasks.succeeded = 1;
+  const text = compactStatusText(x);
+  assert.match(text, /^### KMJ CodeBridge — /);
+  assert.match(text, /\| Metric \| Value \|/);
+  assert.match(text, /\| Git \| .*feat\/branch.*dirty.*\|/);
+  assert.match(text, /\| Authorized slots \| 1 \|/);
+  assert.match(text, /Tracked tasks: \[█+░+\]/);
+  assert.match(text, /Whole-product release: NOT_EVALUATED/);
+});
+
+test("universal card marks missing git, tasks, and workers unverified", () => {
+  const x = compactWorkBrief({
+    device: "d",
+    project: "p",
+    git: { ok: false },
+    autopilot: { ok: false },
+    capacity: { ok: false },
+  });
+  const text = compactStatusText(x);
+  assert.match(text, /^### KMJ CodeBridge — /);
+  assert.match(text, /\| Metric \| Value \|/);
+  assert.match(text, /\| Git \| NOT VERIFIED \|/);
+  assert.match(text, /Tracked tasks: NOT VERIFIED/);
+  assert.match(text, /Worker handles.*NOT VERIFIED/);
+  assert.match(text, /Whole-product release: NOT_EVALUATED/);
+});
