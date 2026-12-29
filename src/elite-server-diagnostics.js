@@ -121,7 +121,7 @@ function inspectProductionContinuity({ run, fsApi = fs }) {
   let resolvedCurrent = null;
   try {
     resolvedCurrent = fsApi.realpathSync(MAIN_PLATFORM_CURRENT);
-    const base = path.basename(resolvedCurrent);
+    const base = path.posix.basename(resolvedCurrent);
     if (SAFE_RELEASE_NAME.test(base)) {
       currentRelease = base;
     } else {
@@ -138,10 +138,10 @@ function inspectProductionContinuity({ run, fsApi = fs }) {
   let envBlockedForWwwData = false;
 
   if (resolvedCurrent) {
-    const appRoot = path.join(resolvedCurrent, "apps", "platform");
-    const storagePath = path.join(appRoot, "storage");
-    const envPath = path.join(appRoot, ".env");
-    const publicIndexPath = path.join(appRoot, "public", "index.php");
+    const appRoot = path.posix.join(resolvedCurrent, "apps", "platform");
+    const storagePath = path.posix.join(appRoot, "storage");
+    const envPath = path.posix.join(appRoot, ".env");
+    const publicIndexPath = path.posix.join(appRoot, "public", "index.php");
 
     try {
       const st = fsApi.lstatSync(storagePath);
@@ -180,7 +180,7 @@ function inspectProductionContinuity({ run, fsApi = fs }) {
   let posixTestUsesGnu = false;
   try {
     const testTarget = fsApi.realpathSync(TEST_BIN);
-    posixTestUsesGnu = path.basename(testTarget) === "gnutest";
+    posixTestUsesGnu = path.posix.basename(testTarget) === "gnutest";
   } catch {
     posixTestUsesGnu = false;
   }
