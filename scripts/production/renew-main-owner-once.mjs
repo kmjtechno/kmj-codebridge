@@ -32,8 +32,23 @@ try {
     a.projects.some((p) => p.id === "kmj-main-platform") &&
     l.mode === "signed" && l.renewal.endpoint === "https://kmjtechno.com/api/v1/codebridge/renew", "SCOPE");
   const target = l.tokenFile;
-  check(path.dirname(target) === dir && fs.realpathSync(target) === target, "LEASE_LOCATION");
+  const parent = path.dirname(target);
+  const inState = parent === dir || parent.startsWith(dir + "/");
+  check(inState && path.isAbsolute(target) && path.resolve(target) === target, "LEASE_SCOPE");
+  check(fs.realpathSync(target) === target && !fs.lstatSync(target).isSymbolicLink(), "LEASE_LINK");
+  function privateDirectory(name) {
+    const s = fs.lstatSync(name);
+    return s.isDirectory() && s.uid === process.getuid() && !(s.mode & 0o022);
+  }
+  for (let d = parent; ; d = path.dirname(d)) {
+    check(privateDirectory(d), "DIRECTORY_POLICY");
+    if (d === dir) break;
+  }
+  const identity = fs.lstatSync(parent);
+  const file = fs.lstatSync(target);
+  check(file.uid === process.getuid() && !(file.mode & 0o022), "LEASE_OWNER");
   const fence = path.join(dir, "license-state.json");
+  stage = "FENCE_READ";
   const state = read(fence, 256);
   const trusted = JSON.parse(state);
   const raw = read(target, 16386);
@@ -50,7 +65,7 @@ try {
     old.sequence === trusted.sequence && Number.isSafeInteger(trusted.lastTime) &&
     trusted.lastTime > 0 && trusted.lastTime <= Date.now() / 1000 + 60, "FENCE");
   stage = "WRITE_ACCESS";
-  fs.accessSync(dir, fs.constants.W_OK);
+  fs.accessSync(parent, fs.constants.W_OK | fs.constants.X_OK);
   stage = "RENEW";
   const result = await requestRenewal(l.renewal, l.keys, binding, trusted.sequence, {
     fetch: async (url, options) => {
@@ -77,6 +92,9 @@ try {
   }
   check(read(config, 1048576) === original && read(fence, 256) === state &&
     read(target, 16386) === raw && read(temp, 16386) === result.token, "CONCURRENT_CHANGE");
+  const current = fs.lstatSync(parent);
+  check(current.ino === identity.ino && current.dev === identity.dev &&
+    fs.realpathSync(target) === target && privateDirectory(parent), "PATH_DRIFT");
   stage = "REPLACE";
   fs.renameSync(temp, target);
   temp = undefined;
