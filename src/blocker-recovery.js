@@ -57,7 +57,7 @@ const SAFE_ACTIONS = Object.freeze({
   SUPERVISOR_SOCKET_MISSING: {
     requiredCodeBridgeFeature: "TRUSTED_LINUX_SUPERVISOR_SOCKET_BOOTSTRAP",
     nextAction:
-      "The expected fixed Unix socket is absent. Only an authorized Linux operator may stage and verify the host-specific audited Supervisor with backup/rollback and no device re-enrollment.",
+      "The expected fixed Unix socket is absent. Check whether the requested operation actually requires it; approved independent project jobs may use a different path. Verify an existing user-service or signed-updater route separately. Only an authorized Linux operator may restore a required audited Supervisor with backup/rollback and no device re-enrollment.",
   },
   SUPERVISOR_SOCKET_UNSAFE: {
     requiredCodeBridgeFeature: "SUPERVISOR_SOCKET_TAMPER_REVIEW",
