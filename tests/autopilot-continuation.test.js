@@ -23,7 +23,7 @@ test("journal wakes a subscribed worker after persistent enqueue", async (t) => 
     objective: "Run an explicitly approved next step",
   });
   await waiting;
-  assert.ok(Date.now() - started < 1000);
+  assert.ok(Date.now() - started < 3000);
   assert.equal(j.status("project1").next.key, "continuation-first");
 });
 

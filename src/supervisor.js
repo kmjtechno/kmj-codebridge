@@ -26,6 +26,7 @@ import {
 import { mainPlatformLocalBackupEvidence } from "./main-platform-local-backup-evidence.js";
 import { mainPlatformBackupInventory } from "./main-platform-backup-inventory.js";
 import { aggregateEliteMailHealth } from "./main-platform-mail-health.js";
+import { collectEliteServerDiagnostics } from "./elite-server-diagnostics.js";
 import { runReceiptReadback } from "./main-platform-receipt-readback-policy.js";
 import {
   attestPublicReceiptRefresh,
@@ -2407,6 +2408,13 @@ export function createSupervisorHandler({
           },
         };
       }
+    }
+
+    if (request.op === "elite_server_diagnostics") {
+      exactKeys(request, ["op"]);
+      const execute = (command, args, maxBuffer = 65536) =>
+        run(command, args, { timeout: 5000, maxBuffer });
+      return { response: collectEliteServerDiagnostics({ run: execute }) };
     }
 
     if (request.op === "main_platform_public_receipt_refresh_status") {
