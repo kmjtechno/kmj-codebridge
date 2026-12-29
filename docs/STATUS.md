@@ -8,16 +8,16 @@ file records verified capability, not a percentage-complete claim.
 This snapshot is pinned to the observed source revision, not a promise that it
 is still the newest commit. Recheck GitHub and Elite independently before work.
 
-| Evidence boundary | Observed result |
-| --- | --- |
-| GitHub main | `a4f43164e0754353425f65c45de3bde541b204d5` (PR #1785) |
-| KMJ-elite source checkout | Same exact SHA, clean; `main...origin/main` |
-| PR #1785 exact-head CI | `463f94999a5fdfe9cc0949c95f96fe7824e0c95a`: 11/11 checks, 2/2 workflows, zero skips |
-| Signed live runtime | V5.0.0, seq 175, `345f69c84a65b83c82fe3bb51c10aff776d61066` |
-| Previous installed release | V5.0.0, seq 174, `d698f7b5e408e732e79fd02fc445c3a5fd00ddfe` |
-| Activation readback | 28122026 22:13 IST, fixed Supervisor release history; connected workspace reports exact seq175 revision |
-| Legacy V3 controller reconciliation | SOURCE_ONLY; #1785 recovery script merged, real host apply not verified |
-| Local QA | Recent two isolated build attempts at #1784 merge SHA exited 1; latest exact local QA not proven |
+| Evidence boundary                   | Observed result                                                                                         |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| GitHub main                         | `a4f43164e0754353425f65c45de3bde541b204d5` (PR #1785)                                                   |
+| KMJ-elite source checkout           | Same exact SHA, clean; `main...origin/main`                                                             |
+| PR #1785 exact-head CI              | `463f94999a5fdfe9cc0949c95f96fe7824e0c95a`: 11/11 checks, 2/2 workflows, zero skips                     |
+| Signed live runtime                 | V5.0.0, seq 175, `345f69c84a65b83c82fe3bb51c10aff776d61066`                                             |
+| Previous installed release          | V5.0.0, seq 174, `d698f7b5e408e732e79fd02fc445c3a5fd00ddfe`                                             |
+| Activation readback                 | 28122026 22:13 IST, fixed Supervisor release history; connected workspace reports exact seq175 revision |
+| Legacy V3 controller reconciliation | SOURCE_ONLY; #1785 recovery script merged, real host apply not verified                                 |
+| Local QA                            | Recent two isolated build attempts at #1784 merge SHA exited 1; latest exact local QA not proven        |
 
 ### Recent source development (not a new live deployment)
 

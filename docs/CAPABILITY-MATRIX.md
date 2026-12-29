@@ -47,27 +47,27 @@ These 6 tools are listed in `ONEOFF_PR_TOOLS` in `src/mcp-profiles.js` and exclu
 
 ## Source changes since signed seq175
 
-| Source change | Evidence boundary |
-| --- | --- |
-| #1779 stable manifest feed URL; #1781 obsolete workflow cleanup; #1782 Hono fix | Merged source; not verified installed in seq175 |
-| #1783 scoped V5 routine development, corrected worktree-lane description | Merged source; do not reinstall a legacy privileged socket to obtain routine development access |
-| #1784 durable host admission broker | Default-off source foundation; host service / runner admission enforcement not verified |
-| #1785 exact legacy controller seq175 reconciliation | Merged source, exact PR head CI 11/11, 2/2 workflows and no skips; host apply not verified |
+| Source change                                                                   | Evidence boundary                                                                               |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| #1779 stable manifest feed URL; #1781 obsolete workflow cleanup; #1782 Hono fix | Merged source; not verified installed in seq175                                                 |
+| #1783 scoped V5 routine development, corrected worktree-lane description        | Merged source; do not reinstall a legacy privileged socket to obtain routine development access |
+| #1784 durable host admission broker                                             | Default-off source foundation; host service / runner admission enforcement not verified         |
+| #1785 exact legacy controller seq175 reconciliation                             | Merged source, exact PR head CI 11/11, 2/2 workflows and no skips; host apply not verified      |
 
 ## Live runtime snapshot (29122026 15:30 IST unless marked historical)
 
-| Surface | Observed state | Limitation |
-| --- | --- | --- |
-| Connected runtime | V5.0.0, seq175, exact revision above | Source HEAD is newer |
-| Advertised catalog | 155 device-policy tools | Advisory only; presence is not callable verification or a permission grant |
-| Worktree lanes (Elite) | Limit 8; six allocated, all clean | Worktrees do not add execution slots |
-| Agent capacity (Elite) | Effective/configured 16; zero active/queued jobs at readback | Not aggregate host-safe concurrency proof |
-| Worktree lanes (P520, historical) | Limit 4; four preserved, three dirty, one clean | Refresh before use; do not mutate |
-| Model inventory | One enabled cloud route `modelfabric-auto`; registry free flag verified; private code not allowed | `modelExecution: NOT_EXECUTED`; `costProof: NOT_PROVEN` |
-| Browser runtime | Chromium CDP and Moli 1.1.18 installed; Browsentic 0.9.0 disabled | Launch unverified, zero active grants |
-| HyperIndex | `present_unverified` | Integrity / freshness not verified |
-| Autonomous coding | Not live-verified | A job slot or catalog entry is not an autonomous worker |
-| Privileged execution | Root shell grant not verified | Fixed authorized operations only |
+| Surface                           | Observed state                                                                                    | Limitation                                                                 |
+| --------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Connected runtime                 | V5.0.0, seq175, exact revision above                                                              | Source HEAD is newer                                                       |
+| Advertised catalog                | 155 device-policy tools                                                                           | Advisory only; presence is not callable verification or a permission grant |
+| Worktree lanes (Elite)            | Limit 8; six allocated, all clean                                                                 | Worktrees do not add execution slots                                       |
+| Agent capacity (Elite)            | Effective/configured 16; zero active/queued jobs at readback                                      | Not aggregate host-safe concurrency proof                                  |
+| Worktree lanes (P520, historical) | Limit 4; four preserved, three dirty, one clean                                                   | Refresh before use; do not mutate                                          |
+| Model inventory                   | One enabled cloud route `modelfabric-auto`; registry free flag verified; private code not allowed | `modelExecution: NOT_EXECUTED`; `costProof: NOT_PROVEN`                    |
+| Browser runtime                   | Chromium CDP and Moli 1.1.18 installed; Browsentic 0.9.0 disabled                                 | Launch unverified, zero active grants                                      |
+| HyperIndex                        | `present_unverified`                                                                              | Integrity / freshness not verified                                         |
+| Autonomous coding                 | Not live-verified                                                                                 | A job slot or catalog entry is not an autonomous worker                    |
+| Privileged execution              | Root shell grant not verified                                                                     | Fixed authorized operations only                                           |
 
 The earlier hard-coded four-lane description in `src/tools.js` has been corrected
 in source to use the device lane limit. The older documentation backlog item is
