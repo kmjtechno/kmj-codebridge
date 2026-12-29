@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   downloadPinnedHttpsBytes,
   downloadVerifiedReleaseArchive,
@@ -388,6 +388,74 @@ test("runtime archive requires one exact release root", () => {
     );
 });
 
+// Keep the actual extraction assertion unchanged. If it fails on a host,
+// repeat only the public synthetic fixture with bounded, categorical evidence.
+// No stderr, environment values, filesystem paths or raw subprocess errors
+// enter the reported diagnostic, and a successful re-probe never masks failure.
+function archiveFailureClass(result) {
+  const errno = result.error?.code;
+  if (["EACCES", "EPERM", "ENOENT", "ETIMEDOUT", "ENOBUFS"].includes(errno))
+    return errno;
+  const stderr = String(result.stderr ?? "").slice(0, 8192);
+  if (/cannot utime|cannot set time/i.test(stderr)) return "TIMESTAMP_RESTORE";
+  if (/cannot change mode|cannot chmod/i.test(stderr)) return "MODE_RESTORE";
+  if (/operation not permitted/i.test(stderr)) return "OPERATION_NOT_PERMITTED";
+  if (/permission denied/i.test(stderr)) return "PERMISSION_DENIED";
+  if (/read-only file system/i.test(stderr)) return "READ_ONLY_FILESYSTEM";
+  if (/no space left/i.test(stderr)) return "NO_SPACE";
+  if (/cannot (mkdir|create|open)/i.test(stderr)) return "CREATE_OR_OPEN";
+  if (/invalid option|unrecognized option/i.test(stderr)) return "TAR_OPTION";
+  if (/unexpected end|unexpected EOF/i.test(stderr)) return "ARCHIVE_TRUNCATED";
+  if (result.signal) return "SIGNALLED";
+  return "UNCLASSIFIED";
+}
+
+function diagnoseSyntheticExtraction(archive, staging, manifest) {
+  let phase = "NOT_STARTED";
+  let outcome = "NO_SUBPROCESS";
+  try {
+    extractVerifiedRuntimeArchive(archive, staging, manifest, {
+      run(args) {
+        phase =
+          args[0] === "--extract"
+            ? "EXTRACT"
+            : args.includes("--verbose")
+              ? "LIST_VERBOSE"
+              : "LIST";
+        const result = spawnSync("tar", args, {
+          encoding: "utf8",
+          timeout: 15000,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+          env: { PATH: "/usr/sbin:/usr/bin:/sbin:/bin", LANG: "C.UTF-8" },
+        });
+        if (result.error || result.status !== 0) {
+          const exit = Number.isInteger(result.status) ? result.status : "NONE";
+          outcome = `TAR_${archiveFailureClass(result)}_EXIT_${exit}`;
+          throw new Error("Synthetic archive diagnostic command failed");
+        }
+        outcome = "SUBPROCESS_OK";
+        return result.stdout;
+      },
+    });
+    return "REPROBE_PASS_ORIGINAL_FAILURE_RETAINED";
+  } catch {
+    return `${phase}_${outcome}_REPROBE_FAILED`;
+  }
+}
+
+test("archive failure diagnostic reports categories without raw stderr", () => {
+  assert.equal(
+    archiveFailureClass({ stderr: "tar: private-path: Cannot utime: denied" }),
+    "TIMESTAMP_RESTORE",
+  );
+  assert.equal(
+    archiveFailureClass({ stderr: "unrecognized private-path content" }),
+    "UNCLASSIFIED",
+  );
+  assert.equal(archiveFailureClass({ error: { code: "EACCES" } }), "EACCES");
+});
+
 test(
   "safe runtime extraction strips only the verified release root and rejects symlinks",
   { skip: process.platform === "win32" && "POSIX updater contract" },
@@ -410,11 +478,22 @@ test(
     execFileSync("tar", ["-czf", archive, "-C", temp, rootName]);
     const staging = path.join(temp, "staging");
     fs.mkdirSync(staging);
-    const extracted = extractVerifiedRuntimeArchive(
-      archive,
-      staging,
-      f.manifest,
-    );
+    let extracted;
+    try {
+      extracted = extractVerifiedRuntimeArchive(archive, staging, f.manifest);
+    } catch (error) {
+      if (error?.code !== "UPDATE_ARCHIVE_EXTRACT_FAILED") throw error;
+      const diagnosticStaging = path.join(temp, "diagnostic-staging");
+      fs.mkdirSync(diagnosticStaging);
+      const diagnostic = diagnoseSyntheticExtraction(
+        archive,
+        diagnosticStaging,
+        f.manifest,
+      );
+      throw new Error(`UPDATE_ARCHIVE_EXTRACT_FAILED: ${diagnostic}`, {
+        cause: error,
+      });
+    }
     assert.equal(extracted.root, rootName);
     assert.ok(fs.existsSync(path.join(staging, "package.json")));
     assert.ok(fs.existsSync(path.join(staging, "src/cli.js")));
