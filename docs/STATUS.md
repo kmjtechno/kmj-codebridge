@@ -3,13 +3,17 @@
 Version 5.0.0 is a developer preview moving through production integration. This
 file records verified capability, not a percentage-complete claim.
 
-## Current snapshot (`28122026` IST)
+## Current snapshot (`29122026` IST)
 
-- **Main HEAD:** `8821840d789013e09cd9a37f1ee013ff4a894379` (PR #1760 squash-merged with `11/11` checks green, `2/2` workflows success, `0` skipped).
+- **Main HEAD:** `2f186c2dfbeff800773ddd0c0afd75b7ae8df2e2` (PR #1779 merged with `11/11` checks green, `2/2` workflows success, `0` skipped; `CodeBridge CI` `52356438573` and `VPS Deployment Smoke` `52356438625` / scheduled `52399794505` all **success**).
+- **Stable release `seq 175` (`P0-01` DONE):** `345f69c84a65b83c82fe3bb51c10aff776d61066` signed on P520 (`kmj-release-2026`), published at `https://kmjtechno.com/codebridge/releases/stable/latest/` (`HTTP/2 200`), and live `KMJ-elite` MCP gateway (`kmj-codebridge-gateway-stage.service`) promoted from `seq 174` (`d698f7b5`) to `seq 175` (`345f69c8`, `MainPID=42632`, `ActiveState=active`).
+- **Updater feed fix (PR #1779):** `DEFAULT_UPDATE_FEED_URL` in `src/v5-updater.js` now points to `https://kmjtechno.com/codebridge/releases/stable/latest/release-manifest.json` (`HTTP/2 200`) instead of `latest.json` (`HTTP 404`).
 - **Workflow simplification:** PR #1761 (`0ce467482d1bbf1cfbba1fd77142bc67179f7fa1`) retired 14 sequence-specific publish workflows while preserving historical pin tests.
 - **Catalog simplification:** See `docs/CAPABILITY-MATRIX.md` for the single-source profile table (`core` 16, `engineering` 20, `github`, `autopilot`, `ops`, `active`, `full`), 5 retired compatibility endpoints (`RETIRED_TOOLS`), and 6 legacy one-off PR tools (`ONEOFF_PR_TOOLS`).
-- **Live runtime checks:** `kmj-codebridge-elite` reports `worktree_lane_status` `limit: 8`, `model_inventory` `configured: 0` (`costProof: NOT_PROVEN`), `browser_runtime_status` with `chromium_cdp` and `moli 1.1.18` installed (`launchVerified: false`), and `hyperindex_status` `present_unverified`. Windows P520 (`kmj-kmj-codebridge-desktop-5fvjmet`) preserves 4 worktrees (`limit: 4`, 3 dirty, 1 clean).
-- **Owner-gated items remaining:** `seq 174` release conflict signing on P520 offline key (`P0-01`), disposable second-PC Windows update/rollback test (`P0-02`), verified-free cloud model registration in Elite owner registry (`P0-03`), unseen client-wise Hindi/Hinglish A/B evaluation (`P0-04`), and local checkout update for `src/tools.js:1272` (`265,621` B > `256 KiB` remote API limit).
+- **Multilingual routing eval (`P0-04` MEASURED LIVE):** `node scripts/eval-multilingual-routing.mjs --check` on P520 (`E:\CodeBridge`, `ad9d7c64`) reported `38/40` exact (`recall=1`, `precision=0.9649`, `wrongWrites=0`): Hindi `8/8`, Hinglish `7/7`, Unrelated `8/8`, English `15/17` (only 2 English cases add extra useful skills).
+- **ModelFabric (`P0-03` DONE):** `agent.json` synced to `modelfabric-auto` (`FREE_ADMISSION_VERIFIED_AT_CHECK`).
+- **Live runtime checks:** `kmj-codebridge-elite` reports `worktree_lane_status` `limit: 8`, `browser_runtime_status` with `chromium_cdp` and `moli 1.1.18` installed (`launchVerified: false`), and `hyperindex_status` `present_unverified`. Windows P520 (`kmj-kmj-codebridge-desktop-5fvjmet`) preserves 4 worktrees (`limit: 4`, 3 dirty, 1 clean).
+- **Owner-gated items remaining:** disposable second-PC Windows update/rollback test (`P0-02`) and local checkout update for `src/tools.js:1272` (`265,621` B > `256 KiB` remote API limit).
 
 ## Verified now
 
