@@ -66,8 +66,7 @@ export function planHostAdmission(snapshot, jobClass) {
   const memoryReserve = Math.max(8 * GiB, totalMemoryBytes * 0.25);
   const cpuBudget = Math.min(pilotCpuBudget, cpuCount - cpuReserve);
   const weight = weights[jobClass];
-  if (reservedCpu + weight.cpu > cpuBudget)
-    return reject("HOST_CPU_BUDGET");
+  if (reservedCpu + weight.cpu > cpuBudget) return reject("HOST_CPU_BUDGET");
   // Conservative accounting: live available memory AND committed reservations
   // must leave headroom. Reconciliation must happen in the trusted broker.
   if (

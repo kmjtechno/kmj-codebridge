@@ -52,11 +52,14 @@ test("invalid, unverified, pressured and exhausted observations fail closed", ()
     [{ reservedMemoryBytes: 17 * GiB }, "HOST_MEMORY_BUDGET"],
     [{ pilotCpuBudget: 16, reservedCpu: 12 }, "HOST_CPU_BUDGET"],
   ]) {
-    assert.deepEqual(planHostAdmission({ ...snapshot, ...overrides }, "light"), {
-      admissible: false,
-      reason,
-      advisoryOnly: true,
-    });
+    assert.deepEqual(
+      planHostAdmission({ ...snapshot, ...overrides }, "light"),
+      {
+        admissible: false,
+        reason,
+        advisoryOnly: true,
+      },
+    );
   }
   assert.equal(
     planHostAdmission(snapshot, "unknown").reason,
