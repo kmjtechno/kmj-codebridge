@@ -4,7 +4,7 @@
 // scope, or post-commit verification mismatch and rolls back to exact originals.
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { verifyWindowsNtfsAclDescriptor } from "./windows-ntfs-acl-verify.js";
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -133,7 +133,7 @@ export function commitUniversalWindowsOwnerStage({
     ? readRegularBytes(leasePath)
     : null;
 
-  const stamp = `${process.pid}-${Date.now()}`;
+  const stamp = `${process.pid}-${Date.now()}-${randomUUID()}`;
   const configBackup = writeSyncedTemp(
     configPath,
     currentConfigBytes,

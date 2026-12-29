@@ -124,6 +124,8 @@ test("Windows process identity correlation verifies matching revision and reject
 });
 
 test("universal Windows owner commit atomically swaps config and lease and rolls back on failure", (t) => {
+  // Deterministically reproduce back-to-back commits within one millisecond.
+  t.mock.method(Date, "now", () => 1798540090790);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-win-commit-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -199,6 +201,13 @@ test("universal Windows owner commit atomically swaps config and lease and rolls
   });
   assert.equal(committed.state, "COMMITTED");
   assert.equal(committed.secretOutput, "NONE");
+  assert.notEqual(committed.configBackupName, rolledBack.configBackupName);
+  for (const name of [
+    rolledBack.configBackupName,
+    committed.configBackupName,
+  ]) {
+    assert.equal(fs.readFileSync(path.join(dir, name), "utf8"), currentCfg);
+  }
   assert.equal(fs.readFileSync(configPath, "utf8"), stagedCfg);
   assert.equal(fs.readFileSync(leasePath, "utf8"), stagedLease);
 
