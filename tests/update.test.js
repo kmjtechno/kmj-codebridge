@@ -595,6 +595,77 @@ test(
   },
 );
 
+test(
+  "safe runtime extraction falls back to bounded Node extractor on tar ENOSYS",
+  { skip: process.platform === "win32" && "POSIX updater contract" },
+  (t) => {
+    const f = fixture();
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "cb-update-enosys-"));
+    t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+    const rootName = `kmj-codebridge-${releaseDirectoryName(f.manifest)}`;
+    const source = path.join(temp, rootName);
+    fs.mkdirSync(path.join(source, "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(source, "package.json"),
+      JSON.stringify({
+        name: "@kmjtechno/codebridge",
+        version: f.manifest.version,
+      }),
+    );
+    fs.writeFileSync(path.join(source, "src/cli.js"), "export {};\n");
+    const archive = path.join(temp, "runtime.tar.gz");
+    execFileSync("tar", ["-czf", archive, "-C", temp, rootName]);
+
+    const staging = path.join(temp, "staging");
+    fs.mkdirSync(staging);
+    const extracted = extractVerifiedRuntimeArchive(
+      archive,
+      staging,
+      f.manifest,
+      {
+        allowNodeFallback: true,
+        run(args) {
+          if (args[0] === "--extract") {
+            const err = new Error("tar failed");
+            err.stderr =
+              "tar: src/cli.js: Cannot open: Function not implemented";
+            throw err;
+          }
+          return execFileSync("tar", args, { encoding: "utf8" });
+        },
+      },
+    );
+    assert.equal(extracted.root, rootName);
+    assert.equal(
+      fs.readFileSync(path.join(staging, "src/cli.js"), "utf8"),
+      "export {};\n",
+    );
+    assert.equal(
+      fs.lstatSync(path.join(staging, "src/cli.js")).mode & 0o7000,
+      0,
+    );
+
+    const deniedStaging = path.join(temp, "denied-staging");
+    fs.mkdirSync(deniedStaging);
+    assert.throws(
+      () =>
+        extractVerifiedRuntimeArchive(archive, deniedStaging, f.manifest, {
+          allowNodeFallback: true,
+          run(args) {
+            if (args[0] === "--extract") {
+              const err = new Error("tar failed");
+              err.stderr = "tar: src/cli.js: Cannot open: Permission denied";
+              throw err;
+            }
+            return execFileSync("tar", args, { encoding: "utf8" });
+          },
+        }),
+      /UPDATE_ARCHIVE_EXTRACT_FAILED/,
+    );
+    assert.deepEqual(fs.readdirSync(deniedStaging), []);
+  },
+);
+
 test("Windows archive admission accepts canonical paths and implicit directories", () => {
   const { manifest } = fixture();
   const root = "kmj-codebridge-" + releaseDirectoryName(manifest);
