@@ -31,8 +31,7 @@ file records verified capability, not a percentage-complete claim.
   route unhealthy/unavailable and demoted. No inference was executed, private
   source transfer is not authorized, and cost proof is not established.
 - ELITE reported 16 vCPU, approximately 30.38 GiB RAM (25.28 GiB free),
-  16 per-agent job slots, zero running/queued jobs and 6 clean lanes out of
-  8. Host-wide enforcement/production headroom are not proven. Gate, repair,
+  16 per-agent job slots, zero running/queued jobs and 6 clean lanes out of 8. Host-wide enforcement/production headroom are not proven. Gate, repair,
   CI-watch and coding worker loops are started; autonomous coding completion
   is not verified.
 - Project journal aggregate: 326 tracked tasks (89 succeeded, 93 queued,
