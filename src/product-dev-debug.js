@@ -24,8 +24,16 @@ export const KMJ_PRODUCT_DEBUG_PROFILES = Object.freeze({
       "git_status",
       "continuity_preflight",
     ]),
-    isolatedGates: Object.freeze(["ui_check", "ui_types", "ui_build", "php_test"]),
-    readOnlyLogSources: Object.freeze(["laravel_error_classes", "nginx_error_classes"]),
+    isolatedGates: Object.freeze([
+      "ui_check",
+      "ui_types",
+      "ui_build",
+      "php_test",
+    ]),
+    readOnlyLogSources: Object.freeze([
+      "laravel_error_classes",
+      "nginx_error_classes",
+    ]),
   }),
   "kmj-cloudos": Object.freeze({
     stack: "node-web",
@@ -76,20 +84,28 @@ export function redactDebugText(input) {
 }
 
 export function redactDebugLines(lines, { maxLines = MAX_LOG_LINES } = {}) {
-  const limit = Math.max(1, Math.min(MAX_LOG_LINES, Number(maxLines) || MAX_LOG_LINES));
+  const cap = Number(maxLines) || MAX_LOG_LINES;
+  const limit = Math.max(1, Math.min(MAX_LOG_LINES, cap));
   const raw = Array.isArray(lines) ? lines : String(lines ?? "").split(/\r?\n/);
   const cleaned = [];
   for (const entry of raw) {
-    const line = redactDebugText(entry).replace(/[\r\n]+/g, " ").trim();
+    const line = redactDebugText(entry)
+      .replace(/[\r\n]+/g, " ")
+      .trim();
     if (!line) continue;
-    cleaned.push(
-      line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}...` : line,
-    );
+    const bounded =
+      line.length > MAX_LINE_CHARS
+        ? `${line.slice(0, MAX_LINE_CHARS)}...`
+        : line;
+    cleaned.push(bounded);
     if (cleaned.length >= limit) break;
   }
+  const nonEmptyCount = raw.filter(
+    (x) => String(x ?? "").trim().length > 0,
+  ).length;
   return {
     lines: cleaned,
-    truncated: raw.filter((x) => String(x ?? "").trim().length > 0).length > cleaned.length,
+    truncated: nonEmptyCount > cleaned.length,
     secretRedacted: true,
   };
 }
@@ -103,7 +119,9 @@ export function buildProductDebugPlan(
   productId,
   { includeLogs = true, isolatedGate = null } = {},
 ) {
-  if (typeof productId !== "string" || !(productId in KMJ_PRODUCT_DEBUG_PROFILES)) {
+  const valid =
+    typeof productId === "string" && productId in KMJ_PRODUCT_DEBUG_PROFILES;
+  if (!valid) {
     throw new Error("UNSUPPORTED_KMJ_PRODUCT_DEBUG_PROFILE");
   }
   const profile = KMJ_PRODUCT_DEBUG_PROFILES[productId];
