@@ -163,9 +163,7 @@ function gitSummary(git) {
 function taskProgressLine(tasks) {
   if (
     !tasks ||
-    !STATES.every(
-      (key) => Number.isSafeInteger(tasks[key]) && tasks[key] >= 0,
-    )
+    !STATES.every((key) => Number.isSafeInteger(tasks[key]) && tasks[key] >= 0)
   )
     return "Tracked tasks: NOT VERIFIED";
   const total = STATES.reduce((sum, key) => sum + tasks[key], 0);
