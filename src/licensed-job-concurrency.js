@@ -3,11 +3,15 @@
 // an agent, and never invents four jobs without an authentic owner lease.
 export function authorizedJobConcurrency(entitlement) {
   const limit = entitlement?.limits?.concurrent_jobs;
+  // Operational ceiling per Elite runner. Never expand a smaller grant.
+  const elite =
+    entitlement?.device === "kmj-codebridge-elite" ||
+    entitlement?.device === "kmj-elite-main-platform";
   return Array.isArray(entitlement?.features) &&
     entitlement.features.includes("execute") &&
     Number.isSafeInteger(limit) &&
     limit >= 1
-    ? limit
+    ? Math.min(limit, elite ? 5 : Number.MAX_SAFE_INTEGER)
     : 0;
 }
 
