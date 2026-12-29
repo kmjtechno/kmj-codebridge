@@ -627,7 +627,8 @@ test(
         run(args) {
           if (args[0] === "--extract") {
             const err = new Error("tar failed");
-            err.stderr = "tar: src/cli.js: Cannot open: Function not implemented";
+            err.stderr =
+              "tar: src/cli.js: Cannot open: Function not implemented";
             throw err;
           }
           return execFileSync("tar", args, { encoding: "utf8" });
@@ -639,7 +640,10 @@ test(
       fs.readFileSync(path.join(staging, "src/cli.js"), "utf8"),
       "export {};\n",
     );
-    assert.equal(fs.lstatSync(path.join(staging, "src/cli.js")).mode & 0o7000, 0);
+    assert.equal(
+      fs.lstatSync(path.join(staging, "src/cli.js")).mode & 0o7000,
+      0,
+    );
 
     const deniedStaging = path.join(temp, "denied-staging");
     fs.mkdirSync(deniedStaging);
