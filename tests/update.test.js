@@ -403,6 +403,25 @@ function archiveFailureClass(result) {
   if (/permission denied/i.test(stderr)) return "PERMISSION_DENIED";
   if (/read-only file system/i.test(stderr)) return "READ_ONLY_FILESYSTEM";
   if (/no space left/i.test(stderr)) return "NO_SPACE";
+  const createOrOpen = stderr.match(/cannot (mkdir|create|open): ([^\r\n]+)/i);
+  if (createOrOpen) {
+    const operation = createOrOpen[1].toUpperCase();
+    const detail = createOrOpen[2];
+    for (const [pattern, code] of [
+      [/no such file or directory/i, "ENOENT"],
+      [/file exists/i, "EEXIST"],
+      [/not a directory/i, "ENOTDIR"],
+      [/is a directory/i, "EISDIR"],
+      [/too many levels of symbolic links/i, "ELOOP"],
+      [/invalid argument/i, "EINVAL"],
+      [/input\/output error/i, "EIO"],
+      [/disk quota exceeded/i, "EDQUOT"],
+      [/device or resource busy/i, "EBUSY"],
+    ]) {
+      if (pattern.test(detail)) return `${operation}_${code}`;
+    }
+    return `${operation}_UNKNOWN`;
+  }
   if (/cannot (mkdir|create|open)/i.test(stderr)) return "CREATE_OR_OPEN";
   if (/invalid option|unrecognized option/i.test(stderr)) return "TAR_OPTION";
   if (/unexpected end|unexpected EOF/i.test(stderr)) return "ARCHIVE_TRUNCATED";
@@ -454,6 +473,17 @@ test("archive failure diagnostic reports categories without raw stderr", () => {
     "UNCLASSIFIED",
   );
   assert.equal(archiveFailureClass({ error: { code: "EACCES" } }), "EACCES");
+  for (const [stderr, expected] of [
+    [
+      "tar: private-path: Cannot open: No such file or directory",
+      "OPEN_ENOENT",
+    ],
+    ["tar: private-path: Cannot mkdir: File exists", "MKDIR_EEXIST"],
+    ["tar: private-path: Cannot create: Not a directory", "CREATE_ENOTDIR"],
+    ["tar: private-path: Cannot open: private detail", "OPEN_UNKNOWN"],
+  ]) {
+    assert.equal(archiveFailureClass({ stderr }), expected);
+  }
 });
 
 test(
