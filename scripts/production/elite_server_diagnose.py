@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""KMJ-elite read-only, secret-free full server diagnostic snapshot.
+
+Designed to minimize manual SSH checks and serve as a SHA-pinned diagnostic
+helper for KMJ CodeBridge. Accepts no caller-supplied paths, units, or shell
+arguments, never reads .env or private keys, and never mutates host state.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+
+SYSTEMCTL = '/usr/bin/systemctl'
+RUNUSER = '/usr/sbin/runuser'
+TEST_BIN = '/usr/bin/test'
+MAX_FAILED_UNITS = 25
+SAFE_UNIT = re.compile(r'^[A-Za-z0-9@._:-]{1,128}$')
+SAFE_RELEASE = re.compile(r'^platform-[a-f0-9]{12}$')
+MAIN_CURRENT = Path('/home/kmjprod/current')
+MAIN_SHARED_STORAGE = Path('/home/kmjprod/shared/storage')
+FIXED_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
+
+CORE_UNITS: dict[str, str] = {
+    'nginx': 'nginx.service',
+    'phpFpm': 'php8.4-fpm.service',
+    'postgresql': 'postgresql.service',
+    'unbound': 'unbound.service',
+    'postfix': 'postfix.service',
+    'clamav': 'clamav-daemon.service',
+    'mailEngine': 'kmj-mail-engine-production-candidate.service',
+    'kristi': 'kmj-kristi-dev.service',
+    'freeLlmApi': 'kmj-freellmapi.service',
+    'codebridgeAgent': 'kmj-codebridge-agent.service',
+    'codebridgeGateway': 'kmj-codebridge-gateway.service',
+    'codebridgeMainPlatform': 'kmj-codebridge-kmj-main-platform.service',
+    'codebridgeDev': 'kmj-codebridge-dev.service',
+}
+
+
+def run_fixed(argv: list[str], timeout: int = 8) -> tuple[int, str]:
+    try:
+        res = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd='/',
+            env=FIXED_ENV,
+            check=False,
+        )
+        return res.returncode, res.stdout or ''
+    except (OSError, subprocess.TimeoutExpired):
+        return 127, ''
+
+
+def parse_props(raw: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in raw.splitlines():
+        if '=' not in line:
+            continue
+        key, val = line.split('=', 1)
+        key = key.strip()
+        if key:
+            out[key] = val.strip()
+    return out
+
+
+def read_failed_units(runner=run_fixed) -> dict:
+    rc, raw = runner([SYSTEMCTL, 'list-units', '--failed', '--plain', '--no-legend', '--no-pager'])
+    if rc != 0:
+        return {'inspected': False, 'count': None, 'units': [], 'truncated': False}
+    units: list[str] = []
+    total = 0
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        unit = stripped.split()[0]
+        if not SAFE_UNIT.fullmatch(unit):
+            continue
+        total += 1
+        if len(units) < MAX_FAILED_UNITS:
+            units.append(unit)
+    return {
+        'inspected': True,
+        'count': total,
+        'units': units,
+        'truncated': total > len(units),
+    }
+
+
+def read_core_services(runner=run_fixed) -> dict[str, dict]:
+    result: dict[str, dict] = {}
+    for key, unit in CORE_UNITS.items():
+        rc, raw = runner([
+            SYSTEMCTL,
+            'show',
+            unit,
+            '--property=LoadState',
+            '--property=ActiveState',
+            '--property=SubState',
+            '--property=Result',
+            '--property=ExecMainStatus',
+            '--no-pager',
+        ])
+        if rc != 0:
+            result[key] = {
+                'installed': False,
+                'activeState': 'unknown',
+                'subState': 'unknown',
+                'result': 'unknown',
+                'execMainStatus': 'unknown',
+            }
+            continue
+        props = parse_props(raw)
+        result[key] = {
+            'installed': props.get('LoadState') == 'loaded',
+            'activeState': props.get('ActiveState', 'unknown'),
+            'subState': props.get('SubState', 'unknown'),
+            'result': props.get('Result', 'unknown'),
+            'execMainStatus': props.get('ExecMainStatus', 'unknown'),
+        }
+    return result
+
+
+def probe_www_readable(target: Path, runner=run_fixed) -> bool:
+    rc, _ = runner([RUNUSER, '-u', 'www-data', '--', TEST_BIN, '-r', str(target)])
+    return rc == 0
+
+
+def read_production_continuity(
+    *,
+    runner=run_fixed,
+    current_link: Path = MAIN_CURRENT,
+    shared_storage: Path = MAIN_SHARED_STORAGE,
+    test_bin: Path = Path(TEST_BIN),
+) -> dict:
+    blockers: list[str] = []
+    current_release: str | None = None
+    resolved_current: Path | None = None
+    try:
+        resolved_current = current_link.resolve(strict=True)
+        if SAFE_RELEASE.fullmatch(resolved_current.name):
+            current_release = resolved_current.name
+        else:
+            blockers.append('CURRENT_RELEASE_NAME_UNEXPECTED')
+    except OSError:
+        blockers.append('CURRENT_RELEASE_POINTER_UNREADABLE')
+
+    storage_linked = False
+    env_present = False
+    env_mode_safe = False
+    public_readable = False
+    env_blocked = False
+
+    if resolved_current is not None:
+        app_root = resolved_current / 'apps' / 'platform'
+        storage_path = app_root / 'storage'
+        env_path = app_root / '.env'
+        public_index = app_root / 'public' / 'index.php'
+
+        try:
+            st = storage_path.lstat()
+            if stat.S_ISLNK(st.st_mode) and storage_path.resolve(strict=True) == shared_storage:
+                storage_linked = True
+        except OSError:
+            storage_linked = False
+        if not storage_linked:
+            blockers.append('CONTINUITY_STORAGE_NOT_SHARED')
+
+        try:
+            env_st = env_path.lstat()
+            env_present = stat.S_ISREG(env_st.st_mode)
+            env_mode_safe = env_present and (env_st.st_mode & 0o077) == 0
+        except OSError:
+            env_present = False
+            env_mode_safe = False
+        if not env_present:
+            blockers.append('CONTINUITY_ENV_MISSING')
+        elif not env_mode_safe:
+            blockers.append('CONTINUITY_ENV_UNSAFE_MODE')
+
+        public_readable = probe_www_readable(public_index, runner=runner)
+        if not public_readable:
+            blockers.append('CONTINUITY_PUBLIC_INDEX_UNREADABLE')
+
+        env_www_readable = probe_www_readable(env_path, runner=runner)
+        env_blocked = not env_www_readable
+        if env_www_readable:
+            blockers.append('CONTINUITY_ENV_EXPOSED_TO_WWW_DATA')
+
+    try:
+        posix_gnu_test = test_bin.resolve(strict=True).name == 'gnutest'
+    except OSError:
+        posix_gnu_test = False
+
+    return {
+        'currentRelease': current_release,
+        'storageIsSharedSymlink': storage_linked,
+        'envPresent': env_present,
+        'envModeSafe': env_mode_safe,
+        'publicIndexReadableByWwwData': public_readable,
+        'envBlockedForWwwData': env_blocked,
+        'posixTestUsesGnu': posix_gnu_test,
+        'ready': len(blockers) == 0,
+        'blockers': blockers,
+    }
+
+
+def collect_snapshot(
+    *,
+    runner=run_fixed,
+    current_link: Path = MAIN_CURRENT,
+    shared_storage: Path = MAIN_SHARED_STORAGE,
+    test_bin: Path = Path(TEST_BIN),
+) -> dict:
+    disk = shutil.disk_usage('/')
+    load1, load5, load15 = os.getloadavg() if hasattr(os, 'getloadavg') else (0.0, 0.0, 0.0)
+    return {
+        'schema': 'KMJ_ELITE_SERVER_DIAGNOSE_V1',
+        'mode': 'READ_ONLY',
+        'secretFree': True,
+        'hostname': socket.gethostname().split('.')[0],
+        'disk': {
+            'totalBytes': disk.total,
+            'freeBytes': disk.free,
+            'usedPercent': round((disk.used / disk.total) * 100, 1) if disk.total else 0.0,
+        },
+        'loadAverage': {
+            'one': round(load1, 2),
+            'five': round(load5, 2),
+            'fifteen': round(load15, 2),
+        },
+        'failedUnits': read_failed_units(runner),
+        'coreServices': read_core_services(runner),
+        'productionContinuity': read_production_continuity(
+            runner=runner,
+            current_link=current_link,
+            shared_storage=shared_storage,
+            test_bin=test_bin,
+        ),
+        'productionReleaseApprovedByThisCheck': False,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description='KMJ-elite read-only full server diagnostic')
+    parser.add_argument('--json', action='store_true', help='emit compact JSON snapshot')
+    args = parser.parse_args(argv)
+    snap = collect_snapshot()
+    if args.json:
+        print(json.dumps(snap, sort_keys=True, separators=(',', ':')))
+        return 0
+    failed = snap['failedUnits']
+    cont = snap['productionContinuity']
+    print(f"HOST={snap['hostname']}")
+    print(f"FAILED_UNITS={failed['count']}")
+    print(f"DISK_USED_PCT={snap['disk']['usedPercent']}")
+    print(f"MAIN_PLATFORM_LIVE={cont['currentRelease'] or 'UNKNOWN'}")
+    print(f"CONTINUITY_READY={'YES' if cont['ready'] else 'NO'}")
+    print(f"POSIX_GNU_TEST={'YES' if cont['posixTestUsesGnu'] else 'NO'}")
+    if cont['blockers']:
+        print('CONTINUITY_BLOCKERS=' + ','.join(cont['blockers']))
+    print('ELITE_DIAGNOSE=READ_ONLY_COMPLETE')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
