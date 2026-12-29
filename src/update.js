@@ -689,8 +689,7 @@ function extractVerifiedTarGzInNode(
     if (typeFlag !== "0" && typeFlag !== "\0" && typeFlag !== "5")
       fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
     const isDir = typeFlag === "5";
-    const entryName =
-      isDir && !rawName.endsWith("/") ? `${rawName}/` : rawName;
+    const entryName = isDir && !rawName.endsWith("/") ? `${rawName}/` : rawName;
     validateArchiveEntries([entryName]);
     if (entryName !== `${root}/` && !entryName.startsWith(`${root}/`))
       fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
