@@ -37,6 +37,10 @@ import {
 } from "./offsite-diagnostic-policy.js";
 import { WRITER_IDENTITY_INSPECT_CONFIRMATION } from "./main-platform-writer-identity-policy.js";
 import { validateReceiptReadback } from "./main-platform-receipt-readback-policy.js";
+import {
+  validateEliteServerDiagnosticsReceipt,
+  buildSafeProductDebugResponse,
+} from "./elite-diagnostics-tool.js";
 import { redact } from "./jobs.js";
 import { authorizedJobConcurrency } from "./licensed-job-concurrency.js";
 import { VERSION } from "./version.js";
@@ -2392,6 +2396,25 @@ export const definitions = {
     input: scoped,
     access: "read",
   },
+  supervisor_elite_server_diagnostics: {
+    title: "Inspect read-only KMJ-elite full-server diagnostics",
+    description:
+      "Read a bounded, secret-free KMJ-elite snapshot covering failed units, core service states, and production continuity checks via the root Supervisor.",
+    input: scoped,
+    access: "read",
+  },
+  product_dev_debug_plan: {
+    title: "Build read-only cross-product dev debug plan",
+    description:
+      "Return a fail-closed, read-only development debugging plan for an allowlisted KMJ product without secret access or production mutation.",
+    input: {
+      ...scoped,
+      productId: z.string().min(1).max(64),
+      includeLogs: z.boolean().optional(),
+      isolatedGate: z.string().min(1).max(64).nullable().optional(),
+    },
+    access: "read",
+  },
   supervisor_main_platform_health_unit_receipt: {
     title: "Verify latest health unit's own pass receipt",
     description:
@@ -4726,6 +4749,26 @@ export function createDispatcher(
           queueMutation: "NONE",
           dnsMutation: "NONE",
         },
+      };
+    }
+    if (name === "supervisor_elite_server_diagnostics") {
+      if (
+        a.project !== "kmj-main-platform" ||
+        config.id !== "kmj-elite-main-platform" ||
+        !p.writable
+      )
+        fail("ACCESS_DENIED");
+      const result = await supervisor.request({
+        op: "elite_server_diagnostics",
+      });
+      return { response: validateEliteServerDiagnosticsReceipt(result) };
+    }
+    if (name === "product_dev_debug_plan") {
+      return {
+        response: buildSafeProductDebugResponse(a.productId, {
+          includeLogs: a.includeLogs ?? true,
+          isolatedGate: a.isolatedGate ?? null,
+        }),
       };
     }
     if (name === "supervisor_main_platform_health_unit_receipt") {
