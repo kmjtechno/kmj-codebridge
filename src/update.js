@@ -9,8 +9,11 @@ import {
   verify as verifySignature,
 } from "node:crypto";
 import path from "node:path";
+import zlib from "node:zlib";
 import { z } from "zod";
 import { CodeBridgeError, fail } from "./errors.js";
+
+const MAX_EXTRACTED_TAR_BYTES = 128 * 1024 * 1024;
 
 function isUnsafeLiteralHost(hostname) {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
@@ -546,6 +549,196 @@ function archiveListing(archivePath, run) {
   return entries;
 }
 
+function clearStagingDir(stagingDir) {
+  try {
+    for (const name of fs.readdirSync(stagingDir))
+      fs.rmSync(path.join(stagingDir, name), {
+        recursive: true,
+        force: true,
+      });
+  } catch {}
+}
+
+function isTarExtractEnosys(error) {
+  if (error?.code === "ENOSYS") return true;
+  const stderr = String(error?.stderr ?? "");
+  return /cannot (?:mkdir|create|open):[^\r\n]*function not implemented/i.test(
+    stderr,
+  );
+}
+
+function parseTarOctal(buffer, start, length) {
+  const raw = buffer
+    .subarray(start, start + length)
+    .toString("ascii")
+    .replace(/\0.*$/, "")
+    .trim();
+  if (!raw) return 0;
+  if (!/^[0-7]+$/.test(raw)) fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+  const value = Number.parseInt(raw, 8);
+  if (!Number.isSafeInteger(value) || value < 0)
+    fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+  return value;
+}
+
+function tarHeaderChecksumValid(header) {
+  const expected = parseTarOctal(header, 148, 8);
+  let sum = 0;
+  for (let i = 0; i < 512; i++) {
+    sum += i >= 148 && i < 156 ? 0x20 : header[i];
+  }
+  return sum === expected;
+}
+
+function parsePaxHeaders(buffer) {
+  const result = {};
+  let offset = 0;
+  while (offset < buffer.length) {
+    const space = buffer.indexOf(0x20, offset);
+    if (space <= offset) fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+    const length = Number.parseInt(
+      buffer.subarray(offset, space).toString("ascii"),
+      10,
+    );
+    if (
+      !Number.isInteger(length) ||
+      length <= space - offset + 1 ||
+      offset + length > buffer.length ||
+      buffer[offset + length - 1] !== 0x0a
+    )
+      fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+    const record = buffer
+      .subarray(space + 1, offset + length - 1)
+      .toString("utf8");
+    const eq = record.indexOf("=");
+    if (eq > 0) result[record.slice(0, eq)] = record.slice(eq + 1);
+    offset += length;
+  }
+  return result;
+}
+
+function readTarString(buffer, start, length) {
+  const slice = buffer.subarray(start, start + length);
+  const zero = slice.indexOf(0);
+  return (zero === -1 ? slice : slice.subarray(0, zero)).toString("utf8");
+}
+
+// Bounded pure-Node tar.gz fallback for hardened systemd units where
+// RestrictSUIDSGID=yes blocks GNU tar's openat2(2) with ENOSYS. Uses only
+// openat(2) with O_EXCL|O_NOFOLLOW, strips SUID/SGID/sticky bits, and enforces
+// exact parity with the validated archive entry list.
+function extractVerifiedTarGzInNode(
+  archivePath,
+  stagingDir,
+  root,
+  expectedEntries,
+) {
+  const tarBuffer = zlib.gunzipSync(fs.readFileSync(archivePath), {
+    maxOutputLength: MAX_EXTRACTED_TAR_BYTES,
+  });
+  if (tarBuffer.length % 512 !== 0) fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+  const resolvedStaging = path.resolve(stagingDir);
+  const extractedEntries = new Set();
+  let globalPax = {};
+  let nextPax = null;
+  let nextLongName = null;
+  let offset = 0;
+  while (offset < tarBuffer.length) {
+    const header = tarBuffer.subarray(offset, offset + 512);
+    offset += 512;
+    if (header.every((byte) => byte === 0)) break;
+    if (!tarHeaderChecksumValid(header)) fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+    const typeFlag = String.fromCharCode(header[156]);
+    const mode = parseTarOctal(header, 100, 8);
+    let size = parseTarOctal(header, 124, 12);
+    const pax = { ...globalPax, ...(nextPax ?? {}) };
+    if (pax.size !== undefined) {
+      const parsedSize = Number.parseInt(pax.size, 10);
+      if (!Number.isSafeInteger(parsedSize) || parsedSize < 0)
+        fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+      size = parsedSize;
+    }
+    const padded = Math.ceil(size / 512) * 512;
+    if (offset + padded > tarBuffer.length)
+      fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+    const payload = tarBuffer.subarray(offset, offset + size);
+    offset += padded;
+
+    if (typeFlag === "x") {
+      nextPax = parsePaxHeaders(payload);
+      continue;
+    }
+    if (typeFlag === "g") {
+      globalPax = { ...globalPax, ...parsePaxHeaders(payload) };
+      continue;
+    }
+    if (typeFlag === "L") {
+      nextLongName = payload.toString("utf8").replace(/\0+$/, "");
+      continue;
+    }
+
+    const nameField = readTarString(header, 0, 100);
+    const prefixField = readTarString(header, 345, 155);
+    const rawName =
+      nextLongName ??
+      pax.path ??
+      (prefixField ? `${prefixField}/${nameField}` : nameField);
+    nextPax = null;
+    nextLongName = null;
+
+    if (typeFlag !== "0" && typeFlag !== "\0" && typeFlag !== "5")
+      fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+    const isDir = typeFlag === "5";
+    const entryName =
+      isDir && !rawName.endsWith("/") ? `${rawName}/` : rawName;
+    validateArchiveEntries([entryName]);
+    if (entryName !== `${root}/` && !entryName.startsWith(`${root}/`))
+      fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+    if (extractedEntries.has(entryName)) fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+    extractedEntries.add(entryName);
+
+    const relative = entryName.slice(root.length + 1);
+    if (!relative) continue;
+    const dest = path.resolve(resolvedStaging, relative);
+    if (!dest.startsWith(`${resolvedStaging}${path.sep}`))
+      fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+
+    if (isDir) {
+      fs.mkdirSync(dest, { recursive: true, mode: 0o755 });
+    } else {
+      fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o755 });
+      const fileMode = (mode & 0o111) !== 0 ? 0o755 : 0o644;
+      const flags =
+        fs.constants.O_WRONLY |
+        fs.constants.O_CREAT |
+        fs.constants.O_EXCL |
+        (fs.constants.O_NOFOLLOW ?? 0);
+      const fd = fs.openSync(dest, flags, fileMode);
+      try {
+        let writtenTotal = 0;
+        while (writtenTotal < payload.length) {
+          const written = fs.writeSync(
+            fd,
+            payload,
+            writtenTotal,
+            payload.length - writtenTotal,
+          );
+          if (!Number.isInteger(written) || written <= 0)
+            fail("UPDATE_ARCHIVE_EXTRACT_FAILED");
+          writtenTotal += written;
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+  }
+  if (
+    extractedEntries.size !== expectedEntries.length ||
+    expectedEntries.some((entry) => !extractedEntries.has(entry))
+  )
+    fail("UPDATE_ARCHIVE_LAYOUT_INVALID");
+}
+
 function validateExtractedTree(root) {
   const stack = [root];
   while (stack.length) {
@@ -565,7 +758,7 @@ export function extractVerifiedRuntimeArchive(
   archivePath,
   stagingDir,
   manifest,
-  { run = defaultTarRun } = {},
+  { run = defaultTarRun, allowNodeFallback = run === defaultTarRun } = {},
 ) {
   if (process.platform === "win32") fail("UPDATE_ACTIVATION_UNSUPPORTED");
   releaseManifestSchema.parse(manifest);
@@ -597,18 +790,25 @@ export function extractVerifiedRuntimeArchive(
   const entries = archiveListing(archivePath, run);
   const root = validateRuntimeArchiveEntries(entries, manifest);
   try {
-    run([
-      "--extract",
-      "--gzip",
-      "--file",
-      archivePath,
-      "--directory",
-      stagingDir,
-      "--strip-components=1",
-      "--no-same-owner",
-      "--no-same-permissions",
-      "--delay-directory-restore",
-    ]);
+    try {
+      run([
+        "--extract",
+        "--gzip",
+        "--file",
+        archivePath,
+        "--directory",
+        stagingDir,
+        "--strip-components=1",
+        "--no-same-owner",
+        "--no-same-permissions",
+        "--delay-directory-restore",
+      ]);
+    } catch (extractError) {
+      if (!allowNodeFallback || !isTarExtractEnosys(extractError))
+        throw extractError;
+      clearStagingDir(stagingDir);
+      extractVerifiedTarGzInNode(archivePath, stagingDir, root, entries);
+    }
     validateExtractedTree(stagingDir);
     const pkg = path.join(stagingDir, "package.json");
     const cli = path.join(stagingDir, "src", "cli.js");
@@ -621,13 +821,7 @@ export function extractVerifiedRuntimeArchive(
       fail("UPDATE_STAGED_RUNTIME_INVALID");
     return { root, entries: entries.length };
   } catch (error) {
-    try {
-      for (const name of fs.readdirSync(stagingDir))
-        fs.rmSync(path.join(stagingDir, name), {
-          recursive: true,
-          force: true,
-        });
-    } catch {}
+    clearStagingDir(stagingDir);
     if (error instanceof CodeBridgeError) throw error;
     fail("UPDATE_ARCHIVE_EXTRACT_FAILED");
   }
