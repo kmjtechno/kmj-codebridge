@@ -65,7 +65,9 @@ export function inspectDevelopmentReadiness({
   if (!supervisorVerified)
     add(
       "SUPERVISOR_NOT_VERIFIED",
-      "Verify the existing supervisor enrollment.",
+      eliteDevReadOnlySupervisor === true
+        ? "Verify the existing scoped Supervisor only for operations that require it. For routine development use approved project jobs; verify the V5 service manager and signed updater separately. Do not reinstall the legacy socket."
+        : "Verify the existing supervisor enrollment.",
     );
   if (eliteDevReadOnlySupervisor === true)
     add(
@@ -200,6 +202,13 @@ export function inspectDevelopmentReadiness({
     supervisorVerified: supervisorVerified === true,
     ...(eliteDevReadOnlySupervisor === true
       ? {
+          routineControl: {
+            strategy: "V5_USER_SERVICE_MANAGER_AND_SIGNED_UPDATER",
+            legacySupervisorRequiredForIndependentDevelopment: false,
+            serviceManagerRuntimeVerified: false,
+            signedUpdaterRuntimeVerified: false,
+            toolAdmissionRequired: true,
+          },
           releaseControl: {
             profile: "ELITE_DEV_READ_ONLY",
             deploymentViaDevelopmentSupervisor: false,

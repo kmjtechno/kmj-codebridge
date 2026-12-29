@@ -176,3 +176,34 @@ test("release and worker blockers do not stop scoped external development", () =
     assert.equal(denied.independentDevelopment.canAttempt, false);
   }
 });
+
+test("Elite V5 advice neither requires the old socket for independent work nor proves runtime", () => {
+  const report = inspectDevelopmentReadiness({
+    ...baseline,
+    project: "kmj-codebridge",
+    platform: "linux",
+    eliteDevReadOnlySupervisor: true,
+    supervisorVerified: false,
+    capacity: ok({
+      blocked: false,
+      configuredMaxConcurrent: 4,
+      effectiveMaxConcurrent: 4,
+    }),
+  });
+  assert.equal(report.independentDevelopment.canAttempt, true);
+  assert.deepEqual(report.routineControl, {
+    strategy: "V5_USER_SERVICE_MANAGER_AND_SIGNED_UPDATER",
+    legacySupervisorRequiredForIndependentDevelopment: false,
+    serviceManagerRuntimeVerified: false,
+    signedUpdaterRuntimeVerified: false,
+    toolAdmissionRequired: true,
+  });
+  assert.match(
+    report.blockers.find((item) => item.code === "SUPERVISOR_NOT_VERIFIED")
+      .nextAction,
+    /Do not reinstall the legacy socket/,
+  );
+  assert.equal(report.releaseControl.ownerRouteVerified, false);
+  assert.equal(report.productionReleaseProven, false);
+  assert.equal(inspectDevelopmentReadiness(baseline).routineControl, undefined);
+});
