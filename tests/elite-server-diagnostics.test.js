@@ -82,7 +82,10 @@ test("healthy KMJ-elite server diagnostic snapshot is read-only, secret-free, an
   assert.deepEqual(report.failedUnits.failedUnits, []);
   assert.equal(report.coreServices.nginx.activeState, "active");
   assert.equal(report.coreServices.freeLlmApi.activeState, "active");
-  assert.equal(report.productionContinuity.currentRelease, "platform-41e8f09cdb33");
+  assert.equal(
+    report.productionContinuity.currentRelease,
+    "platform-41e8f09cdb33",
+  );
   assert.equal(report.productionContinuity.storageIsSharedSymlink, true);
   assert.equal(report.productionContinuity.envPresent, true);
   assert.equal(report.productionContinuity.envModeSafe, true);
