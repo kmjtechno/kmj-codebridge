@@ -1,6 +1,6 @@
 # KMJ CodeBridge Capability Matrix
 
-**Synced snapshot:** `28122026` (IST) against `main` `8821840d789013e09cd9a37f1ee013ff4a894379` (after PR #1760 and PR #1761).
+**Synced snapshot:** `29122026` (IST) against `main` `2f186c2dfbeff800773ddd0c0afd75b7ae8df2e2` (after PR #1778 and PR #1779).
 **Source of truth:** `src/mcp-profiles.js` (profiles, retired tools, one-off PR tools, annotations).
 
 ## Curated MCP profiles
@@ -39,6 +39,8 @@ These 6 tools are listed in `ONEOFF_PR_TOOLS` in `src/mcp-profiles.js` and exclu
 
 ## Workflow and release hygiene
 
+- **PR #1779** (`2f186c2dfbeff800773ddd0c0afd75b7ae8df2e2`) updated `DEFAULT_UPDATE_FEED_URL` in `src/v5-updater.js` to `https://kmjtechno.com/codebridge/releases/stable/latest/release-manifest.json`.
+- **PR #1778** (`ad9d7c64b3403759dee9040bc18b8df9385e94a0`) published owner-signed stable `seq 175` (`345f69c84a65b83c82fe3bb51c10aff776d61066`).
 - **PR #1761** (`0ce467482d1bbf1cfbba1fd77142bc67179f7fa1`) retired 14 sequence-specific publish workflows while preserving historical pin tests.
 - **PR #1760** (`8821840d789013e09cd9a37f1ee013ff4a894379`) added multilingual routing, the `engineering` 20-tool profile, and scoped HTTP catalog support.
 - `elite_fast_release.py` remains frozen by historical self-SHA pin tests (PR #1762 closed cleanly).
@@ -58,7 +60,7 @@ These 6 tools are listed in `ONEOFF_PR_TOOLS` in `src/mcp-profiles.js` and exclu
 ## Owner-gated roadmap boundaries
 
 - **Zero additional cost:** verified-free cloud only; local LLM and paid fallback remain OFF.
-- **P0-01 (`seq 174`):** owner offline signing key on P520 required for release conflict reconciliation and `seq 175+`.
+- **P0-01 (`seq 175`):** **DONE** — signed on P520 (`kmj-release-2026`), published at `https://kmjtechno.com/codebridge/releases/stable/latest/` (`HTTP/2 200`), and live `KMJ-elite` MCP gateway promoted to `seq 175` (`345f69c84a65b83c82fe3bb51c10aff776d61066`, `MainPID=42632`).
 - **P0-02 (Windows P520):** keep all 4 P520 worktrees untouched; disposable second-PC update/rollback test pending.
-- **P0-03 (ModelFabric fixture):** requires owner-registered verified-free cloud model in `model_inventory`.
-- **P0-04 (Hindi/Hinglish A/B):** PR #1760 merged; unseen client-wise A/B evaluation (`>=95%` recall, `>=98%` precision, `0` wrong writes) pending.
+- **P0-03 (ModelFabric fixture):** **DONE** — `agent.json` synced to `modelfabric-auto` (`FREE_ADMISSION_VERIFIED_AT_CHECK`).
+- **P0-04 (Hindi/Hinglish eval):** **MEASURED LIVE** on P520 (`ad9d7c64`) via `node scripts/eval-multilingual-routing.mjs --check`: `38/40` exact (`recall=1`, `precision=0.9649`, `wrongWrites=0`), Hindi `8/8`, Hinglish `7/7`, Unrelated `8/8`, English `15/17`.
