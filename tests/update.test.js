@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { execFileSync, spawnSync } from "node:child_process";
+import util from "node:util";
 import {
   downloadPinnedHttpsBytes,
   downloadVerifiedReleaseArchive,
@@ -392,6 +393,21 @@ test("runtime archive requires one exact release root", () => {
 // repeat only the public synthetic fixture with bounded, categorical evidence.
 // No stderr, environment values, filesystem paths or raw subprocess errors
 // enter the reported diagnostic, and a successful re-probe never masks failure.
+function matchSystemErrno(detail) {
+  if (typeof util.getSystemErrorMessage !== "function") return null;
+  const normalized = detail.trim().toLowerCase();
+  for (const [name, code] of Object.entries(os.constants.errno)) {
+    if (typeof code !== "number" || code <= 0) continue;
+    try {
+      const message = util.getSystemErrorMessage(-code);
+      if (message && normalized.includes(message.toLowerCase())) return name;
+    } catch {
+      // Ignore unmapped platform errno constants.
+    }
+  }
+  return null;
+}
+
 function archiveFailureClass(result) {
   const errno = result.error?.code;
   if (["EACCES", "EPERM", "ENOENT", "ETIMEDOUT", "ENOBUFS"].includes(errno))
@@ -417,9 +433,33 @@ function archiveFailureClass(result) {
       [/input\/output error/i, "EIO"],
       [/disk quota exceeded/i, "EDQUOT"],
       [/device or resource busy/i, "EBUSY"],
+      [/function not implemented/i, "ENOSYS"],
+      [/operation not supported/i, "EOPNOTSUPP"],
+      [/file name too long/i, "ENAMETOOLONG"],
+      [/too many open files in system/i, "ENFILE"],
+      [/too many open files/i, "EMFILE"],
+      [/bad file descriptor/i, "EBADF"],
+      [/bad address/i, "EFAULT"],
+      [/cannot allocate memory/i, "ENOMEM"],
+      [/text file busy/i, "ETXTBSY"],
+      [/file too large/i, "EFBIG"],
+      [/no such device or address/i, "ENXIO"],
+      [/no such device/i, "ENODEV"],
+      [/value too large/i, "EOVERFLOW"],
+      [/stale file handle/i, "ESTALE"],
+      [/invalid cross-device link/i, "EXDEV"],
+      [/resource temporarily unavailable/i, "EAGAIN"],
+      [/interrupted system call/i, "EINTR"],
+      [/too many links/i, "EMLINK"],
+      [/invalid or incomplete multibyte/i, "EILSEQ"],
+      [/protocol error/i, "EPROTO"],
+      [/inappropriate ioctl|not a typewriter/i, "ENOTTY"],
+      [/broken pipe/i, "EPIPE"],
     ]) {
       if (pattern.test(detail)) return `${operation}_${code}`;
     }
+    const systemErrno = matchSystemErrno(detail);
+    if (systemErrno) return `${operation}_${systemErrno}`;
     return `${operation}_UNKNOWN`;
   }
   if (/cannot (mkdir|create|open)/i.test(stderr)) return "CREATE_OR_OPEN";
@@ -480,6 +520,9 @@ test("archive failure diagnostic reports categories without raw stderr", () => {
     ],
     ["tar: private-path: Cannot mkdir: File exists", "MKDIR_EEXIST"],
     ["tar: private-path: Cannot create: Not a directory", "CREATE_ENOTDIR"],
+    ["tar: private-path: Cannot open: Operation not supported", "OPEN_EOPNOTSUPP"],
+    ["tar: private-path: Cannot open: Function not implemented", "OPEN_ENOSYS"],
+    ["tar: private-path: Cannot open: Too many open files", "OPEN_EMFILE"],
     ["tar: private-path: Cannot open: private detail", "OPEN_UNKNOWN"],
   ]) {
     assert.equal(archiveFailureClass({ stderr }), expected);
