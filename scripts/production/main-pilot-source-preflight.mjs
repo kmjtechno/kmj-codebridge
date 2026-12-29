@@ -25,10 +25,10 @@ try {
   const root = "/srv/kmj-codebridge-projects/kmj-main-platform";
   if (process.getuid() !== 997 || config.id !== "kmj-elite-main-platform" ||
       project.root !== root || !project.writable || fs.realpathSync(root) !== root) throw Error();
-  const run = (bin, args) => execFileSync(bin,args,{cwd:root,timeout:30000,
-    env:{PATH:"/usr/bin:/bin",GIT_TERMINAL_PROMPT:"0",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1"},
+  const run = (bin, args) => execFileSync(bin,args,{cwd:root,timeout:100000,
+    env:{HOME:"/nonexistent",GIT_NO_REPLACE_OBJECTS:"1",PATH:"/usr/bin:/bin",GIT_TERMINAL_PROMPT:"0",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1"},
     stdio:["ignore","pipe","pipe"],encoding:"utf8"}).trim();
-  const git = (...args) => run("/usr/bin/git",["-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false",...args]);
+  const git = (...args) => run("/usr/bin/git",["-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","credential.helper=","-c","http.extraHeader=","-c","protocol.ext.allow=never",...args]);
   function clean() {
     if (git("branch","--show-current") !== "main" || git("status","--porcelain","--untracked-files=normal")) throw Error();
     return git("rev-parse","HEAD");
@@ -36,9 +36,50 @@ try {
   stage = "CLEAN_MAIN";
   const head = clean();
   if (head !== approved && head !== previous) throw Error();
+  const reason = e => {
+    const msg=String(e.stderr || "");
+    if (/permission denied|insufficient permission|read-only file system/i.test(msg)) return "WRITE_DENIED";
+    if (/could not read Username|authentication failed|repository not found|403|401/i.test(msg)) return "REMOTE_ACCESS";
+    if (/could not resolve/i.test(msg)) return "DNS";
+    if (/certificate|TLS|SSL/i.test(msg)) return "TLS";
+    if (/timed out/i.test(msg) || e.code==="ETIMEDOUT") return "TIMEOUT";
+    if (/lock file|cannot lock|index.lock/i.test(msg)) return "LOCK";
+    if (/no space left/i.test(msg)) return "SPACE";
+    if (/not our ref|couldn't find remote ref/i.test(msg)) return "REF";
+    return "GIT_ERROR";
+  };
+  const has = () => {
+    try { return git("cat-file","-t",approved)==="commit"; } catch { return false; }
+  };
   if (head === previous) {
-    stage = "FETCH";
-    git("fetch","--no-tags","--no-recurse-submodules","https://github.com/kmjtechno/kmj-main-platform.git",approved);
+    stage="GIT_ACCESS";
+    for(const name of [".git",".git/objects",".git/refs/heads"]) {
+      fs.accessSync(path.join(root,name),fs.constants.W_OK);
+    }
+    const opts=["fetch","--no-tags","--no-write-fetch-head","--no-auto-gc","--no-recurse-submodules"];
+    const url="https://github.com/kmjtechno/kmj-main-platform.git";
+    stage="FETCH";
+    if(!has()) {
+      const resolved=git("ls-remote","--get-url",url);
+      if(resolved!==url) throw Error();
+      for (const version of ["2","0"]) {
+        try {
+          git("-c","http.version=HTTP/1.1","-c","protocol.version="+version,
+            "-c","fetch.fsckObjects=true",...opts,url,"refs/heads/main");
+        } catch(e) { console.log("FETCH_V"+version+"="+reason(e)); }
+        if(has()) break;
+      }
+    }
+    if(!has()) {
+      for(const local of ["/srv/kmj-main-platform","/opt/kmj-main-platform","/home/kmjstage/repos/kmj-main-platform","/home/kmjprod/repos/kmj-main-platform"]) {
+        try {
+          if(fs.realpathSync(local)!==local || !fs.statSync(local+"/.git").isDirectory()) continue;
+          git("-c","fetch.fsckObjects=true",...opts,local,approved);
+          if(has()) break;
+        } catch {}
+      }
+    }
+    if(!has()) throw Error();
     stage = "ANCESTRY";
     git("merge-base","--is-ancestor",previous,approved);
   }
@@ -76,7 +117,8 @@ try {
   stage = "VALIDATION";
   if (!enrolledAgentSchema.safeParse(config).success) throw Error();
   console.log("BLOBS=2 LINT=PASS SCHEMA=PASS WORKER=NOT_INSTALLED");
-} catch {
-  console.log("PILOT=BLOCKED STAGE="+stage);
+} catch (e) {
+  const code = ["EACCES","EPERM","ENOENT","EROFS","ETIMEDOUT","ENOSPC"].includes(e.code) ? e.code : "CHECK_FAILED";
+  console.log("PILOT=BLOCKED STAGE="+stage+" CODE="+code);
   process.exitCode=1;
 }
