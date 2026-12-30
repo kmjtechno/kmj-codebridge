@@ -25,12 +25,23 @@ const ok = {
   WorkingDirectory: "/opt/kmj-codebridge-stable/current",
 };
 const DEV = "kmj-codebridge-dev.service";
+const ALLOWLISTED = [
+  "kmj-codebridge-dev.service",
+  "kmj-codebridge-kmj-cloudos.service",
+  "kmj-codebridge-kmj-kristi.service",
+  "kmj-codebridge-kmj-mail-engine.service",
+  "kmj-codebridge-supervisor.service",
+  "kmj-codebridge-mail-supervisor.service",
+  "kmj-kristi-supervisor.service",
+];
 
 test("restarts only an idle, settled, behind agent", () => {
-  assert.deepEqual(decide(DEV, ok, "/r/new", 500, "/r/old", false), [
-    "RESTART",
-    "BEHIND_STABLE",
-  ]);
+  for (const unit of ALLOWLISTED) {
+    assert.deepEqual(decide(unit, ok, "/r/new", 500, "/r/old", false), [
+      "RESTART",
+      "BEHIND_STABLE",
+    ]);
+  }
 });
 test("up to date agent is left alone", () => {
   assert.deepEqual(decide(DEV, ok, "/r/new", 500, "/r/new", false), [
