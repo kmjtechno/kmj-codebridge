@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Root oneshot (systemd timer): restart ONLY allowlisted agent units whose
-running process is not on the signed stable runtime the updater installed.
+"""Root oneshot (systemd timer): restart ONLY allowlisted agent/supervisor units
+whose running process is not on the signed stable runtime the updater installed.
 
 Why: the signed updater moves /opt/kmj-codebridge-stable/current and restarts
-its own units, but the dev and CloudOS agents run from that same symlink and
-keep the old code until something restarts them.
+its own units, but the dev, CloudOS, Kristi, Mail Engine agents and helper
+supervisors run from that same symlink and keep the old code until restarted.
 
 Fail-closed. It never touches the signed updater, the gateway cutover,
 Main Platform production, signing keys, config or the symlink. It restarts a
@@ -22,7 +22,15 @@ import time
 CURRENT_STR = "/opt/kmj-codebridge-stable/current"
 CURRENT = pathlib.Path(CURRENT_STR)
 RELEASES = pathlib.Path("/opt/kmj-codebridge-stable/releases")
-UNITS = ("kmj-codebridge-dev.service", "kmj-codebridge-kmj-cloudos.service")
+UNITS = (
+    "kmj-codebridge-dev.service",
+    "kmj-codebridge-kmj-cloudos.service",
+    "kmj-codebridge-kmj-kristi.service",
+    "kmj-codebridge-kmj-mail-engine.service",
+    "kmj-codebridge-supervisor.service",
+    "kmj-codebridge-mail-supervisor.service",
+    "kmj-kristi-supervisor.service",
+)
 SETTLE_SECONDS = 120
 VERIFY_SECONDS = 40
 SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
