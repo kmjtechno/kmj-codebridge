@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const SYSTEMCTL = "/usr/bin/systemctl";
-const RUNUSER = "/usr/sbin/runuser";
+const GETFACL = "/usr/bin/getfacl";
 const TEST_BIN = "/usr/bin/test";
 const MAX_FAILED_UNITS = 25;
 const SAFE_UNIT_NAME = /^[A-Za-z0-9@._:-]{1,128}$/;
@@ -18,7 +18,7 @@ export const ELITE_CORE_DIAGNOSTIC_UNITS = Object.freeze({
   postfix: "postfix.service",
   clamav: "clamav-daemon.service",
   mailEngine: "kmj-mail-engine-production-candidate.service",
-  kristi: "kmj-kristi-dev.service",
+  kristi: "kmj-kristi-jarvis.service",
   freeLlmApi: "kmj-freellmapi.service",
   codebridgeGatewayStaging: "kmj-codebridge-gateway-stage.service",
   codebridgeSupervisor: "kmj-codebridge-supervisor.service",
@@ -107,12 +107,79 @@ function readFailedUnits(run) {
   }
 }
 
+export function parseGetfaclWwwDataReadable(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  let owner = null;
+  let ownerPerms = null;
+  let wwwUserPerms = null;
+  let wwwUserEffective = null;
+  let wwwGroupPerms = null;
+  let wwwGroupEffective = null;
+  let maskPerms = null;
+  let otherPerms = null;
+  let sawEntry = false;
+
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("#")) {
+      const ownerMatch = trimmed.match(/^#\s*owner:\s*(\S+)$/);
+      if (ownerMatch) owner = ownerMatch[1];
+      continue;
+    }
+    const [entryPart, commentPart] = trimmed.split("#");
+    const entry = entryPart.trim();
+    const effectiveMatch = commentPart
+      ? commentPart.match(/effective:([rwx-]{3})/)
+      : null;
+    const effective = effectiveMatch ? effectiveMatch[1] : null;
+    const parts = entry.split(":");
+    if (parts.length !== 3) continue;
+    const [kind, qualifier, perms] = parts;
+    if (!/^[rwx-]{3}$/.test(perms)) continue;
+    sawEntry = true;
+
+    if (kind === "user" && qualifier === "") {
+      ownerPerms = perms;
+    } else if (kind === "user" && qualifier === "www-data") {
+      wwwUserPerms = perms;
+      wwwUserEffective = effective;
+    } else if (kind === "group" && qualifier === "www-data") {
+      wwwGroupPerms = perms;
+      wwwGroupEffective = effective;
+    } else if (kind === "mask" && qualifier === "") {
+      maskPerms = perms;
+    } else if (kind === "other" && qualifier === "") {
+      otherPerms = perms;
+    }
+  }
+
+  if (!sawEntry) return null;
+
+  const maskAllowsRead = maskPerms === null || maskPerms.includes("r");
+  if (owner === "www-data" && ownerPerms !== null) {
+    return ownerPerms.includes("r");
+  }
+  if (wwwUserPerms !== null) {
+    if (wwwUserEffective !== null) return wwwUserEffective.includes("r");
+    return wwwUserPerms.includes("r") && maskAllowsRead;
+  }
+  if (wwwGroupPerms !== null) {
+    if (wwwGroupEffective !== null) return wwwGroupEffective.includes("r");
+    if (wwwGroupPerms.includes("r") && maskAllowsRead) return true;
+  }
+  if (otherPerms !== null) {
+    return otherPerms.includes("r");
+  }
+  return false;
+}
+
 function probeWwwDataReadable(run, targetPath) {
   try {
-    run(RUNUSER, ["-u", "www-data", "--", TEST_BIN, "-r", targetPath]);
-    return true;
+    const raw = run(GETFACL, ["-p", "--", targetPath]);
+    return parseGetfaclWwwDataReadable(raw);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -166,15 +233,18 @@ function inspectProductionContinuity({ run, fsApi = fs }) {
     if (!envPresent) blockers.push("CONTINUITY_ENV_MISSING");
     else if (!envModeSafe) blockers.push("CONTINUITY_ENV_UNSAFE_MODE");
 
-    publicIndexReadableByWwwData = probeWwwDataReadable(run, publicIndexPath);
+    const publicProbe = probeWwwDataReadable(run, publicIndexPath);
+    publicIndexReadableByWwwData = publicProbe === true;
     if (!publicIndexReadableByWwwData) {
       blockers.push("CONTINUITY_PUBLIC_INDEX_UNREADABLE");
     }
 
-    const envReadableByWwwData = probeWwwDataReadable(run, envPath);
-    envBlockedForWwwData = !envReadableByWwwData;
-    if (envReadableByWwwData) {
+    const envProbe = probeWwwDataReadable(run, envPath);
+    envBlockedForWwwData = envProbe === false;
+    if (envProbe === true) {
       blockers.push("CONTINUITY_ENV_EXPOSED_TO_WWW_DATA");
+    } else if (envProbe === null && envPresent) {
+      blockers.push("CONTINUITY_ENV_ACL_UNVERIFIED");
     }
   }
 
