@@ -52,12 +52,30 @@ class EliteServerDiagnoseTest(unittest.TestCase):
                     'LoadState=loaded\nActiveState=active\n'
                     'SubState=running\nResult=success\nExecMainStatus=0\n'
                 )
-            if argv[0] == diag.RUNUSER:
+            if argv[0] == diag.GETFACL:
+                self.assertEqual(argv[1], '-p')
+                self.assertEqual(argv[2], '--')
                 target = argv[-1]
                 if target.endswith('index.php'):
-                    return (0 if public_ok else 1), ''
+                    return 0, '\n'.join([
+                        f'# file: {target}',
+                        '# owner: kmjprod',
+                        '# group: kmjprod',
+                        'user::rw-',
+                        'user:www-data:r--' if public_ok else 'user:www-data:---',
+                        'group::---',
+                        'mask::r--',
+                        'other::---',
+                    ])
                 if target.endswith('.env'):
-                    return (0 if env_ok else 1), ''
+                    return 0, '\n'.join([
+                        f'# file: {target}',
+                        '# owner: kmjprod',
+                        '# group: kmjprod',
+                        'user::rw-',
+                        'group::---',
+                        'other::r--' if env_ok else 'other::---',
+                    ])
             return 1, ''
         return runner
 
@@ -76,6 +94,8 @@ class EliteServerDiagnoseTest(unittest.TestCase):
             self.assertEqual(snap['mode'], 'READ_ONLY')
             self.assertTrue(snap['secretFree'])
             self.assertFalse(snap['productionReleaseApprovedByThisCheck'])
+            self.assertEqual(diag.CORE_UNITS['kristi'], 'kmj-kristi-jarvis.service')
+            self.assertEqual(diag.CORE_UNITS['codebridgeGatewayStaging'], 'kmj-codebridge-gateway-stage.service')
             self.assertEqual(snap['failedUnits']['count'], 0)
             self.assertEqual(snap['coreServices']['nginx']['activeState'], 'active')
             cont = snap['productionContinuity']
@@ -117,6 +137,25 @@ class EliteServerDiagnoseTest(unittest.TestCase):
                     'CONTINUITY_ENV_EXPOSED_TO_WWW_DATA',
                 ],
             )
+
+    def test_parse_getfacl_respects_mask_and_effective(self):
+        masked = '\n'.join([
+            '# owner: kmjprod',
+            'user::rw-',
+            'user:www-data:r-- #effective:---',
+            'mask::---',
+            'other::---',
+        ])
+        self.assertFalse(diag.parse_getfacl_www_readable(masked))
+        masked_no_comment = '\n'.join([
+            '# owner: kmjprod',
+            'user::rw-',
+            'user:www-data:r--',
+            'mask::---',
+            'other::---',
+        ])
+        self.assertFalse(diag.parse_getfacl_www_readable(masked_no_comment))
+        self.assertIsNone(diag.parse_getfacl_www_readable(''))
 
 
 if __name__ == '__main__':

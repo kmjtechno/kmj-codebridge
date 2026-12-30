@@ -16,14 +16,16 @@ import shutil
 import socket
 import stat
 import subprocess
-import sys
 
 SYSTEMCTL = '/usr/bin/systemctl'
-RUNUSER = '/usr/sbin/runuser'
+GETFACL = '/usr/bin/getfacl'
 TEST_BIN = '/usr/bin/test'
 MAX_FAILED_UNITS = 25
 SAFE_UNIT = re.compile(r'^[A-Za-z0-9@._:-]{1,128}$')
 SAFE_RELEASE = re.compile(r'^platform-[a-f0-9]{12}$')
+PERMS_RE = re.compile(r'^[rwx-]{3}$')
+OWNER_RE = re.compile(r'^#\s*owner:\s*(\S+)$')
+EFFECTIVE_RE = re.compile(r'effective:([rwx-]{3})')
 MAIN_CURRENT = Path('/home/kmjprod/current')
 MAIN_SHARED_STORAGE = Path('/home/kmjprod/shared/storage')
 FIXED_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
@@ -36,10 +38,11 @@ CORE_UNITS: dict[str, str] = {
     'postfix': 'postfix.service',
     'clamav': 'clamav-daemon.service',
     'mailEngine': 'kmj-mail-engine-production-candidate.service',
-    'kristi': 'kmj-kristi-dev.service',
+    'kristi': 'kmj-kristi-jarvis.service',
     'freeLlmApi': 'kmj-freellmapi.service',
-    'codebridgeAgent': 'kmj-codebridge-agent.service',
-    'codebridgeGateway': 'kmj-codebridge-gateway.service',
+    'codebridgeGatewayStaging': 'kmj-codebridge-gateway-stage.service',
+    'codebridgeSupervisor': 'kmj-codebridge-supervisor.service',
+    'codebridgeDevSupervisor': 'kmj-codebridge-dev-supervisor.service',
     'codebridgeMainPlatform': 'kmj-codebridge-kmj-main-platform.service',
     'codebridgeDev': 'kmj-codebridge-dev.service',
 }
@@ -131,9 +134,78 @@ def read_core_services(runner=run_fixed) -> dict[str, dict]:
     return result
 
 
-def probe_www_readable(target: Path, runner=run_fixed) -> bool:
-    rc, _ = runner([RUNUSER, '-u', 'www-data', '--', TEST_BIN, '-r', str(target)])
-    return rc == 0
+def parse_getfacl_www_readable(raw: str) -> bool | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    owner: str | None = None
+    owner_perms: str | None = None
+    www_user_perms: str | None = None
+    www_user_eff: str | None = None
+    www_group_perms: str | None = None
+    www_group_eff: str | None = None
+    mask_perms: str | None = None
+    other_perms: str | None = None
+    saw_entry = False
+
+    for line in raw.splitlines():
+        trimmed = line.strip()
+        if not trimmed:
+            continue
+        if trimmed.startswith('#'):
+            m_owner = OWNER_RE.match(trimmed)
+            if m_owner:
+                owner = m_owner.group(1)
+            continue
+        entry_part, _, comment_part = trimmed.partition('#')
+        entry = entry_part.strip()
+        eff_match = EFFECTIVE_RE.search(comment_part) if comment_part else None
+        effective = eff_match.group(1) if eff_match else None
+        parts = entry.split(':')
+        if len(parts) != 3:
+            continue
+        kind, qualifier, perms = parts
+        if not PERMS_RE.fullmatch(perms):
+            continue
+        saw_entry = True
+
+        if kind == 'user' and qualifier == '':
+            owner_perms = perms
+        elif kind == 'user' and qualifier == 'www-data':
+            www_user_perms = perms
+            www_user_eff = effective
+        elif kind == 'group' and qualifier == 'www-data':
+            www_group_perms = perms
+            www_group_eff = effective
+        elif kind == 'mask' and qualifier == '':
+            mask_perms = perms
+        elif kind == 'other' and qualifier == '':
+            other_perms = perms
+
+    if not saw_entry:
+        return None
+
+    mask_allows_read = mask_perms is None or ('r' in mask_perms)
+    if owner == 'www-data' and owner_perms is not None:
+        return 'r' in owner_perms
+    if www_user_perms is not None:
+        if www_user_eff is not None:
+            return 'r' in www_user_eff
+        return ('r' in www_user_perms) and mask_allows_read
+    if www_group_perms is not None:
+        if www_group_eff is not None:
+            return 'r' in www_group_eff
+        if ('r' in www_group_perms) and mask_allows_read:
+            return True
+    if other_perms is not None:
+        return 'r' in other_perms
+    return False
+
+
+def probe_www_readable(target: Path, runner=run_fixed) -> bool | None:
+    rc, raw = runner([GETFACL, '-p', '--', str(target)])
+    if rc != 0:
+        return None
+    return parse_getfacl_www_readable(raw)
 
 
 def read_production_continuity(
@@ -188,14 +260,17 @@ def read_production_continuity(
         elif not env_mode_safe:
             blockers.append('CONTINUITY_ENV_UNSAFE_MODE')
 
-        public_readable = probe_www_readable(public_index, runner=runner)
+        public_probe = probe_www_readable(public_index, runner=runner)
+        public_readable = public_probe is True
         if not public_readable:
             blockers.append('CONTINUITY_PUBLIC_INDEX_UNREADABLE')
 
-        env_www_readable = probe_www_readable(env_path, runner=runner)
-        env_blocked = not env_www_readable
-        if env_www_readable:
+        env_probe = probe_www_readable(env_path, runner=runner)
+        env_blocked = env_probe is False
+        if env_probe is True:
             blockers.append('CONTINUITY_ENV_EXPOSED_TO_WWW_DATA')
+        elif env_probe is None and env_present:
+            blockers.append('CONTINUITY_ENV_ACL_UNVERIFIED')
 
     try:
         posix_gnu_test = test_bin.resolve(strict=True).name == 'gnutest'
