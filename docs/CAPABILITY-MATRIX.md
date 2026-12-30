@@ -3,6 +3,14 @@
 **Historical evidence snapshot:** `29122026 15:30 IST`; observed GitHub main and clean Elite checkout `a4f43164e0754353425f65c45de3bde541b204d5` (PR #1785). Live V5.0.0 seq175 revision `345f69c84a65b83c82fe3bb51c10aff776d61066` is a separate identity. Recheck before acting; see [Status freshness](STATUS-FRESHNESS.md).
 **Source of truth:** `src/mcp-profiles.js` (profiles, retired tools, one-off PR tools, annotations).
 
+## Post-live recovery diagnostic (source-only draft)
+
+A separate, non-enrolled recovery diagnostic is proposed in
+[Post-live isolated recovery](MAIN-PLATFORM-POST-LIVE-RECOVERY.md).
+The preactivation unit is unchanged. Synthetic guard tests are proposed;
+runtime restore, independent historical binding and owner review/enrollment
+remain unverified. No approval or receipt mutation is authorized.
+
 ## ELITE exact-head QA (`29122026 16:02 IST`)
 
 See [Delivery status](STATUS.md) for the #1787 exact SHA and job receipts.

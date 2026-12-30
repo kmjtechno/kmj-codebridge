@@ -3,6 +3,14 @@
 Version 5.0.0 is a developer preview moving through production integration. This
 file records verified capability, not a percentage-complete claim.
 
+## Post-live recovery diagnostic (source-only draft)
+
+A separate, non-enrolled recovery diagnostic is proposed in
+[Post-live isolated recovery](MAIN-PLATFORM-POST-LIVE-RECOVERY.md).
+The preactivation unit is unchanged. Synthetic guard tests are proposed;
+runtime restore, independent historical binding and owner review/enrollment
+remain unverified. No approval or receipt mutation is authorized.
+
 ## ELITE exact-head QA (`29122026 16:02 IST`)
 
 - Source #1787 merged at `4e1edcf8d13303cda5bf4879a5fc9d79ff6d36e7`,
