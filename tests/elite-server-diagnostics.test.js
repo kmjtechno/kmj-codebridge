@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   collectEliteServerDiagnostics,
   ELITE_CORE_DIAGNOSTIC_UNITS,
+  parseGetfaclWwwDataReadable,
 } from "../src/elite-server-diagnostics.js";
 
 function makeMockFs({
@@ -54,15 +55,31 @@ function makeMockRun({
         "ExecMainStatus=0",
       ].join("\n");
     }
-    if (exe === "/usr/sbin/runuser") {
+    if (exe === "/usr/bin/getfacl") {
+      assert.equal(args[0], "-p");
+      assert.equal(args[1], "--");
       const target = args.at(-1);
       if (target.endsWith("/public/index.php")) {
-        if (!publicReadable) throw new Error("EACCES");
-        return "";
+        return [
+          `# file: ${target}`,
+          "# owner: kmjprod",
+          "# group: kmjprod",
+          "user::rw-",
+          publicReadable ? "user:www-data:r--" : "user:www-data:---",
+          "group::---",
+          "mask::r--",
+          "other::---",
+        ].join("\n");
       }
       if (target.endsWith("/.env")) {
-        if (!envReadable) throw new Error("EACCES");
-        return "";
+        return [
+          `# file: ${target}`,
+          "# owner: kmjprod",
+          "# group: kmjprod",
+          "user::rw-",
+          "group::---",
+          envReadable ? "other::r--" : "other::---",
+        ].join("\n");
       }
     }
     throw new Error(`Unexpected command: ${exe} ${args.join(" ")}`);
@@ -77,6 +94,7 @@ test("healthy KMJ-elite server diagnostic snapshot is read-only, secret-free, an
   assert.equal(report.mode, "READ_ONLY");
   assert.equal(report.secretFree, true);
   assert.equal(report.productionReleaseApprovedByThisCheck, false);
+  assert.equal(ELITE_CORE_DIAGNOSTIC_UNITS.kristi, "kmj-kristi-jarvis.service");
   assert.equal(report.failedUnits.inspected, true);
   assert.equal(report.failedUnits.failedUnitsCount, 0);
   assert.deepEqual(report.failedUnits.failedUnits, []);
@@ -126,4 +144,25 @@ test("detects failed units, unsafe .env exposure, and missing shared storage sym
     "CONTINUITY_PUBLIC_INDEX_UNREADABLE",
     "CONTINUITY_ENV_EXPOSED_TO_WWW_DATA",
   ]);
+});
+
+test("parseGetfaclWwwDataReadable respects mask and effective permissions", () => {
+  const maskedOut = [
+    "# owner: kmjprod",
+    "user::rw-",
+    "user:www-data:r-- #effective:---",
+    "mask::---",
+    "other::---",
+  ].join("\n");
+  assert.equal(parseGetfaclWwwDataReadable(maskedOut), false);
+
+  const maskBlocksWithoutComment = [
+    "# owner: kmjprod",
+    "user::rw-",
+    "user:www-data:r--",
+    "mask::---",
+    "other::---",
+  ].join("\n");
+  assert.equal(parseGetfaclWwwDataReadable(maskBlocksWithoutComment), false);
+  assert.equal(parseGetfaclWwwDataReadable(""), null);
 });
