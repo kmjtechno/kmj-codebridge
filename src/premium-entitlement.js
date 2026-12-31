@@ -25,11 +25,7 @@ export const MAX_TRIAL_DURATION_SECONDS = 30 * 86400;
 
 export const PLAN_FEATURE_ALLOWLIST = Object.freeze({
   community: Object.freeze([...CORE_FEATURES]),
-  pro: Object.freeze([
-    ...CORE_FEATURES,
-    "hosted_linking",
-    "extended_history",
-  ]),
+  pro: Object.freeze([...CORE_FEATURES, "hosted_linking", "extended_history"]),
   team: Object.freeze([
     ...CORE_FEATURES,
     "hosted_linking",
