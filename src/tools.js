@@ -2386,7 +2386,7 @@ export const definitions = {
   supervisor_main_platform_stage_diagnostic_status: {
     title: "Inspect enrolled Elite staging diagnostic",
     description:
-      "Read fixed root-owned diagnostic unit readiness and bounded invocation evidence. Never a release approval or proof of all eleven migrations.",
+      "Read fixed root-owned diagnostic unit readiness and bounded invocation evidence; all eleven require exact completed-invocation proof. Never a release approval.",
     input: scoped,
     access: "read",
   },
