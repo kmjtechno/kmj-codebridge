@@ -208,7 +208,7 @@ jobs:
       # The original failing exit status remains the required job gate.
       - id: node_tests
         run: >-
-          node --test --test-concurrency=2 --test-shard=1/4
+          node --test --test-concurrency=4 --test-shard=1/4
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
           tests/*.test.js
@@ -249,7 +249,7 @@ jobs:
       # The original failing exit status remains the required job gate.
       - id: node_tests
         run: >-
-          node --test --test-concurrency=2 --test-shard=2/4
+          node --test --test-concurrency=4 --test-shard=2/4
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
           tests/*.test.js
@@ -290,7 +290,7 @@ jobs:
       # The original failing exit status remains the required job gate.
       - id: node_tests
         run: >-
-          node --test --test-concurrency=2 --test-shard=3/4
+          node --test --test-concurrency=4 --test-shard=3/4
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
           tests/*.test.js
@@ -332,7 +332,7 @@ jobs:
       # The original failing exit status remains the required job gate.
       - id: node_tests
         run: >-
-          node --test --test-concurrency=2 --test-shard=4/4
+          node --test --test-concurrency=4 --test-shard=4/4
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
           tests/*.test.js
@@ -375,7 +375,7 @@ jobs:
           $build = Join-Path $env:RUNNER_TEMP 'kmj-native-supervisor-v2'
           cmake -S scripts/windows/native-supervisor-v2 -B $build -A x64
           if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CMAKE_CONFIGURE_FAILED' }
-          cmake --build $build --config Release --parallel 2
+          cmake --build $build --config Release --parallel 4
           if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CMAKE_BUILD_FAILED' }
           ctest --test-dir $build -C Release --output-on-failure --timeout 25
           if ($LASTEXITCODE -ne 0) { throw 'NATIVE_V2_CTEST_FAILED' }
@@ -385,7 +385,7 @@ jobs:
           $custody = Join-Path $env:RUNNER_TEMP 'kmj-native-process-custody'
           cmake -S scripts/windows/native-supervisor-v2/process-custody -B $custody -A x64
           if ($LASTEXITCODE -ne 0) { throw 'NATIVE_CUSTODY_CMAKE_CONFIGURE_FAILED' }
-          cmake --build $custody --config Release --parallel 2
+          cmake --build $custody --config Release --parallel 4
           if ($LASTEXITCODE -ne 0) { throw 'NATIVE_CUSTODY_CMAKE_BUILD_FAILED' }
           ctest --test-dir $custody -C Release --output-on-failure --timeout 25
           if ($LASTEXITCODE -ne 0) { throw 'NATIVE_CUSTODY_CTEST_FAILED' }
