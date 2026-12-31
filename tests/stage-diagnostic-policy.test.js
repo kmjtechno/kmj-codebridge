@@ -107,7 +107,9 @@ test("all eleven evidence requires exact same-invocation counts and success", ()
   );
   assert.equal(
     exact11Evidence(
-      markers.filter((line) => !line.startsWith("EXACT11_REAPPLY_SCHEMA_CLASS=")),
+      markers.filter(
+        (line) => !line.startsWith("EXACT11_REAPPLY_SCHEMA_CLASS="),
+      ),
       true,
     ),
     false,
