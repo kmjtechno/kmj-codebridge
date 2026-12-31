@@ -145,6 +145,28 @@ five minutes block. Use fresh, independently collected evidence for the
 exact candidate; never turn unknowns into pass. Even all-pass returns
 `REPORTED_ADMISSION_RECHECK_REQUIRED` and `authorization: NONE`.
 
+## Main Platform isolated migration blocker
+
+For an already enrolled fixed diagnostic, use the same CodeBridge
+`supervisor_main_platform_stage_diagnostic_status` and
+`supervisor_main_platform_stage_diagnostic_start` route rather than a shell
+migration command. An exact eleven rehearsal needs 77 → 88 → 77 → 88, the
+original ledger preserved, all logical column order and catalog definitions
+preserved, and the app rollback/reapply checks. A PostgreSQL physical slot
+advance is accepted only when the old position is proved dropped in the same
+disposable database, the baseline stays identical and no other catalog row
+changes. See the categorical `exact11Failure` and `exact11SchemaClass`
+readback; missing or conflicting evidence remains blocked.
+
+An installed older diagnostic profile must be upgraded only by the signed
+owner installer after independent review, exact CI, and live signed CodeBridge
+readback. Its `--upgrade` dry-run verifies the exact old profile and idle
+unchanged unit; the explicit owner apply atomically exchanges that profile
+and retains the old closure. It does not start the unit or deploy the app.
+Use the same CodeBridge status/start workflow afterward. Never manually
+replace a pin, rerun an unchanged failed diagnostic, or invoke Laravel
+migrations against production for verification.
+
 ## What every release status must show
 
 Use the following fields in operator updates, PR descriptions, Mission
