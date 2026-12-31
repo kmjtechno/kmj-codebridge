@@ -95,7 +95,7 @@ Plan names are presentation. Authorization must depend on validated entitlement 
 Launch target:
 
 - eligible new account;
-- 30 days of Pro capability;
+- 14 days of Pro capability (aligned with `docs/PRICING.md`);
 - no card required where operationally feasible;
 - no automatic paid conversion unless the customer explicitly selects a paid subscription;
 - anti-abuse controls for repeated trial creation;
