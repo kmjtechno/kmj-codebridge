@@ -19,6 +19,8 @@ const pins = {
 };
 const unitPin =
   "b6987300ca96dcbd68ef34663cd86af2cdb16d62605a743e019038eec18ba9ff";
+const SD_UNIT_STARTED = "39f53479d3a045ac8e11786248231fbf";
+const SD_UNIT_FAILED = "be02cf6855d2428ba40df7e9d022f03d";
 const required = {
   LoadState: "loaded",
   FragmentPath: unitPath,
@@ -117,6 +119,75 @@ export function exact11Evidence(lines, lastUnitSuccess) {
   );
 }
 
+function validInvocationId(value) {
+  return typeof value === "string" && /^[a-f0-9]{32}$/.test(value) && !/^0+$/.test(value);
+}
+
+// Systemd garbage-collects unreferenced inactive Type=oneshot units after clean
+// completion, clearing InvocationID and ExecMainStartTimestampMonotonic. Read
+// only the latest current-boot invocation and require PID 1 completion proof.
+function resolveBootJournalInvocation(run) {
+  try {
+    const latest = run(
+      "/usr/bin/journalctl",
+      [
+        "--boot",
+        "--unit=" + STAGE_DIAGNOSTIC_UNIT,
+        "--output=json",
+        "--reverse",
+        "--lines=1",
+        "--no-pager",
+      ],
+      { timeout: 1800, maxBuffer: 16384 },
+    );
+    if (typeof latest !== "string" || !latest.trim() || latest.length > 16384)
+      return { invocationId: null, unitSuccess: false };
+    const entry = JSON.parse(latest.trim().split("\n")[0]);
+    const unit = entry._SYSTEMD_UNIT || entry.UNIT;
+    const id = entry._SYSTEMD_INVOCATION_ID || entry.INVOCATION_ID;
+    if (unit !== STAGE_DIAGNOSTIC_UNIT || !validInvocationId(id))
+      return { invocationId: null, unitSuccess: false };
+    const manager = run(
+      "/usr/bin/journalctl",
+      [
+        "--boot",
+        "_PID=1",
+        "UNIT=" + STAGE_DIAGNOSTIC_UNIT,
+        "INVOCATION_ID=" + id,
+        "--output=json",
+        "--no-pager",
+        "--lines=20",
+      ],
+      { timeout: 1800, maxBuffer: 16384 },
+    );
+    if (typeof manager !== "string" || manager.length > 16384)
+      return { invocationId: id, unitSuccess: false };
+    let sawSuccess = false;
+    let sawFailure = false;
+    for (const rawLine of manager.split("\n")) {
+      if (!rawLine.trim()) continue;
+      const rec = JSON.parse(rawLine);
+      if (rec.UNIT !== STAGE_DIAGNOSTIC_UNIT || rec.INVOCATION_ID !== id)
+        continue;
+      if (
+        rec.MESSAGE_ID === SD_UNIT_FAILED ||
+        (typeof rec.UNIT_RESULT === "string" && rec.UNIT_RESULT !== "done")
+      ) {
+        sawFailure = true;
+      }
+      if (
+        rec.UNIT_RESULT === "done" ||
+        rec.MESSAGE_ID === SD_UNIT_STARTED
+      ) {
+        sawSuccess = true;
+      }
+    }
+    return { invocationId: id, unitSuccess: sawSuccess && !sawFailure };
+  } catch {
+    return { invocationId: null, unitSuccess: false };
+  }
+}
+
 export function attestStageDiagnostic({ run, lstat, readFile }) {
   const noAuthority = {
     receiptRefreshVerified: false,
@@ -206,26 +277,36 @@ export function attestStageDiagnostic({ run, lstat, readFile }) {
     )
       return blocked("UNIT_STATE_UNKNOWN");
     // An exit status is not the actual migration/rollback or approval receipt.
-    const lastUnitSuccess =
+    let lastUnitSuccess =
       state.ActiveState === "inactive" &&
       /^[1-9][0-9]{0,19}$/.test(state.ExecMainStartTimestampMonotonic) &&
       state.Result === "success" &&
       state.ExecMainStatus === "0";
+    let invocationId = validInvocationId(state.InvocationID)
+      ? state.InvocationID
+      : null;
+    if (
+      !invocationId &&
+      state.ActiveState === "inactive" &&
+      state.Result === "success" &&
+      state.ExecMainStartTimestampMonotonic === "0"
+    ) {
+      const recovered = resolveBootJournalInvocation(run);
+      invocationId = recovered.invocationId;
+      if (recovered.unitSuccess) lastUnitSuccess = true;
+    }
     let lastDiagnostic = "UNVERIFIED";
     let all11MigrationsVerified = false;
     let missingClass = null;
     let exact11Failure = null;
     let exact11SchemaClass = null;
-    if (
-      /^[a-f0-9]{32}$/.test(state.InvocationID) &&
-      !/^0+$/.test(state.InvocationID)
-    ) {
+    if (invocationId) {
       try {
         const journal = run(
           "/usr/bin/journalctl",
           [
             "--unit=" + STAGE_DIAGNOSTIC_UNIT,
-            "_SYSTEMD_INVOCATION_ID=" + state.InvocationID,
+            "_SYSTEMD_INVOCATION_ID=" + invocationId,
             "--output=cat",
             "--no-pager",
             "--lines=80",
