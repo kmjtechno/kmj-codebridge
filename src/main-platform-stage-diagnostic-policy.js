@@ -98,7 +98,10 @@ export function attestStageDiagnostic({ run, lstat, readFile }) {
       if (!safeFile(lstat, path, true) || hash(readFile(path)) !== digest)
         return blocked("CLOSURE_PIN_MISMATCH");
     }
-    if (!safeFile(lstat, unitPath, false) || hash(readFile(unitPath)) !== unitPin)
+    if (
+      !safeFile(lstat, unitPath, false) ||
+      hash(readFile(unitPath)) !== unitPin
+    )
       return blocked("UNIT_PIN_MISMATCH");
     const identity = root + "/identity.json";
     if (!safeFile(lstat, identity, true))
@@ -107,7 +110,8 @@ export function attestStageDiagnostic({ run, lstat, readFile }) {
     const binding = JSON.parse(raw);
     if (
       !binding ||
-      Object.keys(binding).sort().join(",") !== "candidateSeal,schema,stageSeal" ||
+      Object.keys(binding).sort().join(",") !==
+        "candidateSeal,schema,stageSeal" ||
       binding.schema !== "kmj.elite.stage-diagnostic-binding.v1" ||
       !/^[a-f0-9]{64}$/.test(binding.stageSeal) ||
       !/^[a-f0-9]{64}$/.test(binding.candidateSeal)
