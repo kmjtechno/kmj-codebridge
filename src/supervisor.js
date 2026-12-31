@@ -38,6 +38,11 @@ import {
   RECOVERY_REFRESH_CONFIRMATION,
   RECOVERY_REFRESH_UNIT,
 } from "./main-platform-recovery-refresh-policy.js";
+import {
+  attestStageDiagnostic,
+  STAGE_DIAGNOSTIC_CONFIRMATION,
+  STAGE_DIAGNOSTIC_UNIT,
+} from "./main-platform-stage-diagnostic-policy.js";
 
 const SERVICES = {
   agent: "kmj-codebridge-agent.service",
@@ -2461,6 +2466,39 @@ export function createSupervisorHandler({
         afterSend: () => {
           if (attestRecoveryReceiptRefresh({ run, lstat, readFile }).ready)
             start(RECOVERY_REFRESH_UNIT);
+        },
+      };
+    }
+    if (request.op === "main_platform_stage_diagnostic_status") {
+      exactKeys(request, ["op"]);
+      if (profile !== "default" || !checkV3RootHost())
+        fail("SUPERVISOR_OPERATION_NOT_ALLOWED");
+      return { response: attestStageDiagnostic({ run, lstat, readFile }) };
+    }
+    if (request.op === "main_platform_stage_diagnostic_start") {
+      exactKeys(request, ["op", "confirmation"]);
+      if (
+        profile !== "default" ||
+        !checkV3RootHost() ||
+        request.confirmation !== STAGE_DIAGNOSTIC_CONFIRMATION
+      )
+        fail("INVALID_SUPERVISOR_REQUEST");
+      if (!attestStageDiagnostic({ run, lstat, readFile }).ready)
+        fail("SUPERVISOR_STAGE_DIAGNOSTIC_NOT_READY");
+      return {
+        response: {
+          accepted: true,
+          diagnosticVerified: false,
+          all11MigrationsVerified: false,
+          approvalMutation: false,
+          productionActivation: false,
+        },
+        afterSend: () => {
+          if (
+            checkV3RootHost() &&
+            attestStageDiagnostic({ run, lstat, readFile }).ready
+          )
+            start(STAGE_DIAGNOSTIC_UNIT);
         },
       };
     }

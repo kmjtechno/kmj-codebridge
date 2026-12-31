@@ -1,0 +1,24 @@
+[Unit]
+Description=Fixed ELITE isolated staging diagnostic (owner-enrolled)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I -B /opt/kmj-main-platform-stage-diagnostic/elite_stage_diagnostic_coordinator.py
+UMask=0077
+TimeoutStartSec=14400
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib /run/lock
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+StandardOutput=journal
+StandardError=journal
