@@ -1,6 +1,10 @@
 import { createPublicKey, verify } from "node:crypto";
 import { fail } from "./errors.js";
 import { isExactOwnerCapabilityManifest } from "./owner-capability-claims.js";
+import {
+  isAllowedFeature,
+  validateCommercialClaims,
+} from "./premium-entitlement.js";
 export function verifyEntitlement(
   token,
   keys,
@@ -76,7 +80,7 @@ export function verifyEntitlement(
       fail("LICENSE_CLAIMS");
     if (
       !Array.isArray(p.features) ||
-      p.features.some((f) => !["read", "write", "execute"].includes(f))
+      p.features.some((f) => !isAllowedFeature(f))
     )
       fail("LICENSE_FEATURES");
     if (
@@ -107,6 +111,10 @@ export function verifyEntitlement(
         !isExactOwnerCapabilityManifest(p.owner_capabilities))
     )
       fail("LICENSE_OWNER_CAPABILITIES");
+    // Optional signed commercial plan and 30-day Pro trial claims.
+    // Legacy and owner leases without these fields remain compatible.
+    const commercial = validateCommercialClaims(p);
+    if (!commercial.ok) fail(commercial.code);
     if (p.status === "REVOKED") return { ...p, state: "REVOKED" };
     return { ...p, state: now < p.exp ? "ACTIVE" : "GRACE" };
   } catch (e) {
