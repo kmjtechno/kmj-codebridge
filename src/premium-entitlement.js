@@ -21,7 +21,8 @@ export const ALLOWED_ENTITLEMENT_FEATURES = Object.freeze([
   ...PREMIUM_FEATURES,
 ]);
 
-export const MAX_TRIAL_DURATION_SECONDS = 30 * 86400;
+// Aligned with latest launch plan (docs/PRICING.md): 14-day card-free Pro trial.
+export const MAX_TRIAL_DURATION_SECONDS = 14 * 86400;
 
 export const PLAN_FEATURE_ALLOWLIST = Object.freeze({
   community: Object.freeze([...CORE_FEATURES]),
@@ -133,8 +134,8 @@ export function evaluateEffectiveEntitlement(
     }
 
     if (now >= trial.ends_at) {
-      // Per PREMIUM-ROADMAP.md: trial expiry returns account to Community
-      // without deleting customer-owned project data.
+      // Per PRICING.md & PREMIUM-ROADMAP.md: trial expiry returns account to
+      // Community without deleting customer-owned project data.
       return {
         ...entitlement,
         effectivePlan: "community",
