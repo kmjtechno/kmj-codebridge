@@ -15,11 +15,12 @@ The additive wrapper isolates only release-specific runtime paths while preservi
 - Use only the existing disposable PG18 sandbox, private network and unprivileged DynamicUser. No actual stage or production migration.
 - Require stage-scoped writer quiescence and existing restart guards; do not modify guards, data, approvals or release pointers.
 - Expose a dedicated project-scoped operation through Elite's root Supervisor, not a generic root command profile. Separate status from start acknowledgement and exact invocation results. Default disabled; explicit owner confirmation and independent signed release admission required. Never reuse the recovery-receipt refresh operation.
-- Do not install/enable a unit from this draft. No new privileged RPC is exposed by this PR.
+- The source registers a distinct fixed Supervisor status/start operation; the start is privileged and requires `RUN_FIXED_STAGE_DIAGNOSTIC`, exact installed pins, the Main Platform device grant and the root Elite host. It remains unavailable until the independently reviewed signed runtime and owner-installed closure are both verified.
+- Do not install/enable a unit from this unreviewed branch. The fixed coordinator reports only a scoped diagnostic, not the exact eleven-migration result. The separate `elite_stage_exact_11_rehearsal.py` runner is source-only and still needs its sealed fresh-clone launcher binding.
 
 ## Next acceptance
 
 1. CodeBridge exact-head CI and independent review.
-2. Implement and review fixed root unit, immutable root closure and authorized Supervisor status/start contract; deploy via existing signed release route, then owner-controlled enrollment once.
+2. Review the fixed root unit, immutable root closure and authorized Supervisor status/start contract; deploy via existing signed release route, then owner-controlled enrollment once. The exact eleven runner requires a separately reviewed fresh-clone invocation binding.
 3. Run scoped diagnostic against the existing backup inside the isolated PG18 sandbox; record bounded missing-class identity or successful five-migration replay.
 4. Rehearse all eleven migrations from original 77 ledger, verify schema rollback/reapply and HTTP checks; only then consider separate staging approval. Owner-authenticated QA and protected receipts remain distinct.
