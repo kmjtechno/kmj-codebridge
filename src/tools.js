@@ -690,6 +690,7 @@ function toolRisk(name, definition) {
   if (
     name === "supervisor_main_platform_public_receipt_refresh" ||
     name === "supervisor_main_platform_recovery_receipt_refresh" ||
+    name === "supervisor_main_platform_stage_diagnostic_start" ||
     name === "supervisor_development_ci_start" ||
     name === "supervisor_main_platform_offsite_diagnostic" ||
     name === "supervisor_main_platform_writer_identity_inspect" ||
@@ -2379,6 +2380,23 @@ export const definitions = {
     input: {
       ...scoped,
       confirmation: z.literal("REFRESH_FIXED_RECOVERY_RECEIPTS"),
+    },
+    access: "execute",
+  },
+  supervisor_main_platform_stage_diagnostic_status: {
+    title: "Inspect enrolled Elite staging diagnostic",
+    description:
+      "Read fixed root-owned diagnostic unit readiness and bounded invocation evidence. Never a release approval or proof of all eleven migrations.",
+    input: scoped,
+    access: "read",
+  },
+  supervisor_main_platform_stage_diagnostic_start: {
+    title: "Start enrolled fixed Elite staging diagnostic",
+    description:
+      "Start only the owner-enrolled, SHA-attested, isolated staging diagnostic. No caller commands, paths, SQL, shell, database writes to staging, approvals or activation. ACK is not verification.",
+    input: {
+      ...scoped,
+      confirmation: z.literal("RUN_FIXED_STAGE_DIAGNOSTIC"),
     },
     access: "execute",
   },
@@ -4632,6 +4650,25 @@ export function createDispatcher(
         });
       return await supervisor.request({
         op: "main_platform_recovery_receipt_refresh",
+        confirmation: a.confirmation,
+      });
+    }
+    if (
+      name === "supervisor_main_platform_stage_diagnostic_status" ||
+      name === "supervisor_main_platform_stage_diagnostic_start"
+    ) {
+      if (
+        a.project !== "kmj-main-platform" ||
+        config.id !== "kmj-elite-main-platform" ||
+        !p.writable
+      )
+        fail("ACCESS_DENIED");
+      if (name === "supervisor_main_platform_stage_diagnostic_status")
+        return await supervisor.request({
+          op: "main_platform_stage_diagnostic_status",
+        });
+      return await supervisor.request({
+        op: "main_platform_stage_diagnostic_start",
         confirmation: a.confirmation,
       });
     }
