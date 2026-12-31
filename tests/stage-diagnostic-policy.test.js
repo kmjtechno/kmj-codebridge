@@ -11,11 +11,11 @@ import { createSupervisorHandler } from "../src/supervisor.js";
 test("fixed staging profile pins source bytes and refuses missing enrollment", () => {
   const pins = {
     "elite_stage_diagnostic_coordinator.py":
-      "04479e10f9d4aab54badb06ab27b42f77e7dcf5b919e7f9957367935a2c6aca5",
+      "93e640d6c33291845e879b02bbfc35cbd7354473226ed57c9bf9db61fc595b4f",
     "elite_stage_diagnostic_isolated_runner.py":
       "ea6e772e9f50b49f56e805a878ac97774cb249ad3c98677b9480273f585197a7",
     "elite_stage_exact_11_rehearsal.py":
-      "08ca13365d6f95db80b2b148bb9f079f1b2c6f3742048992bfe3f1da47f012cc",
+      "32e0b62071f56fe1e7bf93ec6d31b9bec59897f69a0ed1dcfdf586c6459bd7b8",
     "kmj-main-platform-stage-diagnostic.service":
       "b6987300ca96dcbd68ef34663cd86af2cdb16d62605a743e019038eec18ba9ff",
   };
@@ -80,12 +80,40 @@ test("all eleven evidence requires exact same-invocation counts and success", ()
     "EXACT11_ADDITIVE_SCHEMA=PASS",
     "EXACT11_ROLLBACK_LEDGER_AND_SCHEMA=PASS",
     "EXACT11_ROLLBACK_COUNT=77",
+    "EXACT11_REAPPLY_SCHEMA_CLASS=IDENTICAL",
     "EXACT11_REAPPLY_LEDGER_AND_SCHEMA=PASS",
     "EXACT11_REAPPLY_COUNT=88",
     "EXACT11_DISPOSABLE_REHEARSAL=PASS",
   ];
   assert.equal(exact11Evidence(markers, true), true);
   assert.equal(exact11Evidence(markers, false), false);
+  assert.equal(
+    exact11Evidence(
+      markers.map((line) =>
+        line === "EXACT11_REAPPLY_SCHEMA_CLASS=IDENTICAL"
+          ? "EXACT11_REAPPLY_SCHEMA_CLASS=PHYSICAL_SLOT_ADVANCE_ONLY"
+          : line,
+      ),
+      true,
+    ),
+    true,
+  );
+  assert.equal(
+    exact11Evidence(
+      [...markers, "EXACT11_REAPPLY_SCHEMA_CLASS=PHYSICAL_SLOT_ADVANCE_ONLY"],
+      true,
+    ),
+    false,
+  );
+  assert.equal(
+    exact11Evidence(
+      markers.filter(
+        (line) => !line.startsWith("EXACT11_REAPPLY_SCHEMA_CLASS="),
+      ),
+      true,
+    ),
+    false,
+  );
   assert.equal(exact11Evidence(markers.slice(1), true), false);
   assert.equal(
     exact11Evidence([...markers, "EXACT11_FORWARD_COUNT=83"], true),
