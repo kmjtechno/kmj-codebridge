@@ -2,10 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
-test("stage diagnostic isolates manifests, preserves DB and app identity, and bounds error output", {
-  skip: process.platform === "win32",
-}, () => {
-  const result = spawnSync("python3", ["-I", "-B", "-c", String.raw`
+test(
+  "stage diagnostic isolates manifests, preserves DB and app identity, and bounds error output",
+  {
+    skip: process.platform === "win32",
+  },
+  () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-B",
+        "-c",
+        String.raw`
 import pathlib, runpy, tempfile
 m = runpy.run_path("scripts/production/elite_stage_diagnostic_isolated_runner.py")
 with tempfile.TemporaryDirectory() as tmp:
@@ -47,6 +56,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert ns["artisan"](d/"previous", env, "migrate", log=d/"log")
     assert ns["run_checks"]("candidate", d/"candidate", env, d, workspace=False)
     assert seen == [previous["APP_SERVICES_CACHE"], candidate["APP_SERVICES_CACHE"]]
-`], { encoding: "utf8", timeout: 15000 });
-  assert.equal(result.status, 0, result.stderr);
-});
+`,
+      ],
+      { encoding: "utf8", timeout: 15000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  },
+);
