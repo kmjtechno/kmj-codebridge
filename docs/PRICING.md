@@ -6,24 +6,35 @@ KMJ CodeBridge keeps the open-source core useful while reserving hosted convenie
 
 ## Launch plans
 
-Owner-approved on 2026-11-13 (see [Suite plans](LICENSING-HUB-SUITE-PLANS.md) for the reasoning and the plan-change policy). Prices are list prices and may change prospectively with notice.
+Owner-approved baseline on 2026-11-13 (see [Suite plans](LICENSING-HUB-SUITE-PLANS.md) for the reasoning and the plan-change policy), with annual-first revenue optimization proposed on 2026-12-31. Prices are list prices and may change prospectively with notice.
 
 - **Community: free forever.** No card required, 1 device, 1 project, 1 concurrent job.
-- **Solo Pro: US$3.99/month or US$35/year globally; ₹149/month or ₹1,299/year in India.**
-- **HyperSpeed Team: US$6.99/user/month globally (minimum 3); ₹399/user/month in India.**
+- **Solo Pro (baseline approved 2026-11-13):** US$3.99/month or US$35/year globally; ₹149/month or ₹1,299/year in India.
+  - **Proposed annual-first global optimization (not active):** US$49/year default (~US$4.08/month equivalent) or US$6.99/month globally; India stays ₹149/month or ₹1,299/year (UPI/RuPay friendly via Merchant of Record).
+- **HyperSpeed Team (baseline approved 2026-11-13):** US$6.99/user/month globally (minimum 3); ₹399/user/month in India.
+  - **Proposed global optimization (not active):** US$9.99/user/month globally (minimum 3); India stays ₹399/user/month.
+- **Proposed Fleet add-on (not active):** US$49/month for up to 100 devices for high-scale multi-device operator teams.
 - **Business: from US$299/month, quoted.** Larger deployments, procurement, advanced support and negotiated limits.
 - **Planned trial (not active):** eligible new accounts may receive **14 days of Pro**, no card required, after the trial entitlement is production-tested. No automatic paid conversion unless the customer explicitly chooses a paid subscription.
-- **Proposed founding-users offer (not active):** Pro annual at US$39 for the first 200 paying accounts in an announced window, price locked for 12 months, subject to taxes, abuse controls and published Terms. No founding price applies until the owner publishes actual checkout terms.
+- **Proposed founding-users offer (not active):** Pro annual at US$39/year for the first 200 paying accounts in an announced window, price locked for 12 months, subject to taxes, abuse controls and published Terms. No founding price applies until the owner publishes actual checkout terms.
 
 These prices exclude AI-model subscription or API fees charged by third-party AI providers.
 
 ## Proposed monthly remote tool-call limits (source-only, not active)
 
-For KMJ-hosted remote MCP accounts, the **proposed** UTC-calendar-month allowance is **Community 15,000 calls (free)**, **Solo Pro 250,000 calls at the ₹149/month India price**, **HyperSpeed Team 1,000,000 calls per paid user at the ₹399/user/month India price**, and **Business custom**. These are **not currently enforced**, not currently purchasable, and are **not** model tokens or hosted LLM credits. The Apache-2.0 self-hosted core has **no KMJ remote monthly call ceiling**.
+For KMJ-hosted remote MCP accounts, the **proposed** UTC-calendar-month allowance is **Community 10,000 calls (free)** (updated from 15,000 to align with market benchmarks while keeping a strong free entry tier), **Solo Pro 250,000 calls**, **HyperSpeed Team 1,000,000 calls per paid user**, and **Business custom**. These are **not currently enforced**, not currently purchasable, and are **not** model tokens or hosted LLM credits. The Apache-2.0 self-hosted core has **no KMJ remote monthly call ceiling**.
 
 A future server-side usage ledger must count each device-delivered completed execution once (including a completed application error), not denied/replayed or transport-failed requests. Reset occurs at **00:00 UTC on day 1** each month, warnings start at **80%**, and quota exhaustion pauses new hosted execution without overage, forced upgrade or automatic AI charges. Signed tenant/seat entitlements, exact-once concurrency-safe accounting, an authenticated usage view, rollback and real device/browser evidence are required **before** activating this policy.
 
 [Source-only monthly usage proposal and security acceptance →](HOSTED-MONTHLY-TOOL-CALL-PLAN-20261123.md)
+
+## Competitive positioning (security-first)
+
+Unlike remote MCP tools that default to unrestricted filesystem access and unredacted local logs at higher monthly seats, KMJ CodeBridge focuses on:
+
+- project-scoped path authorization and outbound-only device connections;
+- signed Ed25519 entitlements, SHA-256 preconditions and redacted audit logs;
+- predictable annual-first pricing without charging twice for third-party AI model usage.
 
 **Pilot enquiries:** Developers who want an early access evaluation can [contact KMJ CodeBridge support](https://kmjtechno.com/products/kmj-codebridge/support) voluntarily. This is not a payment link. Only a KMJ Main Platform owner-authorized, independently verified commercial order may lead to a hosted paid entitlement.
 
