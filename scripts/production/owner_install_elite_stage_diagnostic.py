@@ -3,11 +3,14 @@
 
 Dry-run by default. Only the current independently signed release can supply
 the installer and closure. No network, release approval, activation, migration,
-profile overwrite, arbitrary command, or caller-selected target is supported.
+arbitrary command, or caller-selected target is supported. The explicit
+upgrade mode exchanges only the exact prior diagnostic closure, keeping it
+archived, without starting or changing the service.
 """
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import io
 import json
@@ -32,12 +35,18 @@ UNIT_NAME = "kmj-main-platform-stage-diagnostic.service"
 UNIT = Path("/etc/systemd/system") / UNIT_NAME
 PRE = Path("/opt/kmj-main-platform-recovery-refresh")
 CONFIRM = "OWNER_ENROLL_FIXED_ELITE_STAGE_DIAGNOSTIC"
+UPGRADE_CONFIRM = "OWNER_UPGRADE_FIXED_ELITE_STAGE_DIAGNOSTIC"
+ARCHIVE = PROFILE.with_name(PROFILE.name + "-v1-archive")
 PINS = {
-    "elite_stage_diagnostic_coordinator.py": "04479e10f9d4aab54badb06ab27b42f77e7dcf5b919e7f9957367935a2c6aca5",
+    "elite_stage_diagnostic_coordinator.py": "93e640d6c33291845e879b02bbfc35cbd7354473226ed57c9bf9db61fc595b4f",
     "elite_stage_diagnostic_isolated_runner.py": "ea6e772e9f50b49f56e805a878ac97774cb249ad3c98677b9480273f585197a7",
-    "elite_stage_exact_11_rehearsal.py": "08ca13365d6f95db80b2b148bb9f079f1b2c6f3742048992bfe3f1da47f012cc",
+    "elite_stage_exact_11_rehearsal.py": "32e0b62071f56fe1e7bf93ec6d31b9bec59897f69a0ed1dcfdf586c6459bd7b8",
     "elite-preapproval-disposable-rehearsal.py": "c000b971267de4f08c79ba1d654e6039e2ab92e87e21065abf8ea87d44efd726",
     "rehearse-app-http-db-rollback-20261029.py": "839aecb416d917b8d6576634920a159129638481f1ef96b81cb1353ce4821dc9",
+}
+PREVIOUS_PINS = {
+    "elite_stage_diagnostic_coordinator.py": "04479e10f9d4aab54badb06ab27b42f77e7dcf5b919e7f9957367935a2c6aca5",
+    "elite_stage_exact_11_rehearsal.py": "08ca13365d6f95db80b2b148bb9f079f1b2c6f3742048992bfe3f1da47f012cc",
 }
 RUNNER = "rehearse-app-http-db-rollback-20261029.py"
 COORDINATOR = "elite_stage_diagnostic_coordinator.py"
@@ -99,10 +108,12 @@ def args(argv):
     p = argparse.ArgumentParser(allow_abbrev=False)
     p.add_argument("--revision", required=True)
     p.add_argument("--apply", action="store_true")
+    p.add_argument("--upgrade", action="store_true")
     p.add_argument("--confirm")
     a = p.parse_args(argv)
     need(re.fullmatch(r"[a-f0-9]{40}", a.revision) is not None, "EXACT_REVISION_REQUIRED")
-    need((a.apply and a.confirm == CONFIRM) or (not a.apply and a.confirm is None),
+    expected = UPGRADE_CONFIRM if a.upgrade else CONFIRM
+    need((a.apply and a.confirm == expected) or (not a.apply and a.confirm is None),
          "OWNER_CONFIRMATION_REQUIRED")
     return a
 
@@ -166,13 +177,14 @@ def read_seal(path):
     return raw.strip().decode("ascii")
 
 
-def preflight(diag):
+def preflight(diag, upgrade=False):
     """Validate exact live/stage pointers, restart guards, seals and old backup."""
     root_dir(PROFILE.parent)
     root_dir(UNIT.parent)
-    need(not os.path.lexists(PROFILE) and not os.path.lexists(UNIT), "ENROLLMENT_EXISTS")
-    need(fixed_systemctl("show", "--property=LoadState", "--value", UNIT_NAME)
-         == "not-found", "UNIT_COLLISION")
+    if not upgrade:
+        need(not os.path.lexists(PROFILE) and not os.path.lexists(UNIT), "ENROLLMENT_EXISTS")
+        need(fixed_systemctl("show", "--property=LoadState", "--value", UNIT_NAME)
+             == "not-found", "UNIT_COLLISION")
     diag.stage_guard()
     need(diag.LIVE.is_symlink() and diag.LIVE.resolve(strict=True) == diag.LIVE_TARGET
          and diag.SITE.is_symlink(), "POINTER_DRIFT")
@@ -247,6 +259,94 @@ def publish_profile(profile, unit, files, raw_unit, validate, reload_units, veri
         raise
 
 
+def upgrade_unit_idle():
+    observed = fixed_systemctl("show", UNIT_NAME, "--no-pager", "--property=LoadState",
+                              "--property=FragmentPath", "--property=ActiveState",
+                              "--property=NeedDaemonReload", "--property=DropInPaths")
+    rows = dict(row.split("=", 1) for row in observed.splitlines() if "=" in row)
+    need(rows.get("ActiveState") in ("inactive", "failed"), "UNIT_NOT_IDLE")
+    need({k: v for k, v in rows.items() if k != "ActiveState"} ==
+         {"LoadState": "loaded", "FragmentPath": str(UNIT),
+          "NeedDaemonReload": "no", "DropInPaths": ""}, "UNIT_READBACK")
+    pinned(UNIT, UNIT_PIN)
+
+
+def check_profile(profile, pins, identity):
+    root_dir(profile)
+    need(stat.S_IMODE(profile.lstat().st_mode) == 0o700, "PROFILE_PRIVATE")
+    need({p.name for p in profile.iterdir()} == set(pins) | {"identity.json"},
+         "PROFILE_CONTENTS")
+    for name, digest in pins.items():
+        path = profile / name
+        need(stat.S_IMODE(path.lstat().st_mode) == 0o600, "PROFILE_PRIVATE")
+        pinned(path, digest)
+    path = profile / "identity.json"
+    need(stat.S_IMODE(path.lstat().st_mode) == 0o600
+         and root_bytes(path, 4096) == identity, "BINDING_DRIFT")
+
+
+def exchange_dirs(left, right):
+    # Linux same-filesystem atomic directory exchange; no missing/mixed profile
+    # window. An unsupported kernel/filesystem must fail without any fallback.
+    libc = ctypes.CDLL(None, use_errno=True)
+    exchange = libc.renameat2
+    exchange.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                         ctypes.c_char_p, ctypes.c_uint)
+    exchange.restype = ctypes.c_int
+    if exchange(-100, os.fsencode(left), -100, os.fsencode(right), 2) != 0:
+        raise OSError(ctypes.get_errno(), "ATOMIC_PROFILE_EXCHANGE")
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def publish_upgrade(profile, archive, files, before, after, rollback_guard,
+                    exchange=exchange_dirs):
+    """Exchange verified v1 with signed replacement, retaining the exact v1."""
+    need(not os.path.lexists(archive), "UPGRADE_ARCHIVE_EXISTS")
+    before()
+    archive.mkdir(mode=0o700)
+    created = []
+    exchanged = False
+    try:
+        for name, raw in files.items():
+            need(Path(name).name == name and name not in ("", ".", ".."), "FILE_SCOPE")
+            path = archive / name
+            created.append((path, write_exclusive(path, raw, 0o600)))
+        sync_directory(archive)
+        before()
+        exchange(profile, archive)
+        exchanged = True
+        sync_directory(profile.parent)
+        after()
+    except Exception:
+        if exchanged:
+            # Only exchange back if the freshly staged files still match.
+            try:
+                for path, saved in created:
+                    current = profile / path.name
+                    need(stamp(current.lstat()) == saved, "UPGRADE_DRIFT")
+                rollback_guard()
+                exchange(profile, archive)
+                sync_directory(profile.parent)
+            except Exception:
+                raise ValueError("UPGRADE_RECOVERY_REVIEW_REQUIRED") from None
+        # If exchange itself had an ambiguous result, do not remove anything.
+        try:
+            for path, saved in reversed(created):
+                need(stamp(path.lstat()) == saved, "UPGRADE_DRIFT")
+                path.unlink()
+            archive.rmdir()
+        except Exception:
+            raise ValueError("UPGRADE_RECOVERY_REVIEW_REQUIRED") from None
+        raise
+
+
 def verify_installed_unit():
     observed = fixed_systemctl("show", UNIT_NAME, "--no-pager", "--property=LoadState",
                               "--property=FragmentPath", "--property=ActiveState",
@@ -270,8 +370,41 @@ def main(argv=None):
         pre = load_module("fixed_pre", pre_path, pinned(pre_path, PRE_PIN))
         pre.verify_closure()
         with pre.release_locks():
-            raw, witness = preflight(diag)
+            raw, witness = preflight(diag, a.upgrade)
             need(CURRENT.resolve(strict=True) == source, "SIGNED_SOURCE_DRIFT")
+            if a.upgrade:
+                upgrade_unit_idle()
+                old = dict(PINS, **PREVIOUS_PINS)
+                if ARCHIVE.exists():
+                    check_profile(PROFILE, PINS, raw)
+                    check_profile(ARCHIVE, old, raw)
+                    print("FIXED_STAGE_ENROLLMENT=UPGRADE_ALREADY_CURRENT")
+                    return 0
+                def before():
+                    upgrade_unit_idle()
+                    check_profile(PROFILE, old, raw)
+                    diag.scope(diag.binding(raw), raw)
+                    need(CURRENT.resolve(strict=True) == source
+                         and diag.backup_digest() == witness, "SOURCE_OR_BACKUP_DRIFT")
+                def after():
+                    upgrade_unit_idle()
+                    check_profile(PROFILE, PINS, raw)
+                    check_profile(ARCHIVE, old, raw)
+                    diag.scope(diag.binding(raw), raw)
+                    need(CURRENT.resolve(strict=True) == source
+                         and diag.backup_digest() == witness, "SOURCE_OR_BACKUP_DRIFT")
+                before()
+                if not a.apply:
+                    print("FIXED_STAGE_ENROLLMENT=UPGRADE_DRY_RUN_PASS")
+                    return 0
+                files["identity.json"] = raw
+                def rollback_guard():
+                    upgrade_unit_idle()
+                    check_profile(ARCHIVE, old, raw)
+                publish_upgrade(PROFILE, ARCHIVE, files, before, after, rollback_guard)
+                print("FIXED_STAGE_ENROLLMENT=UPGRADED_NOT_STARTED")
+                print("MIGRATION_REHEARSAL=NOT_RUN PRODUCTION_MUTATION=NONE")
+                return 0
             if not a.apply:
                 print("FIXED_STAGE_ENROLLMENT=DRY_RUN_PASS")
                 return 0
