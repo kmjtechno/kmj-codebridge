@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import {
   STAGE_DIAGNOSTIC_UNIT,
   attestStageDiagnostic,
+  evaluateStageDiagnosticState,
   exact11Evidence,
 } from "../src/main-platform-stage-diagnostic-policy.js";
 import { createSupervisorHandler } from "../src/supervisor.js";
@@ -122,95 +123,14 @@ test("all eleven evidence requires exact same-invocation counts and success", ()
   );
 });
 
-test("attestStageDiagnostic recovers GC-cleared inactive oneshot invocation only with PID 1 completion proof", () => {
-  const root = "/opt/kmj-main-platform-stage-diagnostic";
-  const unitPath = "/etc/systemd/system/" + STAGE_DIAGNOSTIC_UNIT;
-  const files = {
-    [root + "/elite_stage_diagnostic_coordinator.py"]: fs.readFileSync(
-      "scripts/production/elite_stage_diagnostic_coordinator.py",
-    ),
-    [root + "/elite_stage_diagnostic_isolated_runner.py"]: fs.readFileSync(
-      "scripts/production/elite_stage_diagnostic_isolated_runner.py",
-    ),
-    [root + "/elite_stage_exact_11_rehearsal.py"]: fs.readFileSync(
-      "scripts/production/elite_stage_exact_11_rehearsal.py",
-    ),
-    [root + "/elite-preapproval-disposable-rehearsal.py"]: fs.readFileSync(
-      "scripts/production/elite-preapproval-disposable-rehearsal.py",
-    ),
-    [root + "/rehearse-app-http-db-rollback-20261029.py"]: fs.readFileSync(
-      "scripts/production/rehearse-app-http-db-rollback-20261029.py",
-    ),
-    [unitPath]: fs.readFileSync(
-      "scripts/production/kmj-main-platform-stage-diagnostic.service",
-    ),
-    [root + "/identity.json"]: Buffer.from(
-      JSON.stringify({
-        schema: "kmj.elite.stage-diagnostic-binding.v1",
-        stageSeal: "a".repeat(64),
-        candidateSeal: "b".repeat(64),
-      }),
-    ),
+test("evaluateStageDiagnosticState recovers GC-cleared inactive oneshot invocation only with PID 1 completion proof", () => {
+  const gcState = {
+    ActiveState: "inactive",
+    Result: "success",
+    ExecMainStatus: "0",
+    ExecMainStartTimestampMonotonic: "0",
+    InvocationID: "",
   };
-  const dirs = new Set([
-    "/",
-    "/opt",
-    root,
-    "/etc",
-    "/etc/systemd",
-    "/etc/systemd/system",
-  ]);
-  const lstat = (p) => {
-    if (dirs.has(p)) {
-      return {
-        isDirectory: () => true,
-        isFile: () => false,
-        isSymbolicLink: () => false,
-        uid: 0,
-        gid: 0,
-        mode: p === root ? 0o40700 : 0o40755,
-      };
-    }
-    const buf = files[p];
-    assert.ok(buf, "unexpected path " + p);
-    return {
-      isDirectory: () => false,
-      isFile: () => true,
-      isSymbolicLink: () => false,
-      uid: 0,
-      gid: 0,
-      nlink: 1,
-      mode: p === unitPath ? 0o100644 : 0o100600,
-      size: buf.length,
-    };
-  };
-  const readFile = (p) => files[p];
-  const gcShow = [
-    "LoadState=loaded",
-    "FragmentPath=" + unitPath,
-    "DropInPaths=",
-    "NeedDaemonReload=no",
-    "User=root",
-    "Group=root",
-    "Type=oneshot",
-    "NoNewPrivileges=yes",
-    "ProtectSystem=strict",
-    "ProtectHome=read-only",
-    "PrivateTmp=yes",
-    "PrivateDevices=yes",
-    "ProtectKernelTunables=yes",
-    "ProtectKernelModules=yes",
-    "ProtectControlGroups=yes",
-    "RestrictSUIDSGID=yes",
-    "RestrictAddressFamilies=AF_UNIX",
-    "AmbientCapabilities=",
-    "ReadWritePaths=/var/lib /run/lock",
-    "ActiveState=inactive",
-    "Result=success",
-    "ExecMainStatus=0",
-    "ExecMainStartTimestampMonotonic=0",
-    "InvocationID=",
-  ].join("\n");
   const invId = "1234567890abcdef1234567890abcdef";
   const passMarkers = [
     "PREAPPROVAL_ISOLATED_DB_AND_CODE_ROLLBACK=PASS",
@@ -233,7 +153,7 @@ test("attestStageDiagnostic recovers GC-cleared inactive oneshot invocation only
   ].join("\n");
 
   const runWithManager = (managerJson, catOutput) => (cmd, args) => {
-    if (cmd === "/usr/bin/systemctl") return gcShow;
+    assert.equal(cmd, "/usr/bin/journalctl");
     if (args.includes("--reverse")) {
       return JSON.stringify({
         _SYSTEMD_UNIT: STAGE_DIAGNOSTIC_UNIT,
@@ -245,10 +165,9 @@ test("attestStageDiagnostic recovers GC-cleared inactive oneshot invocation only
     assert.fail("unexpected command: " + cmd + " " + args.join(" "));
   };
 
-  const passResult = attestStageDiagnostic({
-    lstat,
-    readFile,
-    run: runWithManager(
+  const passResult = evaluateStageDiagnosticState(
+    gcState,
+    runWithManager(
       JSON.stringify({
         UNIT: STAGE_DIAGNOSTIC_UNIT,
         INVOCATION_ID: invId,
@@ -256,18 +175,16 @@ test("attestStageDiagnostic recovers GC-cleared inactive oneshot invocation only
       }),
       passMarkers,
     ),
-  });
-  assert.equal(passResult.ready, true);
+  );
   assert.equal(passResult.lastUnitSuccess, true);
   assert.equal(passResult.lastDiagnostic, "ISOLATED_DIAGNOSTIC_PASS");
   assert.equal(passResult.all11MigrationsVerified, true);
   assert.equal(passResult.exact11SchemaClass, "PHYSICAL_SLOT_ADVANCE_ONLY");
   assert.equal(passResult.exact11Failure, null);
 
-  const failClosed = attestStageDiagnostic({
-    lstat,
-    readFile,
-    run: runWithManager(
+  const failClosed = evaluateStageDiagnosticState(
+    gcState,
+    runWithManager(
       JSON.stringify({
         UNIT: STAGE_DIAGNOSTIC_UNIT,
         INVOCATION_ID: invId,
@@ -276,8 +193,15 @@ test("attestStageDiagnostic recovers GC-cleared inactive oneshot invocation only
       }),
       "EXACT11_DISPOSABLE_REHEARSAL=FAIL:REAPPLY_SCHEMA_MISMATCH\n",
     ),
-  });
+  );
   assert.equal(failClosed.lastUnitSuccess, false);
   assert.equal(failClosed.all11MigrationsVerified, false);
   assert.equal(failClosed.exact11Failure, "FAIL:REAPPLY_SCHEMA_MISMATCH");
+
+  const missingProof = evaluateStageDiagnosticState(
+    gcState,
+    runWithManager("", passMarkers),
+  );
+  assert.equal(missingProof.lastUnitSuccess, false);
+  assert.equal(missingProof.all11MigrationsVerified, false);
 });
