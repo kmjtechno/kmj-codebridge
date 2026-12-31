@@ -7,11 +7,11 @@ const root = "/opt/kmj-main-platform-stage-diagnostic";
 const unitPath = "/etc/systemd/system/" + STAGE_DIAGNOSTIC_UNIT;
 const pins = {
   "elite_stage_diagnostic_coordinator.py":
-    "04479e10f9d4aab54badb06ab27b42f77e7dcf5b919e7f9957367935a2c6aca5",
+    "93e640d6c33291845e879b02bbfc35cbd7354473226ed57c9bf9db61fc595b4f",
   "elite_stage_diagnostic_isolated_runner.py":
     "ea6e772e9f50b49f56e805a878ac97774cb249ad3c98677b9480273f585197a7",
   "elite_stage_exact_11_rehearsal.py":
-    "08ca13365d6f95db80b2b148bb9f079f1b2c6f3742048992bfe3f1da47f012cc",
+    "32e0b62071f56fe1e7bf93ec6d31b9bec59897f69a0ed1dcfdf586c6459bd7b8",
   "elite-preapproval-disposable-rehearsal.py":
     "c000b971267de4f08c79ba1d654e6039e2ab92e87e21065abf8ea87d44efd726",
   "rehearse-app-http-db-rollback-20261029.py":
@@ -70,6 +70,23 @@ function safeFile(lstat, path, privateFile) {
 
 // All markers must belong to the same completed fixed unit invocation.
 // Missing or conflicting values never become a migration or approval pass.
+function exact11SchemaClasses(lines) {
+  const observed = new Set(
+    lines.filter((line) => line.startsWith("EXACT11_REAPPLY_SCHEMA_CLASS=")),
+  );
+  if (
+    [...observed].some(
+      (line) =>
+        ![
+          "EXACT11_REAPPLY_SCHEMA_CLASS=IDENTICAL",
+          "EXACT11_REAPPLY_SCHEMA_CLASS=PHYSICAL_SLOT_ADVANCE_ONLY",
+        ].includes(line),
+    )
+  )
+    return new Set();
+  return observed;
+}
+
 export function exact11Evidence(lines, lastUnitSuccess) {
   const required = [
     "KMJ_FIXED_STAGE_DIAGNOSTIC=PASS",
@@ -88,7 +105,9 @@ export function exact11Evidence(lines, lastUnitSuccess) {
     "EXACT11_REAPPLY_COUNT=88",
     "EXACT11_DISPOSABLE_REHEARSAL=PASS",
   ];
+  const schemaClasses = exact11SchemaClasses(lines);
   return (
+    schemaClasses.size === 1 &&
     lastUnitSuccess === true &&
     required.every((marker) => {
       const key = marker.slice(0, marker.indexOf("=") + 1);
@@ -195,6 +214,8 @@ export function attestStageDiagnostic({ run, lstat, readFile }) {
     let lastDiagnostic = "UNVERIFIED";
     let all11MigrationsVerified = false;
     let missingClass = null;
+    let exact11Failure = null;
+    let exact11SchemaClass = null;
     if (
       /^[a-f0-9]{32}$/.test(state.InvocationID) &&
       !/^0+$/.test(state.InvocationID)
@@ -223,6 +244,18 @@ export function attestStageDiagnostic({ run, lstat, readFile }) {
           )
             lastDiagnostic = "ISOLATED_DIAGNOSTIC_PASS";
           all11MigrationsVerified = exact11Evidence(lines, lastUnitSuccess);
+          const failures = new Set(
+            lines.filter((line) =>
+              /^EXACT11_DISPOSABLE_REHEARSAL=(FAIL|BLOCKED):[A-Z0-9_]{1,64}$/.test(
+                line,
+              ),
+            ),
+          );
+          if (failures.size === 1)
+            exact11Failure = [...failures][0].split("=")[1];
+          const classes = exact11SchemaClasses(lines);
+          if (all11MigrationsVerified && classes.size === 1)
+            exact11SchemaClass = [...classes][0].split("=")[1];
           const names = lines.filter((line) =>
             /^MISSING_CLASS=[A-Za-z_][A-Za-z0-9_\\]{0,159}$/.test(line),
           );
@@ -240,6 +273,8 @@ export function attestStageDiagnostic({ run, lstat, readFile }) {
       lastUnitSuccess,
       lastDiagnostic,
       missingClass,
+      exact11Failure,
+      exact11SchemaClass,
       ...noAuthority,
       all11MigrationsVerified,
     };
