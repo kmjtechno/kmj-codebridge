@@ -29,11 +29,13 @@ LIVE_TARGET = Path("/home/kmjprod/releases/platform-412ac8d998c9")
 SEALS = Path("/etc/kmj-codebridge")
 RUNNER = "rehearse-app-http-db-rollback-20261029.py"
 WRAPPER = "elite_stage_diagnostic_isolated_runner.py"
+EXACT11 = "elite_stage_exact_11_rehearsal.py"
 LAUNCHER = "elite-preapproval-disposable-rehearsal.py"
 PRE_HELPER = "elite_recovery_receipt_refresh.py"
 PINS = {
     RUNNER: "839aecb416d917b8d6576634920a159129638481f1ef96b81cb1353ce4821dc9",
     WRAPPER: "ea6e772e9f50b49f56e805a878ac97774cb249ad3c98677b9480273f585197a7",
+    EXACT11: "08ca13365d6f95db80b2b148bb9f079f1b2c6f3742048992bfe3f1da47f012cc",
     LAUNCHER: "c000b971267de4f08c79ba1d654e6039e2ab92e87e21065abf8ea87d44efd726",
     PRE_HELPER: "9e583ebe7aea8ee6497a4945dea5120f8408b00a77b2be656032a0b429318f19",
 }
@@ -45,6 +47,51 @@ GUARD = b"[Unit]\nConditionPathExists=/run/kmj-stage-storage-bind-412ac8d998c9/a
 HEX = re.compile(r"[a-f0-9]{64}\Z")
 ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/nonexistent", "LANG": "C"}
 MAX_BACKUP = 4 * 1024**3
+
+
+# The existing sandbox invokes its fixed RUNNER basename and constructs a
+# clean env. This immutable bootstrap is copied only for the second, fresh
+# sandbox after both source seals and the backup have been independently
+# checked; it passes exact fixed SHA identity and no caller-selected value.
+EXACT11_BOOTSTRAP = b"""import hashlib, os, sys
+from pathlib import Path
+root = Path(__file__).resolve().parent
+if os.geteuid() == 0 or len(sys.argv) != 1:
+    raise SystemExit(2)
+if any(Path(os.environ.get(key, '')).resolve() != root / label
+       for key, label in (('KMJ_REHEARSAL_PREVIOUS_APP', 'previous'),
+                          ('KMJ_REHEARSAL_CANDIDATE_APP', 'candidate'))):
+    raise SystemExit(2)
+source = root / 'elite_stage_exact_11_rehearsal.py'
+raw = source.read_bytes()
+if hashlib.sha256(raw).hexdigest() != '08ca13365d6f95db80b2b148bb9f079f1b2c6f3742048992bfe3f1da47f012cc':
+    raise SystemExit(2)
+os.environ['KMJ_REHEARSAL_PREVIOUS_SHA'] = '190b39900034a92b2a0137bba5a7d1fb455bc463'
+os.environ['KMJ_REHEARSAL_CANDIDATE_SHA'] = '412ac8d998c94789cf27a719e7b7cbdffbfb92cc'
+exec(compile(raw, str(source), 'exec'), {'__name__': '__main__', '__file__': str(source)})
+"""
+LIMITED_PROOF = (
+    "RELEASE_SCOPED_LARAVEL_CACHE=ENABLED",
+    "PREAPPROVAL_PG18_BACKUP_RESTORE=PASS",
+    "APP_HTTP_DB_ROLLBACK_REHEARSAL=PASS",
+    "PREAPPROVAL_ISOLATED_DB_AND_CODE_ROLLBACK=PASS",
+)
+EXACT11_PROOF = (
+    "PREAPPROVAL_PG18_BACKUP_RESTORE=PASS",
+    "EXACT11_DB=DISPOSABLE_PG18_ATTESTED",
+    "EXACT11_BASELINE_COUNT=77",
+    "EXACT11_CANDIDATE_REGISTRY_COUNT=88",
+    "EXACT11_PENDING_COUNT=11",
+    "EXACT11_DIRECT_MIGRATE=PASS",
+    "EXACT11_FORWARD_COUNT=88",
+    "EXACT11_ADDITIVE_SCHEMA=PASS",
+    "EXACT11_ROLLBACK_LEDGER_AND_SCHEMA=PASS",
+    "EXACT11_ROLLBACK_COUNT=77",
+    "EXACT11_REAPPLY_LEDGER_AND_SCHEMA=PASS",
+    "EXACT11_REAPPLY_COUNT=88",
+    "EXACT11_DISPOSABLE_REHEARSAL=PASS",
+    "PREAPPROVAL_ISOLATED_DB_AND_CODE_ROLLBACK=PASS",
+)
 
 
 def need(ok, code):
@@ -163,10 +210,10 @@ def stage_guard():
         if not p.name.isdecimal():
             continue
         try:
-            text = (p / "status").read_text(encoding="ascii", errors="strict")
+            text = (p / "status").read_bytes()
         except (FileNotFoundError, ProcessLookupError):
             continue
-        row = re.search(r"^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$", text, re.M)
+        row = re.search(rb"^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$", text, re.M)
         need(row is not None and uid not in {int(v) for v in row.groups()}, "STAGE_WRITER_NOT_QUIESCED")
 
 
@@ -223,7 +270,7 @@ def backup_digest(destination=None):
 
 
 def safe_result(output):
-    """Never return arbitrary sandbox output or claim all 11 migrations were rehearsed."""
+    """Never return arbitrary sandbox output; exact proof is checked separately."""
     need(isinstance(output, bytes) and len(output) <= 16384, "DIAGNOSTIC_OUTPUT_BOUND")
     text = output.decode("ascii", "replace")
     lines = text.splitlines()
@@ -235,9 +282,28 @@ def safe_result(output):
                "SCHEMA_REAPPLY_MATCHES_FORWARD_EXACTLY=PASS",
                "APP_HTTP_DB_ROLLBACK_REHEARSAL=PASS", "APP_HTTP_DB_ROLLBACK_REHEARSAL=FAIL",
                "PREAPPROVAL_ISOLATED_DB_AND_CODE_ROLLBACK=PASS"}
+    allowed.update(EXACT11_PROOF)
     result = [line for line in lines if line in allowed
-              or re.fullmatch(r"(?:NEW_MIGRATIONS=[0-9]{1,3}|MISSING_CLASS=[A-Za-z_][A-Za-z0-9_\\]{0,159})", line)]
+              or re.fullmatch(r"(?:NEW_MIGRATIONS=[0-9]{1,3}|EXACT11_(?:BASELINE|CANDIDATE_REGISTRY|PENDING|FORWARD|ROLLBACK|REAPPLY)_COUNT=[0-9]{1,3}|EXACT11_DISPOSABLE_REHEARSAL=(?:FAIL|BLOCKED):[A-Z0-9_]{1,64}|MISSING_CLASS=[A-Za-z_][A-Za-z0-9_\\]{0,159})", line)]
     return tuple(dict.fromkeys(result))
+
+
+def run_both_clones(clone, guard):
+    """Two independent PG18 processes; a failed first clone never starts number two."""
+    code, first = clone(False)
+    limited = code == 0 and all(marker in first for marker in LIMITED_PROOF)
+    guard()
+    if not limited:
+        return False, False, first, ()
+    code, second = clone(True)
+    exact = (code == 0 and all(marker in second for marker in EXACT11_PROOF)
+             and not any(m.startswith("EXACT11_") and "_COUNT=" in m
+                         and m not in EXACT11_PROOF for m in second)
+             and not any(m.startswith(("EXACT11_DISPOSABLE_REHEARSAL=FAIL:",
+                                      "EXACT11_DISPOSABLE_REHEARSAL=BLOCKED:"))
+                         for m in second))
+    guard()
+    return limited, exact, first, second
 
 
 def coordinate(deps):
@@ -263,7 +329,8 @@ def main():
         pinned(pre_path)
         pre = module("fixed_preactivation", pre_path)
         pre.verify_closure()
-        launcher_raw, wrapper, original = (pinned(ROOT / name) for name in (LAUNCHER, WRAPPER, RUNNER))
+        launcher_raw, wrapper, original, exact11 = (pinned(ROOT / name) for name in
+                                                    (LAUNCHER, WRAPPER, RUNNER, EXACT11))
         launcher = module("fixed_launcher", ROOT / LAUNCHER)
         from types import SimpleNamespace
 
@@ -271,46 +338,54 @@ def main():
             with tempfile.TemporaryDirectory(prefix="kmj-stage-diagnostic-", dir="/var/lib") as temp:
                 copied = Path(temp) / "database.dump"
                 need(backup_digest(copied) == expected_manifest, "MANIFEST_DRIFT")
-                with tempfile.TemporaryDirectory(prefix=launcher.WORK_PREFIX, dir="/var/lib") as scratch:
-                    work = Path(scratch)
-                    launcher.copy_trees(work, apps)
-                    # The existing sandbox invokes this fixed basename. It runs the additive
-                    # wrapper, whose independent original-runner pin remains unchanged.
-                    (work / RUNNER).write_bytes(wrapper)
-                    (work / "runner-original.py").write_bytes(original)
-                    (work / "launcher.py").write_bytes(launcher_raw)
-                    gid = grp.getgrnam("kmjstage").gr_gid
-                    for path in (work, work / "previous", work / "candidate",
-                                 work / RUNNER, work / "runner-original.py", work / "launcher.py"):
-                        os.chown(path, 0, gid)
-                        path.chmod(0o750 if path.is_dir() else 0o640)
-                    need(scope(identity, raw) == apps, "SCOPE_DRIFT")
-                    with copied.open("rb") as input_stream:
-                        result = subprocess.run(
-                            launcher.sandbox_argv(work, CANDIDATE, os.stat("/proc/self/ns/net").st_ino),
-                            stdin=input_stream, cwd="/", env=ENV, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, timeout=3600, check=False)
-                    markers = safe_result(result.stdout)
-                    if result.returncode == 0:
-                        need(all(marker in markers for marker in (
-                            "RELEASE_SCOPED_LARAVEL_CACHE=ENABLED",
-                            "PREAPPROVAL_PG18_BACKUP_RESTORE=PASS",
-                            "APP_HTTP_DB_ROLLBACK_REHEARSAL=PASS",
-                            "PREAPPROVAL_ISOLATED_DB_AND_CODE_ROLLBACK=PASS")), "SUCCESS_MARKERS_MISSING")
-                    return result.returncode, markers
+                def check():
+                    need(scope(identity, raw) == apps and backup_digest() == expected_manifest,
+                         "SCOPE_OR_BACKUP_DRIFT")
+
+                def clone(exact):
+                    # Each call creates an independent private PG18 instance via
+                    # the unchanged launcher. No DB state from the first run is reused.
+                    with tempfile.TemporaryDirectory(prefix=launcher.WORK_PREFIX, dir="/var/lib") as scratch:
+                        work = Path(scratch)
+                        launcher.copy_trees(work, apps)
+                        (work / RUNNER).write_bytes(EXACT11_BOOTSTRAP if exact else wrapper)
+                        (work / "runner-original.py").write_bytes(original)
+                        (work / "launcher.py").write_bytes(launcher_raw)
+                        files = [work / RUNNER, work / "runner-original.py", work / "launcher.py"]
+                        if exact:
+                            (work / WRAPPER).write_bytes(wrapper)
+                            (work / EXACT11).write_bytes(exact11)
+                            files.extend((work / WRAPPER, work / EXACT11))
+                        gid = grp.getgrnam("kmjstage").gr_gid
+                        for path in (work, work / "previous", work / "candidate", *files):
+                            os.chown(path, 0, gid)
+                            path.chmod(0o750 if path.is_dir() else 0o640)
+                        need(scope(identity, raw) == apps, "SCOPE_DRIFT")
+                        with copied.open("rb") as input_stream:
+                            result = subprocess.run(
+                                launcher.sandbox_argv(work, CANDIDATE, os.stat("/proc/self/ns/net").st_ino),
+                                stdin=input_stream, cwd="/", env=ENV, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=3600, check=False)
+                        return result.returncode, safe_result(result.stdout)
+
+                return run_both_clones(clone, check)
 
         with pre.release_locks():
-            code, markers = coordinate(SimpleNamespace(
+            limited, exact, first, second = coordinate(SimpleNamespace(
                 scope=lambda: scope(identity, raw), backup=backup_digest, run=run))
-        for marker in markers:
+        for marker in first:
             print(marker)
-        # Even PASS is a limited diagnostic (original runner migrates previous first).
-        print("ALL_11_MIGRATIONS_REHEARSED=NOT_VERIFIED")
+        for marker in second:
+            print(marker)
+        print("KMJ_FIXED_STAGE_DIAGNOSTIC=" + ("PASS" if limited else "BLOCKED"))
+        print("KMJ_FIXED_STAGE_EXACT11=" + ("PASS" if exact else "BLOCKED"))
+        print("ALL_11_MIGRATIONS_REHEARSED=" + ("VERIFIED" if exact else "NOT_VERIFIED"))
         print("RELEASE_RECEIPT_WRITTEN=NO APPROVAL_MUTATION=NONE LIVE_STAGE_POINTER_MUTATION=NONE")
-        print("KMJ_FIXED_STAGE_DIAGNOSTIC=" + ("PASS" if code == 0 else "BLOCKED"))
-        return 0 if code == 0 else 2
+        return 0 if limited and exact else 2
     except Exception:
         print("KMJ_FIXED_STAGE_DIAGNOSTIC=BLOCKED")
+        print("KMJ_FIXED_STAGE_EXACT11=BLOCKED")
+        print("ALL_11_MIGRATIONS_REHEARSED=NOT_VERIFIED")
         print("RELEASE_RECEIPT_WRITTEN=NO APPROVAL_MUTATION=NONE LIVE_STAGE_POINTER_MUTATION=NONE")
         return 2
 
