@@ -238,7 +238,10 @@ test("verifyEntitlement validates Ed25519 signed commercial plan and trial token
   });
   const verifiedTrial = verifyEntitlement(proTrialToken, keys, binding, now);
   assert.equal(verifiedTrial.state, "ACTIVE");
-  assert.equal(hasCommercialFeature(verifiedTrial, "hosted_linking", now), true);
+  assert.equal(
+    hasCommercialFeature(verifiedTrial, "hosted_linking", now),
+    true,
+  );
   assert.equal(
     hasCommercialFeature(verifiedTrial, "hosted_linking", now + 30 * 86400),
     false,
