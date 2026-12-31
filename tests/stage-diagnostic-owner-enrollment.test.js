@@ -40,6 +40,13 @@ assert m["args"](["--revision", rev, "--apply", "--confirm", m["CONFIRM"]]).appl
 denied(lambda: m["args"](["--revision", rev, "--apply"]))
 denied(lambda: m["args"](["--revision", rev, "--confirm", m["CONFIRM"]]))
 denied(lambda: m["args"](["--revision", "main"]))
+assert m["args"](["--revision", rev, "--upgrade"]).upgrade
+assert m["args"](["--revision", rev, "--upgrade", "--apply",
+                  "--confirm", m["UPGRADE_CONFIRM"]]).apply
+denied(lambda: m["args"](["--revision", rev, "--upgrade", "--apply",
+                          "--confirm", m["CONFIRM"]]))
+denied(lambda: m["args"](["--revision", rev, "--apply",
+                          "--confirm", m["UPGRADE_CONFIRM"]]))
 raw = m["identity_bytes"]("a"*64, "b"*64)
 assert json.loads(raw) == {"schema": "kmj.elite.stage-diagnostic-binding.v1",
                            "stageSeal": "a"*64, "candidateSeal": "b"*64}
@@ -118,6 +125,32 @@ with tempfile.TemporaryDirectory() as tmp:
     denied(lambda: m["publish_profile"](profile, root / "new.service",
         {"../outside": raw}, b"unit", lambda: None, lambda: None, lambda: None))
     assert not profile.exists() and not (root / "outside").exists()
+# Upgrade exchanges the directory atomically and retains the prior exact profile.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    profile, archive = root / "profile", root / "archive"
+    profile.mkdir(mode=0o700)
+    (profile / "runner.py").write_bytes(b"old")
+    def before():
+        assert (profile / "runner.py").read_bytes() == b"old"
+    def after():
+        assert (profile / "runner.py").read_bytes() == b"new"
+        assert (archive / "runner.py").read_bytes() == b"old"
+    def rollback_guard():
+        assert (archive / "runner.py").read_bytes() == b"old"
+    def failure():
+        raise ValueError("POST_EXCHANGE_DRIFT")
+    denied(lambda: m["publish_upgrade"](profile, archive, {"runner.py": b"new"},
+                                         before, failure, rollback_guard))
+    assert not archive.exists()
+    assert (profile / "runner.py").read_bytes() == b"old"
+    m["publish_upgrade"](profile, archive, {"runner.py": b"new"},
+                          before, after, rollback_guard)
+    after()
+    denied(lambda: m["publish_upgrade"](profile, archive, {"runner.py": b"bad"},
+                                         before, after, rollback_guard))
+    after()
+
 `,
       ],
       { encoding: "utf8", timeout: 15000 },
