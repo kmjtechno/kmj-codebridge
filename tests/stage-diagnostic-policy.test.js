@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import {
+  STAGE_DIAGNOSTIC_UNIT,
   attestStageDiagnostic,
+  evaluateStageDiagnosticState,
   exact11Evidence,
 } from "../src/main-platform-stage-diagnostic-policy.js";
 import { createSupervisorHandler } from "../src/supervisor.js";
@@ -119,4 +121,87 @@ test("all eleven evidence requires exact same-invocation counts and success", ()
     exact11Evidence([...markers, "EXACT11_FORWARD_COUNT=83"], true),
     false,
   );
+});
+
+test("evaluateStageDiagnosticState recovers GC-cleared inactive oneshot invocation only with PID 1 completion proof", () => {
+  const gcState = {
+    ActiveState: "inactive",
+    Result: "success",
+    ExecMainStatus: "0",
+    ExecMainStartTimestampMonotonic: "0",
+    InvocationID: "",
+  };
+  const invId = "1234567890abcdef1234567890abcdef";
+  const passMarkers = [
+    "PREAPPROVAL_ISOLATED_DB_AND_CODE_ROLLBACK=PASS",
+    "KMJ_FIXED_STAGE_DIAGNOSTIC=PASS",
+    "KMJ_FIXED_STAGE_EXACT11=PASS",
+    "ALL_11_MIGRATIONS_REHEARSED=VERIFIED",
+    "EXACT11_DB=DISPOSABLE_PG18_ATTESTED",
+    "EXACT11_BASELINE_COUNT=77",
+    "EXACT11_CANDIDATE_REGISTRY_COUNT=88",
+    "EXACT11_PENDING_COUNT=11",
+    "EXACT11_DIRECT_MIGRATE=PASS",
+    "EXACT11_FORWARD_COUNT=88",
+    "EXACT11_ADDITIVE_SCHEMA=PASS",
+    "EXACT11_ROLLBACK_LEDGER_AND_SCHEMA=PASS",
+    "EXACT11_ROLLBACK_COUNT=77",
+    "EXACT11_REAPPLY_SCHEMA_CLASS=PHYSICAL_SLOT_ADVANCE_ONLY",
+    "EXACT11_REAPPLY_LEDGER_AND_SCHEMA=PASS",
+    "EXACT11_REAPPLY_COUNT=88",
+    "EXACT11_DISPOSABLE_REHEARSAL=PASS",
+  ].join("\n");
+
+  const runWithManager = (managerJson, catOutput) => (cmd, args) => {
+    assert.equal(cmd, "/usr/bin/journalctl");
+    if (args.includes("--reverse")) {
+      return JSON.stringify({
+        _SYSTEMD_UNIT: STAGE_DIAGNOSTIC_UNIT,
+        _SYSTEMD_INVOCATION_ID: invId,
+      });
+    }
+    if (args.includes("_PID=1")) return managerJson;
+    if (args.includes("--output=cat")) return catOutput;
+    assert.fail("unexpected command: " + cmd + " " + args.join(" "));
+  };
+
+  const passResult = evaluateStageDiagnosticState(
+    gcState,
+    runWithManager(
+      JSON.stringify({
+        UNIT: STAGE_DIAGNOSTIC_UNIT,
+        INVOCATION_ID: invId,
+        UNIT_RESULT: "done",
+      }),
+      passMarkers,
+    ),
+  );
+  assert.equal(passResult.lastUnitSuccess, true);
+  assert.equal(passResult.lastDiagnostic, "ISOLATED_DIAGNOSTIC_PASS");
+  assert.equal(passResult.all11MigrationsVerified, true);
+  assert.equal(passResult.exact11SchemaClass, "PHYSICAL_SLOT_ADVANCE_ONLY");
+  assert.equal(passResult.exact11Failure, null);
+
+  const failClosed = evaluateStageDiagnosticState(
+    gcState,
+    runWithManager(
+      JSON.stringify({
+        UNIT: STAGE_DIAGNOSTIC_UNIT,
+        INVOCATION_ID: invId,
+        MESSAGE_ID: "be02cf6855d2428ba40df7e9d022f03d",
+        UNIT_RESULT: "exit-code",
+      }),
+      "EXACT11_DISPOSABLE_REHEARSAL=FAIL:REAPPLY_SCHEMA_MISMATCH\n",
+    ),
+  );
+  assert.equal(failClosed.lastUnitSuccess, false);
+  assert.equal(failClosed.all11MigrationsVerified, false);
+  assert.equal(failClosed.exact11Failure, "FAIL:REAPPLY_SCHEMA_MISMATCH");
+
+  const missingProof = evaluateStageDiagnosticState(
+    gcState,
+    runWithManager("", passMarkers),
+  );
+  assert.equal(missingProof.lastUnitSuccess, false);
+  assert.equal(missingProof.all11MigrationsVerified, false);
 });
