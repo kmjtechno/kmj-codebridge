@@ -156,6 +156,58 @@ def exact_forward_ledger(before, after, pending):
             and all(int(r[0]) > max(int(b[0]) for b in before) for r in added))
 
 
+def reapply_schema_class(baseline, forward, reapplied, retired):
+    """Prove identical logical catalog; only retired physical slots may differ.
+
+    Every baseline tuple stays exact, all other catalog rows stay exact, and
+    changed attribute rows must describe newly added columns on old relations.
+    Their physical positions can only advance; relative visible order may not.
+    """
+    if forward == reapplied:
+        return "IDENTICAL"
+    if not baseline <= forward or not baseline <= reapplied:
+        return "MISMATCH"
+    removed, added = forward - reapplied, reapplied - forward
+    if not removed or len(removed) != len(added):
+        return "MISMATCH"
+    old_tables = {r[1] for r in baseline if r[0] == "attribute"}
+    old_columns = {(r[1], r[2]) for r in baseline if r[0] == "attribute"}
+
+    def attributes(rows):
+        result = {}
+        positions = set()
+        for r in rows:
+            if r[0] != "attribute":
+                continue
+            key = (r[1], r[2])
+            if (key in result or not r[3].isdigit() or int(r[3]) <= 0
+                    or (r[1], int(r[3])) in positions):
+                return None
+            result[key] = r
+            positions.add((r[1], int(r[3])))
+        return result
+
+    before, after = attributes(forward), attributes(reapplied)
+    if before is None or after is None or before.keys() != after.keys():
+        return "MISMATCH"
+    if any(r[0] != "attribute" for r in removed | added):
+        return "MISMATCH"
+    for key, r in before.items():
+        s = after[key]
+        if r != s and (key in old_columns or key[0] not in old_tables
+                       or r[:3] + r[4:] != s[:3] + s[4:]
+                       or int(s[3]) <= int(r[3])
+                       or (r[1], r[3]) not in retired):
+            return "MISMATCH"
+
+    def order(attrs):
+        return sorted(attrs, key=lambda k: (k[0], int(attrs[k][3])))
+
+    if order(before) != order(after):
+        return "MISMATCH"
+    return "PHYSICAL_SLOT_ADVANCE_ONLY"
+
+
 def trim_log(log):
     if log.is_file() and log.stat().st_size > MAX_LOG_BYTES:
         with log.open("rb") as stream:
@@ -241,9 +293,19 @@ def main():
         # New migration row IDs can advance PostgreSQL sequences on reapply;
         # original ledger rows must still match byte-for-byte as SQL tuples,
         # while the complete logical (name,batch) ledger must match forward.
-        require(exact_forward_ledger(m0, m2, pending) and
-                {(r[1], r[2]) for r in m2} == {(r[1], r[2]) for r in m1}
-                and s2 == s1, "REAPPLY_MISMATCH")
+        require(exact_forward_ledger(m0, m2, pending),
+                "REAPPLY_LEDGER_DELTA")
+        require({(r[1], r[2]) for r in m2} == {(r[1], r[2]) for r in m1},
+                "REAPPLY_LOGICAL_LEDGER")
+        retired = set()
+        if s2 != s1:
+            retired = set(original["psql_rows"](db, """select c.relname,a.attnum::text
+                from pg_attribute a join pg_class c on c.oid=a.attrelid
+                join pg_namespace n on n.oid=c.relnamespace
+                where n.nspname='public' and a.attnum>0 and a.attisdropped"""))
+        schema_class = reapply_schema_class(s0, s1, s2, retired)
+        require(schema_class != "MISMATCH", "REAPPLY_SCHEMA_MISMATCH")
+        status("EXACT11_REAPPLY_SCHEMA_CLASS", schema_class)
         require(original["run_checks"]("EXACT11_REAPPLIED", candidate, env, scratch,
                                       workspace=workspace), "REAPPLIED_HTTP")
         require(ledger(original, db) == m2 and schema(original, db) == s2,
