@@ -120,7 +120,11 @@ export function exact11Evidence(lines, lastUnitSuccess) {
 }
 
 function validInvocationId(value) {
-  return typeof value === "string" && /^[a-f0-9]{32}$/.test(value) && !/^0+$/.test(value);
+  return (
+    typeof value === "string" &&
+    /^[a-f0-9]{32}$/.test(value) &&
+    !/^0+$/.test(value)
+  );
 }
 
 // Systemd garbage-collects unreferenced inactive Type=oneshot units after clean
@@ -175,10 +179,7 @@ function resolveBootJournalInvocation(run) {
       ) {
         sawFailure = true;
       }
-      if (
-        rec.UNIT_RESULT === "done" ||
-        rec.MESSAGE_ID === SD_UNIT_STARTED
-      ) {
+      if (rec.UNIT_RESULT === "done" || rec.MESSAGE_ID === SD_UNIT_STARTED) {
         sawSuccess = true;
       }
     }
