@@ -2,10 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
-test("fixed stage coordinator rejects drift and suppresses private output", {
-  skip: process.platform === "win32",
-}, () => {
-  const result = spawnSync("python3", ["-I", "-B", "-c", String.raw`
+test(
+  "fixed stage coordinator rejects drift and suppresses private output",
+  {
+    skip: process.platform === "win32",
+  },
+  () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-B",
+        "-c",
+        String.raw`
 import json, runpy
 from types import SimpleNamespace
 m = runpy.run_path("scripts/production/elite_stage_diagnostic_coordinator.py")
@@ -47,6 +56,10 @@ lines = (b"NEW_MIGRATIONS=5\nsecret=data\nFAILURE_CATEGORY=MISSING_CLASS\n"
 assert m["safe_result"](lines) == ("NEW_MIGRATIONS=5", "FAILURE_CATEGORY=MISSING_CLASS",
                                     r"MISSING_CLASS=Vendor\Provider")
 denied(lambda: m["safe_result"](b"x"*16385))
-`], { encoding: "utf8", timeout: 15000 });
-  assert.equal(result.status, 0, result.stderr);
-});
+`,
+      ],
+      { encoding: "utf8", timeout: 15000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  },
+);
