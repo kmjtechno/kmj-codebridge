@@ -131,7 +131,7 @@ test("validates plan-scoped features and rejects privilege escalation", () => {
   );
 });
 
-test("enforces 30-day Pro trial bounds and non-destructive downgrade on expiry", () => {
+test("enforces 14-day Pro trial bounds and non-destructive downgrade on expiry", () => {
   const validTrial = {
     plan: "pro",
     state: "ACTIVE",
@@ -145,7 +145,7 @@ test("enforces 30-day Pro trial bounds and non-destructive downgrade on expiry",
     limits: { concurrent_jobs: 4, devices: 5 },
     trial: {
       started_at: now - 86400,
-      ends_at: now + 29 * 86400,
+      ends_at: now + 13 * 86400,
       converted: false,
     },
   };
@@ -157,7 +157,7 @@ test("enforces 30-day Pro trial bounds and non-destructive downgrade on expiry",
   assert.equal(activeEval.effectivePlan, "pro");
   assert.equal(activeEval.preserveProjectData, true);
 
-  const afterExpiry = now + 30 * 86400;
+  const afterExpiry = now + 14 * 86400;
   const expiredEval = evaluateEffectiveEntitlement(validTrial, afterExpiry);
   assert.equal(expiredEval.trialState, "EXPIRED_TO_COMMUNITY");
   assert.equal(expiredEval.effectivePlan, "community");
@@ -199,7 +199,7 @@ test("converted trial retains Pro features and REVOKED denies all features", () 
     limits: { concurrent_jobs: 4, devices: 5 },
     trial: {
       started_at: now - 40 * 86400,
-      ends_at: now - 10 * 86400,
+      ends_at: now - 26 * 86400,
       converted: true,
     },
   };
@@ -232,7 +232,7 @@ test("verifyEntitlement validates Ed25519 signed commercial plan and trial token
     limits: { concurrent_jobs: 4, devices: 5 },
     trial: {
       started_at: now - 3600,
-      ends_at: now + 29 * 86400,
+      ends_at: now + 13 * 86400,
       converted: false,
     },
   });
@@ -243,7 +243,7 @@ test("verifyEntitlement validates Ed25519 signed commercial plan and trial token
     true,
   );
   assert.equal(
-    hasCommercialFeature(verifiedTrial, "hosted_linking", now + 30 * 86400),
+    hasCommercialFeature(verifiedTrial, "hosted_linking", now + 14 * 86400),
     false,
   );
 
@@ -257,7 +257,7 @@ test("verifyEntitlement validates Ed25519 signed commercial plan and trial token
     (err) => err?.code === "LICENSE_INVALID",
   );
 
-  // Trial exceeding 30 days fails closed
+  // Trial exceeding 14 days fails closed
   const overlongTrialToken = signToken({
     plan: "pro",
     features: ["read", "hosted_linking"],
