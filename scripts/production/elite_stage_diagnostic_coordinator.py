@@ -35,7 +35,7 @@ PRE_HELPER = "elite_recovery_receipt_refresh.py"
 PINS = {
     RUNNER: "839aecb416d917b8d6576634920a159129638481f1ef96b81cb1353ce4821dc9",
     WRAPPER: "ea6e772e9f50b49f56e805a878ac97774cb249ad3c98677b9480273f585197a7",
-    EXACT11: "08ca13365d6f95db80b2b148bb9f079f1b2c6f3742048992bfe3f1da47f012cc",
+    EXACT11: "32e0b62071f56fe1e7bf93ec6d31b9bec59897f69a0ed1dcfdf586c6459bd7b8",
     LAUNCHER: "c000b971267de4f08c79ba1d654e6039e2ab92e87e21065abf8ea87d44efd726",
     PRE_HELPER: "9e583ebe7aea8ee6497a4945dea5120f8408b00a77b2be656032a0b429318f19",
 }
@@ -64,7 +64,7 @@ if any(Path(os.environ.get(key, '')).resolve() != root / label
     raise SystemExit(2)
 source = root / 'elite_stage_exact_11_rehearsal.py'
 raw = source.read_bytes()
-if hashlib.sha256(raw).hexdigest() != '08ca13365d6f95db80b2b148bb9f079f1b2c6f3742048992bfe3f1da47f012cc':
+if hashlib.sha256(raw).hexdigest() != '32e0b62071f56fe1e7bf93ec6d31b9bec59897f69a0ed1dcfdf586c6459bd7b8':
     raise SystemExit(2)
 os.environ['KMJ_REHEARSAL_PREVIOUS_SHA'] = '190b39900034a92b2a0137bba5a7d1fb455bc463'
 os.environ['KMJ_REHEARSAL_CANDIDATE_SHA'] = '412ac8d998c94789cf27a719e7b7cbdffbfb92cc'
@@ -283,8 +283,10 @@ def safe_result(output):
                "APP_HTTP_DB_ROLLBACK_REHEARSAL=PASS", "APP_HTTP_DB_ROLLBACK_REHEARSAL=FAIL",
                "PREAPPROVAL_ISOLATED_DB_AND_CODE_ROLLBACK=PASS"}
     allowed.update(EXACT11_PROOF)
+    allowed.update(("EXACT11_REAPPLY_SCHEMA_CLASS=IDENTICAL",
+                    "EXACT11_REAPPLY_SCHEMA_CLASS=PHYSICAL_SLOT_ADVANCE_ONLY"))
     result = [line for line in lines if line in allowed
-              or re.fullmatch(r"(?:NEW_MIGRATIONS=[0-9]{1,3}|EXACT11_(?:BASELINE|CANDIDATE_REGISTRY|PENDING|FORWARD|ROLLBACK|REAPPLY)_COUNT=[0-9]{1,3}|EXACT11_DISPOSABLE_REHEARSAL=(?:FAIL|BLOCKED):[A-Z0-9_]{1,64}|MISSING_CLASS=[A-Za-z_][A-Za-z0-9_\\]{0,159})", line)]
+              or re.fullmatch(r"(?:NEW_MIGRATIONS=[0-9]{1,3}|EXACT11_(?:BASELINE|CANDIDATE_REGISTRY|PENDING|FORWARD|ROLLBACK|REAPPLY)_COUNT=[0-9]{1,3}|EXACT11_DISPOSABLE_REHEARSAL=(?:FAIL|BLOCKED):[A-Z0-9_]{1,64}|EXACT11_REAPPLY_SCHEMA_CLASS=[A-Z0-9_]{1,64}|MISSING_CLASS=[A-Za-z_][A-Za-z0-9_\\]{0,159})", line)]
     return tuple(dict.fromkeys(result))
 
 
@@ -296,7 +298,11 @@ def run_both_clones(clone, guard):
     if not limited:
         return False, False, first, ()
     code, second = clone(True)
-    exact = (code == 0 and all(marker in second for marker in EXACT11_PROOF)
+    classes = {m for m in second if m.startswith("EXACT11_REAPPLY_SCHEMA_CLASS=")}
+    exact = (len(classes) == 1
+             and classes <= {"EXACT11_REAPPLY_SCHEMA_CLASS=IDENTICAL",
+                             "EXACT11_REAPPLY_SCHEMA_CLASS=PHYSICAL_SLOT_ADVANCE_ONLY"}
+             and code == 0 and all(marker in second for marker in EXACT11_PROOF)
              and not any(m.startswith("EXACT11_") and "_COUNT=" in m
                          and m not in EXACT11_PROOF for m in second)
              and not any(m.startswith(("EXACT11_DISPOSABLE_REHEARSAL=FAIL:",
