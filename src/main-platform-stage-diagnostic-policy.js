@@ -189,6 +189,88 @@ function resolveBootJournalInvocation(run) {
   }
 }
 
+export function evaluateStageDiagnosticState(state, run) {
+  // An exit status is not the actual migration/rollback or approval receipt.
+  let lastUnitSuccess =
+    state.ActiveState === "inactive" &&
+    /^[1-9][0-9]{0,19}$/.test(state.ExecMainStartTimestampMonotonic) &&
+    state.Result === "success" &&
+    state.ExecMainStatus === "0";
+  let invocationId = validInvocationId(state.InvocationID)
+    ? state.InvocationID
+    : null;
+  if (
+    !invocationId &&
+    state.ActiveState === "inactive" &&
+    state.Result === "success" &&
+    state.ExecMainStartTimestampMonotonic === "0"
+  ) {
+    const recovered = resolveBootJournalInvocation(run);
+    invocationId = recovered.invocationId;
+    if (recovered.unitSuccess) lastUnitSuccess = true;
+  }
+  let lastDiagnostic = "UNVERIFIED";
+  let all11MigrationsVerified = false;
+  let missingClass = null;
+  let exact11Failure = null;
+  let exact11SchemaClass = null;
+  if (invocationId) {
+    try {
+      const journal = run(
+        "/usr/bin/journalctl",
+        [
+          "--unit=" + STAGE_DIAGNOSTIC_UNIT,
+          "_SYSTEMD_INVOCATION_ID=" + invocationId,
+          "--output=cat",
+          "--no-pager",
+          "--lines=80",
+        ],
+        { timeout: 1800, maxBuffer: 16384 },
+      );
+      if (typeof journal === "string" && journal.length <= 16384) {
+        const lines = journal.split("\n");
+        if (lines.includes("KMJ_FIXED_STAGE_DIAGNOSTIC=BLOCKED"))
+          lastDiagnostic = "BLOCKED";
+        if (
+          lastUnitSuccess &&
+          lastDiagnostic !== "BLOCKED" &&
+          lines.includes("KMJ_FIXED_STAGE_DIAGNOSTIC=PASS") &&
+          lines.includes("PREAPPROVAL_ISOLATED_DB_AND_CODE_ROLLBACK=PASS")
+        )
+          lastDiagnostic = "ISOLATED_DIAGNOSTIC_PASS";
+        all11MigrationsVerified = exact11Evidence(lines, lastUnitSuccess);
+        const failures = new Set(
+          lines.filter((line) =>
+            /^EXACT11_DISPOSABLE_REHEARSAL=(FAIL|BLOCKED):[A-Z0-9_]{1,64}$/.test(
+              line,
+            ),
+          ),
+        );
+        if (failures.size === 1)
+          exact11Failure = [...failures][0].split("=")[1];
+        const classes = exact11SchemaClasses(lines);
+        if (all11MigrationsVerified && classes.size === 1)
+          exact11SchemaClass = [...classes][0].split("=")[1];
+        const names = lines.filter((line) =>
+          /^MISSING_CLASS=[A-Za-z_][A-Za-z0-9_\\]{0,159}$/.test(line),
+        );
+        if (new Set(names).size === 1)
+          missingClass = names[0].slice("MISSING_CLASS=".length);
+      }
+    } catch {
+      // Missing journal evidence must never be promoted to PASS.
+    }
+  }
+  return {
+    lastUnitSuccess,
+    lastDiagnostic,
+    missingClass,
+    exact11Failure,
+    exact11SchemaClass,
+    all11MigrationsVerified,
+  };
+}
+
 export function attestStageDiagnostic({ run, lstat, readFile }) {
   const noAuthority = {
     receiptRefreshVerified: false,
@@ -277,88 +359,13 @@ export function attestStageDiagnostic({ run, lstat, readFile }) {
       )
     )
       return blocked("UNIT_STATE_UNKNOWN");
-    // An exit status is not the actual migration/rollback or approval receipt.
-    let lastUnitSuccess =
-      state.ActiveState === "inactive" &&
-      /^[1-9][0-9]{0,19}$/.test(state.ExecMainStartTimestampMonotonic) &&
-      state.Result === "success" &&
-      state.ExecMainStatus === "0";
-    let invocationId = validInvocationId(state.InvocationID)
-      ? state.InvocationID
-      : null;
-    if (
-      !invocationId &&
-      state.ActiveState === "inactive" &&
-      state.Result === "success" &&
-      state.ExecMainStartTimestampMonotonic === "0"
-    ) {
-      const recovered = resolveBootJournalInvocation(run);
-      invocationId = recovered.invocationId;
-      if (recovered.unitSuccess) lastUnitSuccess = true;
-    }
-    let lastDiagnostic = "UNVERIFIED";
-    let all11MigrationsVerified = false;
-    let missingClass = null;
-    let exact11Failure = null;
-    let exact11SchemaClass = null;
-    if (invocationId) {
-      try {
-        const journal = run(
-          "/usr/bin/journalctl",
-          [
-            "--unit=" + STAGE_DIAGNOSTIC_UNIT,
-            "_SYSTEMD_INVOCATION_ID=" + invocationId,
-            "--output=cat",
-            "--no-pager",
-            "--lines=80",
-          ],
-          { timeout: 1800, maxBuffer: 16384 },
-        );
-        if (typeof journal === "string" && journal.length <= 16384) {
-          const lines = journal.split("\n");
-          if (lines.includes("KMJ_FIXED_STAGE_DIAGNOSTIC=BLOCKED"))
-            lastDiagnostic = "BLOCKED";
-          if (
-            lastUnitSuccess &&
-            lastDiagnostic !== "BLOCKED" &&
-            lines.includes("KMJ_FIXED_STAGE_DIAGNOSTIC=PASS") &&
-            lines.includes("PREAPPROVAL_ISOLATED_DB_AND_CODE_ROLLBACK=PASS")
-          )
-            lastDiagnostic = "ISOLATED_DIAGNOSTIC_PASS";
-          all11MigrationsVerified = exact11Evidence(lines, lastUnitSuccess);
-          const failures = new Set(
-            lines.filter((line) =>
-              /^EXACT11_DISPOSABLE_REHEARSAL=(FAIL|BLOCKED):[A-Z0-9_]{1,64}$/.test(
-                line,
-              ),
-            ),
-          );
-          if (failures.size === 1)
-            exact11Failure = [...failures][0].split("=")[1];
-          const classes = exact11SchemaClasses(lines);
-          if (all11MigrationsVerified && classes.size === 1)
-            exact11SchemaClass = [...classes][0].split("=")[1];
-          const names = lines.filter((line) =>
-            /^MISSING_CLASS=[A-Za-z_][A-Za-z0-9_\\]{0,159}$/.test(line),
-          );
-          if (new Set(names).size === 1)
-            missingClass = names[0].slice("MISSING_CLASS=".length);
-        }
-      } catch {
-        // Missing journal evidence must never be promoted to PASS.
-      }
-    }
+    const evaluated = evaluateStageDiagnosticState(state, run);
     return {
       ready: ["inactive", "failed"].includes(state.ActiveState),
       reason: "PINNED_FIXED_DIAGNOSTIC_VERIFIED",
       activeState: state.ActiveState,
-      lastUnitSuccess,
-      lastDiagnostic,
-      missingClass,
-      exact11Failure,
-      exact11SchemaClass,
       ...noAuthority,
-      all11MigrationsVerified,
+      ...evaluated,
     };
   } catch {
     return blocked("FIXED_DIAGNOSTIC_NOT_ENROLLED");
