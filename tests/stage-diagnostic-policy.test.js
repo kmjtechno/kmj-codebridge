@@ -152,18 +152,25 @@ test("evaluateStageDiagnosticState recovers GC-cleared inactive oneshot invocati
     "EXACT11_DISPOSABLE_REHEARSAL=PASS",
   ].join("\n");
 
-  const runWithManager = (managerJson, catOutput) => (cmd, args) => {
-    assert.equal(cmd, "/usr/bin/journalctl");
-    if (args.includes("--reverse")) {
-      return JSON.stringify({
-        _SYSTEMD_UNIT: STAGE_DIAGNOSTIC_UNIT,
-        _SYSTEMD_INVOCATION_ID: invId,
-      });
-    }
-    if (args.includes("_PID=1")) return managerJson;
-    if (args.includes("--output=cat")) return catOutput;
-    assert.fail("unexpected command: " + cmd + " " + args.join(" "));
+  const serviceEntry = {
+    _SYSTEMD_UNIT: STAGE_DIAGNOSTIC_UNIT,
+    _SYSTEMD_INVOCATION_ID: invId,
   };
+  const runWithManager =
+    (managerJson, catOutput, latest = serviceEntry) =>
+    (cmd, args) => {
+      assert.equal(cmd, "/usr/bin/journalctl");
+      if (args.includes("--reverse")) return JSON.stringify(latest);
+      if (args.includes("_PID=1")) {
+        assert.ok(args.includes("INVOCATION_ID=" + invId));
+        return managerJson;
+      }
+      if (args.includes("--output=cat")) {
+        assert.ok(args.includes("_SYSTEMD_INVOCATION_ID=" + invId));
+        return catOutput;
+      }
+      assert.fail("unexpected command: " + cmd + " " + args.join(" "));
+    };
 
   const passResult = evaluateStageDiagnosticState(
     gcState,
@@ -181,6 +188,43 @@ test("evaluateStageDiagnosticState recovers GC-cleared inactive oneshot invocati
   assert.equal(passResult.all11MigrationsVerified, true);
   assert.equal(passResult.exact11SchemaClass, "PHYSICAL_SLOT_ADVANCE_ONLY");
   assert.equal(passResult.exact11Failure, null);
+
+  // Real Ubuntu/systemd completion/accounting entries belong to PID 1
+  // and init.scope, not the completed oneshot unit's emitter cgroup.
+  const latestManager = {
+    _PID: "1",
+    _SYSTEMD_UNIT: "init.scope",
+    UNIT: STAGE_DIAGNOSTIC_UNIT,
+    INVOCATION_ID: invId,
+    MESSAGE_ID: "ae8f7b866b0347b9af31fe1c80b127c0",
+    _SYSTEMD_INVOCATION_ID: "f".repeat(32),
+  };
+  const managerFinished = JSON.stringify({
+    _PID: "1",
+    _SYSTEMD_UNIT: "init.scope",
+    UNIT: STAGE_DIAGNOSTIC_UNIT,
+    INVOCATION_ID: invId,
+    MESSAGE_ID: "39f53479d3a045ac8e11786248231fbf",
+  });
+  const managerLatest = evaluateStageDiagnosticState(
+    gcState,
+    runWithManager(managerFinished, passMarkers, latestManager),
+  );
+  assert.equal(managerLatest.lastUnitSuccess, true);
+  assert.equal(managerLatest.all11MigrationsVerified, true);
+  assert.equal(managerLatest.exact11SchemaClass, "PHYSICAL_SLOT_ADVANCE_ONLY");
+
+  // An ordinary process cannot use untrusted UNIT and INVOCATION_ID fields
+  // to identify another unit. Do not search backwards for an older success.
+  const spoofedManager = evaluateStageDiagnosticState(
+    gcState,
+    runWithManager(managerFinished, passMarkers, {
+      ...latestManager,
+      _PID: "42",
+    }),
+  );
+  assert.equal(spoofedManager.lastUnitSuccess, false);
+  assert.equal(spoofedManager.all11MigrationsVerified, false);
 
   const failClosed = evaluateStageDiagnosticState(
     gcState,
