@@ -164,8 +164,5 @@ test("validates emitter config and flush inputs fail-closed", () => {
     kid: "gw-k1",
   });
 
-  assert.throws(
-    () => emitter.flush({ batchId: "" }),
-    /USAGE_BATCH_INVALID_ID/,
-  );
+  assert.throws(() => emitter.flush({ batchId: "" }), /USAGE_BATCH_INVALID_ID/);
 });
