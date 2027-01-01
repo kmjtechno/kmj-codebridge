@@ -461,6 +461,7 @@ export async function startAgent(
     toolGuardHost,
     createDisabledLegacyRouter,
   );
+  const sharedLanes = new WorktreeLanes(state, laneBase, worktreeLimit);
   const gateWorker = startAutopilotGateWorker({
     activity,
     canStart: () => activity.canStart(),
@@ -470,7 +471,7 @@ export async function startAgent(
     licenseProvider,
     // Reuse audited WorktreeLanes boundaries. This never executes another
     // agent's dirty checkout; enabling still requires admin-approved gates.
-    lanes: new WorktreeLanes(state, laneBase, worktreeLimit),
+    lanes: sharedLanes,
   });
   const repairWorker = startIsolatedRepairWorker({
     activity,
@@ -479,7 +480,7 @@ export async function startAgent(
     journal: autopilot,
     runner,
     licenseProvider,
-    lanes: new WorktreeLanes(state, laneBase, worktreeLimit),
+    lanes: sharedLanes,
   });
   let ownerCiMailbox;
   const ciWatchWorker = startGitHubCiWatchWorker({
@@ -560,7 +561,7 @@ export async function startAgent(
       });
       return model;
     },
-    lanes: new WorktreeLanes(state, laneBase, worktreeLimit),
+    lanes: sharedLanes,
   });
   // Opt-in Main Platform workspace tool queue. Uses ONLY the device's existing signed-license
   // renewal credential and that endpoint's own origin; no new listener, URL or installer.
