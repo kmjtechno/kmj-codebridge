@@ -49,7 +49,7 @@ function requirePlanId(planId) {
     throw new Error("CODEBRIDGE_INVALID_PLAN");
   }
   const normalized = planId.trim().toLowerCase();
-  if (!Object.prototype.hasOwnProperty.call(MONTHLY_CALL_ALLOWANCES, normalized)) {
+  if (!Object.hasOwn(MONTHLY_CALL_ALLOWANCES, normalized)) {
     throw new Error("CODEBRIDGE_INVALID_PLAN");
   }
   return normalized;
