@@ -378,8 +378,7 @@ export class IncrementalSymbolDependencyIndex {
     // Go/Rust symbols are available, but compiler/module edges are not yet known.
     for (const [filePath, rec] of this.files) {
       const language = languageFamily(filePath);
-      if (!changedLanguages.has(language) || unknownMap.has(filePath))
-        continue;
+      if (!changedLanguages.has(language) || unknownMap.has(filePath)) continue;
       if (rec.dynamicImportDetected) {
         unknownMap.set(filePath, "DYNAMIC_IMPORT_DETECTED");
       } else if (language === "go" || language === "rust") {
