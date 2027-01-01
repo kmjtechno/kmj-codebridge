@@ -3,18 +3,18 @@
 Version 5.0.0 is a developer preview moving through production integration. This
 file records verified capability, not a percentage-complete claim.
 
-## Live audit snapshot (`01012027 21:05 IST`)
+## Live audit snapshot (`01012027 21:20 IST`)
 
-- **GitHub main (`kmjtechno/kmj-codebridge`):** `55a64bff4dc2886d5315e5fa812effb462e7f408`
-  (code revision `3651b83841c875de13ebe4021a9d2c82d3c94cb2` verified green on
-  `CodeBridge CI` and `VPS Deployment Smoke`). Recent merged PRs include Phase 6
-  hosted quota, signed execution receipts, and Ed25519 usage batch emitter
-  (#1814, #1815, #1817), HyperSpeed adaptive 16-slot scaling + critical-path DAG
-  + mutual deadlock detection + bounded wave executor (#1816), shared
-  `WorktreeLanes` across autopilot workers (#1818), Windows background CPU
-  capacity sampler (#1819), `P1-06` incremental symbol dependency index +
-  affected-test mapper + reproducible lexical-vs-symbol benchmark (#1820), and
-  `google-vps` decommission docs (#1821).
+- **GitHub main (`kmjtechno/kmj-codebridge`):** `dc563b7f10293fa20770c41704f8859733f1c128`
+  (verified green on `CodeBridge CI` and `VPS Deployment Smoke`). Recent merged
+  PRs include Phase 6 hosted quota, signed execution receipts, and Ed25519 usage
+  batch emitter (#1814, #1815, #1817), HyperSpeed adaptive 16-slot scaling with
+  critical-path DAG, mutual deadlock detection, and bounded wave executor
+  (#1816), shared `WorktreeLanes` across autopilot workers (#1818), Windows
+  background CPU capacity sampler (#1819), `P1-06` incremental symbol dependency
+  index with affected-test mapper and reproducible lexical-vs-symbol benchmark
+  (#1820), `google-vps` decommission docs (#1821), and fail-closed dependency
+  graph and Windows fixture reliability (#1822).
 - **KMJ Main Platform (`KMJ-elite`):** `platform-9d5ed690dd14`
   (`9d5ed690dd1430eca855dcadbc3bab6b3e890ee1`, including PR #1817
   `CodeBridgePlanCatalog` alignment with `docs/PRICING.md` and Phase 6 Steps
@@ -22,9 +22,10 @@ file records verified capability, not a percentage-complete claim.
   `phpFpmActive: true`, `productionContinuity.ready: true`,
   `KMJ_ELITE_HEALTH_PASS`).
 - **Live active fleet (`9/9` active agents, `99` available job slots):**
-  - **`KMJ-elite` Linux fleet (5 agents):** running `96dc577739bacb01169ff01df49795451ab7c355`
-    (`MATCHING_RELEASE_MARKER`), `16/16` effective slots on `kmj-codebridge-elite`
-    and `kmj-elite-main-platform` (`1/1` each on `kmj-elite-cloudos`,
+  - **`KMJ-elite` Linux fleet (5 agents):** signed V3 release
+    `5.0.0-dc563b7f1029` activated live on `2027-01-01T15:48:15Z` (upgraded from
+    `5.0.0-96dc577739ba`), `16/16` effective slots on `kmj-codebridge-elite` and
+    `kmj-elite-main-platform` (`1/1` each on `kmj-elite-cloudos`,
     `kmj-kristi-kmj-elite`, `kmj-mail-engine-kmj-elite`), `0/8` worktree lanes
     occupied, SQLite HyperIndex reconciled with `integrityVerified: true`
     (`1,330` files), tamper-evident audit ledger valid (`8,705` events), and
