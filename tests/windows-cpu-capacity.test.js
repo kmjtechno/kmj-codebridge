@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createWindowsCpuSampler,
+  startWindowsCpuBackgroundSampler,
   windowsCpuConstrained,
 } from "../src/windows-cpu-capacity.js";
 
@@ -52,4 +53,50 @@ test("license and pressure policy rejects malformed or saturated CPU evidence", 
     windowsCpuConstrained({ state: "MEASURED", busyRatio: 0 }),
     false,
   );
+});
+
+test("background sampler primes, unrefs timer, and keeps samples warm", () => {
+  const sample = createWindowsCpuSampler();
+  let clockMs = 0;
+  let userTime = 1000;
+  let idleTime = 1000;
+  let scheduledTick = null;
+  let unrefCalled = false;
+  let cleared = false;
+
+  const handle = startWindowsCpuBackgroundSampler(sample, {
+    intervalMs: 2500,
+    getCpus: () => [cpu(userTime, idleTime)],
+    now: () => clockMs,
+    setIntervalFn: (fn, ms) => {
+      scheduledTick = { fn, ms };
+      return {
+        unref: () => {
+          unrefCalled = true;
+        },
+      };
+    },
+    clearIntervalFn: () => {
+      cleared = true;
+    },
+  });
+
+  assert.equal(unrefCalled, true);
+  assert.equal(handle.intervalMs, 2500);
+  assert.equal(scheduledTick.ms, 2500);
+
+  // Advance 2500ms with 20% CPU busy and trigger background tick.
+  clockMs += 2500;
+  userTime += 500;
+  idleTime += 2000;
+  scheduledTick.fn();
+
+  // An on-demand probe shortly after sees live MEASURED utilization.
+  const observed = sample([cpu(userTime + 10, idleTime + 40)], clockMs + 50);
+  assert.equal(observed.state, "MEASURED");
+  assert.equal(observed.busyRatio, 0.2);
+  assert.equal(windowsCpuConstrained(observed), false);
+
+  handle.stop();
+  assert.equal(cleared, true);
 });

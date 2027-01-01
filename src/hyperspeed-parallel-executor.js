@@ -11,6 +11,8 @@ export const DEFAULT_MIN_FREE_MEMORY_BYTES = 134217728;
 export const DEFAULT_MIN_FREE_DISK_BYTES = 536870912;
 export const DEFAULT_CONSTRAINED_MEM_RATIO = 0.1;
 export const DEFAULT_CONSTRAINED_LOAD_PER_CPU = 1.5;
+export const DEFAULT_LOW_LOAD_PER_CPU = 0.5;
+export const DEFAULT_HIGH_FREE_MEM_RATIO = 0.5;
 export const MAX_HYPERSPEED_TASKS = 64;
 export const TARGET_HYPERSPEED_SLOTS = 4;
 export const MAX_HYPERSPEED_SLOTS = 16;
@@ -19,7 +21,13 @@ function normalizePath(p) {
   if (typeof p !== "string") {
     return "";
   }
-  return p.trim().replaceAll("\\", "/").replace(/\/+$/, "");
+  return p
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^\.\/+/, "")
+    .replace(/\/+/g, "/")
+    .replace(/\/+$/, "")
+    .toLowerCase();
 }
 
 function pathsConflict(aList, bList) {
@@ -72,6 +80,9 @@ export function evaluateHyperSpeedConcurrency(options = {}) {
     thresholds.constrainedMemoryFreeRatio ?? DEFAULT_CONSTRAINED_MEM_RATIO;
   const constrainedLoadPerCpu =
     thresholds.constrainedLoadPerCpu ?? DEFAULT_CONSTRAINED_LOAD_PER_CPU;
+  const lowLoadPerCpu = thresholds.lowLoadPerCpu ?? DEFAULT_LOW_LOAD_PER_CPU;
+  const highFreeMemRatio =
+    thresholds.highFreeMemRatio ?? DEFAULT_HIGH_FREE_MEM_RATIO;
 
   const cpuCount = Math.max(1, Number(hardware.cpuCount ?? 1));
   const totalMemoryBytes = Math.max(1, Number(hardware.totalMemoryBytes ?? 0));
@@ -139,10 +150,15 @@ export function evaluateHyperSpeedConcurrency(options = {}) {
     reasons.push("RESOURCE_CONSTRAINED");
   }
 
-  const hardwareCap = Math.min(
-    MAX_HYPERSPEED_SLOTS,
-    Math.max(1, Math.floor(cpuCount / 2)),
-  );
+  const hasHeadroom =
+    !blocked &&
+    !constrained &&
+    loadPerCpu <= lowLoadPerCpu &&
+    freeMemRatio >= highFreeMemRatio;
+  const hardwareCap = hasHeadroom
+    ? Math.min(MAX_HYPERSPEED_SLOTS, cpuCount)
+    : Math.min(MAX_HYPERSPEED_SLOTS, Math.max(1, Math.floor(cpuCount / 2)));
+
   let effectiveMaxConcurrent = Math.min(entitledSlots, hardwareCap);
   if (blocked) {
     effectiveMaxConcurrent = 0;
@@ -168,6 +184,48 @@ export function evaluateHyperSpeedConcurrency(options = {}) {
       freeDiskBytes,
     },
   };
+}
+
+function computeCriticalPathDepths(byId) {
+  const dependents = new Map();
+  for (const id of byId.keys()) {
+    dependents.set(id, []);
+  }
+  for (const task of byId.values()) {
+    for (const dep of task.dependsOn) {
+      dependents.get(dep).push(task.id);
+    }
+  }
+
+  const memo = new Map();
+  const visiting = new Set();
+
+  function depthOf(id) {
+    if (memo.has(id)) {
+      return memo.get(id);
+    }
+    if (visiting.has(id)) {
+      const err = new Error("HYPERSPEED_DAG_CYCLE_DETECTED");
+      err.code = "HYPERSPEED_DAG_CYCLE_DETECTED";
+      throw err;
+    }
+    visiting.add(id);
+    let maxChild = 0;
+    for (const childId of dependents.get(id)) {
+      const childDepth = 1 + depthOf(childId);
+      if (childDepth > maxChild) {
+        maxChild = childDepth;
+      }
+    }
+    visiting.delete(id);
+    memo.set(id, maxChild);
+    return maxChild;
+  }
+
+  for (const id of byId.keys()) {
+    depthOf(id);
+  }
+  return memo;
 }
 
 export function scheduleHyperSpeedDagWaves(tasks, maxConcurrent) {
@@ -216,6 +274,7 @@ export function scheduleHyperSpeedDagWaves(tasks, maxConcurrent) {
     }
   }
 
+  const criticalDepth = computeCriticalPathDepths(byId);
   const completed = new Set();
   const remaining = new Set(byId.keys());
   const waves = [];
@@ -237,6 +296,11 @@ export function scheduleHyperSpeedDagWaves(tasks, maxConcurrent) {
     ready.sort((a, b) => {
       if (b.priority !== a.priority) {
         return b.priority - a.priority;
+      }
+      const depthDiff =
+        (criticalDepth.get(b.id) ?? 0) - (criticalDepth.get(a.id) ?? 0);
+      if (depthDiff !== 0) {
+        return depthDiff;
       }
       return a.id.localeCompare(b.id);
     });
@@ -273,6 +337,8 @@ export function detectOrphanAndDeadlockTasks(activeTasks, options = {}) {
   const staleHeartbeatMs = options.staleHeartbeatMs ?? 300000;
   const orphans = [];
   const deadlocks = [];
+  const reportedDeadlocks = new Set();
+  const waitGraph = new Map();
 
   for (const item of activeTasks ?? []) {
     const leaseExpired =
@@ -288,10 +354,14 @@ export function detectOrphanAndDeadlockTasks(activeTasks, options = {}) {
         action: "REQUEUE_SAFE",
       });
     }
-    if (
-      Array.isArray(item.waitingOnTaskIds) &&
-      item.waitingOnTaskIds.includes(item.taskId)
-    ) {
+    const waiting = Array.isArray(item.waitingOnTaskIds)
+      ? item.waitingOnTaskIds.filter((id) => typeof id === "string")
+      : [];
+    if (typeof item.taskId === "string") {
+      waitGraph.set(item.taskId, waiting);
+    }
+    if (typeof item.taskId === "string" && waiting.includes(item.taskId)) {
+      reportedDeadlocks.add(item.taskId);
       deadlocks.push({
         taskId: item.taskId,
         reason: "SELF_DEADLOCK",
@@ -300,9 +370,159 @@ export function detectOrphanAndDeadlockTasks(activeTasks, options = {}) {
     }
   }
 
+  const state = new Map();
+  const stack = [];
+  const stackIndex = new Map();
+
+  function dfs(nodeId) {
+    state.set(nodeId, 1);
+    stackIndex.set(nodeId, stack.length);
+    stack.push(nodeId);
+
+    for (const nextId of waitGraph.get(nodeId) ?? []) {
+      if (nextId === nodeId || !waitGraph.has(nextId)) {
+        continue;
+      }
+      const nextState = state.get(nextId) ?? 0;
+      if (nextState === 1) {
+        const cycleStart = stackIndex.get(nextId);
+        const cycle = stack.slice(cycleStart);
+        for (const memberId of cycle) {
+          if (!reportedDeadlocks.has(memberId)) {
+            reportedDeadlocks.add(memberId);
+            deadlocks.push({
+              taskId: memberId,
+              reason: "MUTUAL_DEADLOCK_CYCLE",
+              cycle: [...cycle],
+              action: "BREAK_AND_FAIL_SAFE",
+            });
+          }
+        }
+      } else if (nextState === 0) {
+        dfs(nextId);
+      }
+    }
+
+    stack.pop();
+    stackIndex.delete(nodeId);
+    state.set(nodeId, 2);
+  }
+
+  for (const taskId of waitGraph.keys()) {
+    if ((state.get(taskId) ?? 0) === 0) {
+      dfs(taskId);
+    }
+  }
+
   return {
     healthy: orphans.length === 0 && deadlocks.length === 0,
     orphans,
     deadlocks,
+  };
+}
+
+export async function executeHyperSpeedWaves(tasks, executor, options = {}) {
+  if (typeof executor !== "function") {
+    const err = new Error("HYPERSPEED_INVALID_EXECUTOR");
+    err.code = "HYPERSPEED_INVALID_EXECUTOR";
+    throw err;
+  }
+
+  const maxConcurrent = options.maxConcurrent ?? TARGET_HYPERSPEED_SLOTS;
+  const signal = options.signal ?? null;
+  const startedAt = Date.now();
+  const plan = scheduleHyperSpeedDagWaves(tasks, maxConcurrent);
+  const taskById = new Map((tasks ?? []).map((task) => [task.id, task]));
+
+  const succeeded = [];
+  const failed = [];
+  const skipped = [];
+  const results = [];
+  const failedOrSkipped = new Set();
+
+  for (let waveIndex = 0; waveIndex < plan.waves.length; waveIndex += 1) {
+    const wave = plan.waves[waveIndex];
+    if (signal?.aborted) {
+      for (const taskId of wave) {
+        failedOrSkipped.add(taskId);
+        skipped.push(taskId);
+        results.push({
+          taskId,
+          waveIndex,
+          status: "skipped",
+          reason: "ABORTED",
+          durationMs: 0,
+        });
+      }
+      continue;
+    }
+
+    const runnable = [];
+    for (const taskId of wave) {
+      const task = taskById.get(taskId);
+      const deps = Array.isArray(task?.dependsOn) ? task.dependsOn : [];
+      const failedDeps = deps.filter((dep) => failedOrSkipped.has(dep));
+      if (failedDeps.length > 0) {
+        failedOrSkipped.add(taskId);
+        skipped.push(taskId);
+        results.push({
+          taskId,
+          waveIndex,
+          status: "skipped",
+          reason: "UPSTREAM_DEPENDENCY_FAILED",
+          failedDependencies: failedDeps,
+          durationMs: 0,
+        });
+      } else {
+        runnable.push(task);
+      }
+    }
+
+    const settled = await Promise.allSettled(
+      runnable.map(async (task) => {
+        const taskStart = Date.now();
+        try {
+          const value = await executor(task, { waveIndex, signal });
+          return {
+            taskId: task.id,
+            waveIndex,
+            status: "succeeded",
+            value,
+            durationMs: Date.now() - taskStart,
+          };
+        } catch (error) {
+          return {
+            taskId: task.id,
+            waveIndex,
+            status: "failed",
+            error: error instanceof Error ? error.message : String(error),
+            durationMs: Date.now() - taskStart,
+          };
+        }
+      }),
+    );
+
+    for (const entry of settled) {
+      const outcome = entry.value;
+      results.push(outcome);
+      if (outcome.status === "succeeded") {
+        succeeded.push(outcome.taskId);
+      } else {
+        failedOrSkipped.add(outcome.taskId);
+        failed.push(outcome.taskId);
+      }
+    }
+  }
+
+  return {
+    waves: plan.waves,
+    totalTasks: plan.totalTasks,
+    maxConcurrent,
+    succeeded,
+    failed,
+    skipped,
+    aborted: Boolean(signal?.aborted),
+    results,
+    durationMs: Date.now() - startedAt,
   };
 }
