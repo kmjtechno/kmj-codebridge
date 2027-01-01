@@ -115,7 +115,8 @@ export function evaluateHostedQuota({
 
   if (selfHosted === true) {
     return {
-      plan: typeof plan === "string" ? plan.trim().toLowerCase() : "self_hosted",
+      plan:
+        typeof plan === "string" ? plan.trim().toLowerCase() : "self_hosted",
       selfHostedUnmetered: true,
       usedCalls,
       allowanceCalls: null,
@@ -169,8 +170,8 @@ export function evaluateHostedQuota({
 }
 
 /**
- * Pure exact-once receipt accumulator for testing or future gateway ledger wiring.
- * Deduplicates by executionId and applies shouldCountExecution fail-closed rules.
+ * Pure exact-once receipt accumulator for testing or future gateway ledger.
+ * Deduplicates by executionId and applies shouldCountExecution rules.
  */
 export function recordExecutionReceipts(receipts = []) {
   if (!Array.isArray(receipts)) {
