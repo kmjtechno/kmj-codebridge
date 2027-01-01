@@ -185,7 +185,9 @@ test("literal dynamic imports and spaced require calls create edges", () => {
 test("replacement snapshot drops deleted files, symbols and edges", () => {
   const index = new IncrementalSymbolDependencyIndex();
   index.buildFromFiles(FIXTURE_FILES);
-  index.buildFromFiles([{ path: "src/new.js", content: "export const x = 1;" }]);
+  index.buildFromFiles([
+    { path: "src/new.js", content: "export const x = 1;" },
+  ]);
   assert.equal(index.files.size, 1);
   assert.deepEqual(index.querySymbol("computeTax"), []);
   assert.equal(
