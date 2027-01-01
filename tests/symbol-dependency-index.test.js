@@ -11,7 +11,8 @@ import {
 const FIXTURE_FILES = [
   {
     path: "src/core/math.js",
-    content: "export function computeTax(amount) {\n  return amount * 0.18;\n}\n",
+    content:
+      "export function computeTax(amount) {\n  return amount * 0.18;\n}\n",
   },
   {
     path: "src/services/billing.js",
