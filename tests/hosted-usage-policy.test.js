@@ -32,7 +32,7 @@ test("shouldCountExecution enforces exact-once accounting rules", () => {
   );
 });
 
-test("evaluateHostedQuota warns at 80% and pauses at 100% without overage", () => {
+test("evaluateHostedQuota warns at 80% and pauses at 100%", () => {
   assert.equal(WARNING_THRESHOLD_PERCENT, 80);
   assert.equal(MONTHLY_CALL_ALLOWANCES.community, 10000);
   assert.equal(MONTHLY_CALL_ALLOWANCES.pro, 250000);
@@ -57,7 +57,7 @@ test("evaluateHostedQuota warns at 80% and pauses at 100% without overage", () =
   assert.equal(exhausted.remainingCalls, 0);
 });
 
-test("self-hosted core stays unmetered and team/business scale properly", () => {
+test("self-hosted stays unmetered and team/business scale properly", () => {
   const selfHosted = evaluateHostedQuota({
     plan: "community",
     usedCalls: 500000,
