@@ -11,6 +11,7 @@ import { resolveWindowsNpm } from "./windows-command.js";
 import { performance } from "node:perf_hooks";
 import {
   createWindowsCpuSampler,
+  startWindowsCpuBackgroundSampler,
   windowsCpuConstrained,
 } from "./windows-cpu-capacity.js";
 import {
@@ -143,6 +144,12 @@ const JOURNAL_LIMIT = 1000;
 const QUEUE_LIMIT = 64;
 
 const sampleWindowsCpu = createWindowsCpuSampler();
+if (process.platform === "win32") {
+  startWindowsCpuBackgroundSampler(sampleWindowsCpu, {
+    getCpus: () => os.cpus(),
+    now: () => performance.now(),
+  });
+}
 
 function defaultResourceProbe(cwd) {
   const stats = fs.statfsSync(cwd);
