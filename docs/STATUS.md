@@ -3,23 +3,31 @@
 Version 5.0.0 is a developer preview moving through production integration. This
 file records verified capability, not a percentage-complete claim.
 
-## Live audit snapshot (`01012027 14:25 IST`)
+## Live audit snapshot (`01012027 21:05 IST`)
 
-- **GitHub main (`kmjtechno/kmj-codebridge`):** `3651b83841c875de13ebe4021a9d2c82d3c94cb2`,
-  zero open PRs at readback. Recent merged PRs include Phase 6 hosted quota,
-  signed execution receipts, and Ed25519 usage batch emitter (#1814, #1815,
-  #1817), HyperSpeed adaptive 16-slot scaling + critical-path DAG + mutual
-  deadlock detection + bounded wave executor (#1816), shared `WorktreeLanes`
-  across autopilot workers (#1818), Windows background CPU capacity sampler
-  (#1819), and `P1-06` incremental symbol dependency index + affected-test
-  mapper + reproducible lexical-vs-symbol benchmark (#1820).
+- **GitHub main (`kmjtechno/kmj-codebridge`):** `55a64bff4dc2886d5315e5fa812effb462e7f408`
+  (code revision `3651b83841c875de13ebe4021a9d2c82d3c94cb2` verified green on
+  `CodeBridge CI` and `VPS Deployment Smoke`). Recent merged PRs include Phase 6
+  hosted quota, signed execution receipts, and Ed25519 usage batch emitter
+  (#1814, #1815, #1817), HyperSpeed adaptive 16-slot scaling + critical-path DAG
+  + mutual deadlock detection + bounded wave executor (#1816), shared
+  `WorktreeLanes` across autopilot workers (#1818), Windows background CPU
+  capacity sampler (#1819), `P1-06` incremental symbol dependency index +
+  affected-test mapper + reproducible lexical-vs-symbol benchmark (#1820), and
+  `google-vps` decommission docs (#1821).
+- **KMJ Main Platform (`KMJ-elite`):** `platform-9d5ed690dd14`
+  (`9d5ed690dd1430eca855dcadbc3bab6b3e890ee1`, including PR #1817
+  `CodeBridgePlanCatalog` alignment with `docs/PRICING.md` and Phase 6 Steps
+  1-9) is LIVE and healthy (`failedUnitsCount: 0`, `nginxActive: true`,
+  `phpFpmActive: true`, `productionContinuity.ready: true`,
+  `KMJ_ELITE_HEALTH_PASS`).
 - **Live active fleet (`9/9` active agents, `99` available job slots):**
   - **`KMJ-elite` Linux fleet (5 agents):** running `96dc577739bacb01169ff01df49795451ab7c355`
     (`MATCHING_RELEASE_MARKER`), `16/16` effective slots on `kmj-codebridge-elite`
     and `kmj-elite-main-platform` (`1/1` each on `kmj-elite-cloudos`,
     `kmj-kristi-kmj-elite`, `kmj-mail-engine-kmj-elite`), `0/8` worktree lanes
     occupied, SQLite HyperIndex reconciled with `integrityVerified: true`
-    (`1,330` files), tamper-evident audit ledger valid (`8,689` events), and
+    (`1,330` files), tamper-evident audit ledger valid (`8,705` events), and
     4/4 autopilot worker loops active. Daily local PGDMP + encrypted vault
     backups fresh (`17/17` paired, newest `20270101T023823Z`).
   - **Windows 24-core Desktop (4 agents):** runtime updated to
@@ -29,14 +37,17 @@ file records verified capability, not a percentage-complete claim.
     (PR #1819 live fix verified; total fleet capacity increased from `54` to
     `99` slots).
 - **Decommissioned infrastructure:** `google-vps` (`kmj-cloudos`) is permanently
-  retired and is no longer an active fleet dependency (`kmj-elite-cloudos` on
-  `KMJ-elite` serves `kmj-cloudos`). Any residual `google-vps` entry in account
-  diagnostics reflects only its unrevoked legacy device credential/grant on the
-  Main Platform.
+  retired and its legacy device credential has been revoked in production
+  PostgreSQL (`kmj_platform_final_cutover_20261011`; zero residual entries in
+  account diagnostics). `kmj-elite-cloudos` on `KMJ-elite` serves `kmj-cloudos`.
 - **Remaining owner-gated items (not yet closed):**
   - Native ModelFabric live overlay reports `modelfabric-auto` demoted
-    (`health: "error"`, `available: false`); live autonomous coding inference
-    remains `NOT_EXECUTED` pending owner ModelFabric approval/token renewal.
+    (`health: "error"`, `available: false`; `modelfabric:refresh` reports
+    `auto_ready=58` with `auth_alerts=1`); live autonomous coding inference
+    remains `NOT_EXECUTED` pending owner provider auth renewal/approval.
+  - Paid checkout and live metering remain fail-closed (`checkout_live: false`,
+    `meter_live: false`, `trial_live: false`) pending payment gateway merchant
+    approval and owner activation.
   - Browser automation remains fail-closed (`0` active grants; Browsentic
     disabled), host-wide admission broker enrollment/production `p95`/PSI
     receipts remain pending owner host enrollment, and disposable second-PC
