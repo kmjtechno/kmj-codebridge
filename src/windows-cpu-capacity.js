@@ -2,6 +2,7 @@
 // instead; never treat a missing, reset or stale sample as idle hardware.
 const SAMPLE_MS = 500;
 const MAX_GAP_MS = 10000;
+const DEFAULT_BACKGROUND_INTERVAL_MS = 2500;
 const CPU_FIELDS = ["user", "nice", "sys", "idle", "irq"];
 
 function totals(cpus) {
@@ -53,6 +54,46 @@ export function createWindowsCpuSampler() {
         ? { state: "MEASURED", busyRatio: (delta - idle) / delta }
         : { state: "UNAVAILABLE", busyRatio: null };
     return { ...cached };
+  };
+}
+
+// Keep the Windows CPU sampler warm across idle gaps > MAX_GAP_MS so
+// on-demand capacity checks observe live MEASURED utilization instead of
+// resetting to WARMUP and throttling multi-core hosts to 1 slot.
+export function startWindowsCpuBackgroundSampler(
+  sample,
+  {
+    intervalMs = DEFAULT_BACKGROUND_INTERVAL_MS,
+    getCpus,
+    now,
+    setIntervalFn = setInterval,
+    clearIntervalFn = clearInterval,
+  } = {},
+) {
+  if (
+    typeof sample !== "function" ||
+    typeof getCpus !== "function" ||
+    typeof now !== "function"
+  ) {
+    throw new TypeError("WINDOWS_CPU_BACKGROUND_SAMPLER_INVALID");
+  }
+  const maxSafeInterval = Math.floor(MAX_GAP_MS / 2);
+  const boundedInterval = Number.isFinite(intervalMs)
+    ? Math.max(SAMPLE_MS, Math.min(Math.floor(intervalMs), maxSafeInterval))
+    : DEFAULT_BACKGROUND_INTERVAL_MS;
+  const tick = () => {
+    try {
+      sample(getCpus(), now());
+    } catch {
+      // Fail-closed: sampler itself reports UNAVAILABLE/WARMUP on bad probes.
+    }
+  };
+  tick();
+  const timer = setIntervalFn(tick, boundedInterval);
+  timer?.unref?.();
+  return {
+    intervalMs: boundedInterval,
+    stop: () => clearIntervalFn(timer),
   };
 }
 
