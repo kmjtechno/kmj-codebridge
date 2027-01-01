@@ -1,15 +1,15 @@
 # Incremental Symbol Index & Test Dependency Protocol (`P1-06`)
 
-Status: **Protocol defined (`28122026`) — AST/SCIP indexer and benchmark vs lexical baseline not yet executed.**
+Status: **Implemented (`01012027`) — deterministic incremental symbol + dependency graph (`src/symbol-dependency-index.js`, `incremental-symbol-graph-v1`) and reproducible lexical-vs-symbol benchmark (`tests/symbol-dependency-index.test.js`) merged; full compiler/SCIP cross-repo emission remains later roadmap work.**
 
-This document defines the reproducible benchmark and safety rules for upgrading KMJ CodeBridge code navigation from lexical search (`hyperindex_search` / `repo_intelligence`) to an **incremental symbol index** (Tree-sitter / SCIP / `tsserver` / `clangd` / `rust-analyzer`) and change-aware test dependency map.
+This document defines the reproducible benchmark and safety rules for upgrading KMJ CodeBridge code navigation from lexical search (`hyperindex_search` / `repo_intelligence`) to an **incremental symbol index** (`src/symbol-dependency-index.js`, with future Tree-sitter / SCIP / `tsserver` / `clangd` / `rust-analyzer` adapters) and change-aware test dependency map.
 
 ## 1. Current Baseline (Verified Read-Only)
 
-Recorded on `kmj-codebridge-elite` (`28122026 17:14 IST`):
+Recorded on `kmj-codebridge-elite` (`01012027 IST`):
 
-- `hyperindex_status`: `supported: true`, `state: "present_unverified"`, `bytes: 51490816` (~49.1 MiB), `integrityVerified: false`.
-- Current navigation is lexical (`repo_map`, `repo_intelligence`, `search_code`, `hyperindex_search`).
+- `hyperindex_status`: `supported: true`, `adapter: "sqlite-trigram-v1"`, `integrityVerified: true` (`1,330` files visited, reconciled snapshot).
+- Incremental dependency & affected-test mapper (`src/symbol-dependency-index.js`, `incremental-symbol-graph-v1`): SHA-256 cached per-file updates, transitive reverse-dependency test selection, fail-closed `unknownCoverage` reporting for unsupported extensions and dynamic imports, and `benchmarkSymbolIndexVsLexical` fixture harness.
 - Windows persistent SQLite HyperIndex remains disabled until ACL validation is implemented.
 
 ## 2. Benchmark Metrics vs Lexical Baseline

@@ -1,6 +1,7 @@
 # KMJ CodeBridge Capability Matrix
 
-**Historical evidence snapshot:** `29122026 15:30 IST`; observed GitHub main and clean Elite checkout `a4f43164e0754353425f65c45de3bde541b204d5` (PR #1785). Live V5.0.0 seq175 revision `345f69c84a65b83c82fe3bb51c10aff776d61066` is a separate identity. Recheck before acting; see [Status freshness](STATUS-FRESHNESS.md).
+**Latest live evidence snapshot:** `01012027 13:55 IST`; GitHub main `96dc577739bacb01169ff01df49795451ab7c355` (PRs #1814–#1819 merged, zero open PRs). `KMJ-elite` Linux fleet runs `65ddca94bde9d9b32c434daa42ebbb5354c3108e` (`MATCHING_RELEASE_MARKER`, 16/16 slots, 0/8 worktrees, HyperIndex `integrityVerified: true` on `1,330` files, audit ledger valid at `8,689` events). Windows 24-core Desktop agents remain on `f65bed7bc240` (`1` slot) pending PR #1819 rollout; `modelfabric-auto` live overlay is demoted (`health: "error"`, `available: false`). Recheck before acting; see [Status freshness](STATUS-FRESHNESS.md).
+**Historical evidence snapshot:** `29122026 15:30 IST`; observed GitHub main and clean Elite checkout `a4f43164e0754353425f65c45de3bde541b204d5` (PR #1785). Live V5.0.0 seq175 revision `345f69c84a65b83c82fe3bb51c10aff776d61066` is a separate identity.
 **Source of truth:** `src/mcp-profiles.js` (profiles, retired tools, one-off PR tools, annotations).
 
 ## Post-live recovery diagnostic (source-only draft)
@@ -78,7 +79,7 @@ These 6 tools are listed in `ONEOFF_PR_TOOLS` in `src/mcp-profiles.js` and exclu
 ## Workflow and release hygiene
 
 - **PR #1779** (`2f186c2dfbeff800773ddd0c0afd75b7ae8df2e2`) updated `DEFAULT_UPDATE_FEED_URL` in `src/v5-updater.js` to `https://kmjtechno.com/codebridge/releases/stable/latest/release-manifest.json`.
-- **PR #1778** (`ad9d7c64b3403759dee9040bc18b8df9385e94a0`) published owner-signed stable `seq 175` (`345f69c84a65b83c82fe3bb51c10aff776d61066`).
+- **PR #1778** (`ad9d7c64b3403759dee9040bc18b8df395e94a0`) published owner-signed stable `seq 175` (`345f69c84a65b83c82fe3bb51c10aff776d61066`).
 - **PR #1761** (`0ce467482d1bbf1cfbba1fd77142bc67179f7fa1`) retired 14 sequence-specific publish workflows while preserving historical pin tests.
 - **PR #1760** (`8821840d789013e09cd9a37f1ee013ff4a894379`) added multilingual routing, the `engineering` 20-tool profile, and scoped HTTP catalog support.
 - `elite_fast_release.py` remains frozen by historical self-SHA pin tests (PR #1762 closed cleanly).
