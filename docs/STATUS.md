@@ -3,35 +3,44 @@
 Version 5.0.0 is a developer preview moving through production integration. This
 file records verified capability, not a percentage-complete claim.
 
-## Live audit snapshot (`01012027 13:55 IST`)
+## Live audit snapshot (`01012027 14:25 IST`)
 
-- **GitHub main (`kmjtechno/kmj-codebridge`):** `96dc577739bacb01169ff01df49795451ab7c355`,
+- **GitHub main (`kmjtechno/kmj-codebridge`):** `3651b83841c875de13ebe4021a9d2c82d3c94cb2`,
   zero open PRs at readback. Recent merged PRs include Phase 6 hosted quota,
   signed execution receipts, and Ed25519 usage batch emitter (#1814, #1815,
   #1817), HyperSpeed adaptive 16-slot scaling + critical-path DAG + mutual
   deadlock detection + bounded wave executor (#1816), shared `WorktreeLanes`
-  across autopilot workers (#1818), and Windows background CPU capacity sampler
-  (#1819).
-- **`KMJ-elite` live Linux fleet:** 5 authorized Linux services running
-  `65ddca94bde9d9b32c434daa42ebbb5354c3108e` (`MATCHING_RELEASE_MARKER`), 16/16
-  effective slots on `kmj-codebridge-elite`, 0/8 worktree lanes occupied,
-  SQLite HyperIndex reconciled with `integrityVerified: true` (`1,330` files),
-  tamper-evident audit ledger valid (`8,689` events), and 4/4 autopilot worker
-  loops active. Daily local PGDMP + encrypted vault backups fresh (`17/17`
-  paired, newest `20270101T023823Z`).
-- **Remaining verified gaps (not yet closed):**
-  - Windows 24-core Desktop agents (`kmj-codebridge`, `kmj-cinecore`,
-    `kmj-omnidesk`) remain on older `git-branch` `f65bed7bc240` (`1` slot
-    throttled) until updated to include PR #1819 while preserving P520 dirty
-    worktrees.
+  across autopilot workers (#1818), Windows background CPU capacity sampler
+  (#1819), and `P1-06` incremental symbol dependency index + affected-test
+  mapper + reproducible lexical-vs-symbol benchmark (#1820).
+- **Live active fleet (`9/9` active agents, `99` available job slots):**
+  - **`KMJ-elite` Linux fleet (5 agents):** running `96dc577739bacb01169ff01df49795451ab7c355`
+    (`MATCHING_RELEASE_MARKER`), `16/16` effective slots on `kmj-codebridge-elite`
+    and `kmj-elite-main-platform` (`1/1` each on `kmj-elite-cloudos`,
+    `kmj-kristi-kmj-elite`, `kmj-mail-engine-kmj-elite`), `0/8` worktree lanes
+    occupied, SQLite HyperIndex reconciled with `integrityVerified: true`
+    (`1,330` files), tamper-evident audit ledger valid (`8,689` events), and
+    4/4 autopilot worker loops active. Daily local PGDMP + encrypted vault
+    backups fresh (`17/17` paired, newest `20270101T023823Z`).
+  - **Windows 24-core Desktop (4 agents):** runtime updated to
+    `3651b83841c875de13ebe4021a9d2c82d3c94cb2` while preserving all P520 dirty
+    worktrees untouched; `kmj-codebridge`, `kmj-cinecore`, `kmj-omnidesk`, and
+    `kmj-calibration-studio` all online with `16/16` effective slots each
+    (PR #1819 live fix verified; total fleet capacity increased from `54` to
+    `99` slots).
+- **Decommissioned infrastructure:** `google-vps` (`kmj-cloudos`) is permanently
+  retired and is no longer an active fleet dependency (`kmj-elite-cloudos` on
+  `KMJ-elite` serves `kmj-cloudos`). Any residual `google-vps` entry in account
+  diagnostics reflects only its unrevoked legacy device credential/grant on the
+  Main Platform.
+- **Remaining owner-gated items (not yet closed):**
   - Native ModelFabric live overlay reports `modelfabric-auto` demoted
     (`health: "error"`, `available: false`); live autonomous coding inference
     remains `NOT_EXECUTED` pending owner ModelFabric approval/token renewal.
-  - `google-vps` (`kmj-cloudos`) is offline (`GATEWAY_REGISTRATION_MISSING`),
-    and `offsiteBackupTimer` on `KMJ-elite` is `inactive/dead`.
   - Browser automation remains fail-closed (`0` active grants; Browsentic
-    disabled), and host-wide admission broker enrollment/production `p95`/PSI
-    receipts remain pending owner host enrollment.
+    disabled), host-wide admission broker enrollment/production `p95`/PSI
+    receipts remain pending owner host enrollment, and disposable second-PC
+    Windows signed-update rollback remains an owner hardware gate.
 
 ## Post-live recovery diagnostic (source-only draft)
 
