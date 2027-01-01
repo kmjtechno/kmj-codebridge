@@ -32,8 +32,8 @@ const EXTENSION_LANGUAGE = new Map([
   [".rs", "rust"],
 ]);
 
-const DYNAMIC_JS_IMPORT_RE =
-  /(?:import|require)\s*\(\s*(?!["'][^"']+["']\s*\))[^)]+\)/;
+const JS_CALL_IMPORT_RE = /\b(?:import|require)\s*\(([^)]*)\)/g;
+const STATIC_JS_CALL_ARGUMENT_RE = /^\s*(?:"[^"\\\r\n]+"|'[^'\\\r\n]+')\s*$/;
 const DYNAMIC_PY_IMPORT_RE = /\b(?:importlib\.import_module|__import__)\s*\(/;
 
 export function normalizeIndexPath(filePath) {
@@ -64,7 +64,9 @@ export function detectDynamicImports(content, filePath) {
   const text = String(content || "");
   const ext = path.posix.extname(normalizeIndexPath(filePath)).toLowerCase();
   if ([".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx"].includes(ext)) {
-    return DYNAMIC_JS_IMPORT_RE.test(text);
+    return [...text.matchAll(JS_CALL_IMPORT_RE)].some(
+      (match) => !STATIC_JS_CALL_ARGUMENT_RE.test(match[1]),
+    );
   }
   if (ext === ".py") {
     return DYNAMIC_PY_IMPORT_RE.test(text);
@@ -112,6 +114,13 @@ function resolveImportTarget(fromPath, specifier, knownPaths) {
   return null;
 }
 
+function languageFamily(filePath) {
+  const language = EXTENSION_LANGUAGE.get(
+    path.posix.extname(filePath).toLowerCase(),
+  );
+  return language === "typescript" ? "javascript" : language;
+}
+
 export class IncrementalSymbolDependencyIndex {
   constructor() {
     this.files = new Map();
@@ -146,6 +155,9 @@ export class IncrementalSymbolDependencyIndex {
     if (!this.outgoing.has(filePath)) this.outgoing.set(filePath, new Set());
     if (!this.incoming.has(filePath)) this.incoming.set(filePath, new Set());
     const outSet = this.outgoing.get(filePath);
+    for (const target of outSet) {
+      this.incoming.get(target)?.delete(filePath);
+    }
     outSet.clear();
     for (const spec of record.imports) {
       const target = resolveImportTarget(filePath, spec, this.files);
@@ -235,11 +247,17 @@ export class IncrementalSymbolDependencyIndex {
     this.outgoing.delete(normalized);
     this.incoming.delete(normalized);
     this.files.delete(normalized);
+    // Removing a preferred resolution can expose another candidate.
+    for (const otherPath of this.files.keys()) {
+      this._linkFileEdges(otherPath);
+    }
     return true;
   }
 
   buildFromFiles(files) {
     const started = performance.now();
+    // The input is an authoritative snapshot, not an incremental update.
+    this.files.clear();
     for (const file of files || []) {
       const normalized = normalizeIndexPath(file.path);
       const text = String(file.content || "");
@@ -328,10 +346,13 @@ export class IncrementalSymbolDependencyIndex {
     const visited = new Map();
     const unknownMap = new Map();
     const queue = [];
+    const changedLanguages = new Set();
 
     for (const rawPath of changedFiles || []) {
       const normalized = normalizeIndexPath(rawPath);
       if (!normalized) continue;
+      const language = languageFamily(normalized);
+      if (language) changedLanguages.add(language);
       const rec = this.files.get(normalized);
       if (!rec) {
         unknownMap.set(normalized, "NOT_INDEXED");
@@ -349,6 +370,27 @@ export class IncrementalSymbolDependencyIndex {
           reason: "changed-file",
         });
         queue.push({ path: normalized, depth: 0 });
+      }
+    }
+
+    // An unresolved or dynamic importer can hide an edge to any changed file
+    // in the same language family. Do not infer completeness from reachability.
+    // Go/Rust symbols are available, but compiler/module edges are not yet known.
+    for (const [filePath, rec] of this.files) {
+      const language = languageFamily(filePath);
+      if (!changedLanguages.has(language) || unknownMap.has(filePath)) continue;
+      if (rec.dynamicImportDetected) {
+        unknownMap.set(filePath, "DYNAMIC_IMPORT_DETECTED");
+      } else if (language === "go" || language === "rust") {
+        unknownMap.set(filePath, "LANGUAGE_DEPENDENCIES_UNVERIFIED");
+      } else if (
+        rec.imports.some(
+          (specifier) =>
+            !(language === "javascript" && specifier.startsWith("node:")) &&
+            !resolveImportTarget(filePath, specifier, this.files),
+        )
+      ) {
+        unknownMap.set(filePath, "UNRESOLVED_IMPORT");
       }
     }
 
@@ -371,6 +413,19 @@ export class IncrementalSymbolDependencyIndex {
           });
           queue.push({ path: importer, depth: nextDepth });
         }
+      }
+    }
+
+    // Depth limiting is an advisory latency budget, never proof of coverage.
+    for (const [filePath, item] of visited) {
+      if (
+        item.hopDistance >= maxDepth &&
+        [...(this.incoming.get(filePath) || [])].some(
+          (importer) => !visited.has(importer),
+        ) &&
+        !unknownMap.has(filePath)
+      ) {
+        unknownMap.set(filePath, "DEPTH_LIMIT_REACHED");
       }
     }
 

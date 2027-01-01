@@ -53,7 +53,10 @@ test("IncrementalSymbolDependencyIndex maps transitive affected tests and preser
   const impacted = index.affectedTestsForFiles(["./src\\core\\math.js"]);
   assert.equal(impacted.indexer, SYMBOL_DEPENDENCY_INDEX_VERSION);
   assert.equal(impacted.fullCiStillMandatory, true);
-  assert.equal(impacted.failClosedComplete, true);
+  assert.equal(impacted.failClosedComplete, false);
+  assert.deepEqual(impacted.unknownCoverage, [
+    { path: "src/plugins/loader.js", reason: "DYNAMIC_IMPORT_DETECTED" },
+  ]);
   assert.deepEqual(
     impacted.affectedTests.map((t) => ({
       path: t.path,
@@ -152,4 +155,91 @@ test("benchmarkSymbolIndexVsLexical outperforms lexical baseline on transitive t
   assert.equal(receipt.symbolGraph.top10Recall, 1);
   assert.equal(receipt.symbolGraph.falseNegatives, 0);
   assert.ok(receipt.limitations.length >= 2);
+});
+
+test("literal dynamic imports and spaced require calls create edges", () => {
+  const index = new IncrementalSymbolDependencyIndex();
+  index.buildFromFiles([
+    { path: "src/value.js", content: "export const value = 1;" },
+    {
+      path: "tests/literal.test.js",
+      content: 'const value = import( "./../src/value.js" );',
+    },
+    {
+      path: "tests/require.test.cjs",
+      content: 'const value = require ( "../src/value.js" );',
+    },
+  ]);
+  const result = index.affectedTestsForFiles(["src/value.js"]);
+  assert.equal(result.failClosedComplete, true);
+  assert.deepEqual(
+    result.affectedTests.map((entry) => entry.path),
+    ["tests/literal.test.js", "tests/require.test.cjs"],
+  );
+  assert.equal(
+    detectDynamicImports('import( "./value.js" );', "src/test.js"),
+    false,
+  );
+});
+
+test("replacement snapshot drops deleted files, symbols and edges", () => {
+  const index = new IncrementalSymbolDependencyIndex();
+  index.buildFromFiles(FIXTURE_FILES);
+  index.buildFromFiles([
+    { path: "src/new.js", content: "export const x = 1;" },
+  ]);
+  assert.equal(index.files.size, 1);
+  assert.deepEqual(index.querySymbol("computeTax"), []);
+  assert.equal(
+    index.affectedTestsForFiles(["src/core/math.js"]).failClosedComplete,
+    false,
+  );
+});
+
+test("relink and removal maintain reverse edges and alternate resolutions", () => {
+  const index = new IncrementalSymbolDependencyIndex();
+  index.buildFromFiles([
+    { path: "src/value.js", content: "export const value = 1;" },
+    {
+      path: "tests/value.test.js",
+      content: 'import { value } from "../src/value";',
+    },
+  ]);
+  assert.ok(index.incoming.get("src/value.js").has("tests/value.test.js"));
+  index.updateFile("src/value", "alternative");
+  assert.ok(!index.incoming.get("src/value.js").has("tests/value.test.js"));
+  assert.ok(index.incoming.get("src/value").has("tests/value.test.js"));
+  index.removeFile("src/value");
+  assert.ok(index.incoming.get("src/value.js").has("tests/value.test.js"));
+  assert.ok(index.outgoing.get("tests/value.test.js").has("src/value.js"));
+});
+
+test("depth truncation and unresolved aliases cannot report complete coverage", () => {
+  const index = new IncrementalSymbolDependencyIndex();
+  index.buildFromFiles([
+    { path: "src/a.js", content: "export const a = 1;" },
+    { path: "src/b.js", content: 'import { a } from "./a.js";' },
+    { path: "tests/a.test.js", content: 'import "../src/b.js";' },
+    { path: "tests/alias.test.js", content: 'import "@/a";' },
+  ]);
+  const result = index.affectedTestsForFiles(["src/a.js"], { maxDepth: 1 });
+  assert.equal(result.failClosedComplete, false);
+  assert.deepEqual(result.unknownCoverage, [
+    { path: "src/b.js", reason: "DEPTH_LIMIT_REACHED" },
+    { path: "tests/alias.test.js", reason: "UNRESOLVED_IMPORT" },
+  ]);
+});
+
+test("Go and Rust symbol extraction does not imply verified module edges", () => {
+  const index = new IncrementalSymbolDependencyIndex();
+  index.buildFromFiles([
+    { path: "src/main.go", content: "package main\nfunc Run() {}" },
+    { path: "src/lib.rs", content: "pub fn run() {}" },
+  ]);
+  const result = index.affectedTestsForFiles(["src/main.go", "src/lib.rs"]);
+  assert.equal(result.failClosedComplete, false);
+  assert.deepEqual(result.unknownCoverage, [
+    { path: "src/lib.rs", reason: "LANGUAGE_DEPENDENCIES_UNVERIFIED" },
+    { path: "src/main.go", reason: "LANGUAGE_DEPENDENCIES_UNVERIFIED" },
+  ]);
 });

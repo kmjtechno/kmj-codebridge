@@ -4,7 +4,7 @@
 import path from "node:path";
 
 const JS_IMPORT_RE =
-  /(?:import\s+(?:[^'"]+?\s+from\s+)?|export\s+[^'"]+?\s+from\s+|require\()\s*["']([^"']+)["']/g;
+  /(?:import\s+(?:[^'"]+?\s+from\s+)?|export\s+[^'"]+?\s+from\s+|(?:require|import)\s*\()\s*["']([^"']+)["']/g;
 const PY_IMPORT_RE =
   /^(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_.]+))/gm;
 const SYMBOL_PATTERNS = [

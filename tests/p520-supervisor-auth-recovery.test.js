@@ -12,6 +12,11 @@ import {
 } from "../src/windows-pipe-auth.js";
 import { challengeResponseRequest } from "../src/supervisor-client.js";
 
+// This is the process-startup/fixture deadline, not the production pipe or
+// HMAC deadline. Slow shared Windows runners can take longer to launch
+// PowerShell; the real protocol timeouts and rejection assertions stay intact.
+const FIXTURE_PROCESS_TIMEOUT_MS = 60_000;
+
 const doctor = path.resolve(
   "scripts/windows/P520-SUPERVISOR-ONECLICK-DOCTOR.ps1",
 );
@@ -62,8 +67,13 @@ test(
     const result = spawnSync(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-File", harness],
-      { windowsHide: true, encoding: "utf8", timeout: 15000 },
+      {
+        windowsHide: true,
+        encoding: "utf8",
+        timeout: FIXTURE_PROCESS_TIMEOUT_MS,
+      },
     );
+    assert.ifError(result.error);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.deepEqual(
       result.stdout.trim().split(/\r?\n/),
@@ -185,17 +195,23 @@ async function probe(t, mode) {
     child.stderr.on("data", (chunk) => {
       output += chunk;
     });
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
       child.kill();
-      reject(new Error("FIXTURE_TIMEOUT"));
-    }, 15000);
+    }, FIXTURE_PROCESS_TIMEOUT_MS);
     child.once("error", (error) => {
       clearTimeout(timer);
       reject(error);
     });
-    child.once("exit", (status) => {
+    // close waits for stdout/stderr to drain, including on fixture shutdown.
+    child.once("close", (status) => {
       clearTimeout(timer);
-      resolve({ status, output });
+      if (timedOut) {
+        reject(new Error("FIXTURE_TIMEOUT"));
+      } else {
+        resolve({ status, output });
+      }
     });
   });
   return { ...result, requestVerified };
