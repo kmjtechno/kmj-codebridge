@@ -54,7 +54,82 @@ def qualify(raw, builder):
     return candidate
 
 
-def host_for(helper, request, qualifier, builder, source, revision):
+CURRENT = Path("/opt/kmj-codebridge-stable/current")
+UNIT = "kmj-codebridge-supervisor.service"
+FRAGMENT = Path("/etc/systemd/system") / UNIT
+NODES = ("/opt/kmj-codebridge-node/bin/node", "/usr/bin/node")
+PROPS = ("Id", "LoadState", "ActiveState", "MainPID", "User", "Group", "Job",
+         "NeedDaemonReload", "WorkingDirectory", "ExecStart", "FragmentPath", "DropInPaths")
+
+
+def current_identity(helper, source):
+    # Follow only the updater's direct, root-owned pointer to this signed tree.
+    helper.strict_parents(CURRENT)
+    helper.strict_parents(source)
+    link = CURRENT.lstat()
+    release = source.lstat()
+    require(source.parent == CURRENT.parent / "releases"
+            and stat.S_ISDIR(release.st_mode) and release.st_uid == 0
+            and not release.st_mode & 0o022
+            and stat.S_ISLNK(link.st_mode) and link.st_uid == 0 and link.st_nlink == 1
+            and os.readlink(CURRENT) in (str(source), str(source.relative_to(CURRENT.parent)))
+            and CURRENT.resolve(strict=True) == source
+            and helper.file_fields(link) == helper.file_fields(CURRENT.lstat()),
+            "SUPERVISOR_POINTER_UNTRUSTED")
+    return helper.file_fields(link), helper.file_fields(release)
+
+
+def binding_fields(raw, source):
+    pairs = [row.split("=", 1) for row in raw.splitlines() if row]
+    require(len(pairs) == len(PROPS) and all(len(row) == 2 for row in pairs)
+            and {row[0] for row in pairs} == set(PROPS), "SUPERVISOR_PROPERTIES_INVALID")
+    fields = dict(pairs)
+    require(fields["Id"] == UNIT and fields["LoadState"] == "loaded"
+            and fields["NeedDaemonReload"] == "no" and fields["FragmentPath"] == str(FRAGMENT)
+            and fields["User"] in ("", "root") and fields["Group"] in ("", "root"),
+            "SUPERVISOR_UNIT_UNVERIFIED")
+    require(fields["ActiveState"] == "inactive" and fields["MainPID"] == "0"
+            and fields["Job"] in ("", "0", "0 /"), "SUPERVISOR_NOT_IDLE")
+    cwd = fields["WorkingDirectory"]
+    require(cwd in (str(source), str(CURRENT)), "SUPERVISOR_BINDING_NOT_CURRENT")
+    # systemctl show serializes one structure per command. Check both the
+    # executable and argv; a custom argv[0] alone cannot prove the binary.
+    cmd = re.fullmatch(r"\{\s*path=([^;\s]+)\s*;\s*argv\[\]=([^;{}]+);"
+                       r"\s*ignore_errors=no\s*;[^{}]*\}", fields["ExecStart"])
+    require(cmd and cmd[1] in NODES and cmd[2].strip() == cmd[1] + " " + cwd +
+            "/src/cli.js supervisor", "SUPERVISOR_EXEC_UNVERIFIED")
+    return fields, Path(cmd[1])
+
+
+def observe_binding(host, helper, source, pointer, guards):
+    require(current_identity(helper, source) == pointer, "SUPERVISOR_POINTER_CHANGED")
+    raw = host.command("/usr/bin/systemctl", "show", UNIT, "--all", "--no-pager",
+                       "--property=" + ",".join(PROPS))
+    fields, node = binding_fields(raw, source)
+    helper.strict_parents(node)
+    resolved = node.resolve(strict=True)
+    helper.strict_parents(resolved)
+    binary = resolved.lstat()
+    require(node.lstat().st_uid == 0 and binary.st_uid == 0 and stat.S_ISREG(binary.st_mode)
+            and not binary.st_mode & 0o022 and os.access(resolved, os.X_OK)
+            and (resolved.is_relative_to("/opt/kmj-codebridge-node")
+                 or str(resolved) in ("/usr/bin/node", "/usr/bin/nodejs")),
+            "SUPERVISOR_NODE_UNTRUSTED")
+    directory = FRAGMENT.with_name(UNIT + ".d")
+    drops = [Path(p) for p in fields["DropInPaths"].split()]
+    require(len(drops) <= 64 and all(p.parent == directory and p.suffix == ".conf"
+                                     for p in drops), "SUPERVISOR_DROPIN_UNTRUSTED")
+    for file in [FRAGMENT, *drops, source / "src/cli.js"]:
+        helper.strict_parents(file)
+        guards[file] = helper.snapshot(file)
+    # Host.verify compares these observations before and inside the V3 lock,
+    # immediately before replacement and again before resuming the timer.
+    guards[CURRENT] = (pointer, fields, helper.file_fields(node.lstat()),
+                       str(resolved), helper.file_fields(binary))
+    require(current_identity(helper, source) == pointer, "SUPERVISOR_POINTER_CHANGED")
+
+
+def host_for(helper, request, qualifier, builder, source, revision, pointer):
     # snapshot_host validates the exact signer, manifest, owner policy, systemd
     # units, flock, release state, installed dependencies and both gateway probes.
     # The migration changes only the controller. Never stage a signer replacement.
@@ -65,7 +140,8 @@ def host_for(helper, request, qualifier, builder, source, revision):
     class Host(helper.Host):
         def plan(self):
             base = request.snapshot_host(helper, pins)
-            require(base["state"]["phase"] == "live" and base["gateway"][1] == revision,
+            require(base["state"]["phase"] == "live" and base["gateway"][1] == revision
+                    and base["gateway"][3] == str(source),
                     "LIVE_SIGNED_RELEASE_REQUIRED")
             require(base["timer"]["UnitFileState"] == "enabled", "TIMER_NOT_ENABLED")
             require(digest(base["dependencies"][request.SIGNER]) == qualifier.SIGNER_NEW,
@@ -80,12 +156,7 @@ def host_for(helper, request, qualifier, builder, source, revision):
                 guards[file] = helper.snapshot(file)
                 require(all(pin.encode() in guards[file]["data"] for pin in (OLD, NEW)),
                         "CALLER_PINS_NOT_ALIGNED")
-            unit = "kmj-codebridge-supervisor.service"
-            cwd = self.command("/usr/bin/systemctl", "show", unit, "-p", "WorkingDirectory",
-                               "--value").strip()
-            require(cwd == str(source), "SUPERVISOR_BINDING_NOT_CURRENT")
-            require(self.command("/usr/bin/systemctl", "show", unit, "-p", "MainPID",
-                                 "--value").strip() == "0", "SUPERVISOR_NOT_IDLE")
+            observe_binding(self, helper, source, pointer, guards)
             return base
 
     return Host()
@@ -97,9 +168,10 @@ def run(args):
     require(sys.platform == "linux" and os.geteuid() == 0
             and socket.gethostname().split(".")[0].lower() == "kmj-elite", "ELITE_OWNER_ONLY")
     signed = load("owner_install_elite_dev_supervisor")
+    helper = load("owner_upgrade_elite_artifact_release_v3")
+    pointer = current_identity(helper, ROOT)
     source, _ = signed.signed_source(args[0])
     require(source == ROOT, "SIGNED_TREE_REQUIRED")
-    helper = load("owner_upgrade_elite_artifact_release_v3")
     request = load("owner_upgrade_elite_universal_exact_request")
     qualifier = load("elite_universal_exact_request_candidate")
     raw = helper.snapshot(source / "scripts/production/elite_v3_cooldown_candidate.py")["data"]
@@ -107,7 +179,7 @@ def run(args):
             == "85e7efb380dc036f8ebfc11aa8f500413292abf1", "BUILDER_PIN_CHANGED")
     candidate = helper.loaded_module(raw, source / "scripts/production/elite_v3_cooldown_candidate.py",
                                      "reviewed_cooldown")
-    host = host_for(helper, request, qualifier, candidate.build_candidate, source, args[0])
+    host = host_for(helper, request, qualifier, candidate.build_candidate, source, args[0], pointer)
     require(host.plan()["timerActive"], "ACTIVE_TIMER_REQUIRED")
     result = helper.upgrade_transaction(host, apply=len(args) == 3)
     final = host.plan()

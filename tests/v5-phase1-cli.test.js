@@ -225,14 +225,22 @@ test("defaultOpenBrowser validates URL and invokes platform launcher safely", ()
     "https://kmjtechno.com/connect?user_code=KMJ-AAAA-BBBB",
     {
       platform: "win32",
-      spawnImpl: (cmd, args) => {
-        calls.push({ cmd, args });
-        return { unref() {} };
+      spawnImpl: (cmd, args, opts) => {
+        calls.push({ cmd, args, opts });
+        return {
+          once(event, cb) {
+            assert.equal(event, "error");
+            cb(new Error("browser unavailable"));
+          },
+          unref() {},
+        };
       },
     },
   );
   assert.equal(res.opened, true);
-  assert.equal(calls[0].cmd, "cmd");
+  assert.equal(path.win32.basename(calls[0].cmd), "explorer.exe");
+  assert.equal(calls[0].opts.shell, false);
+  assert.equal(calls[0].args.length, 1);
   assert.ok(
     calls[0].args.includes(
       "https://kmjtechno.com/connect?user_code=KMJ-AAAA-BBBB",

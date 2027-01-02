@@ -67,6 +67,9 @@ jobs:
           test "$remote" = "$GITHUB_SHA"
       - id: source_check
         run: npm run check
+      - name: Smoke test private-runtime setup without global Node on PATH
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/oneclick-v5-020127'
+        run: node scripts/package-portable.mjs
       - name: Verify isolated PostgreSQL coordination contract
         shell: bash
         run: bash scripts/test-postgres-coordination.sh
@@ -176,6 +179,9 @@ jobs:
       - run: npm ci --ignore-scripts
       - id: source_check
         run: npm run check
+      - name: Smoke test private-runtime setup without global Node on PATH
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/oneclick-v5-020127'
+        run: node scripts/package-portable.mjs
       # The Node/Prettier suites cannot parse Windows PowerShell source. The
       # reviewed P520 ZIP must pass the actual Windows PowerShell 5.1 parser
       # before its installer is ever described as verified.
