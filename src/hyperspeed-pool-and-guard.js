@@ -50,7 +50,8 @@ export function computeSafeWorkerBudget({
     fail("HYPERSPEED_MEMORY_INVALID");
   }
   const freeGiB = freeMemoryBytes / GIB;
-  const cpuBurstMax = Math.max(1, Math.min(Math.floor(cpuCount * ciBurstRatio), 24));
+  const rawBurst = Math.floor(cpuCount * ciBurstRatio);
+  const cpuBurstMax = Math.max(1, Math.min(rawBurst, 24));
   const sweCpuCeiling = Math.max(1, cpuBurstMax - 1);
   const usableCiGiB = Math.max(0, freeGiB - Math.max(0, prodReserveMemoryGiB));
   const maxHeavyWorkers = Math.max(
@@ -65,6 +66,10 @@ export function computeSafeWorkerBudget({
     DEFAULT_TARGET_SPARES,
     Math.max(1, Math.floor(maxHeavyWorkers / 2)),
   );
+  const maxPoolSize = Math.min(
+    MAX_WORKTREE_POOL_SIZE,
+    maxHeavyWorkers + targetSpares,
+  );
   return Object.freeze({
     cpuCount,
     prodSlackCpus: Math.max(1, cpuCount - cpuBurstMax),
@@ -75,7 +80,7 @@ export function computeSafeWorkerBudget({
     maxHeavyWorkers,
     maxLightWorkers,
     targetSpares,
-    maxPoolSize: Math.min(MAX_WORKTREE_POOL_SIZE, maxHeavyWorkers + targetSpares),
+    maxPoolSize,
   });
 }
 
@@ -97,7 +102,8 @@ export function renderSystemdSlices({
   if (qaMemoryHighGiB <= 0 || qaMemoryMaxGiB < qaMemoryHighGiB) {
     fail("HYPERSPEED_MEMORY_SLICE_INVALID");
   }
-  const ciQuota = Math.max(100, Math.min(Math.floor(cpuCount * 0.75), 24) * 100);
+  const burstCpus = Math.min(Math.floor(cpuCount * 0.75), 24);
+  const ciQuota = Math.max(100, burstCpus * 100);
   const qaQuota = Math.min(ciQuota, Math.max(200, Math.floor(ciQuota / 2)));
   return Object.freeze({
     "prod.slice": [
@@ -216,8 +222,10 @@ export function planBrowserQaSplit({
   if (!Number.isFinite(qaMemoryBudgetGiB) || qaMemoryBudgetGiB < 1) {
     fail("HYPERSPEED_QA_MEMORY_INVALID");
   }
-  const maxChromium = Math.max(1, Math.min(6, Math.floor((qaMemoryBudgetGiB * 0.75) / 0.75)));
-  const maxLightpanda = Math.max(4, Math.min(40, Math.floor((qaMemoryBudgetGiB * 0.25) / 0.05)));
+  const rawChromium = Math.floor((qaMemoryBudgetGiB * 0.75) / 0.75);
+  const maxChromium = Math.max(1, Math.min(6, rawChromium));
+  const rawLightpanda = Math.floor((qaMemoryBudgetGiB * 0.25) / 0.05);
+  const maxLightpanda = Math.max(4, Math.min(40, rawLightpanda));
   return Object.freeze({
     qaMemoryBudgetGiB,
     chromiumPipeWorkers: Math.min(Math.max(0, visualE2eJobs), maxChromium),
@@ -235,7 +243,11 @@ export class HyperspeedWorktreePool {
     now = () => Date.now(),
     idFactory = () => crypto.randomUUID(),
   } = {}) {
-    if (!Number.isInteger(maxPoolSize) || maxPoolSize < 1 || maxPoolSize > MAX_WORKTREE_POOL_SIZE) {
+    const validSize =
+      Number.isInteger(maxPoolSize) &&
+      maxPoolSize >= 1 &&
+      maxPoolSize <= MAX_WORKTREE_POOL_SIZE;
+    if (!validSize) {
       fail("HYPERSPEED_POOL_SIZE_INVALID");
     }
     this._maxPoolSize = maxPoolSize;
@@ -249,13 +261,15 @@ export class HyperspeedWorktreePool {
     const added = [];
     for (let i = 0; i < count; i++) {
       if (this._slots.size >= this._maxPoolSize) break;
-      const slotId = `wt-${this._slots.size + 1}-${String(this._idFactory()).slice(0, 8)}`;
-      const port = this._basePort + this._slots.size + 1;
+      const idx = this._slots.size + 1;
+      const suffix = String(this._idFactory()).slice(0, 8);
+      const slotId = `wt-${idx}-${suffix}`;
+      const port = this._basePort + idx;
       const slot = {
         slotId,
         state: "warm",
         port,
-        testDb: `kmj_test_${this._slots.size + 1}`,
+        testDb: `kmj_test_${idx}`,
         ownerTaskId: null,
         leasedPaths: [],
         assignedAt: null,
