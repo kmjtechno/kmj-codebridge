@@ -6,9 +6,18 @@ Additive, local-first, zero-additional-cost browser architecture for KMJ CodeBri
 
 - **Trusted Host Grants Only**: All active browser sessions require a registered, unexpired, in-memory grant from `BrowserGrantRegistry` (`src/browser-grants.js`). Restarting the agent clears all grants (fail closed).
 - **Origin & Network Isolation**: Exact HTTPS origin matching, off-origin redirect denial (`authorizeBrowserNavigation`), and public-IPv4-only DNS resolution checks (`assertResolvedAddressesPublic`) block SSRF and private-network access.
-- **Local-First Concurrency Cap**: `BrowserSessionManager` enforces a maximum of **5 concurrent browser sessions** (`BROWSER_MAX_CONCURRENT_SESSIONS = 5`), aligned with CodeBridge owner job limits.
+- **Local-First Resource & Concurrency Caps**: `BrowserSessionManager` and `UniversalBrowserMissionControl` enforce a maximum of **5 concurrent browser sessions** (`BROWSER_MAX_CONCURRENT_SESSIONS = 5`), **5 active owner jobs** (`BROWSER_MAX_OWNER_JOBS = 5`), minimum **256 MB** free memory, and **2.0** max load per CPU.
 - **Honest Status Separation**: Every operation in `src/browser-operation-registry.js` explicitly marks `status: "tested"` or `status: "planned"`. Invoking any `planned` operation fails closed with `BROWSER_OPERATION_PLANNED_NOT_ENABLED`.
-- **ModelFabric-Only Vision**: Optional visual analysis operations require verified-free ModelFabric routes, explicit host consent, and explicit `dataConsentVerified === true` (zero implicit screenshot transfer, zero paid fallback).
+- **ModelFabric-Only Vision**: Optional visual analysis operations require verified-free ModelFabric routes, explicit host consent, mandatory sensitive-selector redaction, and explicit `dataConsentVerified === true` (zero implicit screenshot transfer, zero paid or local fallback).
+- **Signed One-Click Updates & Owner Gates**: Live host updates and production activations remain owner-gated through the signed updater and Supervisor units; no unapproved auto-deployment.
+
+## Implemented Additive Modules
+
+- `src/browser-operation-registry.js` + `tests/browser-operation-registry.test.js`: 56-operation typed catalog (18 tested, 38 planned) and origin-locked `BrowserSessionManager`.
+- `src/browser-visual-and-vision.js` + `tests/browser-visual-and-vision.test.js`: Authorized PNG screenshot delivery with mandatory sensitive-selector redaction, desktop/tablet/mobile responsive UI/UX matrix receipts, ModelFabric-only verified-free vision requests, and bounded UI auto-fix draft/retest contracts.
+- `src/browser-actions-and-diagnostics.js` + `tests/browser-actions-and-diagnostics.test.js`: `ScopedBrowserActionGuard` (explicit write scopes, credential/secret input refusal, off-origin redirect block, idempotent duplicate-submit guard), sandboxed download SHA-256 verification, SEO/GEO/JSON-LD extraction, and console/network/Web Vitals diagnostics.
+- `src/browser-mission-control.js` + `tests/browser-mission-control.test.js`: `UniversalBrowserMissionControl` exposing the secret-free 56-operation catalog snapshot, local-first resource budget guard, bounded parallel sessions, and tamper-evident SHA-256 hash-chained receipt ledger.
+- `src/browser-runtime-adapter.js` + `tests/browser-runtime-adapter.test.js`: `UniversalBrowserRuntimeAdapter` and `selectBrowserEngine` providing fail-closed Moli-fast-path to Chromium fallback routing with grant, origin, SSRF, and resource enforcement.
 
 ## Operation Matrix (56 Granular Operations)
 
@@ -17,10 +26,10 @@ Additive, local-first, zero-additional-cost browser architecture for KMJ CodeBri
 | `session`          |      8 |      8 |       0 | `src/browser-grants.js`, `src/browser-runtime.js`, `src/browser-operation-registry.js` |
 | `navigation`       |      8 |      0 |       8 | Planned Playwright/CDP origin-locked adapter                                           |
 | `dom`              |      8 |      3 |       5 | `src/browser-semantic-qa.js`, `src/browser-agentic.js`                                 |
-| `interaction`      |     10 |      0 |      10 | Planned scoped Playwright/CDP interaction adapter                                      |
-| `visual`           |      8 |      4 |       4 | `src/browser-visual-baseline.js`, `browser_qa_start`, `browser_qa_receipt`             |
-| `semantic`         |      8 |      2 |       6 | `src/browser-fast-receipt.js`, `browser_fast_probe`, `browser_fast_probe_receipt`      |
-| `vision_artifacts` |      6 |      1 |       5 | `src/browser-operation-registry.js` + planned ModelFabric vision adapter               |
+| `interaction`      |     10 |      0 |      10 | `src/browser-actions-and-diagnostics.js` (guard/tests) + planned live CDP executor     |
+| `visual`           |      8 |      4 |       4 | `src/browser-visual-baseline.js`, `src/browser-visual-and-vision.js`, `browser_qa_*`   |
+| `semantic`         |      8 |      2 |       6 | `src/browser-fast-receipt.js`, `src/browser-runtime-adapter.js`, `browser_fast_probe*` |
+| `vision_artifacts` |      6 |      1 |       5 | `src/browser-mission-control.js`, `src/browser-visual-and-vision.js` (ModelFabric)     |
 | **Total**          | **56** | **18** |  **38** | **Zero breaking changes to existing Chromium/Moli/grant contracts**                    |
 
 ## Compatibility Guarantee
