@@ -18,6 +18,8 @@ Additive, local-first, zero-additional-cost browser architecture for KMJ CodeBri
 - `src/browser-actions-and-diagnostics.js` + `tests/browser-actions-and-diagnostics.test.js`: `ScopedBrowserActionGuard` (explicit write scopes, credential/secret input refusal, off-origin redirect block, idempotent duplicate-submit guard), sandboxed download SHA-256 verification, SEO/GEO/JSON-LD extraction, and console/network/Web Vitals diagnostics.
 - `src/browser-mission-control.js` + `tests/browser-mission-control.test.js`: `UniversalBrowserMissionControl` exposing the secret-free 56-operation catalog snapshot, local-first resource budget guard, bounded parallel sessions, and tamper-evident SHA-256 hash-chained receipt ledger.
 - `src/browser-runtime-adapter.js` + `tests/browser-runtime-adapter.test.js`: `UniversalBrowserRuntimeAdapter` and `selectBrowserEngine` providing fail-closed Moli-fast-path to Chromium fallback routing with grant, origin, SSRF, and resource enforcement.
+- `src/browser-catalog-tool.js` + `tests/browser-catalog-tool.test.js`: Read-only `browser_operation_catalog` MCP handler exposing the 56-operation catalog, active grant counts, and Mission Control summary without launching any browser.
+- `src/browser-navigation-executor.js` + `tests/browser-navigation-executor.test.js`: Origin-locked `UniversalBrowserNavigationExecutor` for the 8 navigation operations with SSRF checks, bounded history/timeouts, and SHA-256 hash-chained receipts.
 
 ## Operation Matrix (56 Granular Operations)
 
