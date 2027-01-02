@@ -871,11 +871,7 @@ export class BrowserSessionManager {
 
     const targetUrl = request.url ?? `${session.origin}/`;
     const finalUrl = request.finalUrl ?? targetUrl;
-    authorizeBrowserNavigation(
-      { origin: session.origin },
-      targetUrl,
-      finalUrl,
-    );
+    authorizeBrowserNavigation({ origin: session.origin }, targetUrl, finalUrl);
     if (request.resolvedAddresses !== undefined)
       assertResolvedAddressesPublic(request.resolvedAddresses);
 
