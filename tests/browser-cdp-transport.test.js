@@ -49,11 +49,10 @@ function createFakeCdp({ hiddenBox = false } = {}) {
     if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
     if (method === "DOM.querySelector") return { nodeId: 55 };
     if (method === "DOM.getBoxModel") {
-      return {
-        model: {
-          content: hiddenBox ? [0, 0, 0, 0, 0, 0, 0, 0] : [10, 20, 110, 20, 110, 60, 10, 60],
-        },
-      };
+      const quad = hiddenBox
+        ? [0, 0, 0, 0, 0, 0, 0, 0]
+        : [10, 20, 110, 20, 110, 60, 10, 60];
+      return { model: { content: quad } };
     }
     if (method === "DOM.resolveNode") return { object: { objectId: "obj-1" } };
     if (method === "Page.navigate") {
