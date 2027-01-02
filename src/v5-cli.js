@@ -399,13 +399,18 @@ export function defaultOpenBrowser(
     parsed.protocol === "https:" ||
     (parsed.protocol === "http:" &&
       (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"));
-  if (!allowed) {
+  if (!allowed || parsed.username || parsed.password) {
     return { opened: false, reason: "UNSAFE_URL" };
   }
   try {
     let child;
     if (platform === "win32") {
-      child = spawnImpl("cmd", ["/c", "start", "", url], {
+      const explorer = path.win32.join(
+        process.env.SystemRoot || "C:\\Windows",
+        "explorer.exe",
+      );
+      child = spawnImpl(explorer, [parsed.href], {
+        shell: false,
         detached: true,
         stdio: "ignore",
         windowsHide: true,
@@ -415,6 +420,9 @@ export function defaultOpenBrowser(
     } else {
       child = spawnImpl("xdg-open", [url], { detached: true, stdio: "ignore" });
     }
+    // Browser launch is optional, the verified approval URL is already
+    // displayed for headless devices and missing desktop launchers.
+    child?.once?.("error", () => {});
     child?.unref?.();
     return { opened: true, platform };
   } catch (err) {
