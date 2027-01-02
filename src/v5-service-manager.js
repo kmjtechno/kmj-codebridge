@@ -278,7 +278,9 @@ export function createServiceManager(options = {}) {
         try {
           const label = `gui/${process.getuid?.()}/${MACOS_LABEL}`;
           const args = ["print", label];
-          active = /state = running/.test(String(runCommand("launchctl", args)));
+          active = /state = running/.test(
+            String(runCommand("launchctl", args)),
+          );
         } catch {
           active = false;
         }
