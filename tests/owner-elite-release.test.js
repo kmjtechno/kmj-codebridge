@@ -597,7 +597,12 @@ out(lambda: [len(verified), values["MainPID"], list(records)])`,
   ]);
 });
 
-test("retention rechecks its mutation authority under the lock before creating an archive or moving overrides", () => {
+test("retention rechecks its mutation authority under the lock before creating an archive or moving overrides", (t) => {
+  // Skip on Windows: user temp dirs with spaces break systemd's space-delimited DropInPaths.split().
+  if (process.platform === "win32") {
+    t.skip("Windows temp paths with spaces break DropInPaths.split()");
+    return;
+  }
   const r = py(
     ACQUIRE_FIXTURE +
       `
