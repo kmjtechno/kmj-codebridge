@@ -407,7 +407,10 @@ export class BrowserMcpToolDispatcher {
       ? args.redactSelectors.filter((s) => typeof s === "string" && s.trim())
       : [];
     const selectors = Object.freeze([
-      ...new Set([...DEFAULT_SCREENSHOT_REDACTION_SELECTORS, ...extraSelectors]),
+      ...new Set([
+        ...DEFAULT_SCREENSHOT_REDACTION_SELECTORS,
+        ...extraSelectors,
+      ]),
     ]);
     const shot = await this._cdp.captureScreenshot({
       sessionId,
