@@ -83,7 +83,8 @@ export function runSeaBuild({
   if (platform === "darwin") {
     postjectArgs.push("--macho-segment-name", "NODE_SEA");
   }
-  execFileSync("npx", postjectArgs, { stdio: "inherit" });
+  const npxBin = platform === "win32" ? "npx.cmd" : "npx";
+  execFileSync(npxBin, postjectArgs, { stdio: "inherit" });
 
   const sha256 = computeFileSha256(binaryPath);
   const manifestPath = path.join(absOut, `${binaryName}.sha256.json`);
