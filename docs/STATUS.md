@@ -3,7 +3,30 @@
 Version 5.0.0 is a developer preview moving through production integration. This
 file records verified capability, not a percentage-complete claim.
 
-## Live audit snapshot (`01012027 14:25 IST`)
+## Repair audit snapshot (`01012027 21:03 IST`)
+
+- Exact GitHub main and clean Elite development checkout:
+  `55a64bff4dc2886d5315e5fa812effb462e7f408`. The isolated Linux baseline
+  passed 4,566 tests with zero failures and 110 platform-specific skips
+  after locked dependency installation.
+- [PR #1822](https://github.com/kmjtechno/kmj-codebridge/pull/1822) is
+  source-only at `56a7132d57de2508bbc43eb8f62cd98823a527d2`.
+  All 11 checks passed, including the previous Windows authentication
+  fixture failures. The graph fixes prevent stale edges and fail closed
+  on unknown dependency coverage; Go/Rust compiler-level edges remain
+  unimplemented. Independent approval and any deployment remain separate.
+- On-device HyperIndex SQLite/FTS reconciliation verified 1,330 visited
+  files within its bounded scan. Anonymous public browser QA passed
+  all nine viewport/page samples; no authenticated session was exercised.
+- The Main Platform isolated exact-eleven rehearsal completed successfully
+  according to the owner journal. The status readback source candidate
+  distinguishes PID 1 journal subject fields from emitter fields. Its
+  deployment and live readback are not verified.
+- Native ModelFabric has no eligible verified-free route in the fresh
+  live overlay. No inference, private source transfer, paid fallback,
+  production mutation or Windows device update was performed.
+
+## Historical live audit snapshot (`01012027 14:25 IST`)
 
 - **GitHub main (`kmjtechno/kmj-codebridge`):** `3651b83841c875de13ebe4021a9d2c82d3c94cb2`,
   zero open PRs at readback. Recent merged PRs include Phase 6 hosted quota,

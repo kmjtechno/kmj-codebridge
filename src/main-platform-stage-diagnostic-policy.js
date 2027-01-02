@@ -147,8 +147,14 @@ function resolveBootJournalInvocation(run) {
     if (typeof latest !== "string" || !latest.trim() || latest.length > 16384)
       return { invocationId: null, unitSuccess: false };
     const entry = JSON.parse(latest.trim().split("\n")[0]);
-    const unit = entry._SYSTEMD_UNIT || entry.UNIT;
-    const id = entry._SYSTEMD_INVOCATION_ID || entry.INVOCATION_ID;
+    // PID 1 emits completion/accounting entries in init.scope. Its UNIT and
+    // INVOCATION_ID identify the subject; trusted _SYSTEMD_* fields identify
+    // the emitter instead. Non-manager entries must use the trusted fields.
+    const managerEntry = entry._PID === "1";
+    const unit = managerEntry ? entry.UNIT : entry._SYSTEMD_UNIT;
+    const id = managerEntry
+      ? entry.INVOCATION_ID
+      : entry._SYSTEMD_INVOCATION_ID;
     if (unit !== STAGE_DIAGNOSTIC_UNIT || !validInvocationId(id))
       return { invocationId: null, unitSuccess: false };
     const manager = run(

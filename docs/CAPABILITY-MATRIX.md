@@ -1,6 +1,19 @@
 # KMJ CodeBridge Capability Matrix
 
-**Latest live evidence snapshot:** `01012027 13:55 IST`; GitHub main `96dc577739bacb01169ff01df49795451ab7c355` (PRs #1814–#1819 merged, zero open PRs). `KMJ-elite` Linux fleet runs `65ddca94bde9d9b32c434daa42ebbb5354c3108e` (`MATCHING_RELEASE_MARKER`, 16/16 slots, 0/8 worktrees, HyperIndex `integrityVerified: true` on `1,330` files, audit ledger valid at `8,689` events). Windows 24-core Desktop agents remain on `f65bed7bc240` (`1` slot) pending PR #1819 rollout; `modelfabric-auto` live overlay is demoted (`health: "error"`, `available: false`). Recheck before acting; see [Status freshness](STATUS-FRESHNESS.md).
+**Repair audit snapshot:** `01012027 21:03 IST`; GitHub main and the
+clean Elite development checkout match
+`55a64bff4dc2886d5315e5fa812effb462e7f408`. Source-only
+[PR #1822](https://github.com/kmjtechno/kmj-codebridge/pull/1822) at
+`56a7132d57de2508bbc43eb8f62cd98823a527d2` passed 11 checks, including
+the previously failing Windows authentication fixture shard. On-device
+HyperIndex integrity and nine anonymous browser samples were verified.
+The isolated migration rehearsal journal reports success, while the
+installed status API remains unverified pending separately reviewed
+source repair and signed deployment. Native ModelFabric has no eligible
+verified-free route; Windows signed updater and host-wide broker live
+attestation remain incomplete. No production mutation was performed.
+
+**Historical live evidence snapshot:** `01012027 13:55 IST`; GitHub main `96dc577739bacb01169ff01df49795451ab7c355` (PRs #1814–#1819 merged, zero open PRs). `KMJ-elite` Linux fleet runs `65ddca94bde9d9b32c434daa42ebbb5354c3108e` (`MATCHING_RELEASE_MARKER`, 16/16 slots, 0/8 worktrees, HyperIndex `integrityVerified: true` on `1,330` files, audit ledger valid at `8,689` events). Windows 24-core Desktop agents remain on `f65bed7bc240` (`1` slot) pending PR #1819 rollout; `modelfabric-auto` live overlay is demoted (`health: "error"`, `available: false`). Recheck before acting; see [Status freshness](STATUS-FRESHNESS.md).
 **Historical evidence snapshot:** `29122026 15:30 IST`; observed GitHub main and clean Elite checkout `a4f43164e0754353425f65c45de3bde541b204d5` (PR #1785). Live V5.0.0 seq175 revision `345f69c84a65b83c82fe3bb51c10aff776d61066` is a separate identity.
 **Source of truth:** `src/mcp-profiles.js` (profiles, retired tools, one-off PR tools, annotations).
 

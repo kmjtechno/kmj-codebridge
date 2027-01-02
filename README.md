@@ -9,7 +9,7 @@
 <h1 align="center">KMJ CodeBridge</h1>
 
 <p align="center">
-  <strong>Local-LLM-First, Secure AI-to-Development Infrastructure</strong>
+  <strong>Secure AI-to-Development Infrastructure with Local Execution</strong>
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 
 <p align="center">
   <strong
-    >Local AI first · Zero unexpected paid inference · Scoped devices · Verified engineering</strong
+    >Verified-free cloud · No paid fallback · Scoped devices · Verified engineering</strong
   >
 </p>
 
@@ -53,7 +53,7 @@
 <p align="center">
   <a href="docs/RELEASE-START-HERE.md"><strong>Universal release — start here</strong></a> ·
   <a href="#why-codebridge"><strong>Why CodeBridge?</strong></a> ·
-  <a href="#local-llm-first"><strong>Local LLM first</strong></a> ·
+  <a href="#local-execution-native-modelfabric-inference"><strong>Local execution</strong></a> ·
   <a href="#architecture"><strong>Architecture</strong></a> ·
   <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="docs/AI-CLIENT-QUICKSTART.md"><strong>AI client install</strong></a> ·
