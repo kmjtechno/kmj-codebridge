@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import { freshAuthenticatedConnection } from "./stable-updater.js";
 import { enrolledAgentSchema } from "./config.js";
 import { configModeAcceptable } from "./config-file-mode.js";
 import { beginDeviceEnrollment, pollDeviceEnrollment } from "./enrollment.js";
@@ -261,8 +262,26 @@ async function setupAgent(enrolled, gateway, deps, log) {
     return status.active ? "running_unverified" : "existing_service_review";
   if (config.supervisorSocket || config.supervisorPipe)
     return "managed_service_review";
+  const since = Date.now();
   const result = mgr.install();
   if (!result.ok) throw new Error("SERVICE_INSTALL_FAILED");
+  // A registration alone is never a heartbeat. Read local evidence once,
+  // allowing a bounded launch delay without polling the gateway.
+  await (deps.sleepImpl ?? delay)(2000);
+  if (
+    mgr.status().active &&
+    freshAuthenticatedConnection(config.stateDir, since)
+  ) {
+    const file = path.join(config.stateDir, "connection-status.json");
+    try {
+      const evidence = JSON.parse(fs.readFileSync(file, "utf8"));
+      const at = Date.parse(evidence.observedAt);
+      if (evidence.status === "connected" && at >= since && at <= Date.now())
+        return "heartbeat_observed";
+    } catch {
+      // No authenticated activation evidence yet.
+    }
+  }
   return "awaiting_heartbeat";
 }
 
@@ -708,7 +727,7 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       ok: true,
       command: "up",
       startup,
-      connected: false,
+      connected: startup === "heartbeat_observed",
       signedIn: creds.found,
       projectId: enrolled.projectId,
       root: enrolled.root,
