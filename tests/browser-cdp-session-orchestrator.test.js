@@ -158,7 +158,7 @@ test("BrowserCdpSessionOrchestrator runs full interactive Chrome CDP workflow an
         url: pageUrl,
         action: "submit_form",
         selector: "#profile-form",
-        idempotencyKey: "k-1",
+        idempotencyKey: "submit-profile-001",
         actionId: "a-1",
         consentedActionId: "a-1",
       },
