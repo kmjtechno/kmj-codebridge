@@ -131,6 +131,7 @@ test("runSelfUpdate verifies signature + SHA-256 and swaps binary", async () => 
     currentSequence: 1,
     publicKeyPem,
     binaryPath: binPath,
+    activeJobs: 0,
     platform: "win32",
     arch: "x64",
     healthCheck: async (p) =>
@@ -177,6 +178,7 @@ test("runSelfUpdate rolls back automatically when healthCheck fails", async () =
     currentSequence: 1,
     publicKeyPem,
     binaryPath: binPath,
+    activeJobs: 0,
     platform: "linux",
     arch: "x64",
     healthCheck: async () => false,
@@ -219,8 +221,10 @@ test("runSelfUpdate rejects corrupted download and removes temp", async () => {
     currentSequence: 1,
     publicKeyPem,
     binaryPath: binPath,
+    activeJobs: 0,
     platform: "linux",
     arch: "x64",
+    healthCheck: async () => true,
     fetchImpl,
   });
 
