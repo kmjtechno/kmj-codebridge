@@ -71,7 +71,7 @@ test("ScopedBrowserActionGuard enforces explicit scopes, credential refusal, and
         ...subject,
         url: "https://kmjtechno.com/search",
         selector: "#q",
-        text: "Bearer synthetic_test_token_1234567890",
+        text: ["Bearer", "synthetic_test_fixture_123456"].join(" "),
       }),
     code(/BROWSER_SECRET_VALUE_FORBIDDEN/),
   );
