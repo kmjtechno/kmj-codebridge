@@ -61,7 +61,11 @@ export async function resolveAndAssertPublicOrigin(
   }
   const records = await lookup(parsed.hostname, { family: 4, all: true });
   assertResolvedAddressesPublic(records);
-  return { origin: parsed.origin, hostname: parsed.hostname, addresses: records };
+  return {
+    origin: parsed.origin,
+    hostname: parsed.hostname,
+    addresses: records,
+  };
 }
 
 export async function authorizeLiveNavigation({
