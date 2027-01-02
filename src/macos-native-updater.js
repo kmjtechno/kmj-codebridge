@@ -202,7 +202,10 @@ export async function runMacosSignedUpdate({
     return { ok: true, action: "up_to_date", latestVersion, latestSequence };
   }
 
-  if (typeof stagedBinaryPath !== "string" || !fs.existsSync(stagedBinaryPath)) {
+  if (
+    typeof stagedBinaryPath !== "string" ||
+    !fs.existsSync(stagedBinaryPath)
+  ) {
     return { ok: false, action: "staged_binary_missing" };
   }
   const hashCheck = verifyArtifactSha256(stagedBinaryPath, asset.sha256);
