@@ -57,6 +57,14 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Fail on high-severity production dependency advisories
         run: npm audit --omit=dev --audit-level=high
+      - name: Bind automatic source stage to main before QA
+        if: github.repository == 'kmjtechno/kmj-codebridge' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          read -r remote _ < <(git ls-remote https://github.com/kmjtechno/kmj-codebridge.git refs/heads/main)
+          test "$remote" = "$GITHUB_SHA"
       - id: source_check
         run: npm run check
       - name: Verify isolated PostgreSQL coordination contract
@@ -101,6 +109,34 @@ jobs:
           --test-reporter=./scripts/github-annotations-reporter.mjs --test-reporter-destination=stdout
           tests/*.test.js
       - run: npm run package:runtime
+      - name: Validate the existing isolated runtime with the one-click verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run scan:secrets -- dist/runtime
+          mkdir -p "$RUNNER_TEMP/kmj-stage-receipt"
+          node scripts/release-center-stage-verify.mjs \
+            dist/runtime/manifest.json "$GITHUB_SHA" \
+            "$RUNNER_TEMP/kmj-stage-receipt/stage-receipt.json"
+      - name: Reject moving main before automatic source stage upload
+        if: github.repository == 'kmjtechno/kmj-codebridge' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          read -r remote _ < <(git ls-remote https://github.com/kmjtechno/kmj-codebridge.git refs/heads/main)
+          test "$remote" = "$GITHUB_SHA"
+      - name: Upload unsigned one-click source receipt on main only
+        if: github.repository == 'kmjtechno/kmj-codebridge' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: codebridge-stage-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/kmj-stage-receipt/stage-receipt.json
+            dist/runtime/manifest.json
+            dist/runtime/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: codebridge-runtime-ubuntu-24.04

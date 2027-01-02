@@ -7,7 +7,20 @@
 > historical host observations do not by themselves establish a new LIVE
 > signed release or override the installed owner-controlled V3 authority.
 
-## One-click staging (implemented after workflow is merged)
+## Automatic source staging in the existing CI job
+
+On a push to the official main branch, the existing Ubuntu verification
+job reuses the runtime it just built. It scans the runtime, runs the same
+one-click verifier and publishes the unsigned source receipt for that SHA.
+The main revision is checked before QA and again before receipt upload.
+Pull requests exercise the verifier without publishing a stage receipt.
+
+Use the receipt only from the successful CI run for the exact current SHA.
+It does not attest Windows, signing, deployment or production readiness.
+ELITE remains the sole CodeBridge signing and cutover host. No additional
+runner job is needed. Use manual staging only for an explicit recheck.
+
+## Manual one-click staging
 
 Open [Run isolated staging](https://github.com/kmjtechno/kmj-codebridge/actions/workflows/oneclick-stage.yml), select **Run workflow** on **main**. The workflow chooses the immutable current main SHA, checks it against the remote main before and after isolated testing, then runs locked Node 24 install, code check, complete Node tests, runtime packaging and credential scan.
 
