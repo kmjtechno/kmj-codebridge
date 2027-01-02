@@ -60,10 +60,9 @@ test("HyperspeedWorktreePool enforces disjoint path leases and reaping", () => {
     () => pool.claim({ taskId: "task-2", paths: ["src/api/users.js"] }),
     { code: "HYPERSPEED_LEASE_CONFLICT" },
   );
-  assert.throws(
-    () => pool.claim({ taskId: "task-2", paths: ["../secrets"] }),
-    { code: "HYPERSPEED_LEASE_PATH_INVALID" },
-  );
+  assert.throws(() => pool.claim({ taskId: "task-2", paths: ["../secrets"] }), {
+    code: "HYPERSPEED_LEASE_PATH_INVALID",
+  });
 
   const b = pool.claim({ taskId: "task-2", paths: ["docs/roadmap.md"] });
   assert.equal(b.port, 3102);
