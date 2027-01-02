@@ -57,6 +57,7 @@ import {
 } from "./github-readiness.js";
 import { fail, publicError } from "./errors.js";
 import { VERSION } from "./version.js";
+import { gatewaySequence, HINT_HEADER } from "./signed-update-hint.js";
 import {
   KMJ_STATUS_RESOURCE_URI,
   KMJ_STATUS_HTML,
@@ -331,6 +332,7 @@ export async function startGateway(
   { releaseDrainFactory = createGatewayReleaseDrain } = {},
 ) {
   const config = gatewaySchema.parse(rawConfig);
+  const stableSequence = gatewaySequence();
   const meter = createHostedMeteringPilot(
     config.hostedMeteringPilot,
     config.oauth,
@@ -1463,6 +1465,8 @@ export async function startGateway(
           return;
         }
         if (req.url === "/agent/poll") {
+          if (stableSequence && data?.signedUpdateHint === 1)
+            res.setHeader(HINT_HEADER, stableSequence);
           if (waiting.has(a.id)) {
             json(res, 409, { error: "POLL_ALREADY_OPEN" });
             return;
