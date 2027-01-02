@@ -1,5 +1,11 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { enrolledAgentSchema } from "./config.js";
+import { configModeAcceptable } from "./config-file-mode.js";
+import { beginDeviceEnrollment, pollDeviceEnrollment } from "./enrollment.js";
+import { reserveEnrollmentOutput } from "./enrollment-output.js";
+import { assertEnrollmentServerReady } from "./enrollment-readiness.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -33,7 +39,10 @@ function isInsideDirectory(candidate, parentDir) {
 }
 
 function readAgentConfig(configPath, gatewayUrl) {
-  if (!fs.existsSync(configPath)) {
+  const stat = fs.lstatSync(configPath, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.nlink !== 1))
+    throw new Error("AGENT_CONFIG_NOT_REGULAR");
+  if (!stat) {
     return {
       schemaVersion: 1,
       gatewayUrl,
@@ -52,6 +61,7 @@ function writeAgentConfig(configPath, config) {
   fs.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
   const tmpPath = `${configPath}.tmp-${process.pid}`;
   fs.writeFileSync(tmpPath, `${JSON.stringify(config, null, 2)}\n`, {
+    flag: "wx",
     encoding: "utf8",
     mode: 0o600,
   });
@@ -81,27 +91,179 @@ export function enrollProjectFolder({
   if (isInsideDirectory(configPath, resolvedRoot)) {
     throw new Error("AGENT_CONFIG_INSIDE_PROJECT_FORBIDDEN");
   }
+  if (isInsideDirectory(canonicalOutput(configPath), fs.realpathSync(dir)))
+    throw new Error("AGENT_CONFIG_INSIDE_PROJECT_FORBIDDEN");
   const config = readAgentConfig(configPath, gatewayUrl);
+  const managed = enrolledAgentSchema.safeParse(config).success;
+  if (
+    !managed &&
+    (config.schemaVersion !== 1 ||
+      config.gatewayUrl !== gatewayUrl ||
+      !Array.isArray(config.projects) ||
+      !config.deviceId ||
+      Object.keys(config).some(
+        (k) =>
+          !["schemaVersion", "deviceId", "gatewayUrl", "projects"].includes(k),
+      ))
+  )
+    throw new Error("UNRECOGNIZED_AGENT_CONFIG");
   const projectId = sanitizeProjectId(name || resolvedRoot);
   const existing = (config.projects ?? []).find(
     (p) => path.resolve(p.root) === resolvedRoot || p.id === projectId,
   );
   if (existing) {
-    existing.root = resolvedRoot;
+    if (path.resolve(existing.root) !== resolvedRoot)
+      throw new Error("PROJECT_ID_CONFLICT");
   } else {
+    if (managed) throw new Error("PROJECT_NOT_ENROLLED");
     config.projects = [
       ...(config.projects ?? []),
       { id: projectId, root: resolvedRoot },
     ];
   }
-  writeAgentConfig(configPath, config);
+  if (!existing) writeAgentConfig(configPath, config);
   return {
     ok: true,
-    projectId,
+    projectId: existing?.id ?? projectId,
     root: resolvedRoot,
     configPath,
     totalProjects: config.projects.length,
   };
+}
+
+function canonicalOutput(file) {
+  const absolute = path.resolve(file);
+  if (fs.existsSync(absolute)) return fs.realpathSync(absolute);
+  const parent = canonicalOutput(path.dirname(absolute));
+  return path.join(parent, path.basename(file));
+}
+
+// Keep browser preferences separate from a scoped agent credential. Legacy
+// agent.json enrollments continue to use their original, private config.
+function runtimePath(file) {
+  const raw = readAgentConfig(file, DEFAULT_GATEWAY_URL);
+  if (raw.deviceId && !raw.id) return file + ".enrolled";
+  return file;
+}
+
+function validateRuntime(file) {
+  const raw = readAgentConfig(file, DEFAULT_GATEWAY_URL);
+  const result = enrolledAgentSchema.safeParse(raw);
+  if (!result.success) throw new Error("AGENT_ENROLLMENT_REQUIRED");
+  const stat = fs.lstatSync(file);
+  if (
+    process.platform !== "win32" &&
+    (!configModeAcceptable("agent", stat) || stat.uid !== process.getuid())
+  )
+    throw new Error("AGENT_CONFIG_NOT_PRIVATE");
+  const config = result.data;
+  if (!path.isAbsolute(config.stateDir))
+    throw new Error("AGENT_STATE_PATH_INVALID");
+  for (const project of config.projects) {
+    if (
+      !path.isAbsolute(project.root) ||
+      isInsideDirectory(fs.realpathSync(file), fs.realpathSync(project.root))
+    )
+      throw new Error("AGENT_PROJECT_BOUNDARY");
+  }
+  return config;
+}
+
+async function pairAgent(file, enrolled, gateway, deps, log) {
+  const config = readAgentConfig(enrolled.configPath, gateway);
+  const request = {
+    device: {
+      id: config.deviceId,
+      name: os.hostname().slice(0, 128),
+      platform: process.platform,
+      arch: process.arch,
+    },
+    project: {
+      id: enrolled.projectId,
+      name: path.basename(enrolled.root).slice(0, 128),
+    },
+    permissions: ["read"],
+  };
+  const options = { fetch: deps.fetchImpl };
+  // Preflight failure leaves the browser-only enrollment intact.
+  try {
+    await assertEnrollmentServerReady(gateway, options);
+  } catch {
+    return false;
+  }
+  const output = reserveEnrollmentOutput(file);
+  try {
+    const handle = await beginDeviceEnrollment(gateway, request, options);
+    const link = handle.verification_uri_complete ?? handle.verification_uri;
+    log(`Approve read access at ${link} (${handle.user_code})`);
+    const open = deps.openBrowser ?? defaultOpenBrowser;
+    if (!deps.noOpenBrowser && (!deps.fetchImpl || deps.openBrowser))
+      open(link);
+    let interval = handle.interval * 1000;
+    while (Date.now() < handle.expires_at_ms) {
+      await (deps.sleepImpl ?? delay)(interval);
+      const grant = await pollDeviceEnrollment(
+        gateway,
+        handle,
+        request,
+        options,
+      );
+      if (grant.state === "slow_down") {
+        interval = Math.min(30000, interval + 5000);
+        continue;
+      }
+      if (grant.state === "pending") continue;
+      if (
+        grant.state !== "approved" ||
+        grant.permissions.some((item) => item !== "read") ||
+        grant.projects.length !== 1 ||
+        new URL(grant.gateway ?? gateway).origin !== new URL(gateway).origin
+      )
+        throw new Error("ENROLLMENT_SCOPE_MISMATCH");
+      const agent = {
+        ...grant.agent,
+        gateway: grant.gateway ?? gateway,
+        stateDir: path.join(path.dirname(file), "personal-agent-state"),
+        projects: [{ id: enrolled.projectId, root: enrolled.root }],
+        license: { mode: "free" },
+      };
+      if (!enrolledAgentSchema.safeParse(agent).success)
+        throw new Error("INVALID_ENROLLMENT");
+      output.commit(agent);
+      return true;
+    }
+    throw new Error("ENROLLMENT_EXPIRED");
+  } finally {
+    output.abort();
+  }
+}
+
+async function setupAgent(enrolled, gateway, deps, log) {
+  const file = runtimePath(enrolled.configPath);
+  const mgr =
+    deps.serviceManager ??
+    createServiceManager({ configPath: file, homeDir: deps.homeDir });
+  const status = mgr.status();
+  if (!status.ok) throw new Error("SERVICE_STATUS_UNKNOWN");
+  if (!fs.existsSync(file)) {
+    if (status.installed) return "existing_service_review";
+    if (!(await pairAgent(file, enrolled, gateway, deps, log)))
+      return "pairing_unavailable";
+  }
+  const config = validateRuntime(file);
+  const match = config.projects.some(
+    (p) =>
+      p.id === enrolled.projectId && path.resolve(p.root) === enrolled.root,
+  );
+  if (!match || new URL(config.gateway).origin !== new URL(gateway).origin)
+    throw new Error("EXISTING_ENROLLMENT_MISMATCH");
+  if (status.installed)
+    return status.active ? "running_unverified" : "existing_service_review";
+  if (config.supervisorSocket || config.supervisorPipe)
+    return "managed_service_review";
+  const result = mgr.install();
+  if (!result.ok) throw new Error("SERVICE_INSTALL_FAILED");
+  return "awaiting_heartbeat";
 }
 
 export async function runDoctor({
@@ -281,6 +443,14 @@ export function defaultConnectClients({
         continue;
       }
     }
+    if (existing?.mcpServers?.["kmj-codebridge"] !== undefined) {
+      results.push({
+        client: target.client,
+        status: "preserved",
+        path: target.file,
+      });
+      continue;
+    }
     const next = {
       ...existing,
       mcpServers: {
@@ -331,7 +501,7 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       "KMJ CodeBridge v5 — 1-Click CLI",
       "",
       "Commands:",
-      "  codebridge up [dir]        Sign in, enroll folder, configure AI clients",
+      "  codebridge up [dir] [--no-service]  Pair folder and set up background startup",
       "  codebridge login           Browser OAuth device-code sign-in",
       "  codebridge add [dir]       Enroll a local project folder",
       "  codebridge connect         Configure Claude/Cursor/Windsurf/Gemini/Codex",
@@ -430,9 +600,11 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       deps.serviceManager ??
       createServiceManager({
         homeDir: deps.homeDir,
-        configPath,
+        configPath: runtimePath(configPath),
       });
     if (sub === "install") {
+      validateRuntime(runtimePath(configPath));
+      if (mgr.status().installed) throw new Error("SERVICE_ALREADY_EXISTS");
       const res = mgr.install();
       log(`Background service installed (${res.manager}).`);
       return { ...res, command: "service", subcommand: "install" };
@@ -478,16 +650,19 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       feedIdx !== -1 && argv[feedIdx + 1]
         ? argv[feedIdx + 1]
         : (deps.feedUrl ?? DEFAULT_UPDATE_FEED_URL);
+    if (!dryRun && feedUrl !== DEFAULT_UPDATE_FEED_URL)
+      throw new Error("CUSTOM_UPDATE_FEED_DENIED");
     const updaterFn = deps.runSelfUpdate ?? runSelfUpdate;
     const res = await updaterFn({
       currentVersion: deps.currentVersion ?? "5.0.0",
-      currentSequence: deps.currentSequence ?? 0,
+      configPath: runtimePath(configPath),
+      currentSequence: deps.currentSequence,
       feedUrl,
       publicKeyPem: deps.publicKeyPem ?? null,
       binaryPath: deps.binaryPath ?? process.execPath,
       platform: deps.platform ?? process.platform,
       arch: deps.arch ?? process.arch,
-      activeJobs: deps.activeJobs ?? 0,
+      activeJobs: deps.activeJobs,
       dryRun,
       healthCheck: deps.healthCheck ?? null,
       fetchImpl,
@@ -498,17 +673,26 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
   }
 
   if (command === "up") {
-    const targetDir = argv[1] ?? process.cwd();
-    let creds = credentialStore.load();
-    if (!creds.found) {
-      await runV5Cli(["login"], deps);
-      creds = credentialStore.load();
-    }
+    const args = argv.slice(1).filter((v) => v !== "--no-service");
+    if (args.length > 1 || args[0]?.startsWith("--"))
+      throw new Error("UP_INVALID_ARGUMENTS");
+    const targetDir = args[0] ?? process.cwd();
     const enrolled = enrollProjectFolder({
       dir: targetDir,
       configPath,
       gatewayUrl,
     });
+    const startup = argv.includes("--no-service")
+      ? "opted_out"
+      : await setupAgent(enrolled, gatewayUrl, deps, log);
+    let creds = credentialStore.load();
+    if (
+      !creds.found &&
+      (startup === "opted_out" || startup === "pairing_unavailable")
+    ) {
+      await runV5Cli(["login"], deps);
+      creds = credentialStore.load();
+    }
     const endpoint = buildMcpEndpoint(gatewayUrl, DEFAULT_PROFILE);
     const connectFn =
       deps.connectClients ??
@@ -518,11 +702,13 @@ export async function runV5Cli(argv = process.argv.slice(2), deps = {}) {
       profile: DEFAULT_PROFILE,
       endpoint,
     });
-    log(`CodeBridge ready for '${enrolled.projectId}'.`);
+    log(`Project '${enrolled.projectId}' configured. Agent: ${startup}.`);
     log(`Browser & IDE MCP URL: ${endpoint}`);
     return {
       ok: true,
       command: "up",
+      startup,
+      connected: false,
       signedIn: creds.found,
       projectId: enrolled.projectId,
       root: enrolled.root,
@@ -539,8 +725,15 @@ const isMain =
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isMain) {
-  runV5Cli().catch((err) => {
-    console.error(`CodeBridge CLI error: ${err.message}`);
-    process.exitCode = 1;
-  });
+  runV5Cli()
+    .then((result) => {
+      if (result.ok === false) process.exitCode = 1;
+    })
+    .catch((err) => {
+      const code = /^[A-Z][A-Z_0-9]{2,80}$/.test(err.message)
+        ? err.message
+        : "SETUP_FAILED";
+      console.error(`CodeBridge CLI error: ${code}`);
+      process.exitCode = 1;
+    });
 }
