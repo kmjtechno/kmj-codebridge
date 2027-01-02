@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,7 +8,33 @@ const SERVICE_ID = "kmj-codebridge-agent";
 const MACOS_LABEL = "com.kmjtechno.codebridge";
 const WINDOWS_TASK_NAME = "KMJCodeBridgeAgent";
 
+function safePath(value) {
+  if (!value || /[\x00-\x1f"\x7f]/u.test(value))
+    throw new Error("UNSAFE_SERVICE_PATH");
+  return value;
+}
+
+function systemdPath(value) {
+  return safePath(value)
+    .replaceAll("\\", "\\\\")
+    .replaceAll("%", "%%")
+    .replaceAll("$", () => "$$");
+}
+
+function xml(value) {
+  return safePath(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function writeRegistration(target, contents) {
+  // Exclusive creation protects existing registrations, including symlinks.
+  fs.writeFileSync(target, contents, { flag: "wx", mode: 0o600 });
+}
+
 export function renderSystemdUserUnit({
+  entry,
   execPath,
   configPath,
   workingDirectory,
@@ -18,8 +45,8 @@ export function renderSystemdUserUnit({
     "After=network-online.target",
     "",
     "[Service]",
-    `ExecStart="${execPath}" agent "${configPath}"`,
-    `WorkingDirectory=${workingDirectory}`,
+    `ExecStart="${systemdPath(execPath)}"${entry ? ` "${systemdPath(entry)}"` : ""} agent "${systemdPath(configPath)}"`,
+    `WorkingDirectory=${safePath(workingDirectory).replaceAll("%", "%%")}`,
     "Restart=always",
     "RestartSec=3",
     "NoNewPrivileges=true",
@@ -30,7 +57,12 @@ export function renderSystemdUserUnit({
   ].join("\n");
 }
 
-export function renderMacosLaunchAgentPlist({ execPath, configPath, logDir }) {
+export function renderMacosLaunchAgentPlist({
+  execPath,
+  entry,
+  configPath,
+  logDir,
+}) {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -40,29 +72,29 @@ export function renderMacosLaunchAgentPlist({ execPath, configPath, logDir }) {
     `  <string>${MACOS_LABEL}</string>`,
     "  <key>ProgramArguments</key>",
     "  <array>",
-    `    <string>${execPath}</string>`,
+    `    <string>${xml(execPath)}</string>`,
+    ...(entry ? [`    <string>${xml(entry)}</string>`] : []),
     "    <string>agent</string>",
-    `    <string>${configPath}</string>`,
+    `    <string>${xml(configPath)}</string>`,
     "  </array>",
     "  <key>RunAtLoad</key>",
     "  <true/>",
     "  <key>KeepAlive</key>",
     "  <true/>",
     "  <key>StandardOutPath</key>",
-    `  <string>${path.join(logDir, "agent.out.log")}</string>`,
+    `  <string>${path.join(xml(logDir), "agent.out.log")}</string>`,
     "  <key>StandardErrorPath</key>",
-    `  <string>${path.join(logDir, "agent.err.log")}</string>`,
+    `  <string>${path.join(xml(logDir), "agent.err.log")}</string>`,
     "</dict>",
     "</plist>",
     "",
   ].join("\n");
 }
 
-export function buildWindowsTaskArgs({ execPath, configPath }) {
-  const command = `"${execPath}" agent "${configPath}"`;
+export function buildWindowsTaskArgs({ execPath, entry, configPath }) {
+  const command = `"${safePath(execPath)}"${entry ? ` "${safePath(entry)}"` : ""} agent "${safePath(configPath)}"`;
   return [
     "/Create",
-    "/F",
     "/SC",
     "ONLOGON",
     "/TN",
@@ -76,6 +108,9 @@ export function createServiceManager(options = {}) {
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? os.homedir();
   const execPath = options.execPath ?? process.execPath;
+  const entry = options.execPath
+    ? undefined
+    : fileURLToPath(new URL("./cli.js", import.meta.url));
   const configPath =
     options.configPath ??
     path.join(homeDir, ".config", "kmj-codebridge", "agent.json");
@@ -84,7 +119,7 @@ export function createServiceManager(options = {}) {
     ((cmd, args) =>
       execFileSync(cmd, args, {
         encoding: "utf8",
-        stdio: ["pipe", "pipe", "pipe"],
+        stdio: ["ignore", "pipe", "pipe"],
         timeout: 10000,
       }));
 
@@ -113,14 +148,14 @@ export function createServiceManager(options = {}) {
     if (platform === "linux") {
       const target = unitFilePath();
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(
+      writeRegistration(
         target,
         renderSystemdUserUnit({
           execPath,
+          entry,
           configPath,
           workingDirectory: homeDir,
         }),
-        "utf8",
       );
       runCommand("systemctl", ["--user", "daemon-reload"]);
       runCommand("systemctl", [
@@ -143,10 +178,9 @@ export function createServiceManager(options = {}) {
       const logDir = path.join(homeDir, "Library", "Logs", "kmj-codebridge");
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.mkdirSync(logDir, { recursive: true });
-      fs.writeFileSync(
+      writeRegistration(
         target,
-        renderMacosLaunchAgentPlist({ execPath, configPath, logDir }),
-        "utf8",
+        renderMacosLaunchAgentPlist({ execPath, entry, configPath, logDir }),
       );
       runCommand("launchctl", ["load", "-w", target]);
       return {
@@ -161,8 +195,9 @@ export function createServiceManager(options = {}) {
     if (platform === "win32") {
       runCommand(
         "schtasks.exe",
-        buildWindowsTaskArgs({ execPath, configPath }),
+        buildWindowsTaskArgs({ execPath, entry, configPath }),
       );
+      runCommand("schtasks.exe", ["/Run", "/TN", WINDOWS_TASK_NAME]);
       return {
         ok: true,
         platform,
@@ -238,11 +273,21 @@ export function createServiceManager(options = {}) {
     if (platform === "darwin") {
       const target = unitFilePath();
       const installed = Boolean(target && fs.existsSync(target));
+      let active = false;
+      if (installed) {
+        try {
+          const label = `gui/${process.getuid?.()}/${MACOS_LABEL}`;
+          const args = ["print", label];
+          active = /state = running/.test(String(runCommand("launchctl", args)));
+        } catch {
+          active = false;
+        }
+      }
       return {
         ok: true,
         platform,
         installed,
-        active: installed,
+        active,
         unitPath: target,
       };
     }
@@ -256,7 +301,7 @@ export function createServiceManager(options = {}) {
           ok: true,
           platform,
           installed: true,
-          active: /Ready|Running/i.test(out),
+          active: /\bRunning\b/i.test(out),
           taskName: WINDOWS_TASK_NAME,
         };
       } catch {
@@ -297,15 +342,14 @@ export async function checkIdleSelfUpdate({
     return { ok: false, action: "feed_unavailable", status: res.status };
   }
   const manifest = await res.json();
-  if (typeof verifySignature === "function") {
-    const valid = await verifySignature(manifest);
-    if (!valid) {
-      return { ok: false, action: "signature_rejected" };
-    }
-  }
+  if (typeof verifySignature !== "function")
+    return { ok: false, action: "signature_required" };
+  if (!(await verifySignature(manifest)))
+    return { ok: false, action: "signature_rejected" };
   const latestSequence = Number(manifest.sequence ?? 0);
-  const updateAvailable =
-    latestSequence > currentSequence && manifest.version !== currentVersion;
+  if (!Number.isSafeInteger(latestSequence) || latestSequence <= 0)
+    return { ok: false, action: "invalid_sequence" };
+  const updateAvailable = latestSequence > currentSequence;
   return {
     ok: true,
     action: updateAvailable ? "update_ready" : "up_to_date",
