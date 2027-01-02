@@ -400,11 +400,7 @@ export class BrowserCdpTransport {
 
   async goBack({ sessionId }) {
     const cdpSession = this._cdpSessionFor(sessionId);
-    const hist = await this._send(
-      "Page.getNavigationHistory",
-      {},
-      cdpSession,
-    );
+    const hist = await this._send("Page.getNavigationHistory", {}, cdpSession);
     const idx = Number(hist?.currentIndex ?? 0);
     const prev = hist?.entries?.[idx - 1];
     if (!prev) fail("BROWSER_CDP_HISTORY_BOUNDARY");
@@ -419,11 +415,7 @@ export class BrowserCdpTransport {
 
   async goForward({ sessionId }) {
     const cdpSession = this._cdpSessionFor(sessionId);
-    const hist = await this._send(
-      "Page.getNavigationHistory",
-      {},
-      cdpSession,
-    );
+    const hist = await this._send("Page.getNavigationHistory", {}, cdpSession);
     const idx = Number(hist?.currentIndex ?? 0);
     const next = hist?.entries?.[idx + 1];
     if (!next) fail("BROWSER_CDP_HISTORY_BOUNDARY");
