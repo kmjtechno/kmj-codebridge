@@ -4,9 +4,7 @@ import {
   BrowserGrantRegistry,
   createBrowserGrant,
 } from "../src/browser-grants.js";
-import {
-  UniversalBrowserMissionControl,
-} from "../src/browser-mission-control.js";
+import { UniversalBrowserMissionControl } from "../src/browser-mission-control.js";
 import {
   BROWSER_CATALOG_TOOL_DEFINITION,
   handleBrowserCatalogTool,
