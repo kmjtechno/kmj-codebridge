@@ -155,9 +155,7 @@ export class CdpPipeClient {
     const binary =
       this._binaryPath ?? selectInstalledBinary(chromeCandidates());
     if (!binary) fail("BROWSER_BINARY_NOT_INSTALLED");
-    this._profileRoot = fs.mkdtempSync(
-      path.join(os.tmpdir(), "kmj-cdp-pipe-"),
-    );
+    this._profileRoot = fs.mkdtempSync(path.join(os.tmpdir(), "kmj-cdp-pipe-"));
     const profile = path.join(this._profileRoot, "profile");
     const env = createIsolatedChromeEnv(
       this._profileRoot,
@@ -396,62 +394,53 @@ export class BrowserCdpTransport {
     return {
       finalUrl: meta.url || url,
       title: meta.title || "",
-      statusCode: nav?.errorText ? 0 : 200,
+      statusCode: nav?.errorText ? 500 : 200,
     };
-  }
-
-  async reload({ sessionId }) {
-    const cdpSession = this._cdpSessionFor(sessionId);
-    this.invalidateRefs(sessionId);
-    await this._send("Page.reload", {}, cdpSession);
-    const meta = await this.getUrlTitle({ sessionId });
-    return { finalUrl: meta.url };
   }
 
   async goBack({ sessionId }) {
     const cdpSession = this._cdpSessionFor(sessionId);
-    const hist = await this._send("Page.getNavigationHistory", {}, cdpSession);
-    const idx = (hist?.currentIndex ?? 0) - 1;
-    if (idx < 0 || !hist?.entries?.[idx]) fail("BROWSER_NAV_NO_HISTORY");
+    const hist = await this._send(
+      "Page.getNavigationHistory",
+      {},
+      cdpSession,
+    );
+    const idx = Number(hist?.currentIndex ?? 0);
+    const prev = hist?.entries?.[idx - 1];
+    if (!prev) fail("BROWSER_CDP_HISTORY_BOUNDARY");
     this.invalidateRefs(sessionId);
     await this._send(
       "Page.navigateToHistoryEntry",
-      { entryId: hist.entries[idx].id },
+      { entryId: prev.id },
       cdpSession,
     );
-    return { finalUrl: hist.entries[idx].url };
+    return this.getUrlTitle({ sessionId });
   }
 
   async goForward({ sessionId }) {
     const cdpSession = this._cdpSessionFor(sessionId);
-    const hist = await this._send("Page.getNavigationHistory", {}, cdpSession);
-    const idx = (hist?.currentIndex ?? 0) + 1;
-    if (!hist?.entries?.[idx]) fail("BROWSER_NAV_NO_HISTORY");
+    const hist = await this._send(
+      "Page.getNavigationHistory",
+      {},
+      cdpSession,
+    );
+    const idx = Number(hist?.currentIndex ?? 0);
+    const next = hist?.entries?.[idx + 1];
+    if (!next) fail("BROWSER_CDP_HISTORY_BOUNDARY");
     this.invalidateRefs(sessionId);
     await this._send(
       "Page.navigateToHistoryEntry",
-      { entryId: hist.entries[idx].id },
+      { entryId: next.id },
       cdpSession,
     );
-    return { finalUrl: hist.entries[idx].url };
+    return this.getUrlTitle({ sessionId });
   }
 
-  async waitForNavigation({ sessionId }) {
-    const meta = await this.getUrlTitle({ sessionId });
-    return { finalUrl: meta.url };
-  }
-
-  async waitForSelector({ sessionId, selector }) {
-    try {
-      await this._resolveNodeId(sessionId, selector);
-      return { matched: true };
-    } catch {
-      return { matched: false };
-    }
-  }
-
-  async waitForNetworkIdle() {
-    return { idle: true };
+  async reload({ sessionId, ignoreCache = false }) {
+    const cdpSession = this._cdpSessionFor(sessionId);
+    this.invalidateRefs(sessionId);
+    await this._send("Page.reload", { ignoreCache }, cdpSession);
+    return this.getUrlTitle({ sessionId });
   }
 
   async getUrlTitle({ sessionId }) {
@@ -464,60 +453,71 @@ export class BrowserCdpTransport {
       },
       cdpSession,
     );
+    const value = res?.result?.value ?? {};
     return {
-      url: String(res?.result?.value?.url ?? ""),
-      title: String(res?.result?.value?.title ?? ""),
+      url: String(value.url ?? ""),
+      title: String(value.title ?? ""),
     };
   }
 
-  async querySelector({ sessionId, selector }) {
-    try {
-      const { nodeId, cdpSession } = await this._resolveNodeId(
-        sessionId,
-        selector,
-      );
-      const html = await this._send("DOM.getOuterHTML", { nodeId }, cdpSession);
-      const text = String(html?.outerHTML ?? "")
-        .replace(/<[^>]+>/g, "")
-        .trim();
-      return { found: true, text };
-    } catch {
-      return { found: false, text: "" };
-    }
+  async getText({ sessionId }) {
+    const cdpSession = this._cdpSessionFor(sessionId);
+    const res = await this._send(
+      "Runtime.evaluate",
+      {
+        expression: "document.body ? document.body.innerText : ''",
+        returnByValue: true,
+      },
+      cdpSession,
+    );
+    return { text: String(res?.result?.value ?? "") };
   }
 
-  async querySelectorAll({ sessionId, selector, limit = 50 }) {
+  async getHtml({ sessionId }) {
+    const cdpSession = this._cdpSessionFor(sessionId);
+    const res = await this._send(
+      "Runtime.evaluate",
+      {
+        expression: "document.documentElement.outerHTML",
+        returnByValue: true,
+      },
+      cdpSession,
+    );
+    return { html: String(res?.result?.value ?? "") };
+  }
+
+  async query({ sessionId, selector }) {
+    const { nodeId, backendNodeId, cdpSession } = await this._resolveNodeId(
+      sessionId,
+      selector,
+    );
+    return { found: true, nodeId, backendNodeId, selector, cdpSession };
+  }
+
+  async queryAll({ sessionId, selector }) {
     const cdpSession = this._cdpSessionFor(sessionId);
     const doc = await this._send("DOM.getDocument", { depth: 1 }, cdpSession);
-    const q = await this._send(
+    const res = await this._send(
       "DOM.querySelectorAll",
       { nodeId: doc.root.nodeId, selector },
       cdpSession,
     );
-    const ids = Array.isArray(q?.nodeIds) ? q.nodeIds.slice(0, limit) : [];
-    const items = [];
-    for (const nodeId of ids) {
-      const desc = await this._send("DOM.describeNode", { nodeId }, cdpSession);
-      items.push({
-        tag: String(desc?.node?.nodeName ?? "").toLowerCase(),
-        text: String(desc?.node?.nodeValue ?? ""),
-      });
-    }
-    return { items };
+    const nodeIds = Array.isArray(res?.nodeIds) ? res.nodeIds : [];
+    return { count: nodeIds.length, nodeIds };
   }
 
-  async getAttributes({ sessionId, selector }) {
+  async attributes({ sessionId, selector }) {
     const { nodeId, cdpSession } = await this._resolveNodeId(
       sessionId,
       selector,
     );
     const res = await this._send("DOM.getAttributes", { nodeId }, cdpSession);
-    const pairs = Array.isArray(res?.attributes) ? res.attributes : [];
-    const attributes = {};
-    for (let i = 0; i + 1 < pairs.length; i += 2) {
-      attributes[pairs[i]] = pairs[i + 1];
+    const list = Array.isArray(res?.attributes) ? res.attributes : [];
+    const attrs = {};
+    for (let i = 0; i + 1 < list.length; i += 2) {
+      attrs[list[i]] = list[i + 1];
     }
-    return { attributes };
+    return { nodeId, attributes: attrs };
   }
 
   async click({ sessionId, selector }) {
@@ -525,26 +525,31 @@ export class BrowserCdpTransport {
       sessionId,
       selector,
     );
-    await this._send("DOM.scrollIntoViewIfNeeded", { nodeId }, cdpSession);
     const box = await this._send("DOM.getBoxModel", { nodeId }, cdpSession);
-    const pt = computeVisibleBoxCenter(box?.model?.content);
+    const center = computeVisibleBoxCenter(box?.model?.content);
     await this._send(
       "Input.dispatchMouseEvent",
-      { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 },
+      {
+        type: "mousePressed",
+        x: center.x,
+        y: center.y,
+        button: "left",
+        clickCount: 1,
+      },
       cdpSession,
     );
     await this._send(
       "Input.dispatchMouseEvent",
       {
         type: "mouseReleased",
-        x: pt.x,
-        y: pt.y,
+        x: center.x,
+        y: center.y,
         button: "left",
         clickCount: 1,
       },
       cdpSession,
     );
-    return { clicked: true, x: pt.x, y: pt.y };
+    return { clicked: true, selector, ...center };
   }
 
   async type({ sessionId, selector, text }) {
@@ -552,10 +557,10 @@ export class BrowserCdpTransport {
       sessionId,
       selector,
     );
-    await this._send("DOM.scrollIntoViewIfNeeded", { nodeId }, cdpSession);
     await this._send("DOM.focus", { nodeId }, cdpSession);
-    await this._send("Input.insertText", { text }, cdpSession);
-    return { typed: true };
+    const value = String(text ?? "");
+    await this._send("Input.insertText", { text: value }, cdpSession);
+    return { typed: true, selector, length: value.length };
   }
 
   async selectOption({ sessionId, selector, value }) {
@@ -563,31 +568,40 @@ export class BrowserCdpTransport {
       sessionId,
       selector,
     );
-    const res = await this._send("DOM.resolveNode", { nodeId }, cdpSession);
-    const objectId = res?.object?.objectId;
+    const resolved = await this._send(
+      "DOM.resolveNode",
+      { nodeId },
+      cdpSession,
+    );
+    const objectId = resolved?.object?.objectId;
     if (!objectId) fail("BROWSER_CDP_ELEMENT_NOT_FOUND");
     await this._send(
       "Runtime.callFunctionOn",
       {
         objectId,
         functionDeclaration:
-          "function(v){this.value=v;this.dispatchEvent(new Event('input',{bubbles:true}));this.dispatchEvent(new Event('change',{bubbles:true}));return true;}",
-        arguments: [{ value }],
+          "function(v) { this.value = v; " +
+          "this.dispatchEvent(new Event('change', { bubbles: true })); " +
+          "return this.value; }",
+        arguments: [{ value: String(value ?? "") }],
         returnByValue: true,
       },
       cdpSession,
     );
-    return { selected: true };
+    return { selected: true, selector, value: String(value ?? "") };
   }
 
   async scroll({ sessionId, x = 0, y = 0 }) {
     const cdpSession = this._cdpSessionFor(sessionId);
     await this._send(
-      "Input.dispatchMouseEvent",
-      { type: "mouseWheel", x: 10, y: 10, deltaX: x, deltaY: y },
+      "Runtime.evaluate",
+      {
+        expression: `window.scrollTo(${Number(x) || 0}, ${Number(y) || 0})`,
+        returnByValue: true,
+      },
       cdpSession,
     );
-    return { scrolled: true };
+    return { scrolled: true, x: Number(x) || 0, y: Number(y) || 0 };
   }
 
   async submitForm({ sessionId, selector }) {
@@ -595,29 +609,34 @@ export class BrowserCdpTransport {
       sessionId,
       selector,
     );
-    const res = await this._send("DOM.resolveNode", { nodeId }, cdpSession);
-    const objectId = res?.object?.objectId;
+    const resolved = await this._send(
+      "DOM.resolveNode",
+      { nodeId },
+      cdpSession,
+    );
+    const objectId = resolved?.object?.objectId;
     if (!objectId) fail("BROWSER_CDP_ELEMENT_NOT_FOUND");
     await this._send(
       "Runtime.callFunctionOn",
       {
         objectId,
         functionDeclaration:
-          "function(){if(typeof this.requestSubmit==='function'){this.requestSubmit();}else if(typeof this.submit==='function'){this.submit();}return true;}",
+          "function() { if (this.requestSubmit) this.requestSubmit(); " +
+          "else if (this.submit) this.submit(); return true; }",
         returnByValue: true,
       },
       cdpSession,
     );
-    return { submitted: true };
+    return { submitted: true, selector };
   }
 
-  async captureScreenshot({ sessionId, fullPage = false } = {}) {
+  async captureScreenshot({ sessionId, format = "png" }) {
     const cdpSession = this._cdpSessionFor(sessionId);
     const res = await this._send(
       "Page.captureScreenshot",
-      { format: "png", captureBeyondViewport: Boolean(fullPage) },
+      { format },
       cdpSession,
     );
-    return { format: "png", dataBase64: String(res?.data ?? "") };
+    return { format, data: String(res?.data ?? "") };
   }
 }
