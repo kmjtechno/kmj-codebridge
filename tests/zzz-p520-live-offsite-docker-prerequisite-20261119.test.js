@@ -6,13 +6,16 @@ import test from "node:test";
 
 // P520 fixed Docker/Linux/disk prerequisites; no private recovery data access.
 // Doctor is read-only and outputs categorical markers, not any private paths.
+// Opt-in via KMJ_RUN_P520_OFFSITE_TESTS=1 so routine Windows agent updates on
+// DESKTOP-5FVJMET do not fail when the Docker Linux engine is stopped.
 const isP520 =
   process.platform === "win32" &&
   os.hostname().toUpperCase() === "DESKTOP-5FVJMET";
+const runP520Offsite = isP520 && process.env.KMJ_RUN_P520_OFFSITE_TESTS === "1";
 
 test(
   "P520 real Docker Linux restore prerequisite (read-only)",
-  { skip: !isP520 },
+  { skip: !runP520Offsite },
   () => {
     const script = fileURLToPath(
       new URL(
