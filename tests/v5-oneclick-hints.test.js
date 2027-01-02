@@ -14,10 +14,19 @@ test("only a complete installed marker yields a sequence hint", () => {
     revision: "a".repeat(40),
     sha256: "b".repeat(64),
   };
-  assert.equal(gatewaySequence(() => JSON.stringify(marker)), "198");
-  assert.equal(gatewaySequence(() => "bad"), null);
+  assert.equal(
+    gatewaySequence(() => JSON.stringify(marker)),
+    "198",
+  );
+  assert.equal(
+    gatewaySequence(() => "bad"),
+    null,
+  );
   marker.sha256 = "";
-  assert.equal(gatewaySequence(() => JSON.stringify(marker)), null);
+  assert.equal(
+    gatewaySequence(() => JSON.stringify(marker)),
+    null,
+  );
 });
 
 test("poll hints never choose an operation or interrupt jobs", async () => {
