@@ -89,3 +89,32 @@ test("staging workflow stays read-only and runs complete isolated QA", () => {
     /id-token: write|contents: write|secrets\.|--apply|--sign|sudo /i,
   );
 });
+test("automatic source stage reuses Ubuntu QA and publishes only on main", () => {
+  const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+  const job = ci.split("\n  verify:\n")[1].split("\n  windows_node_qa:")[0];
+  const guard =
+    "github.repository == 'kmjtechno/kmj-codebridge' && github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  assert.equal(job.split(guard).length - 1, 3);
+  assert.equal(job.split("npm run package:runtime").length - 1, 1);
+  let cursor = -1;
+  for (const token of [
+    guard,
+    'test "$remote" = "$GITHUB_SHA"',
+    "npm run check",
+    "tests/*.test.js",
+    "npm run package:runtime",
+    "npm run scan:secrets -- dist/runtime",
+    "release-center-stage-verify.mjs",
+    'dist/runtime/manifest.json "$GITHUB_SHA"',
+    guard,
+    'test "$remote" = "$GITHUB_SHA"',
+    guard,
+    "name: codebridge-stage-${{ github.sha }}",
+    "if-no-files-found: error",
+  ]) {
+    cursor = job.indexOf(token, cursor + 1);
+    assert.ok(cursor >= 0, token);
+  }
+  const commands = job.replace(/^[ \t]*#.*$/gm, "");
+  assert.doesNotMatch(commands, /--(?:apply|sign)\b|secrets\.|\bsudo\b/i);
+});
