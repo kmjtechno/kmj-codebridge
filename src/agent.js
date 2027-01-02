@@ -9,6 +9,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { enrolledAgentSchema } from "./config.js";
 import { resolveAgentGatewayCredential } from "./agent-gateway-credential.js";
+import { createSignedUpdateHint, HINT_HEADER } from "./signed-update-hint.js";
 import { AgentUpdateGuard } from "./update-maintenance.js";
 import { WindowsAgentDrainGuard } from "./windows-agent-drain.js";
 import { JobRunner } from "./jobs.js";
@@ -662,6 +663,23 @@ export async function startAgent(
     } catch {}
     return identity;
   })();
+  const onUpdateHint =
+    process.platform === "linux" &&
+    process.env.KMJ_SIGNED_UPDATE_HINTS === "1" &&
+    url.protocol === "https:" &&
+    c.supervisorSocket &&
+    supervisor
+      ? createSignedUpdateHint({
+          sequence: cachedRuntimeIdentity.release?.sequence,
+          request: supervisor.request,
+          idle: () =>
+            !stopped &&
+            activity.canStart() &&
+            runner.active.size === 0 &&
+            runner.pending.size === 0 &&
+            workers.every((worker) => worker.isIdle()),
+        })
+      : null;
   const connectionMarker = new AgentConnectionMarker(state);
   const connectionRecorder = new AgentConnectionRecorder(state);
   const markConnected = () => {
@@ -689,6 +707,8 @@ export async function startAgent(
     }
     const payload = await readJsonLimited(response.body);
     markConnected();
+    if (onUpdateHint && endpoint === "/agent/poll" && !payload)
+      await onUpdateHint(response.headers.get(HINT_HEADER));
     return payload;
   };
   let nextRenewal = 0;
@@ -754,6 +774,7 @@ export async function startAgent(
           needsHealthProbe = false;
         }
         const work = await post("/agent/poll", {
+          ...(onUpdateHint ? { signedUpdateHint: 1 } : {}),
           nativeContextResume: 1,
           targetedAutopilotClaim: 1,
         });
