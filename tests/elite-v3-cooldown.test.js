@@ -41,6 +41,73 @@ for raw, transform in [(new, lambda x: x), (old, lambda x: x)]:
 for path in (root / "owner_recover_orphaned_gateway_lock_v3.py",
              root.parents[1] / "src/supervisor.js"):
     assert all(upgrade[k] in path.read_text() for k in ("OLD", "NEW"))
+# Exercise the owner migration with simulated effective systemd properties.
+# Neither the real Supervisor nor the installed symlink is consulted here.
+from unittest.mock import patch
+import stat
+current = upgrade["CURRENT"]
+source = current.parent / "releases" / "5.0.0-962a0ce8bbd7"
+node = upgrade["NODES"][0]
+def unit(cwd, **changes):
+    values = dict(Id=upgrade["UNIT"], LoadState="loaded", ActiveState="inactive",
+                  MainPID="0", User="", Group="", Job="", NeedDaemonReload="no",
+                  FragmentPath=str(upgrade["FRAGMENT"]), DropInPaths="",
+                  WorkingDirectory=str(cwd),
+                  ExecStart="{ path=" + node + " ; argv[]=" + node + " " + str(cwd)
+                            + "/src/cli.js supervisor ; ignore_errors=no ; pid=0 ; status=0/0 }")
+    values.update(changes)
+    return "\n".join(k + "=" + str(v) for k, v in values.items())
+
+parse = upgrade["binding_fields"]
+for cwd in (current, source):
+    assert parse(unit(cwd), source)[1] == Path(node)
+for bad in (unit(source.parent / "5.0.0-4b08562add1f"), unit(current, MainPID="88"),
+            unit(current, ActiveState="activating"), unit(current, Job="1"),
+            unit(current, NeedDaemonReload="yes"), unit(current, User="other"),
+            unit(current) + "\nMainPID=0", unit(current, ExecStart=""),
+            unit(current).replace("path=" + node, "path=/tmp/node"),
+            unit(current).replace(" supervisor ;", " supervisor extra ;"),
+            unit(current).replace("current/src/", "releases/old/src/"),
+            unit(current).replace("ignore_errors=no", "ignore_errors=yes"),
+            unit(current).replace("WorkingDirectory=", "WorkingDirectory=/tmp/")):
+    try:
+        parse(bad, source)
+    except ValueError:
+        continue
+    raise AssertionError("unverified Supervisor was accepted")
+
+def fs_record(mode, inode, uid=0):
+    return types.SimpleNamespace(st_mode=mode, st_uid=uid, st_ino=inode, st_nlink=1)
+
+identity = upgrade["current_identity"]
+inspector = Mock()
+inspector.file_fields.side_effect = lambda st: (st.st_ino, st.st_uid, st.st_mode)
+link = fs_record(stat.S_IFLNK | 0o777, 123)
+tree = fs_record(stat.S_IFDIR | 0o755, 456)
+rotated = fs_record(link.st_mode, 789)
+relative = str(source.relative_to(current.parent))
+with patch.object(Path, "resolve", return_value=source), patch("os.readlink", return_value=relative) as read:
+    with patch.object(Path, "lstat", side_effect=[link, tree, link]):
+        before = identity(inspector, source)
+    for entry, folder, end, target in (
+            (link, tree, rotated, relative), (link, tree, link, "releases/other"),
+            (fs_record(link.st_mode, 123, 99), tree, link, relative),
+            (link, fs_record(stat.S_IFDIR | 0o777, 456), link, relative)):
+        read.return_value = target
+        with patch.object(Path, "lstat", side_effect=[entry, folder, end]):
+            try:
+                identity(inspector, source)
+            except ValueError:
+                continue
+            raise AssertionError("untrusted or moving current pointer accepted")
+    read.return_value = str(source)
+    with patch.object(Path, "lstat", side_effect=[rotated, tree, rotated]):
+        try:
+            upgrade["observe_binding"](Mock(), inspector, source, before, {})
+        except ValueError as exc:
+            assert str(exc) == "SUPERVISOR_POINTER_CHANGED"
+        else:
+            raise AssertionError("new inode with identical target accepted")
 import tempfile
 helper = types.ModuleType("upgrade_helper")
 helper.__dict__.update(runpy.run_path(str(root / "owner_upgrade_elite_artifact_release_v3.py")))
