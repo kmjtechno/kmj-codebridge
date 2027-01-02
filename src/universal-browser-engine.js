@@ -1,12 +1,8 @@
 import { BrowserGrantRegistry } from "./browser-grants.js";
 import { UniversalBrowserMissionControl } from "./browser-mission-control.js";
 import { UniversalBrowserRuntimeAdapter } from "./browser-runtime-adapter.js";
-import {
-  UniversalBrowserNavigationExecutor,
-} from "./browser-navigation-executor.js";
-import {
-  UniversalBrowserDomInteractionExecutor,
-} from "./browser-dom-interaction-executor.js";
+import { UniversalBrowserNavigationExecutor } from "./browser-navigation-executor.js";
+import { UniversalBrowserDomInteractionExecutor } from "./browser-dom-interaction-executor.js";
 import { handleBrowserCatalogTool } from "./browser-catalog-tool.js";
 
 function fail(code) {
