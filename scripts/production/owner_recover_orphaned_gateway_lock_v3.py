@@ -29,6 +29,7 @@ CONTROLLER = ROOT / "scripts/production/owner_elite_artifact_release_v3.py"
 RELEASE = ROOT / "scripts/production/owner_elite_release.py"
 # Exact reviewed Universal V3 controller successor (no trust-on-first-use or floating pin).
 CONTROLLER_SHA = "7444025fb6b98b459d6d9aa3d6ef4963fb764a2b59a60d129b2f036c74597ec3"
+COOLDOWN_SHA = "8b5872f8d518be7f6711bd99b9a435a4de1fb787940b100c2953438acce70246"
 RELEASE_SHA = "33bcac569e0a39e13f04949fe1d0f9991c8022e07c939e9478427ac14e189136"
 V3_STATE = Path("/var/lib/kmj-codebridge-release/artifact-v3-state.json")
 V3_LOCK = Path("/var/lib/kmj-codebridge-release/artifact-v3.lock")
@@ -168,7 +169,10 @@ def assert_timer_resumed():
 
 def module_from_pinned(file, digest):
     raw, _ = stable_file(file, 1048576)
-    need(hashlib.sha256(raw).hexdigest() == digest, "RECOVERY_INSTALLED_SOURCE_MISMATCH")
+    actual = hashlib.sha256(raw).hexdigest()
+    need(actual == digest or (file == CONTROLLER and digest == CONTROLLER_SHA
+                              and actual == COOLDOWN_SHA),
+         "RECOVERY_INSTALLED_SOURCE_MISMATCH")
     module = types.ModuleType("v3_recovery_" + file.stem)
     module.__file__ = str(file)
     exec(compile(raw, str(file), "exec"), module.__dict__)

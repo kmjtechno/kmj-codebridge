@@ -68,6 +68,8 @@ const V3_REQUEST_CONTROLLER =
   "/usr/local/lib/kmj-codebridge-release-v3/scripts/production/owner_elite_artifact_release_v3.py";
 const V3_REQUEST_CONTROLLER_SHA256 =
   "7444025fb6b98b459d6d9aa3d6ef4963fb764a2b59a60d129b2f036c74597ec3";
+const V3_COOLDOWN_CONTROLLER_SHA256 =
+  "8b5872f8d518be7f6711bd99b9a435a4de1fb787940b100c2953438acce70246";
 const V3_REQUEST_PARENTS = [
   "/usr",
   "/usr/local",
@@ -108,7 +110,12 @@ export function attestInstalledV3ExactController({
       return false;
     const raw = readBytes(V3_REQUEST_CONTROLLER);
     if (!Buffer.isBuffer(raw) || raw.length !== file.size) return false;
-    return createHash("sha256").update(raw).digest("hex") === expectedSha256;
+    const actual = createHash("sha256").update(raw).digest("hex");
+    return (
+      actual === expectedSha256 ||
+      (expectedSha256 === V3_REQUEST_CONTROLLER_SHA256 &&
+        actual === V3_COOLDOWN_CONTROLLER_SHA256)
+    );
   } catch {
     return false;
   }

@@ -28,6 +28,54 @@ for raw in (base, old + b" ", new):
     except ValueError:
         continue
     raise AssertionError("unexpected source accepted")
+upgrade = runpy.run_path(str(root / "owner_upgrade_elite_v3_cooldown.py"))
+for name, pin in upgrade["PINS"].items():
+    assert hashlib.sha256((root / (name + ".py")).read_bytes()).hexdigest() == pin
+assert upgrade["qualify"](old, b["build_candidate"]) == new
+for raw, transform in [(new, lambda x: x), (old, lambda x: x)]:
+    try:
+        upgrade["qualify"](raw, transform)
+    except ValueError:
+        continue
+    raise AssertionError("unexpected deployment bytes")
+for path in (root / "owner_recover_orphaned_gateway_lock_v3.py",
+             root.parents[1] / "src/supervisor.js"):
+    assert all(upgrade[k] in path.read_text() for k in ("OLD", "NEW"))
+import tempfile
+helper = types.ModuleType("upgrade_helper")
+helper.__dict__.update(runpy.run_path(str(root / "owner_upgrade_elite_artifact_release_v3.py")))
+with tempfile.TemporaryDirectory() as tmp:
+    class Fixture:
+        target = Path(tmp) / "controller.py"
+        lock = Path(tmp) / "lock"
+        active = True
+        fail = True
+        def plan(self):
+            return dict(target=helper.snapshot(self.target), new=new, timerActive=self.active)
+        def verify(self, plan, target, paused):
+            assert paused != self.active
+            assert helper.snapshot(self.target) == target
+            if self.fail and target["data"] == new:
+                raise ValueError("injected")
+        def stop_timer(self):
+            self.active = False
+        def restore_timer(self, plan):
+            self.active = True
+    h = Fixture()
+    h.lock.touch(mode=0o600)
+    h.target.write_bytes(old)
+    assert helper.upgrade_transaction(h)["status"] == "DRY_RUN"
+    try:
+        helper.upgrade_transaction(h, True)
+    except ValueError as exc:
+        assert str(exc) == "injected"
+    else:
+        raise AssertionError("rollback not exercised")
+    assert h.active and h.target.read_bytes() == old
+    h.fail = False
+    assert helper.upgrade_transaction(h, True)["status"] == "APPLIED"
+    assert helper.upgrade_transaction(h, True)["status"] == "ALREADY_INSTALLED"
+    assert h.active and h.target.read_bytes() == new
 m = types.ModuleType("v3")
 exec(compile(new, "<candidate>", "exec"), m.__dict__)
 live = dict(m.initial_state(), phase="live", lastCutoverAt=2000, policySha256="b"*64,
