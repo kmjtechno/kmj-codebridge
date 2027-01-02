@@ -182,8 +182,7 @@ export function summarizeResponsiveUiEvidence(samples = []) {
 export function assertVerifiedFreeModelFabricRoute(route) {
   if (!route || typeof route !== "object")
     fail("BROWSER_VISION_ROUTE_REQUIRED");
-  if (route.provider !== "modelfabric")
-    fail("BROWSER_VISION_MODELFABRIC_ONLY");
+  if (route.provider !== "modelfabric") fail("BROWSER_VISION_MODELFABRIC_ONLY");
   if (
     route.verifiedFree !== true ||
     route.free !== true ||
