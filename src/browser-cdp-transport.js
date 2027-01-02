@@ -26,10 +26,14 @@ const INTERACTIVE_ROLES = new Set([
   "spinbutton",
 ]);
 
-function fail(code) {
+function makeError(code) {
   const err = new Error(code);
   err.code = code;
-  throw err;
+  return err;
+}
+
+function fail(code) {
+  throw makeError(code);
 }
 
 export function createIsolatedChromeEnv(
@@ -215,7 +219,7 @@ export class CdpPipeClient {
         const entry = this._pending.get(msg.id);
         clearTimeout(entry.timer);
         this._pending.delete(msg.id);
-        if (msg.error) entry.reject(Object.assign(new Error("BROWSER_COMMAND_FAILED"), { code: "BROWSER_COMMAND_FAILED" }));
+        if (msg.error) entry.reject(makeError("BROWSER_COMMAND_FAILED"));
         else entry.resolve(msg.result ?? {});
       } else if (msg.method) {
         for (const fn of this._listeners) fn(msg);
@@ -227,18 +231,19 @@ export class CdpPipeClient {
     this._closed = true;
     for (const entry of this._pending.values()) {
       clearTimeout(entry.timer);
-      entry.reject(Object.assign(new Error(code), { code }));
+      entry.reject(makeError(code));
     }
     this._pending.clear();
   }
 
-  send(method, params = {}, sessionId = undefined, timeoutMs = this._timeoutMs) {
+  send(
+    method,
+    params = {},
+    sessionId = undefined,
+    timeoutMs = this._timeoutMs,
+  ) {
     if (this._closed || !this._proc) {
-      return Promise.reject(
-        Object.assign(new Error("BROWSER_DISCONNECTED"), {
-          code: "BROWSER_DISCONNECTED",
-        }),
-      );
+      return Promise.reject(makeError("BROWSER_DISCONNECTED"));
     }
     const id = ++this._nextId;
     const payload = { id, method, params };
@@ -246,11 +251,7 @@ export class CdpPipeClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this._pending.delete(id);
-        reject(
-          Object.assign(new Error("BROWSER_COMMAND_TIMEOUT"), {
-            code: "BROWSER_COMMAND_TIMEOUT",
-          }),
-        );
+        reject(makeError("BROWSER_COMMAND_TIMEOUT"));
       }, timeoutMs);
       this._pending.set(id, { resolve, reject, timer });
       this._proc.stdio[3].write(`${JSON.stringify(payload)}\0`);
@@ -476,7 +477,9 @@ export class BrowserCdpTransport {
         selector,
       );
       const html = await this._send("DOM.getOuterHTML", { nodeId }, cdpSession);
-      const text = String(html?.outerHTML ?? "").replace(/<[^>]+>/g, "").trim();
+      const text = String(html?.outerHTML ?? "")
+        .replace(/<[^>]+>/g, "")
+        .trim();
       return { found: true, text };
     } catch {
       return { found: false, text: "" };
@@ -560,8 +563,8 @@ export class BrowserCdpTransport {
       sessionId,
       selector,
     );
-    const resolved = await this._send("DOM.resolveNode", { nodeId }, cdpSession);
-    const objectId = resolved?.object?.objectId;
+    const res = await this._send("DOM.resolveNode", { nodeId }, cdpSession);
+    const objectId = res?.object?.objectId;
     if (!objectId) fail("BROWSER_CDP_ELEMENT_NOT_FOUND");
     await this._send(
       "Runtime.callFunctionOn",
@@ -592,8 +595,8 @@ export class BrowserCdpTransport {
       sessionId,
       selector,
     );
-    const resolved = await this._send("DOM.resolveNode", { nodeId }, cdpSession);
-    const objectId = resolved?.object?.objectId;
+    const res = await this._send("DOM.resolveNode", { nodeId }, cdpSession);
+    const objectId = res?.object?.objectId;
     if (!objectId) fail("BROWSER_CDP_ELEMENT_NOT_FOUND");
     await this._send(
       "Runtime.callFunctionOn",
