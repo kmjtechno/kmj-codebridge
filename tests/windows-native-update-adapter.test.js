@@ -208,7 +208,9 @@ test("windows native rollback plan blocks on unverified evidence", () => {
   });
   assert.equal(plan.verified, false);
   assert.equal(plan.state, "BLOCKED");
-  assert.ok(plan.blockers.includes("WINDOWS_DURABLE_ROLLBACK_BASELINE_INVALID"));
+  assert.ok(
+    plan.blockers.includes("WINDOWS_DURABLE_ROLLBACK_BASELINE_INVALID"),
+  );
   assert.ok(plan.blockers.includes("WINDOWS_ROLLBACK_JOURNAL_UNVERIFIED"));
   assert.ok(plan.blockers.includes("WINDOWS_ROLLBACK_ACTIVE_POINTER_MISMATCH"));
 });
