@@ -21,10 +21,7 @@ function createPublicLookup(ip = "93.184.216.34") {
   return async () => [{ address: ip, family: 4 }];
 }
 
-function createMockCdpTransport({
-  redirectUrl = null,
-  zeroBox = false,
-} = {}) {
+function createMockCdpTransport({ redirectUrl = null, zeroBox = false } = {}) {
   let targetSeq = 0;
   let currentUrl = `${ORIGIN}/dashboard`;
   const calls = [];
@@ -154,7 +151,7 @@ test("BrowserMcpToolDispatcher exposes 5 typed MCP tools and catalog", async () 
   });
   assert.equal(cat.issuance, "TRUSTED_HOST_ONLY");
   assert.equal(cat.browserLaunch, "NOT_EXECUTED");
-  assert.equal(cat.totalOperations, 56);
+  assert.equal(cat.operationsCount, 56);
 });
 
 test("Full Chrome CDP MCP flow: tabs, AXTree @eN, click, type, select, scroll, submit, screenshot", async () => {
@@ -323,7 +320,7 @@ test("Security invariants: blocks MCP grant issuance, wrong scopes, SSRF, redire
         action: "click",
         selector: "#btn",
       }),
-    { code: "BROWSER_GRANT_SCOPE_DENIED" },
+    { code: "BROWSER_GRANT_ACTION_NOT_ALLOWED" },
   );
 
   const ssrf = setupDispatcher({ ip: "127.0.0.1" });
@@ -335,7 +332,7 @@ test("Security invariants: blocks MCP grant issuance, wrong scopes, SSRF, redire
         action: "open",
         url: pageUrl,
       }),
-    { code: "BROWSER_GRANT_PRIVATE_IP_FORBIDDEN" },
+    { code: "BROWSER_GRANT_ADDRESS_REJECTED" },
   );
 
   const redir = setupDispatcher({ redirectUrl: "https://evil.example.net/x" });
@@ -355,7 +352,7 @@ test("Security invariants: blocks MCP grant issuance, wrong scopes, SSRF, redire
         targetUrl: `${ORIGIN}/next`,
         action: "goto",
       }),
-    { code: "BROWSER_GRANT_ORIGIN_MISMATCH" },
+    { code: "BROWSER_GRANT_REDIRECT_OFF_ORIGIN" },
   );
 
   const full = setupDispatcher();
