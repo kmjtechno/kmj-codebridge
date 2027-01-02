@@ -16,6 +16,30 @@ controller, project-specific adapters and actual live receipts remain the
 production installation or rollback approval. A new source change on `main`
 cannot automatically be treated as an installed capability.
 
+## KMJ-elite operator quick check
+
+Use the installed `kmj-one-click-release` entry point for the reviewed
+adapters on KMJ-elite. For CodeBridge, start with this local, read-only
+check. It avoids a GitHub round trip and does not start a release.
+
+```sh
+/usr/local/sbin/kmj-one-click-release --project codebridge --action inspect
+```
+
+- Compare the recorded sequence and full revision with the intended release.
+  Use `--action status` when you also need current GitHub main and CI.
+- For `feed_ready`, check the signed updater and the V3 service result.
+  A matching agent revision alone does not prove gateway cutover. If a
+  gateway lock persists, follow the [guarded owner diagnostic](OWNER-V3-ORPHANED-GATEWAY-LOCK-RECOVERY-07122026.txt).
+  Never delete a lock or force a restart.
+- For `live`, match the controller's successful verification to the same
+  transaction and check current gateway health. Inspect reads a stored
+  record and performs no new live attestation.
+- Use `/usr/local/sbin/kmj-one-click-release --action catalog` to list
+  supported operations. Keep isolated staging and production approvals
+  separate. A missing wrapper is an enrollment issue. Do not install
+  a second dispatcher as a workaround.
+
 ## Select the right release route
 
 1. **CodeBridge gateway and signed stable agent artifacts:** use the
@@ -78,7 +102,7 @@ The listed adapter names are not evidence of installation or authorisation.
   the existing owner-authorized Elite V3 route. An accepted request or root
   ACK **does not** establish signing, publication, activation or LIVE.
   [One-click ingress contract](ELITE-UNIVERSAL-ONE-CLICK-INGRESS.md).
-- **`kmj-fast-release`:** a separate fixed, root-owned Elite adapter
+- **`kmj-one-click-release`:** the fixed, root-owned Elite adapter
   interface with narrow reviewed actions. It is **not** a universal
   free-form deploy command or a substitute for an installed V3 controller;
   historical V1/V2 routes must not be re-enabled as an unreviewed fallback.
