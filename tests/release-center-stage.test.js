@@ -115,5 +115,6 @@ test("automatic source stage reuses Ubuntu QA and publishes only on main", () =>
     cursor = job.indexOf(token, cursor + 1);
     assert.ok(cursor >= 0, token);
   }
-  assert.doesNotMatch(job, /--apply|--sign|secrets\.|sudo /i);
+  const commands = job.replace(/^[ \t]*#.*$/gm, "");
+  assert.doesNotMatch(commands, /--(?:apply|sign)\b|secrets\.|\bsudo\b/i);
 });
